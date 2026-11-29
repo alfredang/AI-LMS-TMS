@@ -6,6 +6,7 @@ import {
   matchRosterNric,
   mergeLiveAttendance,
   fetchLiveSessionAttendance,
+  parseSessionSelections,
 } from '../lib/ssg/liveAttendance';
 
 // Shape of a real case (2026-11-29): the TPG API had 7 trainees, SSG's live list 14. Names are made up.
@@ -75,7 +76,7 @@ test('the live list of another session is never merged', () => {
   assert.equal(mergeLiveAttendance(tpg, null, SESSION, roster).records.length, tpg.length);
 });
 
-test('fetches page then feed; a bad code or an SSG failure gives null', async () => {
+test('fetches page then feed; a bad code or an SSG failure gives none', async () => {
   const calls: string[] = [];
   const fake = async (url: string) => {
     calls.push(url);
@@ -85,9 +86,34 @@ test('fetches page then feed; a bad code or an SSG failure gives null', async ()
     return { ok: true, status: 200, text: async () => JSON.stringify(liveBody) };
   };
   const live = await fetchLiveSessionAttendance('RA938566', fake);
-  assert.equal(live?.sessionId, SESSION);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].sessionId, SESSION);
   assert.equal(calls[0], 'https://www.myskillsfuture.gov.sg/api/take-attendance/RA938566');
-  assert.equal(await fetchLiveSessionAttendance('../evil', fake), null);
-  assert.equal(await fetchLiveSessionAttendance('RA938566', async () => ({ ok: false, status: 500, text: async () => '' })), null);
-  assert.equal(await fetchLiveSessionAttendance('RA938566', async () => { throw new Error('network'); }), null);
+  assert.deepEqual(await fetchLiveSessionAttendance('../evil', fake), []);
+  assert.deepEqual(await fetchLiveSessionAttendance('RA938566', async () => ({ ok: false, status: 500, text: async () => '' })), []);
+  assert.deepEqual(await fetchLiveSessionAttendance('RA938566', async () => { throw new Error('network'); }), []);
+});
+
+// Real page shape at 15:57 on 2026-11-29: S4 (14:00-16:00) and S5 (16:00-18:00) both open
+const PICKER = `<input type="radio" name="courseSelection" id="option1" value="1" style="display: none;">
+<input type="radio" name="courseSelection" id="option2" value="2" style="display: none;">
+<a onclick="onSelectSession()" class="btn btn-primary">View Attendance</a>`;
+
+test('overlapping sessions: reads every choice of the session picker', async () => {
+  assert.deepEqual(parseSessionSelections(PICKER), ['1', '2']);
+  assert.deepEqual(parseSessionSelections('<html></html>'), []);
+  const S5 = 'TGS-2023037472-1491149-S5';
+  const fake = async (url: string) => {
+    if (url.endsWith('/take-attendance/RA938566')) return { ok: true, status: 200, text: async () => PICKER };
+    if (url.endsWith('?courseSelection=1')) return { ok: true, status: 200, text: async () => '"https://www.myskillsfuture.gov.sg/api/get-attendance?attendanceCode=DI82387&motCode=1&sortBy="' };
+    if (url.endsWith('?courseSelection=2')) return { ok: true, status: 200, text: async () => '"https://www.myskillsfuture.gov.sg/api/get-attendance?attendanceCode=DI82388&motCode=8&sortBy="' };
+    if (url.includes('DI82387')) return { ok: true, status: 200, text: async () => JSON.stringify(liveBody) };
+    if (url.includes('DI82388')) return { ok: true, status: 200, text: async () => JSON.stringify({ ...liveBody, courseRun: { ...liveBody.courseRun, sessionId: S5 } }) };
+    return { ok: false, status: 404, text: async () => '' };
+  };
+  const live = await fetchLiveSessionAttendance('RA938566', fake);
+  assert.deepEqual(live.map(l => l.sessionId), [SESSION, S5]);
+  assert.equal(mergeLiveAttendance(tpg, live, SESSION, roster).added, 2);
+  assert.equal(mergeLiveAttendance(tpg, live, S5, roster).added, 2);
+  assert.equal(mergeLiveAttendance(tpg, live, 'TGS-2023037472-1491149-S3', roster).added, 0);
 });

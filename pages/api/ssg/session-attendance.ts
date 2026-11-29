@@ -32,7 +32,7 @@ async function withLiveAttendance(attendanceData: any, courseRunId: string, sess
     const row = run.rows[0];
     if (!row?.digital_attendance_id) return { attendanceData, live };
     const feed = await loadLiveAttendanceForRun(pool, row.id, row.digital_attendance_id);
-    if (!feed || feed.live.sessionId !== sessionId) return { attendanceData, live };
+    if (!feed || !feed.live.some(l => l.sessionId === sessionId)) return { attendanceData, live };
     live.checked = true;
 
     const data = attendanceData ?? {};

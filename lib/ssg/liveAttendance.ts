@@ -11,6 +11,10 @@
  *
  * The live feed only ever describes the current session; it is merged only when its
  * sessionId equals the session asked for. Any failure leaves the TPG answer unchanged.
+ *
+ * When two sessions are open at once (around a session boundary, e.g. 14:00-16:00 and
+ * 16:00-18:00 at 15:57), the page shows a session picker instead of the feed; each choice
+ * is `?courseSelection=<n>` and embeds that session's own feed, so every listed choice is read.
  */
 
 import { nameTokens, namesMatch } from '../attendance/linkSsgAttendee';
@@ -18,6 +22,8 @@ import { classMemberSql } from '../enrolment/classMembership';
 
 const SSG_SITE = 'https://www.myskillsfuture.gov.sg';
 const FEED_URL_RE = /https:\/\/www\.myskillsfuture\.gov\.sg\/api\/get-attendance\?attendanceCode=([A-Za-z0-9]+)&motCode=([A-Za-z0-9]*)&sortBy=/;
+const SELECTION_RE = /name="courseSelection"[^>]*value="(\d+)"/g;
+const MAX_SELECTIONS = 6;
 const FETCH_TIMEOUT_MS = 8000;
 
 export interface LiveAttendee {
@@ -74,25 +80,54 @@ async function getText(fetchImpl: FetchLike, url: string, accept: string): Promi
   }
 }
 
+/** The `?courseSelection=<n>` values of the session picker SSG shows when sessions overlap. */
+export function parseSessionSelections(html: string): string[] {
+  const out = new Set<string>();
+  for (const m of (html || '').matchAll(SELECTION_RE)) out.add(m[1]);
+  return [...out].slice(0, MAX_SELECTIONS);
+}
+
+async function feedFromPage(fetchImpl: FetchLike, html: string | null): Promise<LiveSessionAttendance | null> {
+  const feedUrl = html ? parseLiveFeedUrl(html) : null;
+  if (!feedUrl) return null;
+  const json = await getText(fetchImpl, feedUrl, 'application/json');
+  return json ? parseLiveFeed(JSON.parse(json)) : null;
+}
+
 /**
- * The live attendance of the session now running for this e-attendance code (the run's
- * `digital_attendance_id`, e.g. RA938566). Null when SSG has none or cannot be reached.
+ * The live attendance of every session open now for this e-attendance code (the run's
+ * `digital_attendance_id`, e.g. RA938566): usually one, two around a session boundary.
+ * Empty when SSG has none or cannot be reached.
  */
 export async function fetchLiveSessionAttendance(
   digitalAttendanceId: string | null | undefined,
   fetchImpl: FetchLike = fetch as unknown as FetchLike,
-): Promise<LiveSessionAttendance | null> {
+): Promise<LiveSessionAttendance[]> {
   const code = String(digitalAttendanceId || '').trim();
-  if (!/^[A-Za-z0-9]{4,20}$/.test(code)) return null;
+  if (!/^[A-Za-z0-9]{4,20}$/.test(code)) return [];
+  const pageUrl = `${SSG_SITE}/api/take-attendance/${code}`;
   try {
-    const html = await getText(fetchImpl, `${SSG_SITE}/api/take-attendance/${code}`, 'text/html');
-    const feedUrl = html ? parseLiveFeedUrl(html) : null;
-    if (!feedUrl) return null;
-    const json = await getText(fetchImpl, feedUrl, 'application/json');
-    return json ? parseLiveFeed(JSON.parse(json)) : null;
+    const html = await getText(fetchImpl, pageUrl, 'text/html');
+    if (!html) return [];
+    const direct = await feedFromPage(fetchImpl, html);
+    if (direct) return [direct];
+    const choices = parseSessionSelections(html);
+    const feeds = await Promise.all(
+      choices.map(n =>
+        getText(fetchImpl, `${pageUrl}?courseSelection=${n}`, 'text/html')
+          .then(page => feedFromPage(fetchImpl, page))
+          .catch(() => null),
+      ),
+    );
+    const seen = new Set<string>();
+    return feeds.filter((f): f is LiveSessionAttendance => {
+      if (!f || seen.has(f.sessionId)) return false;
+      seen.add(f.sessionId);
+      return true;
+    });
   } catch (err) {
     console.warn('[liveAttendance] SSG live list unavailable:', err instanceof Error ? err.message : err);
-    return null;
+    return [];
   }
 }
 
@@ -124,12 +159,14 @@ export interface MergeResult {
  */
 export function mergeLiveAttendance(
   tpgRecords: any[],
-  live: LiveSessionAttendance | null,
+  liveSessions: LiveSessionAttendance | LiveSessionAttendance[] | null,
   sessionId: string,
   roster: RosterEntry[],
 ): MergeResult {
   const records = Array.isArray(tpgRecords) ? [...tpgRecords] : [];
-  if (!live || live.sessionId !== sessionId) return { records, added: 0, unmatched: [] };
+  const live = (Array.isArray(liveSessions) ? liveSessions : liveSessions ? [liveSessions] : [])
+    .find(l => l.sessionId === sessionId);
+  if (!live) return { records, added: 0, unmatched: [] };
 
   const haveNrics = new Set(
     records.map(r => String(r?.nric || r?.trainee?.id || '').trim().toUpperCase()).filter(Boolean),
@@ -184,14 +221,14 @@ export async function loadRunRoster(db: Queryable, courseRunUuid: string): Promi
   return roster;
 }
 
-/** Roster + live list for a run, ready for mergeLiveAttendance. Null when there is no live list. */
+/** Roster + the open sessions' live lists for a run, ready for mergeLiveAttendance. Null when there is none. */
 export async function loadLiveAttendanceForRun(
   db: Queryable,
   courseRunUuid: string,
   digitalAttendanceId: string | null | undefined,
-): Promise<{ live: LiveSessionAttendance; roster: RosterEntry[] } | null> {
-  const live = await fetchLiveSessionAttendance(digitalAttendanceId);
-  if (!live || live.attendees.length === 0) return null;
+): Promise<{ live: LiveSessionAttendance[]; roster: RosterEntry[] } | null> {
+  const live = (await fetchLiveSessionAttendance(digitalAttendanceId)).filter(l => l.attendees.length > 0);
+  if (live.length === 0) return null;
   const roster = await loadRunRoster(db, courseRunUuid);
   return { live, roster };
 }
