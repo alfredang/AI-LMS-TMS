@@ -6,6 +6,7 @@ import { createSSGAttendanceAPI } from '../../../lib/ssg/api/attendance-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { extractRecordsFromViewAttendance } from '../../../lib/ssg/utils/attendance-decrypt';
 import { upsertSsgAttendanceRecord } from '../../../lib/ssg/utils/upsertSsgAttendance';
+import { loadLiveAttendanceForRun, mergeLiveAttendance } from '../../../lib/ssg/liveAttendance';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -40,7 +41,8 @@ export async function runAutomation() {
         };
 
         const runsQuery = await pool.query(`
-            SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code
+            SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id,
+                   (cr.end_date = (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS ends_today
             FROM course_run cr
             JOIN course c ON c.id = cr.course_id
             WHERE cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - INTERVAL '7 days'
@@ -67,6 +69,11 @@ export async function runAutomation() {
 
         for (const run of runsQuery.rows) {
             const { uuid: crUuid, ssg_run_id: ssgRunId, course_code: courseCode } = run;
+            // A session can only be live on the run's last day here: merge SSG's live list,
+            // which the TPG attendance API lags (lib/ssg/liveAttendance)
+            const liveFeed = run.ends_today
+                ? await loadLiveAttendanceForRun(pool, crUuid, run.digital_attendance_id).catch(() => null)
+                : null;
             result.courseRunsProcessed++;
 
             try {
@@ -125,6 +132,9 @@ export async function runAutomation() {
                                 records = extractRecordsFromViewAttendance(attResult.data, credentials.encryptionKey, sessionId);
                             } catch (decErr) {
                                 result.errors.push(`Session ${sessionId}: decrypt failed — ${decErr instanceof Error ? decErr.message : 'unknown'}`);
+                            }
+                            if (liveFeed) {
+                                records = mergeLiveAttendance(records, liveFeed.live, sessionId, liveFeed.roster).records;
                             }
                             result.attendanceFetched += records.length;
 

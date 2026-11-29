@@ -19,7 +19,7 @@ interface Queryable {
   query: (text: string, params?: any[]) => Promise<{ rows: any[]; rowCount: number | null }>;
 }
 
-const nameTokens = (name: unknown): string[] =>
+export const nameTokens = (name: unknown): string[] =>
   String(name ?? '')
     .toUpperCase()
     .replace(/\b(S\/O|D\/O|BIN|BINTE|BTE|BT)\b/g, ' ')

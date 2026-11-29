@@ -6,6 +6,7 @@ import { createSSGAttendanceAPI } from '../../../lib/ssg/api/attendance-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { extractRecordsFromViewAttendance } from '../../../lib/ssg/utils/attendance-decrypt';
 import { upsertSsgAttendanceRecord } from '../../../lib/ssg/utils/upsertSsgAttendance';
+import { loadLiveAttendanceForRun, mergeLiveAttendance } from '../../../lib/ssg/liveAttendance';
 
 /**
  * POST /api/trainer/sync-attendance-from-ssg
@@ -32,7 +33,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   // Look up SSG run code and course code
   const lookup = await pool.query(
-    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code
+    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id
      FROM course_run cr
      JOIN course c ON c.id = cr.course_id
      WHERE cr.id = $1
@@ -42,7 +43,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (lookup.rows.length === 0) {
     return res.status(404).json({ success: false, error: 'Course run not found' });
   }
-  const { uuid: crUuid, ssg_run_id: ssgRunId, course_code: courseCode } = lookup.rows[0];
+  const { uuid: crUuid, ssg_run_id: ssgRunId, course_code: courseCode, digital_attendance_id: digitalAttendanceId } = lookup.rows[0];
   if (!ssgRunId || !courseCode) {
     return res.status(400).json({
       success: false,
@@ -86,6 +87,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       : (sessionsResult.data?.sessions || []);
     result.sessionsFetched = sessions.length;
 
+    // The TPG attendance API lags SSG's live E-Attendance List: merge the live list into
+    // the session now running (lib/ssg/liveAttendance)
+    const liveFeed = await loadLiveAttendanceForRun(pool, crUuid, digitalAttendanceId).catch(() => null);
+
     for (const session of sessions) {
       const sessionId = session?.id || session?.sessionId;
       if (!sessionId) continue;
@@ -124,6 +129,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             result.errors.push(
               `Session ${sessionId}: decrypt failed — ${decErr instanceof Error ? decErr.message : 'unknown'}`
             );
+          }
+          if (liveFeed) {
+            records = mergeLiveAttendance(records, liveFeed.live, sessionId, liveFeed.roster).records;
           }
           result.attendanceFetched += records.length;
 

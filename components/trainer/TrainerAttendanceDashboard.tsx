@@ -1362,7 +1362,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
         ?? null;
       setAttendanceRecords(matchedSession?.attendance ?? []);
       const at = new Date().toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-      setAttendanceSuccess(`E-attendance updated from SSG at ${at}.`);
+      // The server merges SSG's live E-Attendance List into the (lagging) TPG answer
+      const liveAdded = Number(json.live?.added || 0);
+      setAttendanceSuccess(
+        `E-attendance updated from SSG at ${at}.` +
+        (liveAdded > 0 ? ` ${liveAdded} sign-in${liveAdded === 1 ? '' : 's'} from SSG's live list (not yet in the SSG API).` : '')
+      );
     } catch (err) {
       setAttendanceError(err instanceof Error ? err.message : 'Failed to fetch attendance.');
     } finally {
