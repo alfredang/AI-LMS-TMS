@@ -4,7 +4,8 @@ import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { findEventOnDate, stripPrefixes, eventBelongsToRun } from './eventMatch';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
-import { enrichCalendarCourseDescription, readCalendarCourseInfo, type CalendarCourseInfo } from './courseInfoDescription';
+import { getBaseUrl } from '../config';
+import { calendarCoursewareLoginUrl, enrichCalendarCourseDescription, readCalendarCourseInfo, type CalendarCourseInfo } from './courseInfoDescription';
 import { emptyCourseInfoRefresh, refreshExistingCalendarCourseInfo, type CourseInfoRun, type CourseInfoRefreshResult } from './courseInfoRefresh';
 
 /**
@@ -255,14 +256,23 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
   // Same Company Settings connection used by the existing website schedule reader.
   // Resolve lazily: tenants/events without C-code classes do not need MMS credentials.
   let mmsConnection: Promise<{ baseUrl: string; apiKey: string }> | undefined;
+  const getMmsConnection = () => mmsConnection ||= pool.query(`SELECT tertiary_courses_sg_url, tertiary_courses_sg_api_key, magento_backend_url FROM training_provider LIMIT 1`)
+    .then(result => ({ baseUrl: result.rows[0]?.tertiary_courses_sg_url || result.rows[0]?.magento_backend_url || '',
+      apiKey: result.rows[0]?.tertiary_courses_sg_api_key || '' }));
   const { calendar, calendarId } = client;
   return refreshExistingCalendarCourseInfo({
     runs: readRuns,
+    coursewareUrl: async run => {
+      if (/^TGS-\d+$/i.test(run.courseCode || '') && /^\d+$/.test(run.courseRunId || '')) {
+        return calendarCoursewareLoginUrl(getBaseUrl(), 'tms');
+      }
+      if (/^C\d+$/i.test(run.courseCode || '') && run.mmsClassId) {
+        return calendarCoursewareLoginUrl((await getMmsConnection()).baseUrl, 'mms');
+      }
+      return null;
+    },
     mmsCourse: async code => {
-      mmsConnection ||= pool.query(`SELECT tertiary_courses_sg_url, tertiary_courses_sg_api_key, magento_backend_url FROM training_provider LIMIT 1`)
-        .then(result => ({ baseUrl: result.rows[0]?.tertiary_courses_sg_url || result.rows[0]?.magento_backend_url || '',
-          apiKey: result.rows[0]?.tertiary_courses_sg_api_key || '' }));
-      const { baseUrl, apiKey } = await mmsConnection;
+      const { baseUrl, apiKey } = await getMmsConnection();
       if (!baseUrl || !apiKey) throw new Error('mms_api_unconfigured');
       try {
         const url = new URL(baseUrl.replace(/\/+$/, '') + '/courses/api_schedule');
