@@ -2908,6 +2908,19 @@ export const ViewCompanyApplicationView: React.FC = () => {
     const traineeKey = duplicateMatchKey(row['Trainee FULL Name as on government ID*']);
     const courseKey = duplicateMatchKey(row['Course Title*']);
     if (!rowId || !traineeKey || !courseKey) return false;
+    // The same learner in a DIFFERENT class of the same course is not a
+    // duplicate: a learner moved from a cancelled run to a later one, or
+    // coming back to retake, has a done row for the old class. Matching on
+    // title alone hid the select box on those rows (30 Nov 2026: SMRT
+    // learners moved from run 1468052 on 9 Nov to run 1513627 on 1 Dec).
+    const runKey = String(row['Course Run ID'] || '').trim();
+    const startKey = String(row['Course Start Date (DD-MM-YYYY)*'] || '').trim();
+    const sameClass = (other: CompanyApplicationRow): boolean => {
+      const otherRun = String(other['Course Run ID'] || '').trim();
+      if (runKey && otherRun) return runKey === otherRun;
+      const otherStart = String(other['Course Start Date (DD-MM-YYYY)*'] || '').trim();
+      return !startKey || !otherStart || startKey === otherStart;
+    };
 
     return rows.some(other => {
       if (String(other.id || '') === rowId) return false;
@@ -2918,7 +2931,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
         hasValue(other['Invoice ID']) ||
         hasValue(other['Invoice Doc Number']) ||
         String(other['Auto-Enrol Status'] || '').trim().toLowerCase() === 'invoiced';
-      return sameTrainee && sameCourse && enrolled && invoiced;
+      return sameTrainee && sameCourse && sameClass(other) && enrolled && invoiced;
     });
   };
 
@@ -3631,8 +3644,15 @@ export const ViewCompanyApplicationView: React.FC = () => {
         // SSG rejected the data itself (bad UEN, NRIC, DOB…) — re-running
         // Auto-Process unchanged will fail the same way.
         const ssgRejected = invErrors.some(e => e.includes('SSG rejected enrolment'));
+        // TGS-407 "Course run not found" is not bad data: SSG's enrolment side
+        // only picks up a newly created run the next day (17 Nov / 30 Nov 2026).
+        // Nothing on the application needs correcting.
+        const runNotYetOnSsg = ssgRejected
+          && invErrors.every(e => !e.includes('SSG rejected enrolment') || e.includes('TGS-407'));
         const guidance = onlyNotEnrolled
-          ? ssgRejected
+          ? runNotYetOnSsg
+            ? 'TGS-407 means SSG has not picked up this course run for enrolment yet. This happens when the run was created today; SSG usually accepts it the next day. Nothing on the application needs correcting: re-run Auto-Process tomorrow morning (it also retries on its own while the class has not ended).'
+            : ssgRejected
             ? 'SSG rejected the enrolment because of the data on the application (see the reason in brackets above, e.g. an invalid Employer UEN). Correct that field on the application, re-run Auto-Process to enrol, then retry Generate Invoice.'
             : 'Re-run Auto-Process for the flagged learner(s). Once they have an ENR- enrolment ID, retry Generate Invoice.'
           : onlyAwaitingGrants
@@ -3641,7 +3661,9 @@ export const ViewCompanyApplicationView: React.FC = () => {
         setAutoProcessPopup({
           tone: 'warning',
           title: onlyNotEnrolled
-            ? ssgRejected
+            ? runNotYetOnSsg
+              ? 'Invoice skipped — SSG has not picked up this new course run yet'
+              : ssgRejected
               ? 'Invoice skipped — SSG rejected the enrolment'
               : 'Invoice skipped — learner not yet SSG-enrolled'
             : onlyAwaitingGrants
