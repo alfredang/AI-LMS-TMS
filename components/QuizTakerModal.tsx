@@ -6,7 +6,9 @@ export interface QuizQuestion {
   id: string;
   question: string;
   options: string[];
-  correctIndex: number;
+  /** Only in the course editor; learner responses never carry the answer key. */
+  correctIndex?: number;
+  explanation?: string;
 }
 
 interface QuizTakerModalProps {
@@ -15,7 +17,9 @@ interface QuizTakerModalProps {
   userId: string;
   courseId: string;
   quizId: string;
-  // Optional previous best score for this learner on this quiz, shown at
+  /** course_run.id of the class the quiz is taken in; the score is recorded against it. */
+  courseRunId?: string;
+  // Optional previous score for this learner on this quiz (in this class), shown at
   // the top of the modal so they can see what they're aiming to beat.
   previousScore?: { score: number; total: number } | null;
   onClose: () => void;
@@ -33,22 +37,25 @@ type BreakdownItem = {
   correct: boolean;
   correctIndex: number;
   selectedIndex: number | null;
+  correctOption?: string;
+  explanation?: string;
 };
 
 /**
  * Learner-facing quiz dialog. Opens when the learner clicks "Take Quiz"
- * on a Quiz-type resource link in the Course Detail view.
+ * on a Quiz-type resource link in the Course Detail view, or from the quiz QR page.
  *
  * Flow:
- *   1. Show each question with its options. Learner picks one per question.
- *   2. Submit button disabled until every question has an answer.
- *   3. On submit, POST to /api/courses/submit-quiz which scores server-side
- *      and inserts a row into quiz_attempt. The response contains the final
- *      score + a per-question breakdown.
- *   4. Show a result screen with the score and which questions were right/
- *      wrong, with the correct answer highlighted on wrong ones.
- *   5. Closing the result screen bubbles the final score up to the parent
- *      so the course card can show "last score: 7/10" without a refetch.
+ *   1. One question at a time; the learner picks one option per question and can
+ *      go Back to change an answer. Nothing is marked in the browser: the quiz
+ *      arrives without its answer key.
+ *   2. Submit (on the last question) POSTs to /api/courses/submit-quiz, which marks
+ *      the answers on the server and records the attempt against the class.
+ *   3. The result screen shows the score at the top, then every question: green
+ *      when right, the learner's wrong pick in red, the correct answer marked, and
+ *      the trainer's explanation underneath.
+ *   4. The score bubbles up to the parent so the course card can show "Last: 4/5"
+ *      without a refetch.
  */
 const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
   title,
@@ -56,6 +63,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
   userId,
   courseId,
   quizId,
+  courseRunId,
   previousScore,
   onClose,
   onSubmitted,
@@ -69,21 +77,14 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
     breakdown: BreakdownItem[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // One-question-at-a-time navigation state (mirrors Google-Forms style UI).
-  // A question is "locked" once the learner clicks Next on it — from then on
-  // the options are read-only and the correct/wrong tally badges update.
-  // Going Back lets the learner review a locked question but not re-answer.
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [lockedResults, setLockedResults] = useState<Record<string, boolean>>({});
 
   const currentQuestion = questions[currentIndex];
   const currentQid = currentQuestion?.id;
   const currentAnswer = currentQid !== undefined ? answers[currentQid] : undefined;
-  const isCurrentLocked = currentQid !== undefined && currentQid in lockedResults;
   const isLastQuestion = currentIndex === questions.length - 1;
-  const correctCount = Object.values(lockedResults).filter(Boolean).length;
-  const wrongCount = Object.values(lockedResults).filter(v => !v).length;
+  const answeredCount = questions.filter(q => typeof answers[q.id] === 'number').length;
+  const allAnswered = answeredCount === questions.length;
 
   // Lock body scroll while modal is open + close on Escape
   useEffect(() => {
@@ -99,33 +100,19 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
   }, [onClose]);
 
   const handleSelect = (questionId: string, optionIndex: number) => {
-    // Selection is only allowed for the currently-visible, not-yet-locked question.
-    if (isCurrentLocked) return;
+    if (isSubmitting || result) return;
     setAnswers(prev => ({ ...prev, [questionId]: optionIndex }));
   };
 
   const handleBack = () => {
-    if (currentIndex > 0) {
-      setCurrentIndex(i => i - 1);
-    }
+    if (currentIndex > 0) setCurrentIndex(i => i - 1);
   };
 
-  // Advance to the next question. Locks the current question's answer into
-  // lockedResults (correct/wrong) and bumps the tally badges. If the current
-  // question is the last one, trigger submission instead of advancing.
   const handleNext = () => {
-    if (!currentQuestion) return;
-    // If this question isn't locked yet, lock it now and update the tally.
-    if (!isCurrentLocked) {
-      const selected = answers[currentQuestion.id];
-      if (typeof selected !== 'number') return; // guard
-      const wasCorrect = selected === currentQuestion.correctIndex;
-      setLockedResults(prev => ({ ...prev, [currentQuestion.id]: wasCorrect }));
-    }
+    if (!currentQuestion || typeof answers[currentQuestion.id] !== 'number') return;
     if (isLastQuestion) {
-      // Defer submit slightly so the lockedResults state update is visible
-      // in the tally before the result screen replaces the card.
-      setTimeout(() => { handleSubmit(); }, 0);
+      if (allAnswered) handleSubmit();
+      else setCurrentIndex(questions.findIndex(q => typeof answers[q.id] !== 'number'));
       return;
     }
     setCurrentIndex(i => Math.min(i + 1, questions.length - 1));
@@ -142,7 +129,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
         const res = await fetch('/api/courses/submit-quiz', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, courseId, quizId, answers }),
+          body: JSON.stringify({ userId, courseId, quizId, answers, ...(courseRunId ? { courseRunId } : {}) }),
         });
         const body = await res.json();
         if (!res.ok || !body.success) {
@@ -163,6 +150,14 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
     }
   };
 
+  const scoreTone = result
+    ? result.score === result.total
+      ? { bg: 'bg-success-bg', text: 'text-success', line: 'Perfect score!' }
+      : result.score >= Math.ceil(result.total * 0.5)
+        ? { bg: 'bg-warning-bg', text: 'text-warning', line: 'Good effort!' }
+        : { bg: 'bg-danger-bg', text: 'text-danger', line: 'Keep learning and try again' }
+    : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
@@ -178,6 +173,9 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
         draggable={false}
         onDragStart={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || 'Quiz'}
       >
         {/* Header — quiz title + close */}
         <div className="px-6 py-4 border-b border-default flex items-center justify-between flex-shrink-0">
@@ -191,36 +189,36 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
               </h2>
               {previousScore && !result && (
                 <p className="text-[11px] text-muted">
-                  Previous best: {previousScore.score}/{previousScore.total}
+                  Your last score: {previousScore.score}/{previousScore.total}
                 </p>
               )}
             </div>
           </div>
           <button
             onClick={onClose}
-            className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-2xl leading-none p-1 flex-shrink-0"
+            className="text-muted hover:text-on-surface text-2xl leading-none p-1 flex-shrink-0"
             aria-label="Close"
           >
             ×
           </button>
         </div>
 
-        {/* Progress bar row — segmented progress + counter + tally badges */}
+        {/* Progress row — one segment per question + answered counter */}
         {!result && (
           <div className="px-6 py-3 border-b border-default flex items-center gap-3 flex-shrink-0">
             <div className="flex-1 flex gap-1">
               {questions.map((q, i) => {
-                const isLocked = q.id in lockedResults;
+                const isAnswered = typeof answers[q.id] === 'number';
                 const isCurrent = i === currentIndex;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={q.id}
+                    onClick={() => setCurrentIndex(i)}
+                    disabled={isSubmitting}
+                    aria-label={`Question ${i + 1}${isAnswered ? ', answered' : ''}`}
                     className={`h-1.5 flex-1 rounded-full transition-colors ${
-                      isLocked
-                        ? 'bg-blue-500 dark:bg-blue-400'
-                        : isCurrent
-                          ? 'bg-blue-300 dark:bg-blue-700'
-                          : 'bg-gray-200 dark:bg-gray-700'
+                      isCurrent ? 'bg-primary' : isAnswered ? 'bg-primary/50' : 'bg-primary/15'
                     }`}
                   />
                 );
@@ -229,13 +227,8 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
             <span className="text-xs font-medium text-muted whitespace-nowrap">
               {currentIndex + 1} / {questions.length}
             </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-danger-bg text-danger">
-              <span>×</span>
-              <span>{wrongCount}</span>
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-success-bg text-success">
-              <span>✓</span>
-              <span>{correctCount}</span>
+            <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-full bg-info-bg text-info whitespace-nowrap">
+              {answeredCount} answered
             </span>
           </div>
         )}
@@ -243,61 +236,41 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
         {/* Body */}
         <div className="px-6 py-5 overflow-y-auto flex-1">
           {/* Result screen */}
-          {result ? (
+          {result && scoreTone ? (
             <div>
               <div className="text-center mb-6">
-                <div className={`inline-flex items-center justify-center w-20 h-20 rounded-full mb-3 ${
-                  result.score === result.total
-                    ? 'bg-success-bg'
-                    : result.score >= Math.ceil(result.total * 0.5)
-                      ? 'bg-warning-bg'
-                      : 'bg-danger-bg'
-                }`}>
-                  <span className={`text-2xl font-bold ${
-                    result.score === result.total
-                      ? 'text-success'
-                      : result.score >= Math.ceil(result.total * 0.5)
-                        ? 'text-warning'
-                        : 'text-danger'
-                  }`}>
+                <div className={`inline-flex items-center justify-center w-20 h-20 rounded-full mb-3 ${scoreTone.bg}`}>
+                  <span className={`text-2xl font-bold ${scoreTone.text}`}>
                     {result.score}/{result.total}
                   </span>
                 </div>
-                <p className="text-base font-semibold text-on-surface">
-                  {result.score === result.total
-                    ? '🎉 Perfect score!'
-                    : result.score >= Math.ceil(result.total * 0.5)
-                      ? 'Good effort!'
-                      : 'Keep learning and try again'}
-                </p>
+                <p className="text-base font-semibold text-on-surface">{scoreTone.line}</p>
                 <p className="text-xs text-muted mt-1">
-                  Your score has been saved.
+                  Your score has been saved to your class record. The correct answers are below.
                 </p>
               </div>
 
-              {/* Per-question breakdown */}
-              <div className="space-y-3">
+              {/* Per-question review */}
+              <ol className="space-y-3">
                 {questions.map((q, qi) => {
                   const b = result.breakdown.find(x => x.questionId === q.id);
-                  const wasCorrect = b?.correct;
-                  const selectedIdx = b?.selectedIndex ?? null;
-                  const correctIdx = b?.correctIndex ?? q.correctIndex;
+                  const wasCorrect = !!b?.correct;
+                  const selectedIdx = b ? b.selectedIndex : (answers[q.id] ?? null);
+                  const correctIdx = b ? b.correctIndex : -1;
                   return (
-                    <div
+                    <li
                       key={q.id}
                       className={`p-3 rounded-lg border ${
-                        wasCorrect
-                          ? 'border-green-200 dark:border-green-800 bg-green-50/50 dark:bg-green-900/10'
-                          : 'border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-900/10'
+                        !b ? 'border-default' : wasCorrect ? 'border-success bg-success-bg/40' : 'border-danger bg-danger-bg/40'
                       }`}
                     >
                       <div className="flex items-start gap-2 mb-2">
                         <span className={`flex-shrink-0 inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${
-                          wasCorrect
-                            ? 'bg-green-200 dark:bg-green-800 text-success'
-                            : 'bg-red-200 dark:bg-red-800 text-danger'
-                        }`}>
-                          {wasCorrect ? '✓' : '✗'}
+                          !b ? 'bg-surface-elevated text-muted' : wasCorrect ? 'bg-success-bg text-success' : 'bg-danger-bg text-danger'
+                        }`}
+                          aria-label={!b ? 'Not marked' : wasCorrect ? 'Correct' : 'Incorrect'}
+                        >
+                          {!b ? '–' : wasCorrect ? '✓' : '✗'}
                         </span>
                         <p className="text-sm font-semibold text-on-surface">
                           {qi + 1}. {q.question}
@@ -310,25 +283,37 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
                           return (
                             <div
                               key={oi}
-                              className={`px-2 py-1 rounded ${
+                              className={`px-2 py-1 rounded flex items-start justify-between gap-2 ${
                                 isCorrect
                                   ? 'bg-success-bg text-success font-semibold'
                                   : isSelected
-                                    ? 'bg-danger-bg text-danger line-through'
+                                    ? 'bg-danger-bg text-danger'
                                     : 'text-on-surface-secondary'
                               }`}
                             >
-                              {isCorrect && '✓ '}
-                              {isSelected && !isCorrect && '✗ '}
-                              {opt}
+                              <span>
+                                {isCorrect ? '✓ ' : isSelected ? '✗ ' : ''}
+                                {String.fromCharCode(65 + oi)}. {opt}
+                              </span>
+                              {(isCorrect || isSelected) && (
+                                <span className="flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide">
+                                  {isCorrect && isSelected ? 'Your answer · correct' : isCorrect ? 'Correct answer' : 'Your answer'}
+                                </span>
+                              )}
                             </div>
                           );
                         })}
                       </div>
-                    </div>
+                      {b?.explanation && (
+                        <p className="ml-8 mt-2 text-xs text-on-surface-secondary leading-relaxed whitespace-pre-wrap">
+                          <span className="font-semibold text-on-surface">Why: </span>
+                          {b.explanation}
+                        </p>
+                      )}
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
             </div>
           ) : currentQuestion ? (
             // Single-question view (Google-Forms style)
@@ -341,7 +326,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
                   {currentQuestion.question}
                 </p>
               </div>
-              <div className="space-y-3">
+              <div className="space-y-3" role="radiogroup" aria-label={`Question ${currentIndex + 1}`}>
                 {currentQuestion.options.map((opt, oi) => {
                   const isSelected = currentAnswer === oi;
                   const letter = String.fromCharCode(65 + oi); // A, B, C, D
@@ -349,21 +334,17 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
                     <button
                       key={oi}
                       type="button"
+                      role="radio"
+                      aria-checked={isSelected}
                       onClick={() => handleSelect(currentQuestion.id, oi)}
-                      disabled={isCurrentLocked}
-                      className={`w-full text-left flex items-center gap-4 px-4 py-3.5 rounded-xl border transition-all ${
+                      disabled={isSubmitting}
+                      className={`w-full text-left flex items-center gap-4 px-4 py-3.5 rounded-xl border transition-all cursor-pointer ${
                         isSelected
-                          ? 'border-blue-500 dark:border-blue-500 bg-info-bg ring-2 ring-blue-200 dark:ring-blue-900/40'
-                          : 'border-default bg-surface-elevated hover:border-gray-400 dark:hover:border-gray-500'
-                      } ${isCurrentLocked ? 'cursor-default opacity-90' : 'cursor-pointer'}`}
+                          ? 'border-primary bg-info-bg ring-2 ring-primary/30'
+                          : 'border-default bg-surface-elevated hover:border-strong'
+                      }`}
                     >
-                      <span
-                        className={`flex-shrink-0 text-sm font-bold w-6 ${
-                          isSelected
-                            ? 'text-primary'
-                            : 'text-muted'
-                        }`}
-                      >
+                      <span className={`flex-shrink-0 text-sm font-bold w-6 ${isSelected ? 'text-primary' : 'text-muted'}`}>
                         {letter}.
                       </span>
                       <span className="text-sm text-on-surface flex-1">
@@ -377,7 +358,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
           ) : null}
 
           {error && (
-            <div className="mt-4 p-3 rounded-md bg-danger-bg border border-red-200 dark:border-red-800 text-sm text-danger">
+            <div className="mt-4 p-3 rounded-md bg-danger-bg border border-danger text-sm text-danger">
               {error}
             </div>
           )}
@@ -405,10 +386,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
                 <Button
                   variant="primary"
                   onClick={handleNext}
-                  disabled={
-                    isSubmitting ||
-                    (!isCurrentLocked && typeof currentAnswer !== 'number')
-                  }
+                  disabled={isSubmitting || typeof currentAnswer !== 'number'}
                 >
                   {isSubmitting ? (
                     <div className="flex items-center gap-2">

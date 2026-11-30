@@ -16,7 +16,8 @@ import { Spinner } from '@components/ui';
 // opens in the app instead (app links).
 //
 // The route params are `cid`/`qid`, not `courseId`: LmsContext reads `courseId` from
-// the URL to select a course in the main app.
+// the URL to select a course in the main app. `?run=` is the class (course_run.id) the
+// QR code was shown in; the score is recorded against it.
 
 interface QuizInfo {
   id: string;
@@ -50,6 +51,9 @@ export default function QuizPage() {
   const courseId = typeof router.query.cid === 'string' ? router.query.cid : '';
   const quizId = typeof router.query.qid === 'string' ? router.query.qid : '';
   const urlTicket = typeof router.query.t === 'string' ? router.query.t : '';
+  const runParam = typeof router.query.run === 'string' ? router.query.run : '';
+  const courseRunId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runParam) ? runParam : '';
+  const runQuery = courseRunId ? `?run=${encodeURIComponent(courseRunId)}` : '';
 
   // Who the attempt is saved to: a quiz ticket (personal QR, or name + email) or the signed-in account.
   const [ticket, setTicket] = useState<string | null>(null);
@@ -115,7 +119,8 @@ export default function QuizPage() {
     if (!viaAccount || !courseId || !quizId || quiz) return;
     let stop = false;
     setLoadError(null);
-    fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}`)
+    const run = courseRunId ? `&courseRunId=${encodeURIComponent(courseRunId)}` : '';
+    fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}${run}`)
       .then(async r => ({ ok: r.ok, body: await r.json().catch(() => null) }))
       .then(({ ok, body }) => {
         if (stop) return;
@@ -124,7 +129,7 @@ export default function QuizPage() {
       })
       .catch(() => { if (!stop) setLoadError('The quiz could not be loaded. Please check your connection and try again.'); });
     return () => { stop = true; };
-  }, [viaAccount, courseId, quizId, quiz, currentUser?.fullName, showQuiz]);
+  }, [viaAccount, courseId, quizId, courseRunId, quiz, currentUser?.fullName, showQuiz]);
 
   // Name + email form: show which quiz this is.
   const viaForm = ticketChecked && !ticket && !isLoading && (!isAuthenticated || useForm) && !showLogin;
@@ -148,7 +153,7 @@ export default function QuizPage() {
       const r = await fetch('/api/public/quiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'identify', courseId, quizId, name, email }),
+        body: JSON.stringify({ action: 'identify', courseId, quizId, name, email, ...(courseRunId ? { courseRunId } : {}) }),
       });
       const body = await r.json().catch(() => null);
       if (!r.ok || !body?.success) {
@@ -187,7 +192,7 @@ export default function QuizPage() {
     setLoadError(null);
     setUseForm(true);
     setShowLogin(false);
-    if (urlTicket) router.replace(`/quiz/${encodeURIComponent(courseId)}/${encodeURIComponent(quizId)}`, undefined, { shallow: true });
+    if (urlTicket) router.replace(`/quiz/${encodeURIComponent(courseId)}/${encodeURIComponent(quizId)}${runQuery}`, undefined, { shallow: true });
   };
 
   const closeTaker = useCallback(() => setTaking(false), []);
@@ -320,6 +325,7 @@ export default function QuizPage() {
           userId={ticket ? '' : currentUser!.id}
           courseId={quiz.courseId}
           quizId={quiz.id}
+          courseRunId={courseRunId || undefined}
           previousScore={last}
           onClose={closeTaker}
           onSubmitted={(result) => { setLast(result); setJustFinished(true); }}

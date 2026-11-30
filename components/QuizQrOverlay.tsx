@@ -2,10 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, IconName } from './ui/Icon';
 
-/** The link a quiz QR code carries: opens the quiz in the browser, or in the mobile app when installed. */
-export function quizLink(courseId: string, quizId: string): string {
+/**
+ * The link a quiz QR code carries: opens the quiz in the browser, or in the mobile app when installed.
+ * `?run=<course_run.id>` records the score against the class the QR code was shown in.
+ */
+export function quizLink(courseId: string, quizId: string, courseRunId?: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}/quiz/${encodeURIComponent(courseId)}/${encodeURIComponent(quizId)}`;
+  const run = courseRunId ? `?run=${encodeURIComponent(courseRunId)}` : '';
+  return `${origin}/quiz/${encodeURIComponent(courseId)}/${encodeURIComponent(quizId)}${run}`;
 }
 
 interface Tally { attempts: number; learners: number; average: number | null }
@@ -20,11 +24,13 @@ interface Tally { attempts: number; learners: number; average: number | null }
 const QuizQrOverlay: React.FC<{
   courseId: string;
   quizId: string;
+  /** course_run.id of the class: scores are recorded against it and the counter counts it only. */
+  courseRunId?: string;
   title: string;
   questionCount: number;
   onClose: () => void;
-}> = ({ courseId, quizId, title, questionCount, onClose }) => {
-  const link = quizLink(courseId, quizId);
+}> = ({ courseId, quizId, courseRunId, title, questionCount, onClose }) => {
+  const link = quizLink(courseId, quizId, courseRunId);
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data=${encodeURIComponent(link)}`;
   const [tally, setTally] = useState<Tally | null>(null);
 
@@ -42,7 +48,8 @@ const QuizQrOverlay: React.FC<{
   useEffect(() => {
     let stop = false;
     const load = () => {
-      fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}&tally=1`)
+      const run = courseRunId ? `&courseRunId=${encodeURIComponent(courseRunId)}` : '';
+      fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}&tally=1${run}`)
         .then(r => (r.ok ? r.json() : null))
         .then(j => { if (!stop && j?.success && j.tally) setTally(j.tally); })
         .catch(() => { /* the counter is optional */ });
@@ -50,7 +57,7 @@ const QuizQrOverlay: React.FC<{
     load();
     const timer = setInterval(load, 10000);
     return () => { stop = true; clearInterval(timer); };
-  }, [courseId, quizId]);
+  }, [courseId, quizId, courseRunId]);
 
   if (typeof document === 'undefined') return null;
   const qrSize = 'min(64vh, 86vw)';
@@ -108,11 +115,13 @@ export default QuizQrOverlay;
 export const MyQuizQrOverlay: React.FC<{
   courseId: string;
   quizId: string;
+  /** course_run.id of the class: the score is recorded against it. */
+  courseRunId?: string;
   title: string;
   questionCount: number;
   onClose: () => void;
   onScore?: (result: { score: number; total: number }) => void;
-}> = ({ courseId, quizId, title, questionCount, onClose, onScore }) => {
+}> = ({ courseId, quizId, courseRunId, title, questionCount, onClose, onScore }) => {
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ score: number; total: number } | null>(null);
@@ -135,25 +144,26 @@ export const MyQuizQrOverlay: React.FC<{
     fetch('/api/courses/quiz-ticket', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ courseId, quizId }),
+      body: JSON.stringify({ courseId, quizId, ...(courseRunId ? { courseRunId } : {}) }),
     })
       .then(async r => ({ ok: r.ok, body: await r.json().catch(() => null) }))
       .then(({ ok, body }) => {
         if (stop) return;
         if (!ok || !body?.success || !body.t) { setError('Your QR code could not be made. Use Take Quiz instead.'); return; }
-        setLink(`${quizLink(courseId, quizId)}?t=${encodeURIComponent(body.t)}`);
+        setLink(`${quizLink(courseId, quizId, courseRunId)}${courseRunId ? '&' : '?'}t=${encodeURIComponent(body.t)}`);
       })
       .catch(() => { if (!stop) setError('Your QR code could not be made. Check your connection.'); });
     return () => { stop = true; };
-  }, [courseId, quizId]);
+  }, [courseId, quizId, courseRunId]);
 
   // Watch for the attempt made on the phone.
   useEffect(() => {
     if (!link) return;
     let stop = false;
     let baseline: string | null | undefined;
+    const run = courseRunId ? `&courseRunId=${encodeURIComponent(courseRunId)}` : '';
     const check = () => {
-      fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}`)
+      fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}${run}`)
         .then(r => (r.ok ? r.json() : null))
         .then(j => {
           if (stop || !j?.success) return;
@@ -171,7 +181,7 @@ export const MyQuizQrOverlay: React.FC<{
     check();
     const timer = setInterval(check, 5000);
     return () => { stop = true; clearInterval(timer); };
-  }, [link, courseId, quizId]);
+  }, [link, courseId, quizId, courseRunId]);
 
   if (typeof document === 'undefined') return null;
   const qrSize = 'min(56vh, 80vw)';

@@ -18,6 +18,7 @@ import { ClassPhotoUpload } from './trainer/ClassPhotoUpload';
 import { VirtualMeetingLinkEditor } from './trainer/VirtualMeetingLinkEditor';
 import { PracticeExamPanel } from './trainer/PracticeExamPanel';
 import { ClassFeedbackSection } from './trainer/ClassFeedbackSection';
+import { ClassQuizResultsSection } from './trainer/ClassQuizResultsSection';
 import { SwdaEnrolmentSection } from './trainer/SwdaEnrolmentSection';
 import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
@@ -1827,6 +1828,7 @@ const CourseSidebar: React.FC<CourseSidebarProps> = ({ userRole, onSetGradingVie
         { type: 'link', label: "Assessment Grading", icon: IconName.Edit },
         { type: 'link', label: "Assessment Summary Record", icon: IconName.ClipboardCheck },
         { type: 'link', label: "Post Course Feedback Summary", icon: IconName.Edit },
+        { type: 'link', label: "Quiz Results", icon: IconName.ClipboardCheck },
         ...(isCourseSessionsRole ? [{ type: 'link', label: "Course Sessions", icon: IconName.ClipboardCheck } as NavItem] : []),
     ];
 
@@ -1936,7 +1938,8 @@ interface QuizResourceQuestion {
     id: string;
     question: string;
     options: string[];
-    correctIndex: number;
+    // Learner responses carry no answer key; submit-quiz returns it after marking.
+    correctIndex?: number;
 }
 
 interface TopicAccordionProps {
@@ -1954,13 +1957,15 @@ interface TopicAccordionProps {
     // flow inside this accordion's subtopic resource rows.
     userId?: string;
     courseId?: string;
+    /** course_run.id of this class: quiz scores are recorded and shown per class. */
+    courseRunId?: string;
     latestQuizScores?: Record<string, { score: number; total: number }>;
     onQuizSubmitted?: (quizId: string, result: { score: number; total: number }) => void;
     /** Initial open state (default true). Course view mode mounts topics collapsed. */
     defaultOpen?: boolean;
 }
 
-export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress, bookmarkedSubtopics, onToggleBookmark, userRole, completedSubtopics, onToggleCompletion, completedTopics, onToggleTopicCompletion, resourceLinks = [], userId, courseId, latestQuizScores, onQuizSubmitted, defaultOpen }) => {
+export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress, bookmarkedSubtopics, onToggleBookmark, userRole, completedSubtopics, onToggleCompletion, completedTopics, onToggleTopicCompletion, resourceLinks = [], userId, courseId, courseRunId, latestQuizScores, onQuizSubmitted, defaultOpen }) => {
     const [openQuizId, setOpenQuizId] = React.useState<string | null>(null);
     // Quiz whose QR code is shown full screen (staff view).
     const [qrQuizId, setQrQuizId] = React.useState<string | null>(null);
@@ -2156,6 +2161,7 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                     <QuizQrOverlay
                                                                         courseId={courseId!}
                                                                         quizId={rl.id}
+                                                                        courseRunId={courseRunId || undefined}
                                                                         title={rl.title || 'Quiz'}
                                                                         questionCount={questions.length}
                                                                         onClose={() => setQrQuizId(null)}
@@ -2165,6 +2171,7 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                     <MyQuizQrOverlay
                                                                         courseId={courseId!}
                                                                         quizId={rl.id}
+                                                                        courseRunId={courseRunId || undefined}
                                                                         title={rl.title || 'Quiz'}
                                                                         questionCount={questions.length}
                                                                         onClose={() => setMyQrQuizId(null)}
@@ -2178,6 +2185,7 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                         userId={userId!}
                                                                         courseId={courseId!}
                                                                         quizId={rl.id}
+                                                                        courseRunId={courseRunId || undefined}
                                                                         previousScore={prev}
                                                                         onClose={() => setOpenQuizId(null)}
                                                                         onSubmitted={(result) => {
@@ -2385,15 +2393,17 @@ export const CourseDetail: React.FC = () => {
         }
     }, [userRole, courseDetail]);
 
-    // Fetch this learner's prior quiz attempts on this course so we can show
-    // a "Last: 7/10" badge next to each Quiz resource. Only runs for learners.
+    // Fetch this learner's prior quiz attempts in this class so we can show
+    // a "Last: 4/5" badge next to each Quiz resource. Only runs for learners.
+    const quizRunId: string = (courseDetail as any)?.courseRunUuid || selectedCourse?.courseRunId || '';
     useEffect(() => {
         if (userRole !== UserRole.Learner) return;
         if (!currentUser?.id || !selectedCourse?.id) return;
         let cancelled = false;
         (async () => {
             try {
-                const res = await fetch(`/api/courses/quiz-attempts?userId=${currentUser.id}&courseId=${selectedCourse.id}`);
+                const run = quizRunId ? `&courseRunId=${encodeURIComponent(quizRunId)}` : '';
+                const res = await fetch(`/api/courses/quiz-attempts?userId=${currentUser.id}&courseId=${selectedCourse.id}${run}`);
                 const data = await res.json();
                 if (cancelled || !data?.success || !Array.isArray(data.data)) return;
                 // Rows come back ordered by completed_at DESC, so the first
@@ -2410,7 +2420,7 @@ export const CourseDetail: React.FC = () => {
             }
         })();
         return () => { cancelled = true; };
-    }, [userRole, currentUser?.id, selectedCourse?.id]);
+    }, [userRole, currentUser?.id, selectedCourse?.id, quizRunId]);
 
     const handleQuizSubmitted = React.useCallback((quizId: string, result: { score: number; total: number }) => {
         setLatestQuizScores(prev => ({ ...prev, [quizId]: result }));
@@ -3382,6 +3392,7 @@ export const CourseDetail: React.FC = () => {
                                                         resourceLinks={resourceLinks.filter(rl => topic.subtopics.some(st => st.id === rl.topicId))}
                                                         userId={currentUser?.id}
                                                         courseId={selectedCourse?.id}
+                                                        courseRunId={effectiveDetail?.courseRunUuid || selectedCourse?.courseRunId || undefined}
                                                         latestQuizScores={latestQuizScores}
                                                         onQuizSubmitted={handleQuizSubmitted}
                                                         defaultOpen={userRole !== UserRole.Trainer}
@@ -3700,6 +3711,15 @@ export const CourseDetail: React.FC = () => {
                                             setTrainerPage(TrainerPage.ClassFeedback);
                                             if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
                                         } : undefined}
+                                    />
+                                </div>
+                            )}
+
+                            {/* Quiz Results — every learner's score per quiz, in this class only */}
+                            {(userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider) && (effectiveDetail?.courseRunUuid || selectedCourse?.courseRunId) && (
+                                <div id={toId("Quiz Results")}>
+                                    <ClassQuizResultsSection
+                                        courseRunUuid={String(effectiveDetail?.courseRunUuid || selectedCourse?.courseRunId || '')}
                                     />
                                 </div>
                             )}

@@ -1,6 +1,7 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { quizLinksFor } from '../../../lib/quiz/quizRules';
 import { ensureCaslSkillsColumn } from '@lib/course-casl-skills-ensure-column';
 import { splitTrainerList } from '@/lib/trainerInvitations';
 import { canSeeGithubLink } from '@lib/auth/githubLinkAccess';
@@ -260,7 +261,8 @@ async function handler(
       approvedTrainers: splitTrainerList(courseData.trainers_list),
       favoriteTrainers: splitTrainerList(courseData.favorite_trainers),
       assessmentMethods: assessmentMethodsData ? (typeof assessmentMethodsData === 'string' ? JSON.parse(assessmentMethodsData) : assessmentMethodsData) : null,
-      resourceLinks: courseData.resource_links ? (typeof courseData.resource_links === 'string' ? JSON.parse(courseData.resource_links) : courseData.resource_links) : [],
+      // The course editor needs the answer key; a learner-only caller never gets it.
+      resourceLinks: quizLinksFor((req as AuthedApiRequest).authUser, courseData.resource_links ? (typeof courseData.resource_links === 'string' ? JSON.parse(courseData.resource_links) : courseData.resource_links) : []),
       // Convert learning units to topics format expected by the editor
       topics: learningUnits.map(unit => ({
         id: unit.id,

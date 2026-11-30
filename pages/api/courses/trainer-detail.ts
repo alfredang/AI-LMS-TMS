@@ -2,6 +2,7 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { requireSelfTrainer } from '@lib/auth/courseRunAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { quizLinksFor } from '../../../lib/quiz/quizRules';
 import { ensureCaslSkillsColumn } from '@lib/course-casl-skills-ensure-column';
 
 // Types for the response data
@@ -268,7 +269,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           endDate: courseDetail.end_date || null,
           courseId: courseDetail.course_id,
           courseCode: courseDetail.course_code,
-          resourceLinks: courseDetail.resource_links ? (typeof courseDetail.resource_links === 'string' ? JSON.parse(courseDetail.resource_links) : courseDetail.resource_links) : [],
+          // A learner-only caller never gets a quiz's answer key.
+          resourceLinks: quizLinksFor((req as AuthedApiRequest).authUser, courseDetail.resource_links ? (typeof courseDetail.resource_links === 'string' ? JSON.parse(courseDetail.resource_links) : courseDetail.resource_links) : []),
           fundingValidity: courseDetail.funding_validity || null,
           fundingValidityStart: courseDetail.funding_validity_start || null,
           skillsfutureLink: courseDetail.skillsfuture_link || null,

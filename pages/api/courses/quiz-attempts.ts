@@ -1,16 +1,24 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { UUID_RE } from '../../../lib/quiz/quizRules';
+import { ensureQuizAttemptClassColumn } from '../../../lib/quiz/quizAttemptClass';
+
+const STAFF_ROLES = ['admin', 'trainingProvider', 'trainer', 'developer'];
 
 /**
- * GET /api/courses/quiz-attempts?userId=...&courseId=...
+ * GET /api/courses/quiz-attempts?userId=...&courseId=...[&courseRunId=...]
  *
  * Returns every quiz attempt the given learner has made on the given
  * course, most recent first. Used by the Course Detail view to render
- * "last score: 7/10" next to each Quiz resource.
+ * "Last: 7/10" next to each Quiz resource. With courseRunId (course_run.id),
+ * only the attempts taken in that class.
+ *
+ * A learner may read only their own attempts; trainers, staff and machine
+ * callers may read any learner's.
  *
  * If multiple attempts exist for the same quiz, the client should use
- * the first row returned (highest created_at) as the "latest" score.
+ * the first row returned (highest completed_at) as the "latest" score.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -19,24 +27,29 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   const userId = typeof req.query.userId === 'string' ? req.query.userId : '';
   const courseId = typeof req.query.courseId === 'string' ? req.query.courseId : '';
+  const courseRunId = typeof req.query.courseRunId === 'string' ? req.query.courseRunId.trim() : '';
 
   if (!userId || !courseId) {
     return res.status(400).json({ success: false, error: 'userId and courseId are required' });
   }
-  // A learner sees only their own attempts; staff and machine callers may look up anyone.
-  const authUser = (req as AuthedApiRequest).authUser!;
-  const isStaff = authUser.isService || ['admin', 'trainingProvider', 'trainer', 'developer'].some((r) => authUser.roles.has(r));
-  if (!isStaff && authUser.id !== userId) {
+  if (courseRunId && !UUID_RE.test(courseRunId)) {
+    return res.status(400).json({ success: false, error: 'courseRunId must be a class id' });
+  }
+
+  const user = (req as AuthedApiRequest).authUser!;
+  const mayReadOthers = user.isService || STAFF_ROLES.some((r) => user.roles.has(r));
+  if (!mayReadOthers && user.id !== userId) {
     return res.status(403).json({ success: false, error: 'Forbidden' });
   }
 
   try {
+    await ensureQuizAttemptClassColumn();
     const r = await pool.query(
-      `SELECT id, quiz_id, score, total, answers, completed_at
+      `SELECT id, quiz_id, course_run_id, score, total, answers, completed_at
        FROM quiz_attempt
-       WHERE user_id = $1 AND course_id = $2
+       WHERE user_id = $1 AND course_id = $2${courseRunId ? ' AND course_run_id = $3' : ''}
        ORDER BY completed_at DESC`,
-      [userId, courseId]
+      courseRunId ? [userId, courseId, courseRunId] : [userId, courseId]
     );
     return res.status(200).json({ success: true, data: r.rows });
   } catch (err) {
