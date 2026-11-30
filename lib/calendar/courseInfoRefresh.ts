@@ -20,6 +20,7 @@ export interface CourseInfoRefreshDependencies {
   lock<T>(runId: string, fn: () => Promise<T>): Promise<T>;
   /** Read-only per-SKU MMS schedule; the existing refresh caches both reads. */
   mmsCourse?(code: string): Promise<unknown>;
+  coursewareUrl?(run: CourseInfoRun): Promise<string | null>;
 }
 export interface CourseInfoRefreshResult {
   status: 'ok' | 'skipped';
@@ -202,6 +203,11 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     const message = (error as Error)?.message;
     return ['mms_api_unconfigured', 'mms_invalid_response', 'mms_schedule_may_be_truncated'].includes(message) ? message : 'mms_api_unavailable';
   };
+  const withCourseware = async (run: CourseInfoRun) => {
+    if (!deps.coursewareUrl) return run;
+    try { return { ...run, coursewareUrl: await deps.coursewareUrl(run) }; }
+    catch { return { ...run, coursewareUrl: null }; } // Other verified fields can still be completed.
+  };
   for (const event of events) {
     if (!event.id || event.status === 'cancelled') continue;
     const eventCodes = mmsEventCodes(event);
@@ -227,7 +233,7 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     const count = (key: 'updated' | 'unchanged' | 'conflicts' | 'skipped' | 'errors') => { out[key]++; if (isMms) out.nonFunded![key]++; };
     if (match.conflict) { count('conflicts'); record(event, 'conflict', match.conflict); continue; }
     if (!match.run) { count('skipped'); if (isMms) record(event, 'skipped', match.reason); continue; }
-    const initial = enrichCalendarCourseDescription(event.description, match.run, options.now);
+    const initial = enrichCalendarCourseDescription(event.description, await withCourseware(match.run), options.now);
     if (initial.status === 'conflict') { count('conflicts'); record(event, 'conflict', initial.reason, match.run); continue; }
     if (initial.status === 'unchanged') { count('unchanged'); if (isMms) record(event, 'unchanged', match.reason, match.run); continue; }
     try {
@@ -242,7 +248,7 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
         if (isMms && current.run.mmsClassId !== match.run!.mmsClassId) {
           count('conflicts'); record(event, 'conflict', 'mms_class_id_changed', match.run); return;
         }
-        const update = enrichCalendarCourseDescription(fresh.description, current.run, options.now);
+        const update = enrichCalendarCourseDescription(fresh.description, await withCourseware(current.run), options.now);
         if (update.status === 'unchanged') { count('unchanged'); return; }
         if (update.status === 'conflict') {
           count('conflicts'); record(event, 'conflict', update.reason, current.run); return;

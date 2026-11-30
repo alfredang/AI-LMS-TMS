@@ -51,6 +51,7 @@ substitute('../lib/db', database);
 substitute('../lib/calendar/calendarClient', { getCalendarClient: async () => enabled ? { calendar, calendarId: 'fixture-calendar' } : null,
   getCalendarReadClient: async () => ({ calendar, calendarId: 'fixture-calendar' }) });
 substitute('../lib/trainingPartnerIdentifiers', { getTrainingPartnerIdentifiers: async () => ({ companyAddress: 'Test only' }) });
+substitute('../lib/config', { getBaseUrl: () => 'https://tenant-tms.example/' });
 const { syncExistingCalendarCourseInfo, stampCalendarCourseInfo } = fixtureRequire('../lib/calendar/ensureClassCalendarEvent') as typeof import('../lib/calendar/ensureClassCalendarEvent');
 
 function reset() {
@@ -70,6 +71,7 @@ test('existing runtime collects all pages, includes mapped classes without sessi
   assert.ok(queries.some(q => q.sql.includes('AS mappings') && !q.sql.includes('FROM enrollment')));
   assert.equal(patches.length, 2);
   assert.equal(remote.get('day-one')!.attendees![0].responseStatus, 'accepted');
+  assert.match(remote.get('day-one')!.description!, /Courseware\/LMS: https:\/\/tenant-tms\.example\//);
 });
 
 test('post-import target checks use its dates and include competing runs in that range', async () => {
@@ -123,6 +125,7 @@ test('existing runtime reads its configured MMS connection, caches per SKU, and 
     assert.equal(lists[0].timeMin, '2026-11-23T00:00:00+08:00');
     assert.equal(lists[0].timeMax, '2027-11-24T00:00:00+08:00');
     assert.ok(remote.get('day-one')!.description!.includes('MMS Class ID: C004124'));
+    assert.match(remote.get('day-one')!.description!, /Courseware\/LMS: https:\/\/mms\.example\.test\/lmslogin/);
     assert.equal(remote.get('day-one')!.attendees![0].responseStatus, 'accepted');
   } finally { globalThis.fetch = savedFetch; }
 });
