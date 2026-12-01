@@ -7,6 +7,8 @@ import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { getBaseUrl } from '../config';
 import { calendarCoursewareLoginUrl, enrichCalendarCourseDescription, readCalendarCourseInfo, type CalendarCourseInfo } from './courseInfoDescription';
 import { emptyCourseInfoRefresh, refreshExistingCalendarCourseInfo, type CourseInfoRun, type CourseInfoRefreshResult } from './courseInfoRefresh';
+import { ensureEventMeet } from './eventMeet';
+import { ensureMeetAutoRecording } from './meetRecording';
 
 /**
  * Single, idempotent "make the class's calendar events exist" helper + its
@@ -302,6 +304,16 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
     patch: async (eventId, description, etag) => {
       await calendar.events.patch({ calendarId, eventId, requestBody: { description }, sendUpdates: 'none' }, { headers: { 'If-Match': etag } });
     },
+    ensureMeet: event => ensureEventMeet(event, {
+      calendarId,
+      get: async eventId => (await calendar.events.get({ calendarId, eventId })).data,
+      request: async (eventId, etag, requestId) => {
+        await calendar.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+          requestBody: { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } } },
+        { headers: { 'If-Match': etag } });
+      },
+    }),
+    autoRecording: link => ensureMeetAutoRecording(link),
     lock: withRunLock,
   }, { courseRunId: options.courseRunId, now: options.now, dryRun: options.dryRun });
 }
