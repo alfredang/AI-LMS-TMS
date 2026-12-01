@@ -7,6 +7,8 @@ import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdent
 import { autoShareLearnerMaterials } from '../../../lib/google-drive/drive-helpers';
 import { learnerMail } from '../../../lib/mmsSync/legacyRouting';
 import { coursewareDates, coursewareScenario, renderCoursewareEmail, type CoursewareValues } from '../../../lib/learner/coursewareEmailTemplate';
+import { ensureCoursewareSchema } from '../../../lib/mmsSync/coursewareLedger';
+import { runMmsCourseware } from '../../../lib/mmsSync/coursewareService';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -187,6 +189,7 @@ export async function runAutomation() {
 
 async function _runAutomationInner() {
     await ensureLogTable();
+    await ensureCoursewareSchema(pool);
 
     const runId = crypto.randomUUID();
     console.log(`[auto-send-courseware-attendance] Starting run ${runId} at ${new Date().toISOString()}`);
@@ -199,7 +202,7 @@ async function _runAutomationInner() {
         await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS courseware_attendance_email_cc TEXT`);
 
         const tpResult = await pool.query(`
-            SELECT email_user, google_client_id, google_client_secret, google_refresh_token,
+            SELECT id, mms_courseware_enabled, mms_courseware_owned, email_user, google_client_id, google_client_secret, google_refresh_token,
                    contact_person_name, company_tel AS company_phone, company_email,
                    courseware_attendance_email_subject as email_subject,
                    courseware_attendance_email_body as email_body,
@@ -235,10 +238,12 @@ async function _runAutomationInner() {
               AND COALESCE(cr.courseware_email_disabled, false) = false
         `);
 
-        const courseRuns = courseRunsRes.rows;
+        // With MMS ownership enabled, C-code recipients come only from the MMS roster feed.
+        // Do not fall back to the legacy enrolment query when that feed is unavailable.
+        const courseRuns = courseRunsRes.rows.filter(run => !(tpRow.mms_courseware_owned && coursewareScenario(run.course_code) === 'non-funded'));
         console.log(`[auto-send-courseware-attendance] Found ${courseRuns.length} course runs starting TODAY.`);
 
-        if (courseRuns.length === 0) {
+        if (courseRuns.length === 0 && !tpRow.mms_courseware_enabled) {
             return { success: true, runId, stats: { totalSent: 0, totalSkipped: 0, totalErrors: 0 } };
         }
 
@@ -355,6 +360,15 @@ async function _runAutomationInner() {
             await sleep(2000);
         }
 
+        if (tpRow.mms_courseware_enabled) {
+            try {
+                const mms = await runMmsCourseware({ batchId: runId });
+                totalSent += mms.totalSent; totalSkipped += mms.totalSkipped; totalErrors += mms.totalErrors;
+            } catch {
+                await logResult(runId, 'error', { courseCode: 'MMS', errorMessage: 'MMS courseware processing failed. Check the MMS feed or delivery ledger; legacy recipients were not substituted.' });
+                totalErrors++;
+            }
+        }
         console.log(`[auto-send-courseware-attendance] Run ${runId} completed. ${totalSent} sent, ${totalSkipped} skipped, ${totalErrors} errors.`);
         return {
             success: true,

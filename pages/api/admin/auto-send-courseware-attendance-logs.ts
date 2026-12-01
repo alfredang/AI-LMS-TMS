@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { ensureCoursewareSchema } from '../../../lib/mmsSync/coursewareLedger';
 
 /**
  * GET /api/admin/auto-send-courseware-attendance-logs?limit=500
@@ -13,6 +14,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const limit = Math.min(parseInt(String(req.query.limit || '500'), 10), 1000);
 
   try {
+    await ensureCoursewareSchema(pool);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS auto_send_courseware_attendance_log (
         id SERIAL PRIMARY KEY,
@@ -33,10 +35,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     const result = await pool.query(
-      `SELECT id, run_id, created_at, course_run_id, course_code, course_title,
-              learner_name, learner_email, status, error_message
-       FROM auto_send_courseware_attendance_log
-       ORDER BY created_at DESC
+      `SELECT * FROM (
+         SELECT id, run_id, created_at, course_run_id, course_code, course_title,
+                learner_name, learner_email, status, error_message,source_system,mms_run_id,mms_class_id
+         FROM auto_send_courseware_attendance_log
+         UNION ALL
+         SELECT -id,batch_id,updated_at,class_id,course_code,course_title,
+                learner_name,learner_email,status,last_error,'mms',mms_run_id,class_id
+         FROM mms_courseware_delivery
+       ) deliveries ORDER BY created_at DESC
        LIMIT $1`,
       [limit]
     );

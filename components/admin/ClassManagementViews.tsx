@@ -9328,6 +9328,8 @@ export const MailerliteSyncLogView: React.FC = () => {
 // ── Auto Send Courseware/Attendance + Course Completion Logs ─────────────────
 
 interface AutoSendEmailLogRow {
+  source_system?: string;
+  mms_class_id?: string | null;
   id: number;
   run_id: string;
   created_at: string;
@@ -9408,7 +9410,7 @@ const AutoSendEmailLogView: React.FC<{
 
   const statusBadge = (status: string) => {
     const cls = status === 'sent' ? 'bg-success-bg text-success'
-      : status === 'error' ? 'bg-danger-bg text-danger'
+      : ['error', 'failed', 'review'].includes(status) ? 'bg-danger-bg text-danger'
       : status === 'skipped' ? 'bg-warning-bg text-warning'
       : 'bg-surface-elevated text-on-surface-secondary';
     return (
@@ -9462,7 +9464,7 @@ const AutoSendEmailLogView: React.FC<{
         });
         const sentCount    = rows.filter(r => r.status === 'sent').length;
         const skippedCount = rows.filter(r => r.status === 'skipped').length;
-        const errorCount   = rows.filter(r => r.status === 'error').length;
+        const errorCount   = rows.filter(r => ['error', 'failed', 'review'].includes(r.status)).length;
 
         return (
           <div key={runId} className="mb-3 border border-default rounded-xl overflow-hidden">
@@ -9485,7 +9487,7 @@ const AutoSendEmailLogView: React.FC<{
                 <table className="min-w-full text-xs">
                   <thead className="bg-surface-elevated">
                     <tr>
-                      {['Course Run ID', 'Course Code', 'Course Title', 'Learner Name', 'Learner Email', 'Status', 'Error'].map(h => (
+                      {['Source', 'Class / Course Run ID', 'Course Code', 'Course Title', 'Learner Name', 'Learner Email', 'Status', 'Error / Note'].map(h => (
                         <th key={h} className="px-3 py-2 text-left font-semibold text-on-surface-secondary whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -9493,6 +9495,7 @@ const AutoSendEmailLogView: React.FC<{
                   <tbody className="divide-y divide-default">
                     {rows.map(row => (
                       <tr key={row.id} className="hover:bg-surface-hover">
+                        <td className="px-3 py-2 uppercase">{row.source_system || 'lms'}</td>
                         <td className="px-3 py-2 font-mono text-on-surface-secondary whitespace-nowrap">{row.course_run_id ?? '—'}</td>
                         <td className="px-3 py-2 font-mono text-on-surface-secondary whitespace-nowrap">{row.course_code ?? '—'}</td>
                         <td className="px-3 py-2 max-w-[260px] truncate" title={row.course_title ?? ''}>{row.course_title ?? '—'}</td>
@@ -9516,7 +9519,7 @@ const AutoSendEmailLogView: React.FC<{
 export const AutoSendCoursewareAttendanceLogView: React.FC = () => (
   <AutoSendEmailLogView
     title="Auto Send Courseware and Attendance Log"
-    description={<>Daily at 7:00 AM SGT. Sends the <strong>Courseware and Attendance Taking</strong> email template to all confirmed learners enrolled in course runs starting today. Use <strong>Run Now</strong> to trigger manually.</>}
+    description={<>Daily at 7:00 AM SGT. Sends the <strong>Courseware and Attendance Taking</strong> template. When MMS delivery is enabled, non-funded classes and learner emails come from today’s MMS class rosters, including Pending classes. Other courses retain their existing enrolment rules. Use <strong>Run Now</strong> to trigger manually.</>}
     logsEndpoint="/api/admin/auto-send-courseware-attendance-logs"
     runEndpoint="/api/admin/run-auto-send-courseware-attendance"
   />
