@@ -4,6 +4,7 @@ import pool from '../../../../lib/db';
 import { getSSGCredentialsService, SSGCredentials } from '../../../../lib/ssg/services/credentials-service';
 import { HTTPRequestBuilder, HttpMethod, handleRequest, HttpClient } from '../../../../lib/ssg/utils/http-utils';
 import { Cryptography } from '../../../../lib/ssg/utils/cryptography';
+import { withVenueRooms } from '../../../../lib/ssg/venueRoom';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../../lib/courseCode';
 import { createSSGCourseAPI } from '../../../../lib/ssg/api/course-api';
 import { getTrainingPartnerIdentifiers } from '../../../../lib/trainingPartnerIdentifiers';
@@ -524,7 +525,8 @@ const buildSessions = (
   });
 };
 
-export const VENUE = { floor: '07', unit: '85-87', postalCode: '737715', room: 'Training room' };
+// No room: SSG gets the unit as the room (lib/ssg/venueRoom.ts).
+export const VENUE = { floor: '07', unit: '86', postalCode: '737715', room: '' };
 
 /**
  * Work out the sessions a run would be given - without submitting anything.
@@ -825,7 +827,7 @@ async function processItemLocked(
     if (credentials.certificateContent && credentials.privateKeyContent) {
       builder.withCertificate(credentials.certificateContent, credentials.privateKeyContent);
     }
-    builder.withBody(Cryptography.encryptJSON(credentials.encryptionKey, payload));
+    builder.withBody(Cryptography.encryptJSON(credentials.encryptionKey, withVenueRooms(payload)));
     const config = builder.build();
     const httpClient = new HttpClient(ssgBaseUrl, { 'Content-Type': 'application/json', Accept: 'application/json' });
     const result = await handleRequest(httpClient, config);

@@ -219,10 +219,10 @@ export function buildDeleteSessionPayload(args: BuildArgs) {
         sessionBlock: session.venue?.block || '12',
         sessionStreet: session.venue?.street || 'WOODLANDS SQUARE',
         sessionFloor: session.venue?.floor || '07',
-        sessionUnit: session.venue?.unit || '85-87',
+        sessionUnit: session.venue?.unit || '86',
         sessionBuilding: session.venue?.building || 'WOODS SQUARE',
         sessionPostalCode: session.venue?.postalCode || '737715',
-        sessionRoom: session.venue?.room || 'Tertiary Courses Training Venue',
+        sessionRoom: session.venue?.room || '',
       },
     ],
   };
@@ -247,10 +247,10 @@ export function buildDeleteSessionsPayload(
       sessionBlock: s.venue?.block || '12',
       sessionStreet: s.venue?.street || 'WOODLANDS SQUARE',
       sessionFloor: s.venue?.floor || '07',
-      sessionUnit: s.venue?.unit || '85-87',
+      sessionUnit: s.venue?.unit || '86',
       sessionBuilding: s.venue?.building || 'WOODS SQUARE',
       sessionPostalCode: s.venue?.postalCode || '737715',
-      sessionRoom: s.venue?.room || 'Tertiary Courses Training Venue',
+      sessionRoom: s.venue?.room || '',
     })),
   };
 }

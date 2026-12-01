@@ -2941,17 +2941,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-bold text-on-surface-secondary mb-1">Room *</label>
-                                        <input
-                                            type="text"
-                                            value={editFormData.room || ''}
-                                            onChange={(e) => handleInputChange('room', e.target.value)}
-                                            className={inputClasses}
-                                            placeholder="Enter room"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
                                         <label className="block text-sm font-bold text-on-surface-secondary mb-1">Wheelchair Access *</label>
                                         <select
                                             value={editFormData.wheelChairAccess || ''}
@@ -3298,23 +3287,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                                         />
                                                                     </div>
                                                                     <div>
-                                                                        <label className="block text-sm font-medium mb-1">Room</label>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={session.venue?.room || ''}
-                                                                            onChange={(e) => {
-                                                                                const updatedSessions = [...existingSessions];
-                                                                                updatedSessions[index] = {
-                                                                                    ...updatedSessions[index],
-                                                                                    venue: { ...updatedSessions[index].venue, room: e.target.value }
-                                                                                };
-                                                                                setExistingSessions(updatedSessions);
-                                                                            }}
-                                                                            className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                                                            placeholder="Enter room"
-                                                                        />
-                                                                    </div>
-                                                                    <div>
                                                                         <label className="block text-sm font-medium mb-1">Wheelchair Access</label>
                                                                         <select
                                                                             value={session.venue?.wheelChairAccess !== undefined ? (session.venue.wheelChairAccess ? 'true' : 'false') : ''}
@@ -3497,17 +3469,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                                     className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
                                                                     maxLength={6}
                                                                     placeholder="Enter postal code"
-                                                                />
-                                                            </div>
-                                                            <div>
-                                                                <label className="block text-sm font-medium mb-1">Room *</label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={session.room || ''}
-                                                                    onChange={(e) => updateNewSessionField(index, 'room', e.target.value)}
-                                                                    className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                                                    maxLength={255}
-                                                                    placeholder="Enter room"
                                                                 />
                                                             </div>
                                                         </div>
