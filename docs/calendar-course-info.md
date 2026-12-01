@@ -305,7 +305,8 @@ class already under way, its earlier mapped events are read first) and
 
 - **attach**: the day has no room, so the class's `conferenceData` is copied to it
   (`shareMeet`: `conferenceDataVersion: 1`, `sendUpdates: none`, `If-Match`);
-- **replace**: a later day holds a different native room, so it is swapped for the
+- **replace**: another event of the class (a later day, or a duplicate event on day
+  one) holds a different native room, so it is swapped for the
   class's room and the old link in the description is rewritten in the same
   conditional patch. Never on or before today: a session may be using that room;
 - **wait**: the class has no room yet. Only the first session day requests one; the

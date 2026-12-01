@@ -132,6 +132,15 @@ test('another provider, a pasted link and a single-day class are left as they ar
   assert.deepEqual(single.creates, ['day-1']); assert.deepEqual(single.shares, []);
 });
 
+test('a second calendar event on day one joins the class room as well', async () => {
+  const twin = { ...withRoom(1, otherLink), id: 'day-1-twin' };
+  const f = fixture([withRoom(1, dayOneLink), twin, withRoom(2, otherLink)]);
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(result.errors, 0); assert.deepEqual(f.creates, []);
+  assert.deepEqual(new Set(links(f)), new Set([dayOneLink]));
+  assert.deepEqual(f.shares.map(s => s.id).sort(), ['day-1-twin', 'day-2']);
+});
+
 test('dry run reports the copies and replacements with no writes', async () => {
   const f = fixture([withRoom(1, dayOneLink), withRoom(2, otherLink), day(3)]);
   const before = structuredClone([...f.remote.values()]);

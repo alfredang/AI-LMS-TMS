@@ -68,8 +68,9 @@ export function classMeetOf(event: Event): ClassMeet | null {
 /**
  * What one session-day event needs so the whole class uses the day-one Meet:
  *   attach  - the event has no room: copy the class's room onto it;
- *   replace - a later day holds a room of its own: swap it for the class's room, never on
- *             or before today (a session may be in progress in that room);
+ *   replace - another event of the class (a later day, or a second event on day one) holds a
+ *             room of its own: swap it for the class's room, never on or before today
+ *             (a session may be in progress in that room);
  *   wait    - the class has no room yet and an earlier day creates it first.
  * A different provider, a pasted-only link or a pending request is left as it is.
  */
@@ -81,7 +82,7 @@ export function planClassMeet(event: Event, shared: ClassMeet | { creatorId: str
   if (shared.eventId === event.id) return null;
   if (open) return { action: 'attach', meet: shared };
   const own = eventNativeGoogleMeet(event), date = dateOf(event);
-  return state === 'ready' && own && own !== shared.link && date > today && date > shared.date ? { action: 'replace', meet: shared } : null;
+  return state === 'ready' && own && own !== shared.link && date > today && date >= shared.date ? { action: 'replace', meet: shared } : null;
 }
 
 const eligible = (run: CourseInfoRun) => run.active && /^TGS-\d+$/i.test(run.courseCode || '')
