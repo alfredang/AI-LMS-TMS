@@ -164,6 +164,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/auto-create-assessment-records',
         },
         {
+            id: 'restore_stray_assessment_files',
+            name: 'Restore Stray Assessment Files',
+            description: 'Moves learner assessment files found loose in the Google Drive root back to the learner folder of their class (Course → Assessment Records → Class → Learner). Drive drops a file there when a trainer removes it from the class folder. Runs hourly.',
+            cron_expression: '20 * * * *', // hourly at :20
+            api_endpoint: '/api/external/restore-stray-assessment-files',
+        },
+        {
             id: 'auto_create_learners',
             name: 'Auto Create Learner Accounts',
             description: 'Automatically creates learner accounts and enrolment records for classes starting tomorrow.',
@@ -446,6 +453,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         }
         directHandlers.set('auto_create_trainer_folders', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-create-assessment-records');
+            return runAutomation();
+        });
+        directHandlers.set('restore_stray_assessment_files', async () => {
+            const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
             return runAutomation();
         });
         directHandlers.set('auto_create_learners', async () => {
