@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
+import { Maximize2 } from 'lucide-react';
+import QuizLeaderboardOverlay from './QuizLeaderboardOverlay';
 
 interface QuizCell {
   bestScore: number;
@@ -67,6 +69,7 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
   const [data, setData] = useState<QuizResultsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showBoard, setShowBoard] = useState(false);
 
   const load = useCallback(async () => {
     if (!courseRunUuid) return;
@@ -101,6 +104,12 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
         <button type="button" onClick={toggle} className="flex-1 min-w-0 flex items-center justify-between text-left" aria-expanded={open}>
           <h3 className="text-xl font-bold text-on-surface">Quiz Results</h3>
         </button>
+        {open && data && data.quizzes.length > 0 && data.learners.length > 0 && (
+          <button type="button" onClick={() => setShowBoard(true)} className="btn btn-outline btn-sm inline-flex items-center gap-1.5" title="Show the leaderboard full screen">
+            <Maximize2 className="w-4 h-4" aria-hidden />
+            Leaderboard
+          </button>
+        )}
         {open && data && (
           <button type="button" onClick={load} disabled={loading} className="text-sm text-primary hover:underline disabled:opacity-50">
             {loading ? 'Refreshing…' : 'Refresh'}
@@ -130,7 +139,7 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
           ) : (
             <>
               <p className="text-xs text-on-surface-secondary">
-                {taken} of {data.learners.length} learner{data.learners.length === 1 ? ' has' : 's have'} taken a quiz. Ranked by total of best scores; hover a score for the last score and attempts.
+                {taken} of {data.learners.length} learner{data.learners.length === 1 ? ' has' : 's have'} taken a quiz. Ranked by the total of best scores, shown as a percentage of all quiz points; hover a score for the last score and attempts.
               </p>
               <div className="overflow-x-auto rounded-xl border border-default">
                 <table className="text-sm">
@@ -168,7 +177,9 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
                           );
                         })}
                         <td className="px-2 py-1 text-center whitespace-nowrap font-semibold text-on-surface">
-                          {rank ? `${score}/${maxTotal}` : <span className="font-normal text-muted">–</span>}
+                          {rank ? (
+                            <span title={`${score}/${maxTotal} points`}>{maxTotal > 0 ? Math.round((score / maxTotal) * 100) : 0}%</span>
+                          ) : <span className="font-normal text-muted">–</span>}
                         </td>
                       </tr>
                     ))}
@@ -178,6 +189,26 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
             </>
           ))}
         </div>
+      )}
+      {showBoard && data && (
+        <QuizLeaderboardOverlay
+          classTitle={data.title}
+          quizzes={data.quizzes.map((q, i) => ({ id: q.id, label: labels[i], title: q.title, questionCount: q.questionCount }))}
+          rows={ranked.map(r => ({
+            userId: r.learner.userId,
+            name: r.learner.name,
+            rank: r.rank,
+            score: r.score,
+            taken: r.taken,
+            attempts: r.attempts,
+            best: Object.fromEntries(Object.entries(r.learner.results).map(([id, c]) => [id, { score: c.bestScore, total: c.bestTotal, attempts: c.attempts }])),
+          }))}
+          maxTotal={maxTotal}
+          learnerCount={data.learners.length}
+          refreshing={loading}
+          onRefresh={load}
+          onClose={() => setShowBoard(false)}
+        />
       )}
     </Card>
   );
