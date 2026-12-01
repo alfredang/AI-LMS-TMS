@@ -1,6 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { latestAttempt, loadQuiz } from '../../../lib/quiz/quizAccess';
 
 const STAFF_ROLES = ['admin', 'trainingProvider', 'trainer', 'developer'];
 
@@ -30,14 +31,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = (req as AuthedApiRequest).authUser!;
 
   try {
-    const courseRes = await pool.query(
-      `SELECT title, course_code, resource_links FROM course WHERE id = $1 LIMIT 1`,
-      [courseId]
-    );
-    const links = courseRes.rows[0] && Array.isArray(courseRes.rows[0].resource_links)
-      ? courseRes.rows[0].resource_links
-      : [];
-    const quiz = links.find((rl: any) => rl?.id === quizId && rl?.type === 'quiz');
+    const quiz = await loadQuiz(courseId, quizId);
     if (!quiz) {
       return res.status(404).json({ success: false, error: 'Quiz not found' });
     }
@@ -61,38 +55,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(200).json({ success: true, tally: t.rows[0] });
     }
 
-    const questions = (Array.isArray(quiz.questions) ? quiz.questions : []).map((q: any) => ({
-      id: String(q.id),
-      question: String(q.question || ''),
-      options: Array.isArray(q.options) ? q.options.map((o: any) => String(o)) : [],
-      correctIndex: Number(q.correctIndex),
-    }));
-
-    let previous: { score: number; total: number; completedAt: string } | null = null;
-    if (!user.isService) {
-      const a = await pool.query(
-        `SELECT score, total, completed_at FROM quiz_attempt
-          WHERE user_id = $1 AND course_id = $2 AND quiz_id = $3
-          ORDER BY completed_at DESC LIMIT 1`,
-        [user.id, courseId, quizId]
-      );
-      if (a.rows[0]) {
-        previous = { score: a.rows[0].score, total: a.rows[0].total, completedAt: a.rows[0].completed_at };
-      }
-    }
-
-    return res.status(200).json({
-      success: true,
-      quiz: {
-        id: quizId,
-        courseId,
-        title: quiz.title || 'Quiz',
-        courseTitle: courseRes.rows[0].title,
-        courseCode: courseRes.rows[0].course_code,
-        questions,
-      },
-      previous,
-    });
+    const previous = user.isService ? null : await latestAttempt(user.id, courseId, quizId);
+    return res.status(200).json({ success: true, quiz, previous });
   } catch (err) {
     console.error('❌ quiz error:', err);
     return res.status(500).json({ success: false, error: 'Internal server error' });

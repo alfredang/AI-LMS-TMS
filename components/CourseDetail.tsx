@@ -21,7 +21,7 @@ import { ClassFeedbackSection } from './trainer/ClassFeedbackSection';
 import { SwdaEnrolmentSection } from './trainer/SwdaEnrolmentSection';
 import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
-import QuizQrOverlay from './QuizQrOverlay';
+import QuizQrOverlay, { MyQuizQrOverlay } from './QuizQrOverlay';
 import { AssessmentUploadZone, AssessmentUploadState, UploadSuccessAlert, runAssessmentUpload } from './learner/AssessmentUploadZone';
 
 // --- Types (assuming these exist in your project) ---
@@ -1964,6 +1964,8 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
     const [openQuizId, setOpenQuizId] = React.useState<string | null>(null);
     // Quiz whose QR code is shown full screen (staff view).
     const [qrQuizId, setQrQuizId] = React.useState<string | null>(null);
+    // Quiz whose personal QR code the learner is showing (scan with their own phone).
+    const [myQrQuizId, setMyQrQuizId] = React.useState<string | null>(null);
     const [isOpen, setIsOpen] = React.useState(defaultOpen !== false);
     const displayTitle = topic.title.replace('Module', 'Learning Unit');
 
@@ -2126,6 +2128,20 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                     )}
                                                                     {canTake && (
                                                                         <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                setMyQrQuizId(rl.id);
+                                                                            }}
+                                                                            className="btn btn-outline flex-shrink-0 !px-2.5 !py-1 !text-xs gap-1.5"
+                                                                            title="Show your own QR code: scan it with your phone to take the quiz there"
+                                                                        >
+                                                                            <Icon name={IconName.QrCode} className="w-4 h-4" />
+                                                                            My QR
+                                                                        </button>
+                                                                    )}
+                                                                    {canTake && (
+                                                                        <button
                                                                             onClick={(e) => {
                                                                                 e.stopPropagation();
                                                                                 setOpenQuizId(rl.id);
@@ -2143,6 +2159,16 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                         title={rl.title || 'Quiz'}
                                                                         questionCount={questions.length}
                                                                         onClose={() => setQrQuizId(null)}
+                                                                    />
+                                                                )}
+                                                                {myQrQuizId === rl.id && canTake && (
+                                                                    <MyQuizQrOverlay
+                                                                        courseId={courseId!}
+                                                                        quizId={rl.id}
+                                                                        title={rl.title || 'Quiz'}
+                                                                        questionCount={questions.length}
+                                                                        onClose={() => setMyQrQuizId(null)}
+                                                                        onScore={(result) => onQuizSubmitted?.(rl.id, result)}
                                                                     />
                                                                 )}
                                                                 {openQuizId === rl.id && canTake && (

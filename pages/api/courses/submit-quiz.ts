@@ -1,6 +1,6 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import pool from '../../../lib/db';
+import { loadQuiz, scoreAndSave } from '../../../lib/quiz/quizAccess';
 
 /**
  * POST /api/courses/submit-quiz
@@ -47,62 +47,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    // Load the quiz definition from the course row
-    const courseRes = await pool.query(
-      `SELECT resource_links FROM course WHERE id = $1 LIMIT 1`,
-      [courseId]
-    );
-    if (courseRes.rows.length === 0) {
-      return res.status(404).json({ success: false, error: 'Course not found' });
-    }
-
-    const resourceLinks = Array.isArray(courseRes.rows[0].resource_links)
-      ? courseRes.rows[0].resource_links
-      : [];
-    const quiz = resourceLinks.find((rl: any) => rl?.id === quizId && rl?.type === 'quiz');
+    const quiz = await loadQuiz(courseId, quizId);
     if (!quiz) {
       return res.status(404).json({ success: false, error: 'Quiz not found on this course' });
     }
-    if (!Array.isArray(quiz.questions) || quiz.questions.length === 0) {
+    if (quiz.questions.length === 0) {
       return res.status(400).json({ success: false, error: 'This quiz has no questions configured' });
     }
-
-    // Score server-side
-    let score = 0;
-    const breakdown: Array<{ questionId: string; correct: boolean; correctIndex: number; selectedIndex: number | null }> = [];
-    for (const q of quiz.questions) {
-      const selectedRaw = answers[q.id];
-      const selectedIndex = typeof selectedRaw === 'number' && Number.isInteger(selectedRaw) ? selectedRaw : null;
-      const correct = selectedIndex !== null && selectedIndex === q.correctIndex;
-      if (correct) score++;
-      breakdown.push({
-        questionId: q.id,
-        correct,
-        correctIndex: q.correctIndex,
-        selectedIndex,
-      });
-    }
-    const total = quiz.questions.length;
-
-    // Persist the attempt
-    const insertRes = await pool.query(
-      `INSERT INTO quiz_attempt (user_id, course_id, quiz_id, score, total, answers)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, completed_at`,
-      [userId, courseId, quizId, score, total, JSON.stringify(answers)]
-    );
-    const row = insertRes.rows[0];
-
-    console.log(`📝 [submit-quiz] user=${userId.slice(0, 8)} course=${courseId.slice(0, 8)} quiz=${quizId} score=${score}/${total}`);
-
-    return res.status(200).json({
-      success: true,
-      attemptId: row.id,
-      completedAt: row.completed_at,
-      score,
-      total,
-      breakdown,
-    });
+    const result = await scoreAndSave(userId, quiz, answers);
+    console.log(`📝 [submit-quiz] user=${userId.slice(0, 8)} course=${courseId.slice(0, 8)} quiz=${quizId} score=${result.score}/${result.total}`);
+    return res.status(200).json({ success: true, ...result });
   } catch (err) {
     console.error('❌ submit-quiz error:', err);
     return res.status(500).json({

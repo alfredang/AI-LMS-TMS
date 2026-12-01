@@ -1,4 +1,4 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -22,6 +22,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   if (!userId || !courseId) {
     return res.status(400).json({ success: false, error: 'userId and courseId are required' });
+  }
+  // A learner sees only their own attempts; staff and machine callers may look up anyone.
+  const authUser = (req as AuthedApiRequest).authUser!;
+  const isStaff = authUser.isService || ['admin', 'trainingProvider', 'trainer', 'developer'].some((r) => authUser.roles.has(r));
+  if (!isStaff && authUser.id !== userId) {
+    return res.status(403).json({ success: false, error: 'Forbidden' });
   }
 
   try {

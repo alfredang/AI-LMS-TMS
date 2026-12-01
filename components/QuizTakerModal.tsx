@@ -22,6 +22,10 @@ interface QuizTakerModalProps {
   // Called after a successful submission so the parent can refresh its
   // local "latest attempt" state and re-render the score label on the card.
   onSubmitted?: (result: { score: number; total: number }) => void;
+  // Sends the answers somewhere other than /api/courses/submit-quiz (the quiz page on
+  // a phone that is not signed in submits with its quiz ticket). Must resolve to the
+  // scored result or throw with a message for the learner.
+  submitAnswers?: (answers: Record<string, number>) => Promise<{ score: number; total: number; breakdown: BreakdownItem[] }>;
 }
 
 type BreakdownItem = {
@@ -55,6 +59,7 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
   previousScore,
   onClose,
   onSubmitted,
+  submitAnswers,
 }) => {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -130,14 +135,20 @@ const QuizTakerModal: React.FC<QuizTakerModalProps> = ({
     setIsSubmitting(true);
     setError(null);
     try {
-      const res = await fetch('/api/courses/submit-quiz', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, courseId, quizId, answers }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to submit quiz');
+      let data: { score: number; total: number; breakdown?: BreakdownItem[] };
+      if (submitAnswers) {
+        data = await submitAnswers(answers);
+      } else {
+        const res = await fetch('/api/courses/submit-quiz', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, courseId, quizId, answers }),
+        });
+        const body = await res.json();
+        if (!res.ok || !body.success) {
+          throw new Error(body.error || 'Failed to submit quiz');
+        }
+        data = body;
       }
       setResult({
         score: data.score,
