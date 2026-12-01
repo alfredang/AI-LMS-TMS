@@ -19,6 +19,7 @@ import { VirtualMeetingLinkEditor } from './trainer/VirtualMeetingLinkEditor';
 import { PracticeExamPanel } from './trainer/PracticeExamPanel';
 import { ClassFeedbackSection } from './trainer/ClassFeedbackSection';
 import { ClassQuizResultsSection } from './trainer/ClassQuizResultsSection';
+import { QuizScoresButton, QuizScoresPanel, useClassQuizResults } from './trainer/QuizRowScores';
 import { SwdaEnrolmentSection } from './trainer/SwdaEnrolmentSection';
 import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
@@ -1971,6 +1972,12 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
     const [qrQuizId, setQrQuizId] = React.useState<string | null>(null);
     // Quiz whose personal QR code the learner is showing (scan with their own phone).
     const [myQrQuizId, setMyQrQuizId] = React.useState<string | null>(null);
+    // Class page, trainer and staff: the class's scores on each quiz row.
+    const [scoresQuizId, setScoresQuizId] = React.useState<string | null>(null);
+    const classQuiz = useClassQuizResults(
+        courseRunId,
+        userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider,
+    );
     const [isOpen, setIsOpen] = React.useState(defaultOpen !== false);
     const displayTitle = topic.title.replace('Module', 'Learning Unit');
 
@@ -2117,6 +2124,16 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                             </span>
                                                                         )}
                                                                     </div>
+                                                                    <QuizScoresButton
+                                                                        data={classQuiz.data}
+                                                                        quizId={rl.id}
+                                                                        open={scoresQuizId === rl.id}
+                                                                        onToggle={() => {
+                                                                            const next = scoresQuizId === rl.id ? null : rl.id;
+                                                                            setScoresQuizId(next);
+                                                                            if (next) classQuiz.refresh();
+                                                                        }}
+                                                                    />
                                                                     {canShowQr && (
                                                                         <button
                                                                             type="button"
@@ -2157,6 +2174,9 @@ export const TopicAccordion: React.FC<TopicAccordionProps> = ({ topic, progress,
                                                                         </button>
                                                                     )}
                                                                 </div>
+                                                                {scoresQuizId === rl.id && classQuiz.data && (
+                                                                    <QuizScoresPanel data={classQuiz.data} quizId={rl.id} onRefresh={() => classQuiz.refresh()} />
+                                                                )}
                                                                 {qrQuizId === rl.id && canShowQr && (
                                                                     <QuizQrOverlay
                                                                         courseId={courseId!}
