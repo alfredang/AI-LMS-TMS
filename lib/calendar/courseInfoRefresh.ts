@@ -1,5 +1,6 @@
 import type { calendar_v3 } from 'googleapis';
-import { enrichCalendarCourseDescription, readCalendarCourseInfo, descriptionText, type CalendarCourseInfo } from './courseInfoDescription';
+import { addCalendarMeetDescription, stampCalendarDescriptionUpdate, enrichCalendarCourseDescription, readCalendarCourseInfo, descriptionText, type CalendarCourseInfo } from './courseInfoDescription';
+import { eventGoogleMeet, eventNativeGoogleMeet, eventMeetState, type EventMeetResult } from './eventMeet';
 
 export interface CourseInfoRun extends CalendarCourseInfo {
   id: string;
@@ -21,6 +22,9 @@ export interface CourseInfoRefreshDependencies {
   /** Read-only per-SKU MMS schedule; the existing refresh caches both reads. */
   mmsCourse?(code: string): Promise<unknown>;
   coursewareUrl?(run: CourseInfoRun): Promise<string | null>;
+  /** Uses the same guarded Calendar client and conditional patch as description updates. */
+  ensureMeet?(event: Event): Promise<EventMeetResult>;
+  autoRecording?(link: string): Promise<{ status: string }>;
 }
 export interface CourseInfoRefreshResult {
   status: 'ok' | 'skipped';
@@ -32,7 +36,8 @@ export interface CourseInfoRefreshResult {
   skipped: number;
   errors: number;
   nonFunded?: { scanned: number; updated: number; unchanged: number; conflicts: number; skipped: number; errors: number };
-  details: { eventId: string; courseRunId?: string; mmsClassId?: string; courseCode?: string; status: string; reason?: string; proposedDescription?: string }[];
+  details: { eventId: string; courseRunId?: string; mmsClassId?: string; courseCode?: string; status: string; reason?: string; proposedDescription?: string;
+    meetStatus?: string; autoRecordingStatus?: string }[];
 }
 export const emptyCourseInfoRefresh = (): CourseInfoRefreshResult => ({ status: 'ok', scanned: 0, updated: 0,
   unchanged: 0, conflicts: 0, skipped: 0, errors: 0, details: [] });
@@ -195,9 +200,10 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
   await Promise.all(Array.from({ length: Math.min(4, codes.length) }, async () => {
     while (nextCode < codes.length) { const code = codes[nextCode++]; await loadMms(code).catch(() => undefined); }
   }));
-  const record = (event: Event, status: string, reason?: string, run?: CourseInfoRun, proposedDescription?: string) => {
+  const record = (event: Event, status: string, reason?: string, run?: CourseInfoRun, proposedDescription?: string,
+    meeting?: { meetStatus?: string; autoRecordingStatus?: string }) => {
     if (out.details.length < 100) out.details.push({ eventId: event.id || '', courseRunId: run?.courseRunId || undefined,
-      mmsClassId: run?.mmsClassId || undefined, courseCode: run?.courseCode || undefined, status, reason, proposedDescription });
+      mmsClassId: run?.mmsClassId || undefined, courseCode: run?.courseCode || undefined, status, reason, proposedDescription, ...meeting });
   };
   const mmsError = (error: unknown) => {
     const message = (error as Error)?.message;
@@ -207,6 +213,14 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     if (!deps.coursewareUrl) return run;
     try { return { ...run, coursewareUrl: await deps.coursewareUrl(run) }; }
     catch { return { ...run, coursewareUrl: null }; } // Other verified fields can still be completed.
+  };
+  const checksMeet = (run: CourseInfoRun) => !!deps.ensureMeet && /^\d+$/.test(run.courseRunId || '');
+  const describe = async (event: Event, run: CourseInfoRun) => {
+    const update = enrichCalendarCourseDescription(event.description, await withCourseware(run), options.now);
+    const link = checksMeet(run) && eventGoogleMeet(event);
+    if (update.status === 'conflict' || !link) return update;
+    const description = addCalendarMeetDescription(update.description, link, options.now);
+    return description === update.description ? update : { ...update, status: 'updated' as const, description };
   };
   for (const event of events) {
     if (!event.id || event.status === 'cancelled') continue;
@@ -233,13 +247,15 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     const count = (key: 'updated' | 'unchanged' | 'conflicts' | 'skipped' | 'errors') => { out[key]++; if (isMms) out.nonFunded![key]++; };
     if (match.conflict) { count('conflicts'); record(event, 'conflict', match.conflict); continue; }
     if (!match.run) { count('skipped'); if (isMms) record(event, 'skipped', match.reason); continue; }
-    const initial = enrichCalendarCourseDescription(event.description, await withCourseware(match.run), options.now);
+    const initial = await describe(event, match.run);
     if (initial.status === 'conflict') { count('conflicts'); record(event, 'conflict', initial.reason, match.run); continue; }
-    if (initial.status === 'unchanged') { count('unchanged'); if (isMms) record(event, 'unchanged', match.reason, match.run); continue; }
+    if (initial.status === 'unchanged' && (!checksMeet(match.run) || eventMeetState(event) === 'ready')) {
+      count('unchanged'); if (isMms) record(event, 'unchanged', match.reason, match.run); continue;
+    }
     try {
       await deps.lock(isMms ? `mms:${mmsCode}` : match.run.id, async () => {
         // Do not patch stale list data or trust a mapping that changed during this pass.
-        const [fresh, currentRuns] = await Promise.all([deps.get(event.id!), isMms ? loadMms(mmsCode, true) : deps.runs()]);
+        let [fresh, currentRuns] = await Promise.all([deps.get(event.id!), isMms ? loadMms(mmsCode, true) : deps.runs()]);
         const inventory = events.map(e => e.id === fresh.id ? fresh : e);
         const current = isMms ? identifyMms(fresh, currentRuns, inventory, mmsCode) : identify(fresh, currentRuns, inventory);
         if (fresh.id !== event.id || fresh.status === 'cancelled' || !current.run || current.run.id !== match.run!.id || current.conflict) {
@@ -248,24 +264,60 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
         if (isMms && current.run.mmsClassId !== match.run!.mmsClassId) {
           count('conflicts'); record(event, 'conflict', 'mms_class_id_changed', match.run); return;
         }
-        const update = enrichCalendarCourseDescription(fresh.description, await withCourseware(current.run), options.now);
-        if (update.status === 'unchanged') { count('unchanged'); return; }
+        let update = await describe(fresh, current.run);
         if (update.status === 'conflict') {
           count('conflicts'); record(event, 'conflict', update.reason, current.run); return;
         }
+        const meeting: { meetStatus?: string; autoRecordingStatus?: string } = {};
+        if (checksMeet(current.run)) {
+          const state = eventMeetState(fresh);
+          if (state === 'conflict') { count('conflicts'); record(event, 'conflict', 'existing_conference_not_replaceable', current.run, undefined, { meetStatus: state }); return; }
+          if (options.dryRun && state !== 'ready') {
+            count('skipped'); record(event, state === 'pending' ? 'pending' : 'would_update',
+              state === 'pending' ? 'meet_creation_pending' : undefined, current.run,
+              state === 'pending' ? undefined : stampCalendarDescriptionUpdate(update.description, options.now),
+              { meetStatus: state === 'pending' ? 'pending' : 'would_create' }); return;
+          }
+          if (!options.dryRun && (state !== 'ready' || update.status === 'updated')) {
+            const meet = await deps.ensureMeet!(fresh);
+            meeting.meetStatus = meet.status;
+            if (meet.status !== 'ready') {
+              count(meet.status === 'failed' ? 'errors' : meet.status === 'conflict' ? 'conflicts' : 'skipped');
+              record(event, meet.status, `meet_creation_${meet.status}`, current.run, undefined, meeting); return;
+            }
+            fresh = meet.event;
+            // Conference creation can finish asynchronously; validate source and
+            // identity again before stamping or changing any description.
+            const latest = identify(fresh, await deps.runs(), events.map(e => e.id === fresh.id ? fresh : e));
+            if (latest.conflict || !latest.run || latest.run.id !== current.run.id) {
+              count('conflicts'); record(event, 'conflict', 'identity_changed_after_meet', current.run, undefined, meeting); return;
+            }
+            update = await describe(fresh, latest.run);
+            if (update.status === 'conflict') { count('conflicts'); record(event, 'conflict', update.reason, latest.run, undefined, meeting); return; }
+            if (deps.autoRecording && (state !== 'ready' || fresh.conferenceData?.createRequest?.requestId?.startsWith('lms-'))) {
+              try { meeting.autoRecordingStatus = (await deps.autoRecording(meet.link!)).status; }
+              catch { meeting.autoRecordingStatus = 'error'; }
+            }
+          }
+        }
+        if (update.status === 'unchanged') { count('unchanged'); return; }
         if (options.dryRun) { count('skipped'); record(event, 'would_update', match.reason, current.run, update.description); return; }
         if (!fresh.etag) { count('conflicts'); record(event, 'conflict', 'missing_event_version', current.run); return; }
         await deps.patch(event.id!, update.description, fresh.etag);
         const verified = await deps.get(event.id!);
-        if (verified.status === 'cancelled' || verified.description !== update.description) throw new Error('description_readback_mismatch');
-        count('updated'); record(event, 'updated', match.reason, current.run);
+        if (verified.id !== event.id || verified.status === 'cancelled' || verified.description !== update.description
+          || (checksMeet(current.run) && (eventMeetState(verified) !== 'ready'
+            || eventGoogleMeet(verified) !== eventGoogleMeet(fresh)
+            || eventNativeGoogleMeet(verified) !== eventNativeGoogleMeet(fresh)))) throw new Error('description_readback_mismatch');
+        count('updated'); record(event, 'updated', match.reason, current.run, undefined, meeting);
       });
     } catch (error) {
       const code = (error as { code?: number }).code;
       if (code === 412) { count('conflicts'); record(event, 'conflict', 'event_changed'); }
       else if ((error as Error).name === 'LegacyCalendarWriteQueuedError') {
         count('skipped'); record(event, 'skipped', 'operational_writer_owns_calendar');
-      } else { count('errors'); record(event, 'error', isMms && (error as Error).message?.startsWith('mms_') ? mmsError(error) : 'description_update_failed'); }
+      } else { count('errors'); record(event, 'error', isMms && (error as Error).message?.startsWith('mms_') ? mmsError(error)
+        : checksMeet(match.run) ? 'calendar_event_update_failed' : 'description_update_failed'); }
     }
   }
   return out;

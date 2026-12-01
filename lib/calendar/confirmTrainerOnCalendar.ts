@@ -1,10 +1,8 @@
-import crypto from 'crypto';
 import type { calendar_v3 } from 'googleapis';
 import pool from '../db';
 import { getCalendarClient } from './calendarClient';
-import { ensureClassCalendarEvent, stampCalendarCourseInfo } from './ensureClassCalendarEvent';
-import { collectRunCalendarEvents, meetLinkOfEvent, storeRunMeetLink } from './meetLink';
-import { ensureMeetAutoRecording } from './meetRecording';
+import { ensureClassCalendarEvent, stampCalendarCourseInfo, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
+import { collectRunCalendarEvents, storeRunMeetLink } from './meetLink';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { enrichCalendarCourseDescription } from './courseInfoDescription';
 
@@ -20,9 +18,9 @@ import { enrichCalendarCourseDescription } from './courseInfoDescription';
  *   3. Add the trainer as an attendee with sendUpdates:'all' — the trainer
  *      receives a REAL Google Calendar invitation email they can RSVP to
  *      (learner adds elsewhere stay silent; this is the one deliberate invite).
- *   4. Virtual classes: generate a Google Meet on the first event when the run
- *      has no virtual_meeting_link yet, persist it to course_run, and note the
- *      link in the other session-day events' descriptions.
+ *   4. Reuse the existing course-information refresh to ensure each verified
+ *      event has a Meet, regardless of class mode, and update its LMS footer.
+ *      Store the run's canonical Meet only from its own Calendar events.
  *
  * Never throws — returns a summary; callers log it. Safe to re-run (idempotent:
  * existing attendee/description/meet-link states are checked first).
@@ -37,13 +35,6 @@ export interface ConfirmTrainerCalendarResult {
   meetLink: string | null;
 }
 
-const isVirtualRun = (row: { class_type?: string | null; mode_of_learning?: string | null; title?: string | null }): boolean => {
-  const ct = String(row.class_type || '');
-  if (/virtual/i.test(ct)) return true;
-  if (ct && !/physical|hybrid/i.test(ct)) return false; // explicit non-virtual class_type wins
-  return /virtual/i.test(String(row.mode_of_learning || '')) || /\[VIRTUAL\]/i.test(String(row.title || ''));
-};
-
 export async function confirmTrainerOnCalendar(
   courseRunUuid: string,
   trainerEmail: string
@@ -57,8 +48,7 @@ export async function confirmTrainerOnCalendar(
   const { calendar, calendarId } = client;
 
   const runRes = await pool.query(
-    `SELECT cr.id, cr.course_run_id, cr.class_type, cr.mode_of_learning::text AS mode_of_learning,
-            cr.virtual_meeting_link, c.title, ${RUN_COURSE_CODE_SQL} AS course_code,
+    `SELECT cr.id, cr.course_run_id, c.title, ${RUN_COURSE_CODE_SQL} AS course_code,
             array_remove(ARRAY[c.course_code,c.new_course_code] || ARRAY(SELECT h.code FROM course_code_history h WHERE h.course_id=c.id),NULL) AS course_code_aliases
        FROM course_run cr JOIN course c ON c.id = cr.course_id
       WHERE cr.id = $1 LIMIT 1`,
@@ -78,6 +68,16 @@ export async function confirmTrainerOnCalendar(
     console.error(`❌ [confirmTrainerOnCalendar] ensureClassCalendarEvent failed:`, e);
   }
 
+  // Share the scheduled helper's identity checks, run lock, conditional Meet
+  // request, asynchronous readback, auto-recording and description timestamp.
+  try {
+    const refreshed = await syncExistingCalendarCourseInfo({ courseRunId: run.id });
+    out.descriptionsStamped += refreshed.updated;
+    console.log('[confirmTrainerOnCalendar] course info:', JSON.stringify(refreshed));
+  } catch (e) {
+    console.warn('[confirmTrainerOnCalendar] course information refresh failed:', e instanceof Error ? e.message : e);
+  }
+
   const mapped = await pool.query<{ google_event_id: string; event_date: string }>(
     `SELECT google_event_id, event_date::text AS event_date
        FROM course_run_calendar_event
@@ -92,13 +92,11 @@ export async function confirmTrainerOnCalendar(
 
   const emailLower = trainerEmail.trim().toLowerCase();
   const runIdStr = String(run.course_run_id || '');
-  const virtual = isVirtualRun(run);
   // The calendar event is the source of truth for the Meet link (learners'
   // confirmation emails go out from the invite). Read it back from the run's own
-  // events first and store it on the run; only fall back to the stored link, and
-  // only generate a Meet, when no event has one.
+  // events first and store it on the run. The shared helper above is the only
+  // Meet-creation path; a failed refresh must not fall back to another creator.
   let meetLink: string | null = null;
-  let meetGenerated = false;
   try {
     const own = await collectRunCalendarEvents(calendar, calendarId, { id: run.id, course_run_id: run.course_run_id });
     if (own.meetLink) {
@@ -110,12 +108,11 @@ export async function confirmTrainerOnCalendar(
   } catch (e) {
     console.warn(`⚠️ [confirmTrainerOnCalendar] could not read Meet link from calendar for run=${runIdStr}:`, e instanceof Error ? e.message : e);
   }
-  if (!meetLink) meetLink = (run.virtual_meeting_link || '').trim() || null;
 
   for (let i = 0; i < mapped.rows.length; i++) {
     const eventId = mapped.rows[i].google_event_id;
     try {
-      let evt: calendar_v3.Schema$Event | null =
+      const evt: calendar_v3.Schema$Event | null =
         await calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(() => null);
       if (!evt || evt.status === 'cancelled') continue;
 
@@ -129,64 +126,6 @@ export async function confirmTrainerOnCalendar(
           evt.description = descriptionUpdate.description;
           out.descriptionsStamped++;
         }
-      }
-
-      // 4) Google Meet for virtual classes — generate once, on the first live event.
-      if (virtual && !meetLink && !meetGenerated) {
-        try {
-          // Never issue a createRequest on an event that already has a conference —
-          // that can replace the room learners were already invited to.
-          const existing = meetLinkOfEvent(evt);
-          if (existing) {
-            meetLink = existing;
-            await storeRunMeetLink(run.id, meetLink);
-            console.log(`📹 [confirmTrainerOnCalendar] run=${runIdStr}: event already has Meet ${meetLink}`);
-          } else {
-          await calendar.events.patch({
-            calendarId, eventId,
-            conferenceDataVersion: 1,
-            requestBody: {
-              conferenceData: {
-                createRequest: {
-                  requestId: crypto.randomUUID(),
-                  conferenceSolutionKey: { type: 'hangoutsMeet' },
-                },
-              },
-            },
-            sendUpdates: 'none',
-          });
-          meetGenerated = true;
-          // The create request can resolve asynchronously — re-read the event.
-          for (let attempt = 0; attempt < 3 && !meetLink; attempt++) {
-            const fresh = await calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(() => null);
-            const link = fresh?.hangoutLink
-              || fresh?.conferenceData?.entryPoints?.find(ep => ep.entryPointType === 'video')?.uri
-              || null;
-            if (link && fresh) { meetLink = link; evt = fresh; break; }
-            await new Promise(r => setTimeout(r, 1500));
-          }
-          if (meetLink) {
-            await storeRunMeetLink(run.id, meetLink);
-            console.log(`📹 [confirmTrainerOnCalendar] Google Meet generated for run=${runIdStr}: ${meetLink}`);
-            // Every class session on Meet records automatically (meetRecordingRule.ts).
-            const rec = await ensureMeetAutoRecording(meetLink);
-            console.log(`🎥 [confirmTrainerOnCalendar] auto-recording for run=${runIdStr}: ${rec.status}${rec.message ? ` (${rec.message})` : ''}`);
-          } else {
-            console.warn(`⚠️ [confirmTrainerOnCalendar] Meet create request sent but no link resolved for run=${runIdStr}`);
-          }
-          }
-        } catch (meetErr) {
-          console.error(`❌ [confirmTrainerOnCalendar] Meet generation failed for run=${runIdStr}:`, meetErr);
-        }
-      } else if (virtual && meetLink && !(evt.hangoutLink || '').trim() && !((evt.description || '').includes(meetLink))) {
-        // Other session-day events: note the shared Meet link in the description.
-        try {
-          await calendar.events.patch({
-            calendarId, eventId,
-            requestBody: { description: `${evt.description ? evt.description + '\n' : ''}Google Meet: ${meetLink}` },
-            sendUpdates: 'none',
-          });
-        } catch { /* cosmetic — ignore */ }
       }
 
       // 3) Trainer as attendee — with a real Google Calendar invite email.
