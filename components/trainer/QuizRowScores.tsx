@@ -69,7 +69,7 @@ export const QuizScoresPanel: React.FC<{ data: ClassQuizResults; quizId: string;
       <p className="text-sm text-muted italic">No learners in this class yet.</p>
     ) : (
       <ul className="divide-y divide-default">
-        {data.learners.map(l => {
+        {[...data.learners].sort((a, b) => (b.results[quizId]?.bestScore ?? -1) - (a.results[quizId]?.bestScore ?? -1) || a.name.localeCompare(b.name)).map(l => {
           const c = l.results[quizId];
           return (
             <li key={l.userId} className="flex items-center justify-between gap-3 py-1.5 text-sm">

@@ -24,6 +24,39 @@ const fmtTime = (iso: string) =>
 const tone = (score: number, total: number) =>
   total > 0 && score === total ? 'text-success' : total > 0 && score * 2 >= total ? 'text-warning' : 'text-danger';
 
+/** Short column headers: "T1" from "Topic 1 quiz: …" (else the topic's title), "Q<n>" when no topic number is found or two quizzes share one. */
+export function quizShortLabels(quizzes: Array<{ title: string; topic: string }>): string[] {
+  const labels = quizzes.map((q, i) => {
+    const m = /\btopic\s*(\d+)/i.exec(q.title) || /\b(?:topic|learning unit|lu)\s*(\d+)/i.exec(q.topic);
+    return m ? `T${m[1]}` : `Q${i + 1}`;
+  });
+  return new Set(labels).size === labels.length ? labels : quizzes.map((_, i) => `Q${i + 1}`);
+}
+
+/**
+ * Leaderboard order: highest total of best scores first, then more quizzes taken, then
+ * fewer attempts, then name. Learners who have taken no quiz come last, unranked.
+ */
+export function rankLearners<L extends { name: string; results: Record<string, QuizCell> }>(learners: L[], quizIds: string[]) {
+  const rows = learners.map(l => {
+    const cells = quizIds.map(id => l.results[id]).filter(Boolean) as QuizCell[];
+    return {
+      learner: l,
+      score: cells.reduce((n, c) => n + c.bestScore, 0),
+      taken: cells.length,
+      attempts: cells.reduce((n, c) => n + c.attempts, 0),
+    };
+  });
+  rows.sort((a, b) => b.score - a.score || b.taken - a.taken || a.attempts - b.attempts || a.learner.name.localeCompare(b.learner.name));
+  let rank = 0;
+  return rows.map((r, i) => {
+    if (r.taken === 0) return { ...r, rank: null as number | null };
+    const prev = rows[i - 1];
+    if (!prev || prev.score !== r.score || prev.taken !== r.taken) rank = i + 1;
+    return { ...r, rank: rank as number | null };
+  });
+}
+
 /**
  * Class page → Quiz Results (beside the Post Course Feedback Summary). Collapsed by default;
  * when opened it loads the class's quiz scores: learners down, quizzes across, the best score
@@ -58,6 +91,9 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
   };
 
   const taken = data ? data.learners.filter(l => Object.keys(l.results).length > 0).length : 0;
+  const labels = data ? quizShortLabels(data.quizzes) : [];
+  const ranked = data ? rankLearners(data.learners, data.quizzes.map(q => q.id)) : [];
+  const maxTotal = data ? data.quizzes.reduce((n, q) => n + q.questionCount, 0) : 0;
 
   return (
     <Card className="p-6">
@@ -93,44 +129,47 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
             <p className="text-sm text-muted italic">No learners in this class yet.</p>
           ) : (
             <>
-              <p className="text-sm text-on-surface-secondary">
-                {taken} of {data.learners.length} learner{data.learners.length === 1 ? '' : 's'} have taken a quiz in this class. Best score shown; hover for the last score and attempts.
+              <p className="text-xs text-on-surface-secondary">
+                {taken} of {data.learners.length} learner{data.learners.length === 1 ? ' has' : 's have'} taken a quiz. Ranked by total of best scores; hover a score for the last score and attempts.
               </p>
               <div className="overflow-x-auto rounded-xl border border-default">
-                <table className="w-full text-sm">
+                <table className="text-sm">
                   <thead className="bg-surface-elevated">
                     <tr>
-                      <th className="px-3 py-2 text-left font-semibold text-on-surface whitespace-nowrap">Learner</th>
-                      {data.quizzes.map(q => (
-                        <th key={q.id} className="px-3 py-2 text-center font-semibold text-on-surface" title={q.topic ? `${q.topic} · ${q.questionCount} questions` : `${q.questionCount} questions`}>
-                          <span className="block max-w-[10rem] mx-auto truncate">{q.title}</span>
+                      <th className="px-2 py-1.5 text-center font-semibold text-on-surface w-8">#</th>
+                      <th className="px-2 py-1.5 text-left font-semibold text-on-surface whitespace-nowrap">Learner</th>
+                      {data.quizzes.map((q, i) => (
+                        <th key={q.id} className="px-2 py-1.5 text-center font-semibold text-on-surface whitespace-nowrap" title={`${q.title} · ${q.questionCount} questions`}>
+                          {labels[i]}
                         </th>
                       ))}
+                      <th className="px-2 py-1.5 text-center font-semibold text-on-surface whitespace-nowrap">Total</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.learners.map(l => (
+                    {ranked.map(({ learner: l, rank, score }) => (
                       <tr key={l.userId} className="border-t border-default">
-                        <td className="px-3 py-2 text-on-surface whitespace-nowrap">{l.name}</td>
+                        <td className="px-2 py-1 text-center text-muted">{rank ?? '–'}</td>
+                        <td className="px-2 py-1 text-on-surface whitespace-nowrap">{l.name}</td>
                         {data.quizzes.map(q => {
                           const c = l.results[q.id];
                           return (
                             <td
                               key={q.id}
-                              className="px-3 py-2 text-center whitespace-nowrap"
-                              title={c ? `Last ${c.lastScore}/${c.lastTotal} · ${c.attempts} attempt${c.attempts === 1 ? '' : 's'} · ${fmtTime(c.lastAt)}` : 'Not attempted'}
+                              className="px-2 py-1 text-center whitespace-nowrap"
+                              title={c ? `${q.title}: last ${c.lastScore}/${c.lastTotal} · ${c.attempts} attempt${c.attempts === 1 ? '' : 's'} · ${fmtTime(c.lastAt)}` : `${q.title}: not attempted`}
                             >
                               {c ? (
-                                <span className={`font-semibold ${tone(c.bestScore, c.bestTotal)}`}>
-                                  {c.bestScore}/{c.bestTotal}
-                                  {c.attempts > 1 && <span className="ml-1 text-xs font-normal text-muted">×{c.attempts}</span>}
-                                </span>
+                                <span className={`font-semibold ${tone(c.bestScore, c.bestTotal)}`}>{c.bestScore}/{c.bestTotal}</span>
                               ) : (
                                 <span className="text-muted">–</span>
                               )}
                             </td>
                           );
                         })}
+                        <td className="px-2 py-1 text-center whitespace-nowrap font-semibold text-on-surface">
+                          {rank ? `${score}/${maxTotal}` : <span className="font-normal text-muted">–</span>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
