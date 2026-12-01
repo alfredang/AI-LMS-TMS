@@ -314,6 +314,15 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
       },
     }),
     autoRecording: link => ensureMeetAutoRecording(link),
+    shareMeet: async (eventId, etag, conferenceData, description) => {
+      await calendar.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+        requestBody: { conferenceData, ...(description === undefined ? {} : { description }) } }, { headers: { 'If-Match': etag } });
+    },
+    storeMeet: async (runId, link) => {
+      await pool.query(`UPDATE course_run SET virtual_meeting_link = $2, virtual_meeting_provider = 'google_meet',
+          virtual_meeting_synced_at = NOW(), updated_at = NOW()
+        WHERE id = $1 AND COALESCE(virtual_meeting_link, '') = ''`, [runId, link]);
+    },
     lock: withRunLock,
   }, { courseRunId: options.courseRunId, now: options.now, dryRun: options.dryRun });
 }

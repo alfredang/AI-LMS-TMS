@@ -43,11 +43,20 @@ const calendar = { events: {
     if (params.requestBody.conferenceData) {
       assert.deepEqual(Object.keys(params.requestBody), ['conferenceData']);
       assert.equal(params.conferenceDataVersion, 1);
+      if (!params.requestBody.conferenceData.createRequest) {
+        // One class, one Meet: the day-one room copied onto another session day.
+        assert.equal(params.requestBody.conferenceData.conferenceSolution.key.type, 'hangoutsMeet');
+        remote.set(params.eventId, { ...remote.get(params.eventId), etag: 'conference-shared',
+          hangoutLink: params.requestBody.conferenceData.entryPoints[0].uri, conferenceData: structuredClone(params.requestBody.conferenceData) });
+        return { data: {} };
+      }
       assert.equal(params.requestBody.conferenceData.createRequest.conferenceSolutionKey.type, 'hangoutsMeet');
       assert.match(params.requestBody.conferenceData.createRequest.requestId, /^lms-/);
       remote.set(params.eventId, { ...remote.get(params.eventId), etag: 'conference-created',
         hangoutLink: meetBehavior === 'success' ? 'https://meet.google.com/abc-defg-hij' : undefined,
         conferenceData: { ...params.requestBody.conferenceData,
+          ...(meetBehavior === 'success' ? { conferenceId: 'abc-defg-hij', conferenceSolution: { key: { type: 'hangoutsMeet' }, name: 'Google Meet' },
+            entryPoints: [{ entryPointType: 'video', uri: 'https://meet.google.com/abc-defg-hij' }] } : {}),
           createRequest: { ...params.requestBody.conferenceData.createRequest, status: { statusCode: meetBehavior } } } });
     } else {
       assert.deepEqual(Object.keys(params.requestBody), ['description']);
@@ -187,21 +196,25 @@ test('existing runtime creates missing Meet conferences conditionally, enables r
   reset(); removeMeet();
   const result = await syncExistingCalendarCourseInfo({ now });
   assert.equal(result.updated, 2); assert.equal(result.errors, 0);
-  assert.equal(patches.filter(p => p.params.requestBody.conferenceData).length, 2);
+  // Day one creates the class's room; day two receives the same room, not one of its own.
+  assert.equal(patches.filter(p => p.params.requestBody.conferenceData?.createRequest).length, 1);
+  assert.equal(patches.filter(p => p.params.requestBody.conferenceData && !p.params.requestBody.conferenceData.createRequest).length, 1);
+  assert.equal(remote.get('day-two')!.hangoutLink, remote.get('day-one')!.hangoutLink);
   assert.equal(patches.filter(p => p.params.requestBody.description).length, 2);
-  assert.equal(recordings.length, 2);
+  assert.equal(recordings.length, 1);
   assert.match(remote.get('day-one')!.description!, /Google Meet: https:\/\/meet.google.com\/abc-defg-hij/);
   assert.match(remote.get('day-one')!.description!, /Updated: 23 Nov 2026, 3:00 PM SGT/);
   assert.equal(remote.get('day-one')!.attendees![0].responseStatus, 'accepted');
   const again = await syncExistingCalendarCourseInfo({ now: new Date('2026-11-23T08:00:00Z') });
-  assert.equal(again.unchanged, 2); assert.equal(patches.length, 4); assert.equal(recordings.length, 2);
+  assert.equal(again.unchanged, 2); assert.equal(patches.length, 4); assert.equal(recordings.length, 1);
 });
 
 test('funded Meet preview uses the existing read-only path and never calls conference creation or recording', async () => {
   reset(); removeMeet(); enabled = false;
   const result = await syncExistingCalendarCourseInfo({ now, dryRun: true });
   assert.equal(result.updated, 0); assert.equal(patches.length, 0); assert.equal(recordings.length, 0);
-  assert.equal(result.details.filter(d => d.meetStatus === 'would_create').length, 2);
+  assert.equal(result.details.filter(d => d.meetStatus === 'would_create').length, 1);
+  assert.equal(result.details.filter(d => d.meetStatus === 'would_share').length, 1);
   assert.ok(result.details.every(d => d.proposedDescription?.includes('Updated: 23 Nov 2026, 3:00 PM SGT')));
 });
 
@@ -209,7 +222,8 @@ test('Google conference failures never stamp a successful update or call auto-re
   reset(); removeMeet(); meetBehavior = 'failure';
   const before = remote.get('day-one')!.description;
   const result = await syncExistingCalendarCourseInfo({ now });
-  assert.equal(result.errors, 2); assert.equal(result.updated, 0);
-  assert.equal(patches.length, 2); assert.equal(recordings.length, 0);
+  // Day two waits for the class's room instead of requesting one of its own.
+  assert.equal(result.errors, 1); assert.equal(result.skipped, 1); assert.equal(result.updated, 0);
+  assert.equal(patches.length, 1); assert.equal(recordings.length, 0);
   assert.equal(remote.get('day-one')!.description, before);
 });

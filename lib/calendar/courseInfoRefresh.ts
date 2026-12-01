@@ -25,6 +25,11 @@ export interface CourseInfoRefreshDependencies {
   /** Uses the same guarded Calendar client and conditional patch as description updates. */
   ensureMeet?(event: Event): Promise<EventMeetResult>;
   autoRecording?(link: string): Promise<{ status: string }>;
+  /** Copies the class's day-one Meet onto another session-day event, with the same guarded
+   * client and conditional patch. A replacement also rewrites the old link in the description. */
+  shareMeet?(eventId: string, etag: string, conferenceData: calendar_v3.Schema$ConferenceData, description?: string): Promise<void>;
+  /** Shows the class's Meet as its Virtual Class Link when the class has none stored yet. */
+  storeMeet?(runId: string, link: string): Promise<void>;
 }
 export interface CourseInfoRefreshResult {
   status: 'ok' | 'skipped';
@@ -48,6 +53,37 @@ const dateOf = (event: Event) => {
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore',
     year: 'numeric', month: '2-digit', day: '2-digit' }).format(date) : '';
 };
+const startOf = (event: Event) => Date.parse(event.start?.dateTime || (event.start?.date ? `${event.start.date}T00:00:00+08:00` : '')) || 0;
+
+/** A class's one Google Meet (user rule, 2026-12-02): the room on its first session day. */
+export interface ClassMeet { eventId: string; date: string; link: string; conferenceData: calendar_v3.Schema$ConferenceData }
+export function classMeetOf(event: Event): ClassMeet | null {
+  const link = eventNativeGoogleMeet(event), conference = event.conferenceData;
+  if (!event.id || !link || !conference?.conferenceId || !conference.entryPoints?.length
+    || conference.conferenceSolution?.key?.type !== 'hangoutsMeet') return null;
+  return { eventId: event.id, date: dateOf(event), link, conferenceData: { conferenceId: conference.conferenceId,
+    conferenceSolution: conference.conferenceSolution, entryPoints: conference.entryPoints } };
+}
+
+/**
+ * What one session-day event needs so the whole class uses the day-one Meet:
+ *   attach  - the event has no room: copy the class's room onto it;
+ *   replace - a later day holds a room of its own: swap it for the class's room, never on
+ *             or before today (a session may be in progress in that room);
+ *   wait    - the class has no room yet and an earlier day creates it first.
+ * A different provider, a pasted-only link or a pending request is left as it is.
+ */
+export function planClassMeet(event: Event, shared: ClassMeet | { creatorId: string } | null, today: string):
+  { action: 'attach' | 'replace'; meet: ClassMeet } | { action: 'wait' } | null {
+  if (!shared || !event.id) return null;
+  const state = eventMeetState(event), open = state === 'missing' || state === 'failed';
+  if ('creatorId' in shared) return shared.creatorId !== event.id && open ? { action: 'wait' } : null;
+  if (shared.eventId === event.id) return null;
+  if (open) return { action: 'attach', meet: shared };
+  const own = eventNativeGoogleMeet(event), date = dateOf(event);
+  return state === 'ready' && own && own !== shared.link && date > today && date > shared.date ? { action: 'replace', meet: shared } : null;
+}
+
 const eligible = (run: CourseInfoRun) => run.active && /^TGS-\d+$/i.test(run.courseCode || '')
   && (!run.courseRunId || /^\d+$/.test(run.courseRunId));
 function identify(event: Event, runs: CourseInfoRun[], inventory: Event[]): { run?: CourseInfoRun; conflict?: string } {
@@ -215,6 +251,48 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     catch { return { ...run, coursewareUrl: null }; } // Other verified fields can still be completed.
   };
   const checksMeet = (run: CourseInfoRun) => !!deps.ensureMeet && /^\d+$/.test(run.courseRunId || '');
+  // One Meet per class: day one's room is copied to the other session days.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(options.now || new Date());
+  const ordered = [...events].sort((a, b) => startOf(a) - startOf(b));
+  let members: Map<string, Event[]> | undefined;
+  const membersOf = (runId: string) => {
+    if (!members) {
+      members = new Map();
+      for (const entry of ordered) {
+        if (!entry.id || entry.status === 'cancelled') continue;
+        if (!options.courseRunId && mmsEventCodes(entry).some(code => /^C\d+$/.test(code))) continue;
+        const found = identify(entry, runs, events);
+        if (found.run && !found.conflict) members.set(found.run.id, [...(members.get(found.run.id) || []), entry]);
+      }
+    }
+    return members.get(runId) || [];
+  };
+  const classMeets = new Map<string, Promise<ClassMeet | { creatorId: string } | null>>();
+  const classMeet = (run: CourseInfoRun) => {
+    if (!classMeets.has(run.id)) classMeets.set(run.id, (async () => {
+      const group = membersOf(run.id), first = group[0] ? dateOf(group[0]) : '';
+      // A class already under way: its earlier days are outside this inventory window.
+      const earlier = run.mappings.filter(m => first && m.date < first && !group.some(e => e.id === m.eventId))
+        .sort((a, b) => a.date < b.date ? -1 : 1).slice(0, 5);
+      for (const mapping of earlier) {
+        const meet = await deps.get(mapping.eventId).then(e => e.status === 'cancelled' ? null : classMeetOf(e)).catch(() => null);
+        if (meet) return meet;
+      }
+      for (const entry of group) { const meet = classMeetOf(entry); if (meet) return meet; }
+      const creator = group.find(entry => ['missing', 'pending', 'failed'].includes(eventMeetState(entry)));
+      return creator?.id ? { creatorId: creator.id } : null;
+    })().then(async found => { if (found && 'link' in found) await storeClassMeet(run, found.link); return found; }));
+    return classMeets.get(run.id)!;
+  };
+  const stored = new Set<string>();
+  const storeClassMeet = async (run: CourseInfoRun, link: string) => {
+    if (options.dryRun || !deps.storeMeet || stored.has(run.id)) return;
+    stored.add(run.id);
+    await deps.storeMeet(run.id, link).catch(() => undefined); // The daily calendar sync stores it as well.
+  };
+  const sharePlan = async (event: Event, run: CourseInfoRun) =>
+    deps.shareMeet && checksMeet(run) ? planClassMeet(event, await classMeet(run), today) : null;
   const describe = async (event: Event, run: CourseInfoRun) => {
     const update = enrichCalendarCourseDescription(event.description, await withCourseware(run), options.now);
     const link = checksMeet(run) && eventGoogleMeet(event);
@@ -222,7 +300,7 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     const description = addCalendarMeetDescription(update.description, link, options.now);
     return description === update.description ? update : { ...update, status: 'updated' as const, description };
   };
-  for (const event of events) {
+  for (const event of ordered) {
     if (!event.id || event.status === 'cancelled') continue;
     const eventCodes = mmsEventCodes(event);
     const isMms = !options.courseRunId && eventCodes.some(code => /^C\d+$/.test(code));
@@ -249,7 +327,8 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     if (!match.run) { count('skipped'); if (isMms) record(event, 'skipped', match.reason); continue; }
     const initial = await describe(event, match.run);
     if (initial.status === 'conflict') { count('conflicts'); record(event, 'conflict', initial.reason, match.run); continue; }
-    if (initial.status === 'unchanged' && (!checksMeet(match.run) || eventMeetState(event) === 'ready')) {
+    if (initial.status === 'unchanged' && (!checksMeet(match.run) || eventMeetState(event) === 'ready')
+      && !(await sharePlan(event, match.run))) {
       count('unchanged'); if (isMms) record(event, 'unchanged', match.reason, match.run); continue;
     }
     try {
@@ -269,6 +348,29 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
           count('conflicts'); record(event, 'conflict', update.reason, current.run); return;
         }
         const meeting: { meetStatus?: string; autoRecordingStatus?: string } = {};
+        const plan = await sharePlan(fresh, current.run);
+        let sharedStatus = '';
+        if (plan && options.dryRun) {
+          count('skipped'); record(event, 'would_update', undefined, current.run, stampCalendarDescriptionUpdate(update.description, options.now),
+            { meetStatus: plan.action === 'replace' ? 'would_replace' : 'would_share' }); return;
+        }
+        if (plan?.action === 'wait') {
+          count('skipped'); record(event, 'skipped', 'waiting_for_class_meet', current.run, undefined, { meetStatus: 'waiting' }); return;
+        }
+        if (plan) {
+          if (!fresh.etag) { count('conflicts'); record(event, 'conflict', 'missing_event_version', current.run); return; }
+          const previous = eventNativeGoogleMeet(fresh);
+          const swapped = plan.action === 'replace' && previous && fresh.description
+            ? fresh.description.replace(new RegExp(previous.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), plan.meet.link) : undefined;
+          await deps.shareMeet!(event.id!, fresh.etag, plan.meet.conferenceData,
+            swapped !== undefined && swapped !== fresh.description ? stampCalendarDescriptionUpdate(swapped, options.now) : undefined);
+          fresh = await deps.get(event.id!);
+          if (fresh.id !== event.id || fresh.status === 'cancelled' || eventNativeGoogleMeet(fresh) !== plan.meet.link) throw new Error('class_meet_readback_mismatch');
+          sharedStatus = plan.action === 'replace' ? 'replaced' : 'shared';
+          meeting.meetStatus = sharedStatus;
+          update = await describe(fresh, current.run);
+          if (update.status === 'conflict') { count('conflicts'); record(event, 'conflict', update.reason, current.run, undefined, meeting); return; }
+        }
         if (checksMeet(current.run)) {
           const state = eventMeetState(fresh);
           if (state === 'conflict') { count('conflicts'); record(event, 'conflict', 'existing_conference_not_replaceable', current.run, undefined, { meetStatus: state }); return; }
@@ -286,6 +388,12 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
               record(event, meet.status, `meet_creation_${meet.status}`, current.run, undefined, meeting); return;
             }
             fresh = meet.event;
+            if (sharedStatus) meeting.meetStatus = sharedStatus;
+            // A room just created on the class's first day is the one its other days copy.
+            else if (state !== 'ready') {
+              const made = classMeetOf(fresh), known = await classMeet(current.run);
+              if (made && (!known || 'creatorId' in known)) { classMeets.set(current.run.id, Promise.resolve(made)); await storeClassMeet(current.run, made.link); }
+            }
             // Conference creation can finish asynchronously; validate source and
             // identity again before stamping or changing any description.
             const latest = identify(fresh, await deps.runs(), events.map(e => e.id === fresh.id ? fresh : e));
@@ -300,7 +408,11 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
             }
           }
         }
-        if (update.status === 'unchanged') { count('unchanged'); return; }
+        if (update.status === 'unchanged') {
+          if (sharedStatus) { count('updated'); record(event, 'updated', match.reason, current.run, undefined, meeting); }
+          else count('unchanged');
+          return;
+        }
         if (options.dryRun) { count('skipped'); record(event, 'would_update', match.reason, current.run, update.description); return; }
         if (!fresh.etag) { count('conflicts'); record(event, 'conflict', 'missing_event_version', current.run); return; }
         await deps.patch(event.id!, update.description, fresh.etag);
