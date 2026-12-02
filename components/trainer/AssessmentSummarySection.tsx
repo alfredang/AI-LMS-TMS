@@ -486,7 +486,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
     const stalePdfCount = learners.filter(l => pdfIsStale(l.record)).length;
 
     return (
-        <ContentSection title="Assessment Summary Record (Virtual Class)" collapsible defaultOpen={userRole !== UserRole.Trainer}>
+        <ContentSection title="Assessment Summary Record" collapsible defaultOpen={userRole !== UserRole.Trainer}>
             <div className="space-y-4">
                 {templateUrl && (
                     <a
@@ -612,7 +612,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <span className="text-[11px] text-muted">
                                     Learner {learnerSignedCount}/{learners.length} · Trainer {trainerSignedCount}/{learners.length} · Both {bothSignedCount}/{learners.length}
                                 </span>
-                                {/* How-to video for signing the ASR online (virtual classes) */}
+                                {/* How-to video for signing the ASR online */}
                                 <button
                                     type="button"
                                     onClick={() => setShowSignDemo(true)}
@@ -853,14 +853,14 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                 </details>
             </div>
 
-            {/* Trainer demo: signing the Assessment Summary Record online (virtual classes only) */}
+            {/* Trainer demo: signing the Assessment Summary Record online (every class) */}
             {showSignDemo && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={() => setShowSignDemo(false)}>
                     <div className="relative bg-surface rounded-2xl shadow-2xl p-4 w-full max-w-4xl mx-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between mb-3 px-1">
                             <div>
                                 <h3 className="text-base font-bold text-on-surface">Demo: Sign the Assessment Summary Record online</h3>
-                                <p className="text-xs text-muted">Virtual classes only — physical classes keep the printed record.</p>
+                                <p className="text-xs text-muted">Every learner and trainer signs online, for every class.</p>
                             </div>
                             <button
                                 onClick={() => setShowSignDemo(false)}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/router';
 import { useLms } from '../../contexts/LmsContext';
 import { Icon, IconName } from '../ui/Icon';
 import { AssessorSignatureDialog, AssessorRecord } from './AssessorSignatureForm';
@@ -59,7 +60,12 @@ const METHOD_INFO: Record<string, { abbr: string; label: string }> = {
   assignment: { abbr: 'AS', label: 'Assignment' },
 };
 
+// URL query param holding the selected class (course run UUID), so a page
+// refresh reopens the same class's roster instead of an empty selector.
+const GRADING_RUN_PARAM = 'gradingRunId';
+
 const AssessmentGrading: React.FC = () => {
+  const router = useRouter();
   const { currentUser, pendingGradingCourseRunId, setPendingGradingCourseRunId, loadCourseData } = useLms();
   // Course the trainer navigated from (stashed by CourseDetail's Assessment Grading
   // link) — drives the "Back to Class" button, same pattern as E-Attendance.
@@ -155,6 +161,31 @@ const AssessmentGrading: React.FC = () => {
       setPendingGradingCourseRunId(null);
     }
   }, [pendingGradingCourseRunId, classes, loadingClasses]);
+
+  // Refresh: reselect the class named in the URL once the class list has loaded.
+  // Until this has run, the URL param is left alone (it has not been read yet).
+  const [urlRunRestored, setUrlRunRestored] = useState(false);
+  useEffect(() => {
+    if (urlRunRestored || !router.isReady || loadingClasses || classes.length === 0) return;
+    setUrlRunRestored(true);
+    if (pendingGradingCourseRunId || selectedCourseRunId) return;
+    const fromUrl = router.query[GRADING_RUN_PARAM];
+    if (typeof fromUrl !== 'string' || !fromUrl) return;
+    const match = classes.find(c => c.run_id === fromUrl || c.run_code === fromUrl);
+    if (match) setSelectedCourseRunId(match.run_id);
+  }, [urlRunRestored, router.isReady, loadingClasses, classes, pendingGradingCourseRunId, selectedCourseRunId]);
+
+  // Keep the URL in step with the selected class (replace, so choosing classes
+  // does not pile up browser history entries).
+  useEffect(() => {
+    if (!router.isReady || !urlRunRestored) return;
+    const current = typeof router.query[GRADING_RUN_PARAM] === 'string' ? router.query[GRADING_RUN_PARAM] : '';
+    if (current === selectedCourseRunId) return;
+    const query: Record<string, any> = { ...router.query };
+    if (selectedCourseRunId) query[GRADING_RUN_PARAM] = selectedCourseRunId;
+    else delete query[GRADING_RUN_PARAM];
+    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+  }, [selectedCourseRunId, router.isReady, urlRunRestored]);
 
   const fetchStudents = (silent = false) => {
     if (!selectedCourseRunId) return;
