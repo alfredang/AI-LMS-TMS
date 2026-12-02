@@ -9,6 +9,15 @@ import {
 } from './sfcImportDb';
 import { verifySfcInvoiceMatch } from './sfcInvoiceVerify';
 import { realApplicationId } from '@/lib/daApplicationId';
+import {
+  newSfcLookupCache,
+  findClaimReceipts,
+  findSfcCaInvoiceForEnrolment,
+  findInvoiceByDocNumber,
+  describeReceipt,
+  type ClaimReceipt,
+  type QbInvoiceHit,
+} from './sfcClaimLookup';
 
 // Unwrapped variant — these call sites want the QBO payload, not the envelope.
 import { callQbProxyData as callQbProxy } from '@/lib/quickbooks/qbProxyClient';
@@ -177,83 +186,6 @@ async function qbFindInvoiceByDocNumber(apps: string[], docNumber: string): Prom
     }
   }
   return null;
-}
-
-type ClaimOnTcCache = {
-  paymentsByRef: Map<string, Promise<any[]>>;
-  invoices: Map<string, Promise<any | null>>;
-};
-
-/**
- * Read-only: was this claim already received on the learner's Customer (TC) invoice — the way
- * claims were received before SFC-CA invoices existed (most Jan-2026 payouts for 2025 courses)?
- * Looks for a QuickBooks payment whose PaymentRefNum is this claim's payout ID with a line of
- * exactly the claim amount linked to a TC invoice, and accepts it only if that TC passes the
- * strict content check (NRIC, course reference, course date AND course run all in its text) and
- * it is the only such TC. Used solely to report a row as already applied instead of unmatched —
- * it never creates or changes anything in QuickBooks.
- */
-export async function findClaimAlreadyReceivedOnTc(input: {
-  apps: string[];
-  payoutRequestId: string;
-  claimAmount: number;
-  enrolmentId: string;
-  individualNric: string;
-  courseRefNumber: string;
-  courseStartDateIso: string | null;
-  courseRunId: string | null;
-  cache: ClaimOnTcCache;
-}): Promise<{ app: string; invoiceId: string; docNumber: string; balance: number; paymentId: string } | null> {
-  const ref = String(input.payoutRequestId || '').trim();
-  if (!ref || !input.courseStartDateIso || !input.courseRunId || !(input.claimAmount > 0)) return null;
-
-  const hits = new Map<string, { app: string; invoiceId: string; docNumber: string; balance: number; paymentId: string }>();
-  for (const app of input.apps) {
-    const key = `${app}|${ref}`;
-    if (!input.cache.paymentsByRef.has(key)) {
-      input.cache.paymentsByRef.set(key, (async () => {
-        try {
-          const data = await callQbProxy({
-            action: 'query', entity: 'payment', app,
-            query: `SELECT * FROM Payment WHERE PaymentRefNum = '${escapeQbQueryString(ref)}' MAXRESULTS 1000`,
-          });
-          const rows = data?.QueryResponse?.Payment;
-          return Array.isArray(rows) ? rows : rows ? [rows] : [];
-        } catch {
-          return [];
-        }
-      })());
-    }
-    const payments = await input.cache.paymentsByRef.get(key)!;
-    for (const p of payments) {
-      const lines = Array.isArray(p?.Line) ? p.Line : p?.Line ? [p.Line] : [];
-      for (const ln of lines) {
-        if (Math.abs(Number(ln?.Amount) - input.claimAmount) > 0.005) continue;
-        const linked = Array.isArray(ln?.LinkedTxn) ? ln.LinkedTxn : ln?.LinkedTxn ? [ln.LinkedTxn] : [];
-        for (const t of linked) {
-          if (String(t?.TxnType || '') !== 'Invoice') continue;
-          const invKey = `${app}|${t.TxnId}`;
-          if (!input.cache.invoices.has(invKey)) input.cache.invoices.set(invKey, qbGetInvoiceById(app, String(t.TxnId)));
-          const inv = await input.cache.invoices.get(invKey)!;
-          if (!inv || !/^TC/i.test(String(inv.docNumber || ''))) continue;
-          const verify = await verifySfcInvoiceMatch({
-            invoiceRaw: inv.raw,
-            docNumber: inv.docNumber,
-            matchedEnrolmentId: input.enrolmentId,
-            excelNric: input.individualNric,
-            excelCourseRef: input.courseRefNumber,
-            courseStartDateIso: input.courseStartDateIso,
-            courseRunId: input.courseRunId,
-          });
-          if (!verify.ok) continue;
-          hits.set(`${app}|${t.TxnId}`, { app, invoiceId: String(t.TxnId), docNumber: String(inv.docNumber), balance: inv.balance, paymentId: String(p.Id) });
-        }
-      }
-    }
-    if (hits.size > 0) break;
-  }
-  // More than one verified TC carrying this exact payout + amount is ambiguous — never guess.
-  return hits.size === 1 ? Array.from(hits.values())[0] : null;
 }
 
 /**
@@ -495,7 +427,8 @@ export async function sfcStage1ParseMatchAndPersist(input: {
   ]);
 
   const appOverride = (process.env.QBO_GRANT_IMPORT_APP || 'app1').trim() || 'app1';
-  const claimOnTcCache: ClaimOnTcCache = { paymentsByRef: new Map(), invoices: new Map() };
+  const qbApps = appOverride === 'app2' ? ['app2', 'app1'] : ['app1', 'app2'];
+  const lookupCache = newSfcLookupCache();
 
   const totalRows = paidRows.length;
   const counts = {
@@ -656,40 +589,53 @@ export async function sfcStage1ParseMatchAndPersist(input: {
     const daApplicationId = match.da_application_id ? String(match.da_application_id) : null;
     const daSfcInvoiceId = match.da_sfc_invoice_id ? String(match.da_sfc_invoice_id) : null;
 
-    // Used only where this row would otherwise be reported "unmatched" for want of a target
-    // invoice: if the claim was already received on the learner's TC (old way), record it as
-    // already applied against that TC + payment instead. Read-only — see findClaimAlreadyReceivedOnTc.
-    const insertIfAlreadyReceivedOnTc = async (): Promise<boolean> => {
-      const onTc = await findClaimAlreadyReceivedOnTc({
-        apps: appOverride === 'app2' ? ['app2', 'app1'] : ['app1', 'app2'],
+    // Has TPG's money for this claim already been received on one of this learner's invoices
+    // (SFC-CA under any of the enrolment's applications, or the TC the old way), with the payout
+    // ID OR the claim ID as reference? Read-only, memoized per row — see sfcClaimLookup.ts.
+    let receiptsMemo: Promise<ClaimReceipt[]> | null = null;
+    const getReceipts = (): Promise<ClaimReceipt[]> =>
+      (receiptsMemo ??= findClaimReceipts({
+        apps: qbApps,
         payoutRequestId,
+        claimId,
         claimAmount,
         enrolmentId,
-        individualNric,
-        courseRefNumber,
+        primaryApplicationId: daApplicationId,
+        nric: individualNric,
+        courseRef: courseRefNumber,
         courseStartDateIso: parseDisbursementDate(courseStartDate),
         courseRunId: match.course_run_id ? String(match.course_run_id).trim() : null,
-        cache: claimOnTcCache,
-      });
-      if (!onTc) return false;
-      counts.already_applied_count++;
+        cache: lookupCache,
+      }));
+
+    // Used where this row would otherwise be reported "unmatched"/"needs review" for want of a
+    // usable target invoice: if the claim's money is already on exactly one of the learner's own
+    // invoices, record the row as already applied against it. Money found on MORE than one of
+    // them is reported for a person to check (recorded twice), never guessed.
+    const insertIfAlreadyReceived = async (context: string | null): Promise<boolean> => {
+      const receipts = await getReceipts();
+      if (receipts.length === 0) return false;
+      const one = receipts.length === 1 ? receipts[0] : null;
+      const status = one ? 'already_applied' : 'needs_review';
+      if (one) counts.already_applied_count++;
+      else counts.needs_review_count++;
       await insertSfcImportRow({
         ...baseFields,
-        match_status: 'already_applied',
+        match_status: status,
         matched_enrolment_id: enrolmentId,
         matched_ssg_claim_id: ssgClaimRowId,
         sponsorship_type: sponsorshipType,
         da_application_id: daApplicationId,
         da_sfc_invoice_id: daSfcInvoiceId,
-        main_qbo_invoice_id: onTc.invoiceId,
-        main_qbo_doc_number: onTc.docNumber,
-        matched_qbo_invoice_id: onTc.invoiceId,
-        matched_qbo_doc_number: onTc.docNumber,
-        matched_qbo_invoice_balance: onTc.balance,
-        matched_qb_payment_id: onTc.paymentId,
-        validation_errors: [
-          `Already received on Customer invoice ${onTc.docNumber} (QB payment ${onTc.paymentId}, payout ${payoutRequestId}, $${claimAmount.toFixed(2)})${isDa ? ' — no SFC-CA invoice; received the old way on the TC' : ''}`,
-        ],
+        main_qbo_invoice_id: one && /^TC/i.test(one.docNumber) ? one.invoiceId : null,
+        main_qbo_doc_number: one && /^TC/i.test(one.docNumber) ? one.docNumber : null,
+        matched_qbo_invoice_id: one ? one.invoiceId : null,
+        matched_qbo_doc_number: one ? one.docNumber : null,
+        matched_qbo_invoice_balance: one ? one.balance : null,
+        matched_qb_payment_id: one ? one.paymentId : null,
+        validation_errors: one
+          ? [`Already received on ${describeReceipt(one, claimAmount)}${context ? ` — ${context}` : ''}`]
+          : [`This claim's money is recorded on ${receipts.length} invoices: ${receipts.map((r) => describeReceipt(r, claimAmount)).join('; ')} — check for a double receipt before doing anything`],
         apply_status: null,
         apply_error: null,
       });
@@ -778,10 +724,20 @@ export async function sfcStage1ParseMatchAndPersist(input: {
 
     // DA rows: if we don't have the supplemental invoice id stored yet, try to find the existing SFC-CA invoice in QB
     // so the preview can correctly show "QB paid" (balance=0) without requiring an FMS apply.
+    // Searches SFC-{id} for EVERY real application id on this enrolment (a re-submitted
+    // application can leave the invoice numbered with the other one), plus any stored id.
+    let sfcCaAmbiguous: QbInvoiceHit[] = [];
     if (isDa && !qboInvoiceId && daApplicationId) {
-      const apps = appOverride === 'app2' ? ['app2', 'app1'] : ['app1', 'app2'];
-      const desiredDocNumber = `SFC-${String(daApplicationId).trim().toUpperCase()}`;
-      const found = await qbFindInvoiceByDocNumber(apps, desiredDocNumber);
+      const { hit: found, ambiguous } = await findSfcCaInvoiceForEnrolment({
+        apps: qbApps,
+        enrolmentId,
+        primaryApplicationId: daApplicationId,
+        claimId,
+        nric: individualNric,
+        courseRef: courseRefNumber,
+        cache: lookupCache,
+      });
+      sfcCaAmbiguous = ambiguous;
       if (found?.id) {
         qboInvoiceId = found.id;
         qboDocNumber = found.docNumber;
@@ -804,7 +760,31 @@ export async function sfcStage1ParseMatchAndPersist(input: {
     // creates one, so say plainly that none was found rather than falling through with no invoice
     // attached (da_auto_enrol_error is surfaced when we have it, since it usually explains why).
     if (isDa && !qboInvoiceId) {
-      if (await insertIfAlreadyReceivedOnTc()) continue;
+      if (sfcCaAmbiguous.length > 0) {
+        counts.needs_review_count++;
+        await insertSfcImportRow({
+          ...baseFields,
+          match_status: 'needs_review',
+          matched_enrolment_id: enrolmentId,
+          matched_ssg_claim_id: ssgClaimRowId,
+          sponsorship_type: sponsorshipType,
+          da_application_id: daApplicationId,
+          da_sfc_invoice_id: daSfcInvoiceId,
+          main_qbo_invoice_id: null,
+          main_qbo_doc_number: null,
+          matched_qbo_invoice_id: null,
+          matched_qbo_doc_number: null,
+          matched_qbo_invoice_balance: null,
+          matched_qb_payment_id: null,
+          validation_errors: [
+            `More than one SFC-CA invoice in QuickBooks belongs to this enrolment (${sfcCaAmbiguous.map((h) => `${h.docNumber} balance ${h.balance.toFixed(2)}`).join(', ')}) — possible duplicate, check before receiving`,
+          ],
+          apply_status: null,
+          apply_error: null,
+        });
+        continue;
+      }
+      if (await insertIfAlreadyReceived('no SFC-CA invoice for this DA enrolment; the claim was received on the invoice above')) continue;
       counts.unmatched_count++;
       const genErr = match.da_auto_enrol_error ? String(match.da_auto_enrol_error) : null;
       await insertSfcImportRow({
@@ -904,7 +884,7 @@ export async function sfcStage1ParseMatchAndPersist(input: {
           // backfill is best-effort — proceed regardless
         }
       } else {
-        if (await insertIfAlreadyReceivedOnTc()) continue;
+        if (await insertIfAlreadyReceived(null)) continue;
         counts.unmatched_count++;
         await insertSfcImportRow({
           ...baseFields,
@@ -929,6 +909,7 @@ export async function sfcStage1ParseMatchAndPersist(input: {
     }
 
     let qboInvoiceBalance: number | null = null;
+    let receiptPaymentId: string | null = null;
     let resolvedMatchStatus = 'ready';
     const reviewReasons: string[] = [];
     // DA-only, reference-only: the Customer (TC) invoice for the "Customer Invoice No" column.
@@ -952,9 +933,56 @@ export async function sfcStage1ParseMatchAndPersist(input: {
         if (invData !== null) break;
       }
 
+      // The cached id no longer exists in QuickBooks (invoice deleted or re-created under a new
+      // id). Search again the way a person would: DA -> the enrolment's SFC-CA under any of its
+      // application ids; non-DA -> the cached Customer invoice DocNumber. Whatever is found still
+      // goes through the same content verification below; caches are refreshed best-effort.
+      const staleInvoiceId = invData === null ? qboInvoiceId : null;
       if (invData === null) {
+        let recovered: QbInvoiceHit | null = null;
+        if (isDa) {
+          recovered = (await findSfcCaInvoiceForEnrolment({
+            apps: qbApps, enrolmentId, primaryApplicationId: daApplicationId, claimId,
+            nric: individualNric, courseRef: courseRefNumber, cache: lookupCache,
+          })).hit;
+        } else {
+          const cachedDoc = mainDocNumber || match.invoice_no || null;
+          if (cachedDoc && /^TC/i.test(String(cachedDoc))) recovered = await findInvoiceByDocNumber(qbApps, cachedDoc);
+        }
+        if (recovered) {
+          qboInvoiceId = recovered.id;
+          invData = {
+            balance: recovered.balance,
+            customerRef: recovered.raw?.CustomerRef?.value ? String(recovered.raw.CustomerRef.value) : '',
+            docNumber: recovered.docNumber,
+            raw: recovered.raw,
+          };
+          try {
+            if (isDa) {
+              await pool.query(
+                `UPDATE public.da_application SET sfc_invoice_id = $2::varchar
+                 WHERE LOWER(TRIM(COALESCE(enrolment_id,''))) = LOWER(TRIM($1::text)) AND sfc_invoice_id::text = $3::text`,
+                [enrolmentId, recovered.id, staleInvoiceId]
+              );
+            } else {
+              await pool.query(
+                `UPDATE public.invoice_jobs SET qbo_invoice_id = $2::varchar, qbo_doc_number = $3::varchar, updated_at = now()
+                 WHERE LOWER(TRIM(enrolment_id)) = LOWER(TRIM($1::text)) AND qbo_invoice_id::text = $4::text`,
+                [enrolmentId, recovered.id, recovered.docNumber, staleInvoiceId]
+              );
+            }
+          } catch {
+            // best-effort cache refresh
+          }
+        }
+      }
+
+      if (invData === null) {
+        // Nothing to re-find: the money may still have been received on another of the
+        // learner's invoices (e.g. the SFC-CA was removed and the claim received on the TC).
+        if (await insertIfAlreadyReceived(`the invoice this enrolment was linked to (id ${staleInvoiceId}${qboDocNumber ? `, ${qboDocNumber}` : ''}) no longer exists in QuickBooks`)) continue;
         resolvedMatchStatus = 'needs_review';
-        reviewReasons.push(`Could not read invoice ${qboInvoiceId} from QuickBooks (app1/app2) to verify it`);
+        reviewReasons.push(`Invoice ${qboDocNumber || ''} (id ${qboInvoiceId}) no longer exists in QuickBooks (deleted or re-created), no replacement was found, and this claim's money is not on any of the learner's invoices`);
         // The doc number shown below is only ever derived/cached (e.g. "SFC-{applicationId}"),
         // never actually confirmed to exist in QuickBooks when we land here — showing it bare
         // implies a confirmed match that never happened. Mark it explicitly so Finance doesn't
@@ -975,6 +1003,9 @@ export async function sfcStage1ParseMatchAndPersist(input: {
           claimId,
         });
         if (!verify.ok) {
+          // The linked invoice is the wrong one (e.g. an old 2018/2020 invoice sharing the
+          // enrolment's last 6 digits). The claim may still be received on the right invoice.
+          if (await insertIfAlreadyReceived(`the invoice cached for this enrolment (${invData.docNumber || qboDocNumber}) is not this claim's invoice`)) continue;
           resolvedMatchStatus = 'needs_review';
           reviewReasons.push(verify.reason);
           // Same principle as the "not found" case above: an invoice that verification rejected
@@ -995,6 +1026,18 @@ export async function sfcStage1ParseMatchAndPersist(input: {
           );
           if (storedQbPaymentId && linkedPaymentIds.has(String(storedQbPaymentId))) {
             resolvedMatchStatus = 'already_applied';
+          } else if ((await getReceipts()).length === 1) {
+            const r = (await getReceipts())[0];
+            resolvedMatchStatus = 'already_applied';
+            receiptPaymentId = r.paymentId;
+            if (r.invoiceId !== qboInvoiceId) {
+              qboInvoiceId = r.invoiceId;
+              qboDocNumber = r.docNumber;
+              qboInvoiceBalance = r.balance;
+            }
+            reviewReasons.push(
+              `Already received on ${describeReceipt(r, claimAmount)}${r.balance > 0.005 ? ` — that invoice still has ${r.balance.toFixed(2)} open for something other than this claim's payout; check it separately` : ''}`
+            );
           } else {
             resolvedMatchStatus = 'needs_review';
             reviewReasons.push(
@@ -1039,6 +1082,22 @@ export async function sfcStage1ParseMatchAndPersist(input: {
       );
     }
 
+    // Never offer to receive (or to generate an SFC-CA for) a claim whose money is already
+    // recorded: same invoice -> already applied; another invoice -> a person must look.
+    if (resolvedMatchStatus === 'ready') {
+      const receipts = await getReceipts();
+      if (receipts.length === 1 && receipts[0].invoiceId === qboInvoiceId) {
+        resolvedMatchStatus = 'already_applied';
+        receiptPaymentId = receipts[0].paymentId;
+        reviewReasons.push(`Already received on ${describeReceipt(receipts[0], claimAmount)}${(qboInvoiceBalance ?? 0) > 0.005 ? ` — invoice still has ${(qboInvoiceBalance ?? 0).toFixed(2)} open for something other than this claim's payout` : ''}`);
+      } else if (receipts.length > 0) {
+        resolvedMatchStatus = 'needs_review';
+        reviewReasons.push(
+          `This claim's money is already recorded on ${receipts.map((r) => describeReceipt(r, claimAmount)).join('; ')}${qboInvoiceId ? `, not on ${qboDocNumber || qboInvoiceId}` : ''} — do not receive it again; check which invoice should hold it`
+        );
+      }
+    }
+
     if (resolvedMatchStatus === 'already_applied') {
       counts.already_applied_count++;
     } else if (resolvedMatchStatus === 'needs_review') {
@@ -1070,7 +1129,7 @@ export async function sfcStage1ParseMatchAndPersist(input: {
       matched_qbo_invoice_id: qboInvoiceId,
       matched_qbo_doc_number: qboDocNumber,
       matched_qbo_invoice_balance: qboInvoiceBalance,
-      matched_qb_payment_id: storedQbPaymentId,
+      matched_qb_payment_id: receiptPaymentId ?? storedQbPaymentId,
       validation_errors: reviewReasons,
       apply_status: null,
       apply_error: null,

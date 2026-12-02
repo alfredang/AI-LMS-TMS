@@ -6,6 +6,12 @@ import { requireSfcImportSchema } from '@/lib/services/sfcImport/sfcImportDb';
 import { callQbProxy } from '@/lib/quickbooks/qbProxyClient';
 import { verifySfcInvoiceMatch } from '@/lib/services/sfcImport/sfcInvoiceVerify';
 import { realApplicationId } from '@/lib/daApplicationId';
+import {
+  newSfcLookupCache,
+  findSfcCaInvoiceForEnrolment,
+  findClaimReceipts,
+  describeReceipt,
+} from '@/lib/services/sfcImport/sfcClaimLookup';
 
 function escapeQbQueryString(value: string): string {
   return value.replace(/'/g, "''");
@@ -83,6 +89,30 @@ async function upsertInvoiceJobsCache(enrolmentId: string, qboInvoiceId: string,
      VALUES ($1::text, COALESCE($2::uuid, gen_random_uuid()), $3::text, $4::text, 'done', $5::varchar, $6::varchar)
      ON CONFLICT (enrolment_id) DO UPDATE SET qbo_invoice_id=EXCLUDED.qbo_invoice_id, qbo_doc_number=EXCLUDED.qbo_doc_number, status='done', updated_at=now()`,
     [enrolmentId, enrRow?.user_id || null, enrRow?.learner_email || '', enrRow?.course_code || '', qboInvoiceId, qboDocNumber]
+  );
+}
+
+/** Sets a row's outcome when no new invoice link is being made (already received / needs review). */
+async function setRowStatus(
+  batchId: number,
+  rowId: number,
+  status: 'already_applied' | 'needs_review',
+  qboInvoiceId: string | null,
+  qboDocNumber: string | null,
+  qbPaymentId: string | null,
+  reasons: string[]
+): Promise<void> {
+  await pool.query(
+    `UPDATE public.sfc_import_rows SET
+       match_status = $3::varchar,
+       matched_qbo_invoice_id = COALESCE($4::varchar, matched_qbo_invoice_id),
+       matched_qbo_doc_number = COALESCE($5::varchar, matched_qbo_doc_number),
+       matched_qb_payment_id = COALESCE($6::varchar, matched_qb_payment_id),
+       validation_errors = $7::jsonb,
+       apply_status = NULL,
+       apply_error = NULL
+     WHERE id = $1::int AND batch_id = $2::int`,
+    [rowId, batchId, status, qboInvoiceId, qboDocNumber, qbPaymentId, JSON.stringify(reasons)]
   );
 }
 
@@ -232,12 +262,20 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // wrong invoice TYPE even when NRIC/course content genuinely matches the learner.
     const r = await pool.query(
       `SELECT sr.id, sr.claim_id, sr.matched_enrolment_id, sr.individual_nric, sr.course_reference_number,
+              sr.payout_request_id, sr.claim_amount::float AS claim_amount,
               da.application_id AS da_application_id,
               NULLIF(TRIM(se.course_run_id::text), '') AS course_run_id,
               ${RUN_START_NORM_SQL} AS course_start_date_iso
        FROM public.sfc_import_rows sr
-       LEFT JOIN public.da_application da
-         ON LOWER(TRIM(COALESCE(da.enrolment_id,''))) = LOWER(TRIM(COALESCE(sr.matched_enrolment_id,'')))
+       -- LATERAL + LIMIT 1: an enrolment can have several da_application rows (re-submitted
+       -- application). A plain join processed the same row twice and the second pass could
+       -- overwrite the first pass's correct SFC-CA with the TC. Every application id is still
+       -- searched (findSfcCaInvoiceForEnrolment), so picking one here loses nothing.
+       LEFT JOIN LATERAL (
+         SELECT da2.application_id FROM public.da_application da2
+         WHERE LOWER(TRIM(COALESCE(da2.enrolment_id,''))) = LOWER(TRIM(COALESCE(sr.matched_enrolment_id,'')))
+         ORDER BY da2.created_at DESC LIMIT 1
+       ) da ON true
        LEFT JOIN public.ssg_enrolments se
          ON LOWER(TRIM(COALESCE(se.enrolment_id,''))) = LOWER(TRIM(COALESCE(sr.matched_enrolment_id,'')))
        WHERE sr.batch_id = $1::int
@@ -254,6 +292,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       matched_enrolment_id: string;
       individual_nric: string | null;
       course_reference_number: string | null;
+      payout_request_id: string | null;
+      claim_amount: number | null;
       da_application_id: string | null;
       course_run_id: string | null;
       course_start_date_iso: string | null;
@@ -268,6 +308,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const apps = appOverride === 'app2' ? ['app2', 'app1'] : ['app1', 'app2'];
 
     let resolved = 0;
+    let alreadyReceived = 0;
+    let reviewed = 0;
+    const lookupCache = newSfcLookupCache();
     let notFound = 0;
     let rejected = 0;
     let errors = 0;
@@ -357,32 +400,48 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (!enrolmentId || !appId) { errors++; continue; }
 
         const desiredDoc = `SFC-${appId.toUpperCase()}`;
-        const found = await qbFindInvoiceByDocNumber(apps, desiredDoc);
-        if (!found) {
-          stage2Candidates.push(row);
-          continue;
-        }
-
-        const full = await qbReadInvoiceFull(found.app, found.id);
-        if (!full) {
-          stage2Candidates.push(row);
-          continue;
-        }
-
-        const verify = await verifySfcInvoiceMatch({
-          invoiceRaw: full.raw,
-          docNumber: full.docNumber || desiredDoc,
-          matchedEnrolmentId: enrolmentId,
-          excelNric: row.individual_nric,
-          excelCourseRef: row.course_reference_number,
-          daApplicationId: appId,
-          claimId: row.claim_id,
+        // Every real application id on the enrolment, plus stored ids; each candidate verified.
+        const { hit, ambiguous } = await findSfcCaInvoiceForEnrolment({
+          apps, enrolmentId, primaryApplicationId: appId, claimId: row.claim_id,
+          nric: row.individual_nric, courseRef: row.course_reference_number, cache: lookupCache,
         });
-        if (!verify.ok) {
-          console.warn(`[sfc-import/sync-invoice-ids] rejected DA candidate ${desiredDoc} for enrolment ${enrolmentId}: ${verify.reason} — trying Stage 2's TC-invoice scan instead`);
+        if (ambiguous.length > 0) {
+          await setRowStatus(batchId, row.id, 'needs_review', null, null, null, [
+            `More than one SFC-CA invoice in QuickBooks belongs to this enrolment (${ambiguous.map((h) => `${h.docNumber} balance ${h.balance.toFixed(2)}`).join(', ')}) — possible duplicate, check before receiving`,
+          ]);
+          reviewed++;
+          continue;
+        }
+        if (!hit) {
+          // No SFC-CA. Before linking the TC (which marks the row Ready and offers to generate a
+          // new SFC-CA), make sure TPG's money for this claim isn't already recorded somewhere.
+          const claimAmount = Number(row.claim_amount) || 0;
+          const receipts = await findClaimReceipts({
+            apps, payoutRequestId: row.payout_request_id, claimId: row.claim_id,
+            claimAmount, enrolmentId, primaryApplicationId: appId,
+            nric: row.individual_nric, courseRef: row.course_reference_number,
+            courseStartDateIso: row.course_start_date_iso, courseRunId: row.course_run_id, cache: lookupCache,
+          });
+          if (receipts.length === 1) {
+            const r = receipts[0];
+            await setRowStatus(batchId, row.id, 'already_applied', r.invoiceId, r.docNumber, r.paymentId, [
+              `Already received on ${describeReceipt(r, claimAmount)} — no SFC-CA invoice (${desiredDoc}) needed`,
+            ]);
+            alreadyReceived++;
+            continue;
+          }
+          if (receipts.length > 1) {
+            await setRowStatus(batchId, row.id, 'needs_review', null, null, null, [
+              `This claim's money is recorded on ${receipts.length} invoices: ${receipts.map((x) => describeReceipt(x, claimAmount)).join('; ')} — check for a double receipt`,
+            ]);
+            reviewed++;
+            continue;
+          }
           stage2Candidates.push(row);
           continue;
         }
+        const found = { app: hit.app, id: hit.id };
+        const full = { docNumber: hit.docNumber, raw: hit.raw };
 
         await pool.query(
           `UPDATE public.da_application SET sfc_invoice_id = $2::varchar
@@ -586,15 +645,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     notFound += stage2Candidates.length - stage2Runnable.length;
 
     // Recompute batch match counts
-    if (resolved > 0) {
+    if (resolved > 0 || alreadyReceived > 0 || reviewed > 0) {
       await pool.query(
         `UPDATE public.sfc_import_batches b SET
            ready_count = x.ready_count,
-           unmatched_count = x.unmatched_count
+           unmatched_count = x.unmatched_count,
+           already_applied_count = x.already_applied_count,
+           needs_review_count = x.needs_review_count
          FROM (
            SELECT batch_id,
              COUNT(*) FILTER (WHERE match_status = 'ready')::int AS ready_count,
-             COUNT(*) FILTER (WHERE match_status = 'unmatched')::int AS unmatched_count
+             COUNT(*) FILTER (WHERE match_status = 'unmatched')::int AS unmatched_count,
+             COUNT(*) FILTER (WHERE match_status = 'already_applied')::int AS already_applied_count,
+             COUNT(*) FILTER (WHERE match_status = 'needs_review')::int AS needs_review_count
            FROM public.sfc_import_rows
            WHERE batch_id = $1
            GROUP BY batch_id
@@ -604,7 +667,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       );
     }
 
-    return res.status(200).json({ success: true, data: { resolved, notFound, rejected, errors, total, warnings } });
+    return res.status(200).json({ success: true, data: { resolved, alreadyReceived, needsReview: reviewed, notFound, rejected, errors, total, warnings } });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : 'Internal server error';
     return res.status(500).json({ success: false, error: msg });
