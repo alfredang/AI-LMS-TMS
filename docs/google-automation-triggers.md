@@ -95,6 +95,53 @@ Existing authenticated `/api/admin/google-automations` adds:
 - POST `action:triggerDraft`, `scriptId`, `triggerKey`, `settings`, `reason`.
 - POST `action:triggerApply`, `scriptId`, `draftId`, `acknowledged:true`.
 
+The read-only GET also supports dedicated Google Automations agent credentials
+with `read`, within their Google account and project grants. Use
+`node scripts/google-automations.cjs triggers --script SCRIPT_ID`. Source draft or
+publish scopes never enable trigger editing: agent responses always report
+`canEdit:false` and `canApply:false`, and both POST trigger actions remain denied.
+This TMS update requires deployment; it does not install a live Google helper.
+See [agent inspection and owner steps](google-automation-tools.md).
+
+## Agent inspection verification (2 December 2026)
+
+Production GET `view=triggers` for Add Orders to Calendar returned HTTP 403 with
+the dedicated agent credential. The native cause was the operation allowlist in
+`lib/googleAutomations/agentAccess.ts:37`, before the trigger service was reached.
+The local update admits GET only and forces read-only trigger capabilities in
+`pages/api/admin/google-automations.ts:100`. It is not yet deployed.
+
+Release decision (2 December 2026): include this TMS trigger-inspection fix in
+the same pending release batch as the local Google Calendar fixes. Defer pushing
+and deployment until that combined release is requested. Before release, reconcile
+the current local/remote revisions and Calendar changes, run the combined checks,
+and use one production push in an agreed quiet window. This batching does not
+authorize Google helper publication, owner consent, web-app deployment or trigger
+changes; those remain separate operations.
+
+The authenticated TMS coverage endpoint reported 23/23 saved Google projects with
+no missing source. Most were observed on 2 December at 03:15 SGT; Add Orders was
+observed at 14:03 SGT, project
+`1asgHHBNg9nyJqtLavNdzVuUP2pkjKvbzhcmOKq6NnQj8btHBvSPMOFTY`,
+`Code` / `detectNewOrders()` at line 1 (hash
+`2bdffbcafcdcac81123a6754799e2d3617515a14aa989e98a3a9d45d276d1440`). A saved-source
+search across all 23 found no `tmsTriggerBridgePost_`; that does not establish the
+absence of an older deployed version or an unregistered helper. Current helper
+configuration could not be inspected with the denied agent request. Existing local
+helper `tmsTriggerBridgePost_`, in
+`integrations/google-apps-script/TmsTriggerBridge.js:9`, lists owner/project triggers
+at line 72; template presence does not prove deployment or consent. The native
+source-sync scheduler definition at `lib/scheduler/scheduler.ts:138` refreshes source
+only and supplies no trigger inventory or activation evidence.
+
+All 16 focused tests passed, including actual CLI/API requests with synthetic
+runtime and database-backed grants, account/project isolation, human-only trigger
+changes, read-only capability flags for source drafters/publishers, and isolated
+PostgreSQL trigger persistence. API authentication coverage passed for 667 routes.
+The feature type comparison completed with 358 baseline/current diagnostics, no
+new diagnostics and no Google Automations feature diagnostics (8 GB Node heap).
+No Google source, trigger or web-app deployment was changed by this investigation.
+
 ## Verification (5 November 2026)
 
 All 18 focused tests passed, including real isolated PostgreSQL persistence and

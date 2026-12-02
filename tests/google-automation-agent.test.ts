@@ -23,19 +23,22 @@ test('dedicated agent credentials are hashed, expiring, account bound and fail c
   assert.throws(()=>authenticateAutomationAgent(token,JSON.stringify([{...entry,scopes:['publish']}])) ,/not configured/);
 });
 
-test('agents cannot escalate from read/draft to publishing, triggers, setup, discovery or other projects',()=>{
+test('agents can inspect triggers but cannot escalate to trigger changes, publishing, setup, discovery or other projects',()=>{
   const agent=authenticateAutomationAgent(token,configuration);
   for(const view of ['registry','coverage','search'])assertAgentOperation(agent,'GET',view);
-  for(const view of ['storedSource','sourceRevisions','sourceRevision','history','draft'])assertAgentOperation(agent,'GET',view,project);
+  for(const view of ['storedSource','sourceRevisions','sourceRevision','history','draft','triggers'])assertAgentOperation(agent,'GET',view,project);
   assertAgentOperation(agent,'POST','refresh',project);assertAgentOperation(agent,'POST','draft',project);assertAgentOperation(agent,'POST','restore',project);
   for(const action of ['publish','triggerApply','triggerDraft','configure','discover','metadata'])assert.throws(()=>assertAgentOperation(agent,'POST',action,project),/not allowed/);
-  assert.throws(()=>assertAgentOperation(agent,'GET','triggers',project),/not allowed/);
+  assert.throws(()=>assertAgentOperation(agent,'GET','triggers','another-synthetic-project'),/outside/);
+  assert.throws(()=>assertAgentOperation(agent,'GET','triggers'),/script/i);
   assert.throws(()=>assertAgentOperation(agent,'GET','storedSource','another-synthetic-project'),/outside/);
   const readOnly={...agent,scopes:['read'] as const};
+  assertAgentOperation({...readOnly,scopes:[...readOnly.scopes]},'GET','triggers',project);
   assert.throws(()=>assertAgentOperation({...readOnly,scopes:[...readOnly.scopes]},'GET','source',project),/not allowed/);
   assert.equal(agentAllowsProject(agent,'another-synthetic-project'),false);
   assert.equal(agentAllowsProject({...agent,scriptIds:['*']},'another-synthetic-project'),true);
   assertAgentOperation({...agent,scopes:['read','publish']},'POST','publish',project);
+  for(const action of ['triggerDraft','triggerApply'])assert.throws(()=>assertAgentOperation({...agent,scopes:['read','refresh','draft','publish']},'POST',action,project),/not allowed/);
 });
 
 test('invalid dedicated credentials never fall through to human or generic machine authentication',async()=>{

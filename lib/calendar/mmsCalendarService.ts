@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import pool from '../db';
+import { ensureMmsCalendarSchema, loadBasicLmsClass } from './basicCalendarRuntime';
+import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
+import { getCalendarClient, getCalendarReadClient } from './calendarClient';
+import { basicHash, type BasicCalendarClass } from './basicClassCalendar';
+import { mmsBookingClass } from './mmsCalendarResolution';
+import { readMmsFeed, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
+import { mmsCalendarConfig } from './mmsCalendarConfig';
+import { classMemberSql } from '../enrolment/classMembership';
+import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
+import { deliverMmsCalendarEmailOutput } from './mmsCalendarEmailOutput';
+import { resolveCourseIdByCode } from '../courseCode';
+import { alertMmsCalendar } from './mmsCalendarAlerts';
+const singaporeDay=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Singapore'});
+
+export interface MmsCalendarReport {
+  id: string; status: 'ok' | 'skipped' | 'review' | 'error'; reason?: string; dryRun: boolean;
+  read: number; processed: number; created: number; adopted: number; updated: number; unchanged: number;
+  attendeesAdded: number; reviews: number; errors: number; enrichment?: unknown;
+  auxiliaryOutput?: unknown; reviewDetails?: { itemId: number; reason: string }[];
+  alert?: unknown;
+}
+export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string): Promise<BasicCalendarClass> {
+  const booking = mmsBookingClass(receipt, scope, venue);
+  if (receipt.courseCode.startsWith('C')) {
+    const linked = (await pool.query("SELECT to_regclass('public.mms_sync_source') AS present")).rows[0]?.present;
+    const matches = linked && booking.mmsClassId ? (await pool.query(`SELECT DISTINCT tms_run_uuid FROM mms_sync_source
+      WHERE course_code=$1 AND target_result->>'class_id'=$2 AND tms_run_uuid IS NOT NULL`, [booking.courseCode,booking.mmsClassId])).rows : [];
+    if (matches.length>1) throw new Error('multiple_lms_class_matches');
+    if (!matches.length) return booking;
+    const native = await loadBasicLmsClass(matches[0].tms_run_uuid);
+    if (!native || basicHash(native.sessions.map(s=>[s.date,s.startTime,s.endTime])) !== basicHash(booking.sessions.map(s=>[s.date,s.startTime,s.endTime]))) throw new Error('booking_and_lms_schedule_conflict');
+    if (native.sessions.some((s,i)=>s.mode!==booking.sessions[i].mode && s.mode!=='Hybrid')) throw new Error('booking_and_lms_delivery_conflict');
+    return { ...native, attendees:booking.attendees, existingEventId:booking.existingEventId };
+  }
+  const courseId = await resolveCourseIdByCode(receipt.courseCode);
+  if (!courseId) throw new Error('lms_course_mapping_required');
+  const candidates = (await pool.query(`SELECT cr.id FROM course_run cr JOIN course c ON c.id=cr.course_id
+    WHERE cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text,'')<>'Cancelled'
+      AND c.id=$1
+      AND cr.start_date::date=$2::date AND COALESCE(cr.end_date,cr.start_date)::date=$3::date
+      AND ($4::text IS NULL OR cr.course_run_id=$4)`, [courseId, receipt.startDate, receipt.endDate, receipt.externalRunId])).rows;
+  if (candidates.length !== 1) throw new Error(candidates.length ? 'multiple_lms_class_matches' : 'lms_class_mapping_required');
+  const native = await loadBasicLmsClass(candidates[0].id);
+  if (!native || native.courseCode !== receipt.courseCode || basicHash(native.sessions.map(s=>[s.date,s.startTime,s.endTime])) !== basicHash(booking.sessions.map(s=>[s.date,s.startTime,s.endTime]))) throw new Error('booking_and_lms_schedule_conflict');
+  if (native.sessions.some((s,i)=>s.mode!==booking.sessions[i].mode && s.mode!=='Hybrid')) throw new Error('booking_and_lms_delivery_conflict');
+  return { ...native, attendees: booking.attendees };
+}
+
+async function persistPage(scope: string, page: FeedPage, cursorScope = scope) {
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    for (const receipt of page.receipts) {
+      await db.query(`INSERT INTO mms_calendar_receipt(scope,item_id,order_id,source_modified_at,source_hash,receipt)
+        VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(scope,item_id) DO UPDATE SET
+          source_modified_at=EXCLUDED.source_modified_at,source_hash=EXCLUDED.source_hash,receipt=EXCLUDED.receipt,state='pending',updated_at=now()
+        WHERE EXCLUDED.source_modified_at>=mms_calendar_receipt.source_modified_at AND EXCLUDED.source_hash<>mms_calendar_receipt.source_hash`,
+      [scope, receipt.orderItemId, receipt.orderId, receipt.modifiedAt, basicHash(receipt), JSON.stringify(receipt)]);
+    }
+    const next = page.hasMore ? { scan: page.scan, after: page.next, through: page.through, throughItemId: page.throughItemId }
+      : page.scan === 'snapshot' ? { scan:'snapshot', after:{modifiedAt:'1970-01-01 00:00:00',itemId:0}, completedDay:singaporeDay() }
+        : { scan: 'changes', after: { modifiedAt: page.through, itemId: 0 }, completedAt: new Date().toISOString() };
+    await db.query(`INSERT INTO mms_calendar_cursor(scope,scan) VALUES($1,$2::jsonb)
+      ON CONFLICT(scope) DO UPDATE SET scan=EXCLUDED.scan,updated_at=now()`, [cursorScope, JSON.stringify(next)]);
+    await db.query('COMMIT');
+  } catch (error) { await db.query('ROLLBACK'); throw error; }
+  finally { db.release(); }
+}
+
+/** This entry point is scheduler/manual shared. No Gmail, order creation or formal enrolment. */
+export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } = {}): Promise<MmsCalendarReport> {
+  const dryRun = options.dryRun !== false; // Every caller must explicitly request execution.
+  const report: MmsCalendarReport = { id: randomUUID(), status: 'ok', dryRun, read: 0, processed: 0, created: 0, adopted: 0,
+    updated: 0, unchanged: 0, attendeesAdded: 0, reviews: 0, errors: 0 };
+  const config = await mmsCalendarConfig();
+  if (!config) return { ...report, status: 'skipped', reason: 'mms_calendar_disabled' };
+  if (!dryRun && !config.legacyWritersRetired) return { ...report, status: 'skipped', reason: 'legacy_writer_cutover_required' };
+  const calendar = await (dryRun ? getCalendarReadClient() : getCalendarClient());
+  if (!calendar || calendar.calendarId !== config.calendarId) return { ...report, status: 'skipped', reason: 'calendar_scope_not_verified' };
+  const scope = basicHash([config.baseUrl, config.target, calendar.calendarId]);
+  // Migrations are applied by deployment. Preview never creates schema or changes cursors.
+  if (!dryRun) await ensureMmsCalendarSchema();
+  const lock = await pool.connect();
+  let locked = false;
+  try {
+    locked = (await lock.query('SELECT pg_try_advisory_lock(hashtext($1)) locked', [`mms-calendar:${scope}`])).rows[0]?.locked;
+    if (!locked) return { ...report, status: 'skipped', reason: 'mms_calendar_already_running' };
+    if (!dryRun) await pool.query('INSERT INTO mms_calendar_run(id) VALUES($1)', [report.id]);
+    const saved = (await pool.query('SELECT scan FROM mms_calendar_cursor WHERE scope=$1', [scope])).rows[0]?.scan;
+    let scan = saved || { scan: 'changes', after: { modifiedAt: config.since, itemId: 0 } };
+    const preview: MmsCalendarReceipt[] = [];
+    for (let pageNumber=0; pageNumber<10; pageNumber++) {
+      const request: FeedRequest = { schemaVersion: 1, mode: 'feed', purpose: 'calendar', target: config.target, limit: 100, ...scan };
+      const page = await readMmsFeed(config.baseUrl, config.apiKey, request);
+      report.read += page.receipts.length;
+      if (!dryRun) await persistPage(scope, page); else preview.push(...page.receipts);
+      scan = { scan: page.scan, after: page.next, through: page.through, throughItemId: page.throughItemId };
+      if (!page.hasMore) break;
+    }
+    // Independently bounded daily item sweep catches old/native changes that did not
+    // advance a sales modified timestamp. It never displaces the incremental cursor.
+    if (!dryRun) {
+      const snapshotScope = scope + ':snapshot';
+      const sweep = (await pool.query('SELECT scan FROM mms_calendar_cursor WHERE scope=$1', [snapshotScope])).rows[0]?.scan;
+      if (!sweep || sweep.completedDay !== singaporeDay()) {
+        const snapshot = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion:1,mode:'feed',purpose:'calendar',target:config.target,limit:100,
+          scan:'snapshot',after:{modifiedAt:'1970-01-01 00:00:00',itemId:0},...sweep });
+        await persistPage(scope,snapshot,snapshotScope);
+        report.read += snapshot.receipts.length;
+      }
+    }
+    const queued = dryRun ? preview.slice(0,100).map(receipt=>({ receipt, source_hash: basicHash(receipt), result: null }))
+      : (await pool.query(`SELECT receipt,source_hash,result FROM mms_calendar_receipt WHERE scope=$1 AND state IN ('pending','error','review')
+        ORDER BY CASE WHEN receipt->>'sourceStatus'='Cancelled' THEN 1 ELSE 0 END,updated_at,item_id LIMIT 100`, [scope])).rows;
+    for (const item of queued) {
+      const receipt = item.receipt as MmsCalendarReceipt;
+      try {
+        if (receipt.endDate && receipt.endDate < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' })) throw new Error('historical_registration_requires_review');
+        const previous = item.result as { class?: BasicCalendarClass; managedEmails?: string[] } | null;
+        let resolved: BasicCalendarClass;
+        if (receipt.sourceStatus === 'Cancelled') {
+          if (!previous?.class) throw new Error('cancelled_registration_without_owned_effect');
+          const address = previous.class.attendees?.[0] || '';
+          if (!previous.managedEmails?.includes(address)) throw new Error('independent_guest_requires_review');
+          const independent = (await pool.query(`SELECT 1 FROM mms_calendar_receipt WHERE scope=$1 AND item_id<>$2
+            AND receipt->>'sourceStatus'='Received' AND lower(receipt#>>'{person,email}')=$3
+            AND receipt->>'courseCode'=$4 AND receipt->>'startDate'=$5 LIMIT 1`, [scope,receipt.orderItemId,address,receipt.courseCode,receipt.startDate])).rowCount;
+          if (independent) throw new Error('another_registration_retains_participation');
+          if (previous.class.lmsRunId) {
+            await ensureClassMembershipTables();
+            const native = (await pool.query(`SELECT 1 FROM enrollment e JOIN app_user u ON u.id=e.user_id
+              WHERE e.course_run_id=$1 AND lower(u.email)=$2 AND ${classMemberSql('e')} LIMIT 1`, [previous.class.lmsRunId,address])).rowCount;
+            if (native) throw new Error('native_membership_retains_participation');
+          }
+          resolved = { ...previous.class, attendees: [], removeAttendees: [address] };
+        } else {
+          resolved = await resolveMmsCalendarClass(receipt, scope, config.venueOverrides?.[receipt.courseCode] || config.physicalVenue);
+          if (previous?.class && previous.class.key !== resolved.key) throw new Error('registration_class_change_requires_review');
+        }
+        const result = await ensureClassCalendarEvent(resolved, { dryRun, notify: config.notify });
+        const resultData = result as typeof result & { addedEmails?: string[] };
+        const managedEmails = [...new Set([...(previous?.managedEmails || []), ...(resultData.addedEmails || [])])];
+        report.processed++; report.created += result.created; report.adopted += result.adopted;
+        report.updated += result.updated || 0; report.unchanged += result.unchanged || 0; report.attendeesAdded += result.attendeesAdded || 0;
+        report.errors += result.errors; report.reviews += (result.reviews || 0) + (result.status === 'skipped' ? 1 : 0);
+        if ((result.errors || result.reviews || result.status==='skipped') && (report.reviewDetails ||= []).length<100) {
+          report.reviewDetails.push({itemId:receipt.orderItemId,reason:result.reason || result.reasons?.[0] || 'calendar_requires_review'});
+        }
+        const outcome = { ...result, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails };
+        if (!dryRun) {
+          const state = result.errors ? 'error' : result.status === 'skipped' || result.reviews ? 'review' : receipt.sourceStatus === 'Cancelled' ? 'cancelled' : 'applied';
+          await pool.query(`UPDATE mms_calendar_receipt SET state=$1,result=$2::jsonb,updated_at=now()
+            WHERE scope=$3 AND item_id=$4 AND source_hash=$5`, [state,JSON.stringify(outcome),scope,receipt.orderItemId,item.source_hash]);
+          if (state==='applied' && receipt.person.email) await pool.query(`INSERT INTO mms_calendar_email_output(scope,email,source_item_id)
+            VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [scope,receipt.person.email.toLowerCase(),receipt.orderItemId]);
+        }
+      } catch (error) {
+        report.reviews++;
+        const reason = error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'registration_requires_review';
+        if ((report.reviewDetails ||= []).length<100) report.reviewDetails.push({ itemId:receipt.orderItemId,reason });
+        if (!dryRun) await pool.query(`UPDATE mms_calendar_receipt SET state='review',result=COALESCE(result,'{}'::jsonb)||$1::jsonb,updated_at=now()
+          WHERE scope=$2 AND item_id=$3 AND source_hash=$4`, [JSON.stringify({ review:reason }),scope,receipt.orderItemId,item.source_hash]);
+      }
+    }
+    // Existing enrichment remains independent of basic-event success, and runs in THIS invocation.
+    const enrichment = await syncExistingCalendarCourseInfo({ dryRun });
+    report.enrichment = enrichment;
+    report.errors += enrichment.errors || 0; report.reviews += enrichment.conflicts || 0;
+    if (!dryRun) {
+      try { report.auxiliaryOutput = await deliverMmsCalendarEmailOutput(scope,config.mailerSpreadsheetId,config.mailerSheetName); }
+      catch { report.errors++; report.auxiliaryOutput={status:'pending',reason:'sheet_delivery_requires_reconciliation'}; }
+    }
+    if (report.errors) report.status = 'error'; else if (report.reviews) report.status = 'review';
+  } catch {
+    report.status = 'error'; report.errors++; report.reason = 'mms_calendar_run_failed';
+  } finally {
+    if (!dryRun && locked) {
+      try { report.alert=await alertMmsCalendar(scope,report,config.alertRecipients); }
+      catch { report.alert={status:'uncertain'}; }
+    }
+    if (!dryRun && locked) await pool.query('UPDATE mms_calendar_run SET completed_at=now(),status=$2,report=$3::jsonb WHERE id=$1', [report.id,report.status,JSON.stringify(report)]).catch(()=>{});
+    if (locked) await lock.query('SELECT pg_advisory_unlock(hashtext($1))', [`mms-calendar:${scope}`]).catch(()=>{});
+    lock.release();
+  }
+  return report;
+}
+
+export async function mmsCalendarStatus() {
+  const present=(await pool.query("SELECT to_regclass('public.mms_calendar_run') AS present")).rows[0]?.present;
+  if (!present) return {configured:false,runs:[],reviews:[]};
+  const runs=(await pool.query('SELECT id,started_at,completed_at,status,report FROM mms_calendar_run ORDER BY started_at DESC LIMIT 10')).rows;
+  const reviews=(await pool.query(`SELECT item_id,receipt->>'registrationNumber' AS registration_number,receipt->>'courseCode' AS course_code,
+    state,COALESCE(result->>'review',result->>'reason',result#>>'{reasons,0}') AS reason FROM mms_calendar_receipt
+    WHERE state IN ('review','error') ORDER BY updated_at DESC LIMIT 100`)).rows;
+  const queue=(await pool.query('SELECT state,count(*)::int count,min(updated_at) oldest FROM mms_calendar_receipt GROUP BY state')).rows;
+  const auxiliary=(await pool.query('SELECT state,count(*)::int count FROM mms_calendar_email_output GROUP BY state')).rows;
+  return {configured:true,runs,reviews,queue,auxiliary};
+}

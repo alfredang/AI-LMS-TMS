@@ -21,6 +21,8 @@ test('CLI and actual TMS route retrieve encrypted saved source over HTTP and enf
   const scriptId='synthetic-api-allowed-project',hidden='synthetic-api-hidden-project',key=randomBytes(32).toString('base64');
   const config:AutomationConfig={enabled:true,allowPublish:false,accountEmail:'api-fixture@example.test',encryptionKey:key,
     credentials:{client_id:'synthetic',client_secret:'synthetic',refresh_token:'synthetic'},projects:[]};
+  config.triggerManagement={inventory:[{scriptId,handler:'syntheticHandler',eventType:'CLOCK',owner:config.accountEmail,
+    observedAt:'2026-11-05T00:00:00Z',schedule:{kind:'minutes',every:30}}]};
   const token=randomBytes(32).toString('base64url'),wrongAccountToken=randomBytes(32).toString('base64url'),publisher=randomBytes(32).toString('base64url');
   const grant=(id:string,secret:string,accountEmail:string,scopes:string[])=>({id,tokenSha256:createHash('sha256').update(secret).digest('hex'),accountEmail,scopes,scriptIds:[scriptId],expiresAt:'2099-01-01T00:00:00Z'});
   process.env.DATABASE_URL=databaseUrl;process.env.GOOGLE_AUTOMATIONS_ENABLED='true';
@@ -61,10 +63,18 @@ test('CLI and actual TMS route retrieve encrypted saved source over HTTP and enf
     await assert.rejects(run('read',{script:hidden},client),/HTTP 403/);
     await assert.rejects(run('refresh',{script:scriptId},client),/HTTP 403/);
     await assert.rejects(client({},{action:'draft',scriptId}),/HTTP 403/);
-    await assert.rejects(client({view:'triggers',scriptId}),/HTTP 403/);
+    const triggers=await run('triggers',{script:scriptId},client);
+    assert.equal(triggers.mode,'not_connected');assert.equal(triggers.checkedAt,null);
+    assert.equal(triggers.rows[0].handler,'syntheticHandler');assert.equal(triggers.rows[0].evidence,'google_ui');
+    assert.equal(triggers.canEdit,false);assert.equal(triggers.canApply,false);
+    await assert.rejects(run('triggers',{script:hidden},client),/HTTP 403/);
+    for(const action of ['triggerDraft','triggerApply'])await assert.rejects(client({},{action,scriptId}),/HTTP 403/);
     await assert.rejects(client({},{action:'configure'}),/HTTP 403/);
     const other=await createClient({baseUrl:origin,agentToken:wrongAccountToken});await assert.rejects(other(),/HTTP 403/);
     const publishing=await createClient({baseUrl:origin,agentToken:publisher});
+    const publisherTriggers=await run('triggers',{script:scriptId},publishing);
+    assert.equal(publisherTriggers.canEdit,false);assert.equal(publisherTriggers.canApply,false);
+    for(const action of ['triggerDraft','triggerApply'])await assert.rejects(publishing({},{action,scriptId}),/HTTP 403/);
     await assert.rejects(run('publish',{script:scriptId,draft:'synthetic','acknowledge-live-code':true},publishing),/HTTP 403/);
     const generic=await fetch(origin+'/api/admin/google-automations?view=storedSource&scriptId='+scriptId,{headers:{'x-api-key':process.env.SCHEDULER_SECRET!}});
     assert.equal(generic.status,403);assert.equal(generic.headers.get('cache-control'),'no-store, private');
@@ -90,6 +100,9 @@ test('CLI and actual TMS route retrieve encrypted saved source over HTTP and enf
     assert.equal(authorized.grants.length,1);assert.doesNotMatch(JSON.stringify(authorized),new RegExp(databaseToken));
     const databaseClient=await createClient({baseUrl:origin,agentToken:databaseToken});
     assert.equal((await run('read',{script:scriptId},databaseClient)).hash,source.hash);
+    const databaseTriggers=await run('triggers',{script:scriptId},databaseClient);
+    assert.equal(databaseTriggers.canEdit,false);assert.equal(databaseTriggers.canApply,false);
+    await assert.rejects(databaseClient({},{action:'triggerDraft',scriptId}),/HTTP 403/);
     await assert.rejects(databaseClient({view:'agentAccess'}),/HTTP 403/);
     await assert.rejects(databaseClient({},{action:'installAgentGrant',grant:{...databaseGrant,id:'escalation',scopes:['read','publish']},acknowledged:true}),/HTTP 403/);
     await assert.rejects(databaseClient({},{action:'revokeAgentGrant',id:databaseGrant.id}),/HTTP 403/);
@@ -115,6 +128,7 @@ test('CLI and actual TMS route retrieve encrypted saved source over HTTP and enf
     await pool.query('DELETE FROM app_user WHERE id IN ($1,$2)',[adminId,providerId]).catch(()=>{});
     await applicationPool?.end();
     await pool.query('DELETE FROM google_automation_agent_grant WHERE connection_id=$1',[connectionId(config)]).catch(()=>{});
+    await pool.query('DELETE FROM google_automation_trigger_change WHERE connection_id=$1',[connectionId(config)]).catch(()=>{});
     await pool.query('DELETE FROM google_automation_source_revision WHERE connection_id=$1',[connectionId(config)]).catch(()=>{});
     await pool.query('DELETE FROM google_automation_project WHERE connection_id=$1',[connectionId(config)]).catch(()=>{});
     await pool.end();

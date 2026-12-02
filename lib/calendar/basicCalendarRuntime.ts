@@ -1,0 +1,94 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import pool from '../db';
+import { RUN_COURSE_CODE_SQL } from '../courseCode';
+import type { CalendarClient } from './calendarClient';
+import { basicHash, ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicSession } from './basicClassCalendar';
+
+let schema: Promise<unknown> | undefined;
+export function ensureMmsCalendarSchema() {
+  return schema ||= readFile(path.join(process.cwd(), 'database/migrations/create_mms_calendar_intake.sql'), 'utf8')
+    .then(sql => pool.query(sql)).catch(error => { schema = undefined; throw error; });
+}
+
+export async function writeBasicCalendar(input: BasicCalendarClass, client: CalendarClient,
+  options: { notify?: boolean; dryRun?: boolean } = {}) {
+  if (!options.dryRun) await ensureMmsCalendarSchema();
+  // Same lock used by the legacy attendee/description helpers for native runs.
+  const lock = `class-cal:${input.lmsRunId || input.key}`;
+  const db = await pool.connect();
+  try {
+    await db.query('SELECT pg_advisory_lock(hashtext($1))', [lock]);
+    const checkSource=async()=>{
+      if (!input.lmsRunId) return true;
+      const fresh=await loadBasicLmsClass(input.lmsRunId);
+      return !!input.sourceFingerprint && fresh?.sourceFingerprint===input.sourceFingerprint;
+    };
+    if (!await checkSource()) throw new Error('class_source_changed');
+    const result = await ensureBasicClassCalendar(input, {
+      calendarId: client.calendarId, events: client.calendar.events,
+      binding: async session => {
+        // Dry-run requires the migration to have been applied by deployment; it performs no DDL.
+        const bound = (await db.query('SELECT event_id,owned,schedule_hash,basic_snapshot FROM calendar_class_event WHERE calendar_id=$1 AND class_key=$2 AND session_key=$3',
+          [client.calendarId, input.key, session.key])).rows[0];
+        if (bound) return { eventId: bound.event_id, owned: bound.owned, scheduleHash: bound.schedule_hash, snapshot: bound.basic_snapshot || undefined };
+        if (!input.lmsRunId) return null;
+        const old = (await db.query('SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id=$1 AND event_date=$2::date', [input.lmsRunId, session.date])).rows[0];
+        return old ? { eventId: old.google_event_id, owned: false, scheduleHash: '' } : null;
+      },
+      save: async (session: BasicSession, binding: BasicBinding) => {
+        await db.query('BEGIN');
+        try {
+          await db.query(`INSERT INTO calendar_class_event(calendar_id,class_key,session_key,event_id,owned,schedule_hash,basic_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)
+            ON CONFLICT(calendar_id,class_key,session_key) DO UPDATE SET event_id=EXCLUDED.event_id,owned=EXCLUDED.owned,schedule_hash=EXCLUDED.schedule_hash,basic_snapshot=EXCLUDED.basic_snapshot,updated_at=now()`,
+          [client.calendarId, input.key, session.key, binding.eventId, binding.owned, binding.scheduleHash, JSON.stringify(binding.snapshot || null)]);
+          if (input.lmsRunId) {
+            const sameDay = input.sessions.filter(s => s.date === session.date);
+            if (sameDay.length !== 1) throw new Error('multiple_sessions_require_mapping_review');
+            const existing = (await db.query('SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id=$1 AND event_date=$2::date FOR UPDATE', [input.lmsRunId, session.date])).rows[0];
+            if (existing && existing.google_event_id !== binding.eventId) throw new Error('native_calendar_mapping_conflict');
+            await db.query(`INSERT INTO course_run_calendar_event(course_run_id,event_date,google_event_id,base_event_id)
+              VALUES($1,$2::date,$3,$4) ON CONFLICT DO NOTHING`, [input.lmsRunId, session.date, binding.eventId, binding.eventId.includes('_') ? binding.eventId.split('_')[0] : null]);
+          }
+          await db.query('COMMIT');
+        } catch (error) { await db.query('ROLLBACK'); throw error; }
+      },
+    }, options);
+    if (!await checkSource()) { result.errors++; result.reasons.push('class_source_changed_after_write'); }
+    return result;
+  } finally { await db.query('SELECT pg_advisory_unlock(hashtext($1))', [lock]).catch(() => {}); db.release(); }
+}
+
+/** Resolve authoritative LMS sessions without fallback hours or synthetic runs. */
+export async function loadBasicLmsClass(runId: string): Promise<BasicCalendarClass | null> {
+  const row = (await pool.query(`SELECT cr.id,cr.course_run_id,c.title,${RUN_COURSE_CODE_SQL} AS course_code,to_jsonb(cr) meta
+    FROM course_run cr JOIN course c ON c.id=cr.course_id
+    WHERE (cr.id::text=$1 OR cr.course_run_id=$1) AND cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text,'')<>'Cancelled'`, [runId])).rows[0];
+  if (!row) return null;
+  let mmsClassId: string | undefined;
+  if (/^C\d+$/.test(row.course_code || '')) {
+    const linked = (await pool.query("SELECT to_regclass('public.mms_sync_source') AS present")).rows[0]?.present;
+    const matches = linked ? (await pool.query(`SELECT target_result->>'class_id' AS class_id FROM mms_sync_source
+      WHERE tms_run_uuid=$1 AND course_code=$2 AND target_result->>'class_id' IS NOT NULL`, [row.id,row.course_code])).rows : [];
+    const ids = [...new Set(matches.map(r=>r.class_id as string))];
+    if (ids.length !== 1 || !/^(?:C|[A-Z]{2})\d{6,}$/.test(ids[0])) throw new Error('mms_class_mapping_required');
+    mmsClassId = ids[0];
+  }
+  const rows = (await pool.query(`SELECT start_date::text date,start_time,end_time FROM course_session
+    WHERE course_run_id=$1 AND deleted IS NOT TRUE ORDER BY start_date,start_time`, [row.id])).rows;
+  const days = new Map<string, BasicSession>();
+  for (const session of rows) {
+    const raw = String(session.date || '').replace(/-/g, '');
+    const date = /^\d{8}$/.test(raw) ? `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}` : '';
+    const startTime = String(session.start_time || '').slice(0,5), endTime = String(session.end_time || '').slice(0,5);
+    if (!date || !startTime || !endTime) throw new Error('session_schedule_requires_review');
+    const mode = /hybrid/i.test(row.meta.class_type || '') ? 'Hybrid' : /virtual|online/i.test(row.meta.class_type || '') ? 'Virtual' : 'Physical';
+    const old = days.get(date);
+    days.set(date, { key: date, date, startTime: old && old.startTime < startTime ? old.startTime : startTime,
+      endTime: old && old.endTime > endTime ? old.endTime : endTime, mode, venue: row.meta.venue_building || '' });
+  }
+  if (!days.size) throw new Error('session_schedule_requires_review');
+  return { key: `lms:${row.id}`, lmsRunId: row.id, courseRunId: row.course_code.startsWith('TGS-') && /^\d+$/.test(row.course_run_id || '') ? row.course_run_id : undefined, mmsClassId,
+    courseCode: row.course_code, title: row.title, canUpdateBasicFields:true,
+    sourceFingerprint:basicHash([row.id,row.course_code,row.title,row.course_run_id,mmsClassId,[...days.values()]]),sessions: [...days.values()] };
+}

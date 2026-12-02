@@ -1,11 +1,11 @@
-import { syncExistingCalendarCourseInfo } from '../../../lib/calendar/ensureClassCalendarEvent';
+import { withAuth } from '../../../lib/auth/withAuth';
+import { loadBasicLmsClass } from '../../../lib/calendar/basicCalendarRuntime';
+import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from '../../../lib/calendar/ensureClassCalendarEvent';
 import type { CourseInfoRefreshResult } from '../../../lib/calendar/courseInfoRefresh';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { google } from 'googleapis';
 import pool from '../../../lib/db';
 import { createSSGEnrolmentAPI } from '../../../lib/ssg/api/enrolment-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
-import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { getLocalYMD } from '../../../lib/dateHelpers';
 import { calendarWritesAllowed } from '../../../lib/calendar/calendarGuard';
@@ -22,18 +22,6 @@ import { learnerMovedAwayFromRun } from '../../../lib/calendar/learnerRunGuard';
  *      whose class has a Google Calendar event but whose learner email is not yet
  *      an attendee, adds the email to the event.
  */
-
-function stripPrefixes(title: string): string {
-  return (title || '')
-    .replace(/^\s*\[?(WSQ|VIRTUAL|EXTERNAL|HYBRID)\]?\s*/gi, '')
-    .replace(/^\s*\[?(WSQ|VIRTUAL|EXTERNAL|HYBRID)\]?\s*/gi, '')
-    .trim();
-}
-
-function sgtDate(iso?: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return getLocalYMD(d)}
 
 function normDate(v: any): string | null {
   if (!v) return null;
@@ -57,6 +45,7 @@ export async function runAutomation(): Promise<{
   errors: number;
   eventSweep?: EnsureEnrolledRunsResult | { error: string };
   courseInfo?: CourseInfoRefreshResult | { error: string };
+  mmsCalendar?: import('../../../lib/calendar/mmsCalendarService').MmsCalendarReport | { error: string };
 }> {
   if (gCal.__addTodayCalRunning) {
     console.warn('[auto-add-today-enrolments-to-calendar] Another run is already in progress — skipping');
@@ -64,6 +53,13 @@ export async function runAutomation(): Promise<{
   }
   gCal.__addTodayCalRunning = true;
   try {
+    let mmsCalendar: import('../../../lib/calendar/mmsCalendarService').MmsCalendarReport | { error: string };
+    // Same MMS pipeline as the 30-minute job, also providing the existing recovery cadence.
+    // Its independent default-off/ownership gates leave legacy operation unchanged until cutover.
+    try {
+      const { runMmsRegistrationCalendar } = await import('../../../lib/calendar/mmsCalendarService');
+      mmsCalendar = await runMmsRegistrationCalendar({ dryRun: false });
+    } catch { mmsCalendar = {error:'MMS registration recovery needs review'}; }
     // Step 0 runs first so today's learners (step 4) can land on events it just made.
     // Isolated: a failure here never blocks the learner-add steps below.
     let eventSweep: EnsureEnrolledRunsResult | { error: string };
@@ -85,7 +81,7 @@ export async function runAutomation(): Promise<{
       courseInfo = { error: 'Calendar course information refresh failed' };
       console.error('[auto-add-today-cal] course information refresh failed');
     }
-    return { ...(await _runAutomationInner()), eventSweep, courseInfo };
+    return { ...(await _runAutomationInner()), eventSweep, courseInfo, mmsCalendar };
   } finally {
     gCal.__addTodayCalRunning = false;
   }
@@ -175,85 +171,28 @@ async function _runAutomationInner(): Promise<{
     return { success: true, pulled: rawItems.length, confirmedToday: 0, added: 0, alreadyAttendee: 0, noEvent: 0, errors: 0 };
   }
 
-  // 3) Google Calendar client
-  const tpRes = await pool.query(`SELECT sync_google_calendar, google_calendar_url FROM training_provider LIMIT 1`);
-  const tpRow = tpRes.rows[0];
-  if (!tpRow?.sync_google_calendar || !calendarWritesAllowed()) throw new Error('Google Calendar sync not enabled');
-  const gcred = await getGoogleCredentials(pool);
-  let calendarId = 'primary';
-  const calUrl = tpRow.google_calendar_url || '';
-  if (calUrl) {
-    const cidMatch = calUrl.match(/[?&]cid=([^&]+)/);
-    if (cidMatch) {
-      try { calendarId = Buffer.from(cidMatch[1], 'base64').toString('utf-8'); } catch { calendarId = cidMatch[1]; }
-    } else if (calUrl.includes('@')) {
-      calendarId = calUrl;
-    }
-  }
-  const oauth2 = new google.auth.OAuth2(gcred.clientId, gcred.clientSecret, 'https://developers.google.com/oauthplayground');
-  oauth2.setCredentials({ refresh_token: gcred.refreshToken });
-  const calendar = google.calendar({ version: 'v3', auth: oauth2 });
-
-  const startDates = rows.map(r => sgtDate(r.start_date)).filter(Boolean).sort();
-  const minD = new Date(startDates[0]); minD.setDate(minD.getDate() - 1);
-  const maxD = new Date(startDates[startDates.length - 1]); maxD.setDate(maxD.getDate() + 2);
-
-  const evts = await calendar.events.list({
-    calendarId, timeMin: minD.toISOString(), timeMax: maxD.toISOString(),
-    singleEvents: true, maxResults: 2500,
-  });
-  const events = evts.data.items || [];
-
-  // 4) For each confirmed row, patch the matching event to add the learner email
-  let added = 0, alreadyAttendee = 0, noEvent = 0, errors = 0, movedAway = 0;
-  for (const r of rows) {
-    const email = (r.learner_email || '').trim();
-    if (!email || !r.course_title) { noEvent++; continue; }
-    const startIso = sgtDate(r.start_date);
-    const stripped = stripPrefixes(r.course_title).toLowerCase();
-    const evt = events.find(e => {
-      const t = stripPrefixes(e.summary || '').toLowerCase();
-      if (!(t.includes(stripped) || stripped.includes(t))) return false;
-      const ed = e.start?.dateTime?.slice(0, 10) || e.start?.date || '';
-      return ed === startIso;
-    });
-    if (!evt || !evt.id) { noEvent++; continue; }
-    // A learner since moved to another run of this course must not go back onto
-    // this (old) class's event.
-    if (r.course_run_id && await learnerMovedAwayFromRun(String(r.course_run_id), email, r.learner_nric)) {
-      console.log(`⏭️  [auto-add-today-cal] ${email} moved to another run — not re-adding to "${evt.summary}" (${startIso})`);
-      movedAway++;
-      continue;
-    }
-    const existing = evt.attendees || [];
-    if (existing.some(a => (a.email || '').toLowerCase() === email.toLowerCase())) {
-      alreadyAttendee++;
-      continue;
-    }
+  // Shared exact-run event engine replaces the former fuzzy-title attendee writer.
+  if (!calendarWritesAllowed()) throw new Error('Google Calendar writes disabled');
+  let added = 0, alreadyAttendee = 0, noEvent = 0, errors = 0;
+  for (const row of rows) {
+    const email = String(row.learner_email || '').trim().toLowerCase();
+    if (!email || !row.course_run_id) { noEvent++; continue; }
+    if (await learnerMovedAwayFromRun(String(row.course_run_id), email, row.learner_nric)) continue;
     try {
-      await calendar.events.patch({
-        calendarId, eventId: evt.id,
-        requestBody: { attendees: [...existing, { email, responseStatus: 'needsAction' }] },
-        sendUpdates: 'none',
-      });
-      console.log(`📅 [auto-add-today-cal] +${email} → "${evt.summary}" (${startIso})`);
-      added++;
-    } catch (e: any) {
-      console.error(`[auto-add-today-cal] patch failed for ${r.enrolment_reference}: ${e.message}`);
-      errors++;
-    }
+      const run = await loadBasicLmsClass(String(row.course_run_id));
+      if (!run || run.courseCode !== row.course_ref_code) { noEvent++; continue; }
+      const result = await ensureClassCalendarEvent({ ...run, attendees: [email] });
+      if (result.errors || result.reviews) { errors++; continue; }
+      if (result.status === 'skipped' || !result.eventIds?.length) { noEvent++; continue; }
+      if (result.attendeesAdded) added++; else alreadyAttendee++;
+      await syncExistingCalendarCourseInfo({ courseRunId: run.lmsRunId });
+    } catch { errors++; }
   }
-
-  console.log(`📋 [auto-add-today-cal] Done: pulled=${rawItems.length}, confirmedToday=${rows.length}, added=${added}, alreadyAttendee=${alreadyAttendee}, movedAway=${movedAway}, noEvent=${noEvent}, errors=${errors}`);
-  return { success: true, pulled: rawItems.length, confirmedToday: rows.length, added, alreadyAttendee, noEvent, errors };
+  return { success: errors === 0, pulled: rawItems.length, confirmedToday: rows.length, added, alreadyAttendee, noEvent, errors };
 }
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  const apiKey = req.headers['x-api-key'] || req.query.apiKey;
-  const expectedKey = process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT;
-  if (expectedKey && apiKey !== expectedKey && !req.headers['x-internal-scheduler']) {
-    return res.status(401).json({ success: false, error: 'Unauthorized' });
-  }
+async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'POST required' });
   try {
     const result = await runAutomation();
     return res.status(200).json(result);
@@ -265,3 +204,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 }
+
+export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });

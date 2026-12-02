@@ -23,7 +23,7 @@ const nextConfig = {
   // This runtime OAuth secret must be mounted on the server, never copied into
   // a standalone artifact by Next's filesystem tracer during a local build.
   outputFileTracingExcludes: {
-    '/**': ['./config/google-automations*.private.json'],
+    '/**': ['./config/google-automations*.private.json', './config/mms-calendar*.private.json'],
   },
   typescript: {
     ignoreBuildErrors: true,
@@ -64,6 +64,7 @@ const nextConfig = {
   // "Setting up fake worker failed: Cannot find module .../pdf.worker.mjs".
   outputFileTracingIncludes: {
     '/api/**': [
+      './database/migrations/create_mms_calendar_intake.sql',
       './node_modules/@anthropic-ai/claude-agent-sdk/**',
       './node_modules/@openai/codex-sdk/**',
       './node_modules/pdfjs-dist/package.json',

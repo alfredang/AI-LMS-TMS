@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { Pool } from 'pg';
+
+const run = process.env.MMS_CALENDAR_DB_TEST === '1';
+test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocation enrichment', { skip: !run }, async()=>{
+  // Only a dedicated loopback fixture; never load .env or the application's real db module.
+  const db = new Pool({host:'127.0.0.1',port:15448,user:'postgres',password:'isolated-calendar-only',database:'calendar_fixture'});
+  assert.equal((await db.query('SELECT current_database() name')).rows[0].name,'calendar_fixture');
+  const sql=await readFile('database/migrations/create_mms_calendar_intake.sql','utf8');
+  await db.query(sql);await db.query(sql);
+  await db.query('TRUNCATE calendar_class_event,mms_calendar_receipt,mms_calendar_cursor,mms_calendar_run,mms_calendar_email_output,mms_calendar_alert');
+  await db.query(`CREATE TABLE IF NOT EXISTS course(id uuid PRIMARY KEY,course_code text,new_course_code text,title text);
+    CREATE TABLE IF NOT EXISTS course_code_history(course_id uuid,code text);
+    CREATE TABLE IF NOT EXISTS ssg_enrolments(course_run_id text,course_reference text);
+    CREATE TABLE IF NOT EXISTS course_run(id uuid PRIMARY KEY,course_id uuid,course_run_id text,is_deleted boolean,class_status text,start_date date,end_date date,class_type text,venue_building text,created_at timestamptz DEFAULT now());
+    CREATE TABLE IF NOT EXISTS course_session(id uuid PRIMARY KEY,course_run_id uuid,start_date date,start_time time,end_time time,deleted boolean);
+    CREATE TABLE IF NOT EXISTS course_run_calendar_event(course_run_id uuid,event_date date,google_event_id text UNIQUE,base_event_id text,PRIMARY KEY(course_run_id,event_date));
+    CREATE OR REPLACE FUNCTION course_code_at(uuid,timestamptz) RETURNS text LANGUAGE sql STABLE AS 'SELECT course_code FROM course WHERE id=$1';
+    TRUNCATE course,course_run,course_session,course_run_calendar_event,course_code_history,ssg_enrolments;
+    INSERT INTO course VALUES('11111111-1111-4111-8111-111111111111','TGS-2023036653',NULL,'Synthetic Funded Course');
+    INSERT INTO course_run VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','1513627',false,'Confirmed','2026-12-09','2026-12-09','Physical','Fixture Room',now());
+    INSERT INTO course_session VALUES('33333333-3333-4333-8333-333333333333','22222222-2222-4222-8222-222222222222','2026-12-09','10:00','16:30',false);`);
+  const events=new Map<string,any>();const effects:string[]=[];let sourceStatus='Received',modifiedAt='2026-12-02 01:00:00';let malformed=false;
+  const alerts:any[]=[];
+  const receipt=()=>({orderId:1,orderItemId:2,productId:3,registrationNumber:'FIXTURE-10001',modifiedAt,courseCode:'C1097',courseTitle:'Power Query',
+    sourceStatus,startDate:'2026-12-09',endDate:'2026-12-09',externalRunId:null,person:{email:'fixture@example.test',name:'Synthetic Learner'},
+    sessions:[{startAt:'2026-12-09T10:00:00+08:00',endAt:'2026-12-09T16:30:00+08:00',deliveryMode:'Physical',venue:'Fixture Room'}],facts:{quantity:'1',courseDateLabel:'9 Dec 2026'},issues:[]});
+  const server=createServer(async(req,res)=>{
+    assert.equal(req.headers['x-api-key'],'fixture-key');let body='';for await(const chunk of req)body+=chunk;
+    const input=JSON.parse(body);const rows=receipt().modifiedAt>input.after.modifiedAt || input.scan==='snapshot'? [receipt()] : [];
+    const receipts=input.scan==='snapshot'&&input.after.itemId>=2?[]:rows;
+    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({schemaVersion:1,mode:'feed',target:{...input.target,...(malformed?{storeId:99}:{})},scan:input.scan,
+      through:input.through || '2026-12-02 03:00:00',throughItemId:2,complete:true,hasMore:false,next:receipts.length?{modifiedAt,itemId:2}:input.after,receipts}));
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=(server.address() as {port:number}).port;
+  const config={baseUrl:`http://127.0.0.1:${port}`,apiKey:'fixture-key',target:{providerId:'fixture',siteKey:'sg',storeId:1,countryCode:'SG'},
+    since:'2026-12-01 00:00:00',calendarId:'fixture-calendar',physicalVenue:'Fixture Room',legacyWritersRetired:true,notify:true};
+  const client={calendarId:'fixture-calendar',calendar:{events:{
+    list:async()=>({data:{items:[...events.values()].map(e=>structuredClone(e))}}),
+    get:async(p:any)=>{if(!events.has(p.eventId))throw Object.assign(new Error('not found'),{code:404});return{data:structuredClone(events.get(p.eventId))};},
+    insert:async(p:any)=>{effects.push('create');const event={...structuredClone(p.requestBody),etag:'v1',status:'confirmed'};events.set(event.id,event);return{data:structuredClone(event)};},
+    patch:async(p:any,o:any)=>{effects.push('patch');const e=events.get(p.eventId);assert.equal(o.headers['If-Match'],e.etag);Object.assign(e,structuredClone(p.requestBody),{etag:'v'+effects.length});return{data:structuredClone(e)};},
+  }}};
+  const requireFixture=createRequire(path.join(process.cwd(),'tests/mms-registration-calendar-runtime.test.ts'));
+  const originals=new Map<string,any>();
+  const replace=(name:string,exports:any)=>{const id=requireFixture.resolve(name);originals.set(id,requireFixture.cache[id]);requireFixture.cache[id]={id,filename:id,loaded:true,exports} as any;};
+  replace('../lib/db',{__esModule:true,default:db});
+  replace('../lib/calendar/calendarClient',{getCalendarClient:async()=>client,getCalendarReadClient:async()=>client});
+  replace('../lib/calendar/mmsCalendarConfig',{mmsCalendarConfig:async()=>config});
+  replace('../lib/calendar/mmsCalendarEmailOutput',{deliverMmsCalendarEmailOutput:async()=>({status:'not_configured',delivered:0})});
+  replace('../lib/services/emailService',{emailService:{sendEmail:async(options:any)=>{alerts.push(options);return{success:true};}}});
+  // Keep the real basic entry point, but observe the existing enrichment boundary.
+  requireFixture('../lib/calendar/ensureClassCalendarEvent');
+  const ensure=requireFixture('../lib/calendar/ensureClassCalendarEvent');
+  const oldRefresh=ensure.syncExistingCalendarCourseInfo;
+  // CommonJS transpilation exposes live property bindings for this existing function.
+  const ensurePath=requireFixture.resolve('../lib/calendar/ensureClassCalendarEvent');
+  const wrapped={...ensure,syncExistingCalendarCourseInfo:async()=>{effects.push('enrich');return{status:'ok',updated:0};}};
+  replace('../lib/calendar/ensureClassCalendarEvent',wrapped);
+  try {
+    const service=requireFixture('../lib/calendar/mmsCalendarService');
+    const first=await service.runMmsRegistrationCalendar({dryRun:false});
+    assert.equal(first.status,'ok');assert.equal(first.created,1);assert.equal(first.attendeesAdded,1);assert.deepEqual(effects,['create','patch','enrich']);
+    assert.equal((await db.query("SELECT state FROM mms_calendar_receipt")).rows[0].state,'applied');
+    assert.equal((await db.query('SELECT count(*)::int n FROM mms_calendar_email_output')).rows[0].n,1);
+    const before=(await db.query('SELECT scan FROM mms_calendar_cursor WHERE scope NOT LIKE $1',[ '%:snapshot'])).rows[0].scan;
+    effects.length=0;const repeated=await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(repeated.created,0);assert.deepEqual(effects,['enrich']);assert.equal(events.size,1);
+    const beforeBad=(await db.query('SELECT scan FROM mms_calendar_cursor WHERE scope NOT LIKE $1',['%:snapshot'])).rows[0].scan;
+    malformed=true;const bad=await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(bad.status,'error');
+    assert.deepEqual((await db.query('SELECT scan FROM mms_calendar_cursor WHERE scope NOT LIKE $1',['%:snapshot'])).rows[0].scan,beforeBad);malformed=false;
+    // A changed receipt is staged first, then processed. Explicit cancellation only removes the owned learner.
+    sourceStatus='Cancelled';modifiedAt='2026-12-02 03:01:00';
+    // Rewind only this synthetic source cursor to present the new source version within its fixed bound.
+    await db.query("UPDATE mms_calendar_cursor SET scan=jsonb_build_object('scan','changes','after',jsonb_build_object('modifiedAt','2026-12-02 00:00:00','itemId',0)) WHERE scope NOT LIKE '%:snapshot'");
+    // The fixture cutoff must include the changed record.
+    modifiedAt='2026-12-02 02:00:00';
+    const cancelled=await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(cancelled.status,'ok');
+    assert.equal([...events.values()][0].attendees.length,0);assert.equal((await db.query('SELECT state FROM mms_calendar_receipt')).rows[0].state,'cancelled');
+    // Both ownership gates and read-only previews are enforced before business mutation.
+    config.legacyWritersRetired=false;effects.length=0;const gated=await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(gated.reason,'legacy_writer_cutover_required');assert.equal(effects.length,0);
+    const funded={...receipt(),sourceStatus:'Received',courseCode:'TGS-2023036653',externalRunId:'1513627'};
+    const resolved=await service.resolveMmsCalendarClass(funded,'fixture','Fixture Room');
+    assert.equal(resolved.key,'lms:22222222-2222-4222-8222-222222222222');assert.equal(resolved.courseRunId,'1513627');
+    const ensured=await ensure.ensureClassCalendarEvent(resolved);assert.equal(ensured.created,1);
+    const again=await ensure.ensureClassCalendarEvent(resolved);assert.equal(again.created,0);assert.equal(again.kept,1);
+    await db.query("UPDATE course_session SET end_time='17:00' WHERE course_run_id='22222222-2222-4222-8222-222222222222'");
+    const priorEffects=effects.length;const stale=await ensure.ensureClassCalendarEvent(resolved);assert.equal(stale.reason,'class_source_changed');assert.equal(effects.length,priorEffects);
+    const current=await ensure.ensureClassCalendarEvent('22222222-2222-4222-8222-222222222222');assert.equal(current.updated,1);
+    await db.query("UPDATE course_session SET end_time='16:30' WHERE course_run_id='22222222-2222-4222-8222-222222222222'");
+    await ensure.ensureClassCalendarEvent('22222222-2222-4222-8222-222222222222');
+    assert.equal((await db.query('SELECT count(*)::int n FROM course_run_calendar_event')).rows[0].n,1);
+    await assert.rejects(service.resolveMmsCalendarClass({...funded,externalRunId:'999999'},'fixture','Fixture Room'),/lms_class_mapping_required/);
+    const concurrent={key:'fixture:concurrent',courseCode:'C1750',title:'Concurrent Synthetic Course',mmsClassId:'C003333',
+      sessions:[{key:'2026-12-10',date:'2026-12-10',startTime:'10:00',endTime:'16:30',mode:'Physical',venue:'Fixture Room'}],attendees:[]};
+    const pair=await Promise.all([ensure.ensureClassCalendarEvent(concurrent),ensure.ensureClassCalendarEvent(concurrent)]);
+    assert.equal(pair.reduce((sum:number,result:any)=>sum+result.created,0),1);
+    await db.query(`INSERT INTO course VALUES('44444444-4444-4444-8444-444444444444','C1097',NULL,'Synthetic Non-funded Course');
+      INSERT INTO course_run VALUES('55555555-5555-4555-8555-555555555555','44444444-4444-4444-8444-444444444444','C004124',false,'Confirmed','2026-12-09','2026-12-09','Physical','Fixture Room',now());
+      INSERT INTO course_session VALUES('66666666-6666-4666-8666-666666666666','55555555-5555-4555-8555-555555555555','2026-12-09','10:00','16:30',false);
+      CREATE TABLE IF NOT EXISTS mms_sync_source(tms_run_uuid uuid,course_code text,target_result jsonb);TRUNCATE mms_sync_source;`);
+    const runtime=requireFixture('../lib/calendar/basicCalendarRuntime');
+    await assert.rejects(runtime.loadBasicLmsClass('55555555-5555-4555-8555-555555555555'),/mms_class_mapping_required/);
+    await db.query(`INSERT INTO mms_sync_source VALUES('55555555-5555-4555-8555-555555555555','C1097','{"class_id":"C004124"}')`);
+    const linked=await service.resolveMmsCalendarClass({...receipt(),nativeClass:{runId:11,classId:'C004124',eventId:'existing-fixture-event'}},'fixture','Fixture Room');
+    assert.equal(linked.key,'lms:55555555-5555-4555-8555-555555555555');assert.equal(linked.courseRunId,undefined);assert.equal(linked.mmsClassId,'C004124');
+    // Real PHP controller + real MySQL sales rows -> HTTP client -> real PostgreSQL -> shared writer.
+    if(process.env.MMS_CALENDAR_HTTP_TEST==='1') {
+      config.legacyWritersRetired=true;config.baseUrl='http://127.0.0.1:18097';config.since='2026-11-30 00:00:00';
+      (config as any).alertRecipients=['fixture-ops@example.test'];
+      events.set('existing-fixture-event',{id:'existing-fixture-event',etag:'existing-v1',status:'confirmed',description:'C1097',summary:'Existing MMS course',
+        start:{dateTime:'2026-12-09T10:00:00+08:00'},end:{dateTime:'2026-12-09T16:30:00+08:00'},attendees:[]});
+      const count=events.size;const actual=await service.runMmsRegistrationCalendar({dryRun:false});
+      assert.equal(actual.status,'review',JSON.stringify(actual));assert.equal(actual.created,0);assert.equal(actual.errors,0);assert.equal(actual.attendeesAdded,2);assert.equal(events.size,count);
+      assert.equal(actual.reviewDetails.filter((r:any)=>r.reason==='unsupported_course_code').length,2);
+      assert.equal((await db.query("SELECT count(*)::int n FROM mms_calendar_receipt WHERE state='applied'")).rows[0].n,2);
+      assert.ok(events.get('existing-fixture-event').attendees.some((a:any)=>a.email==='synthetic@example.test'));
+      assert.equal(alerts.length,1);assert.equal(alerts[0].avoidDuplicateRetry,true);
+      await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(alerts.length,1);
+      const tableState=async()=>JSON.stringify((await db.query("SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY scope,item_id) FROM mms_calendar_receipt t) receipts,(SELECT jsonb_agg(to_jsonb(c) ORDER BY scope) FROM mms_calendar_cursor c) cursors,(SELECT count(*) FROM mms_calendar_run) runs,(SELECT count(*) FROM mms_calendar_email_output) outputs")).rows[0]);
+      const untouched=await tableState();const writes=effects.filter(value=>value!=='enrich').length;
+      await service.runMmsRegistrationCalendar({dryRun:true});assert.equal(await tableState(),untouched);assert.equal(effects.filter(value=>value!=='enrich').length,writes);
+      replace('../lib/auth/requireRole',{getAuthedUser:async(req:any)=>req.headers.authorization==='fixture-admin'?{roles:new Set(['admin']),isService:false}:req.headers.authorization==='fixture-learner'?{roles:new Set(['learner']),isService:false}:null});
+      replace('../lib/cors',{cors:()=>false});
+      const authId=requireFixture.resolve('../lib/auth/withAuth');originals.set(authId,requireFixture.cache[authId]);delete requireFixture.cache[authId];
+      const route=requireFixture('../pages/api/external/mms-registration-calendar').default;
+      const response=()=>({statusCode:200,body:null as any,setHeader(){},status(code:number){this.statusCode=code;return this;},json(body:any){this.body=body;return this;}});
+      const anonymous=response();await route({method:'GET',headers:{}},anonymous);assert.equal(anonymous.statusCode,401);
+      const learner=response();await route({method:'GET',headers:{authorization:'fixture-learner'}},learner);assert.equal(learner.statusCode,403);
+      const admin=response();await route({method:'GET',headers:{authorization:'fixture-admin'}},admin);assert.equal(admin.statusCode,200);assert.equal(admin.body.configured,true);assert.equal(admin.body.reviews.length,2);
+      const invalid=response();await route({method:'POST',headers:{authorization:'fixture-admin'},body:{dryRun:'false'}},invalid);assert.equal(invalid.statusCode,400);
+    }
+  } finally {
+    void oldRefresh;void ensurePath;
+    for(const [id,entry]of originals)if(entry)requireFixture.cache[id]=entry;else delete requireFixture.cache[id];
+    await new Promise<void>(resolve=>server.close(()=>resolve()));await db.end();
+  }
+});

@@ -34,7 +34,7 @@ export function authenticateAutomationAgent(token: unknown, configuration=proces
 export function agentAllowsProject(agent: AutomationAgent, id: string) {return agent.scriptIds.includes('*')||agent.scriptIds.includes(id);}
 
 export function assertAgentOperation(agent: AutomationAgent, method: string, operation: string, scriptId?: unknown) {
-  const reads=['registry','coverage','search','storedSource','sourceRevisions','sourceRevision','history','draft'];
+  const reads=['registry','coverage','search','storedSource','sourceRevisions','sourceRevision','history','draft','triggers'];
   const required=method==='GET'&&reads.includes(operation)?'read':method==='GET'&&operation==='source'?'refresh'
     :method==='POST'&&operation==='refresh'?'refresh':method==='POST'&&['draft','restore'].includes(operation)?'draft'
     :method==='POST'&&operation==='publish'?'publish':null;

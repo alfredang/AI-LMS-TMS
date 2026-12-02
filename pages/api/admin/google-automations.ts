@@ -96,7 +96,8 @@ async function handler(req: AutomationRequest, res: NextApiResponse) {
     if ((req.method==='GET'&&req.query.view==='triggers') || (req.method==='POST'&&['triggerDraft','triggerApply'].includes(action))) {
       const triggers=new TriggerService(pool,connectionId(connection),connection);
       await triggers.init();
-      if(req.method==='GET')return res.json({success:true,...await triggers.view(scriptId,access.canEdit)});
+      // Source draft permission never grants trigger editing or application.
+      if(req.method==='GET')return res.json({success:true,...await triggers.view(scriptId,!agent&&access.canEdit)});
       if(action==='triggerDraft')return res.json({success:true,...await triggers.draft(scriptId,req.body.triggerKey,req.body.settings,req.body.reason,user.id)});
       return res.json({success:true,...await triggers.apply(scriptId,uuid(req.body.draftId),user.id,req.body.acknowledged)});
     }
