@@ -9,8 +9,12 @@ import { Icon, IconName } from '../ui/Icon';
  * service: a sign-on-phone link stands for the person who showed it.
  */
 
-/** A QR code for `text`, drawn locally. */
-export const QrImage: React.FC<{ text: string; size?: number | string; alt: string; className?: string }> = ({ text, size = 200, alt, className = '' }) => {
+/**
+ * A QR code for `text`, drawn locally. With `href` the code is also a link:
+ * someone already on their phone (who cannot scan their own screen) taps it
+ * to open the same page there.
+ */
+export const QrImage: React.FC<{ text: string; size?: number | string; alt: string; className?: string; href?: string }> = ({ text, size = 200, alt, className = '', href }) => {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let stop = false;
@@ -21,17 +25,42 @@ export const QrImage: React.FC<{ text: string; size?: number | string; alt: stri
     return () => { stop = true; };
   }, [text]);
   const dim = typeof size === 'number' ? `${size}px` : size;
-  return (
-    <div className={`bg-white p-2 rounded-lg inline-flex items-center justify-center ${className}`} style={{ width: dim, height: dim }}>{/* design-tokens-allow */}
-      {src ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} className="w-full h-full object-contain" style={{ imageRendering: 'pixelated' }} />
-      ) : (
-        <Icon name={IconName.Spinner} className="w-6 h-6 animate-spin text-muted" />
-      )}
-    </div>
+  const box = `bg-white p-2 rounded-lg inline-flex items-center justify-center ${className}`; // design-tokens-allow
+  const inner = src ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt={alt} className="w-full h-full object-contain" style={{ imageRendering: 'pixelated' }} />
+  ) : (
+    <Icon name={IconName.Spinner} className="w-6 h-6 animate-spin text-muted" />
   );
+  if (href) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Scan with your phone, or tap / click to sign on this device"
+        className={`${box} cursor-pointer hover:ring-2 hover:ring-primary transition-shadow`}
+        style={{ width: dim, height: dim }}
+      >
+        {inner}
+      </a>
+    );
+  }
+  return <div className={box} style={{ width: dim, height: dim }}>{inner}</div>;
 };
+
+/** "Open on this device" under a QR code, for someone already on their phone. */
+export const OpenHereLink: React.FC<{ href: string; label?: string }> = ({ href, label = 'On your phone already? Tap here to sign' }) => (
+  <a
+    href={href}
+    target="_blank"
+    rel="noopener noreferrer"
+    className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+  >
+    <Icon name={IconName.Edit} className="w-3.5 h-3.5" />
+    {label}
+  </a>
+);
 
 interface TicketStatus {
   expired: boolean;
@@ -125,7 +154,10 @@ export const SignOnPhonePanel: React.FC<{
           <button type="button" className="btn btn-outline text-xs" onClick={() => setAttempt(a => a + 1)}>New QR code</button>
         </div>
       ) : link ? (
-        <QrImage text={link} size={qrSize} alt="Scan with your phone to sign there" />
+        <>
+          <QrImage text={link} size={qrSize} href={link} alt="Scan with your phone to sign there, or tap to sign on this device" />
+          <OpenHereLink href={link} />
+        </>
       ) : (
         <div style={{ width: qrSize, height: qrSize }} className="flex items-center justify-center">
           <Icon name={IconName.Spinner} className="w-6 h-6 animate-spin text-muted" />
@@ -187,9 +219,9 @@ export const QrOverlay: React.FC<{
       <div className="flex flex-col items-center min-w-0" onClick={e => e.stopPropagation()}>
         <h2 className="text-xl md:text-4xl font-bold mb-1 text-green-300 text-center">{title}</h2>
         <p className="mb-4 text-sm md:text-xl text-white text-center">{subtitle}</p>{/* design-tokens-allow */}
-        <QrImage text={link} size={qrSize} alt={title} className="p-3 md:p-5 rounded-2xl" />
+        <QrImage text={link} size={qrSize} href={link} alt={title} className="p-3 md:p-5 rounded-2xl" />
         {footer && <div className="mt-4 text-base md:text-2xl text-white font-medium text-center">{footer}</div>}{/* design-tokens-allow */}
-        <p className="mt-1 text-xs md:text-sm text-muted break-all text-center" style={{ maxWidth: qrSize }}>{link}</p>
+        <a href={link} target="_blank" rel="noopener noreferrer" className="mt-1 text-xs md:text-sm text-muted hover:underline break-all text-center" style={{ maxWidth: qrSize }}>{link}</a>
       </div>
     </div>,
     document.body
