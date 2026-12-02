@@ -1,5 +1,6 @@
 import pool from '@/lib/db';
 import { callQbProxyData } from '@/lib/quickbooks/qbProxyClient';
+import type { TpgAttendance } from './tpgAttendance';
 
 /**
  * Receivables Reconciliation — where the QuickBooks "Overdue" figure comes from.
@@ -69,6 +70,10 @@ export interface OverdueRow {
   enrolmentIds: string[];
   grantIds: string[];
   claimIds: string[];
+  /** QuickBooks credit notes that cite this invoice (or, for a GRN invoice, one of its grants). */
+  creditNotes?: CreditNoteRef[];
+  /** TPG attendance of the row's enrolments — set on "cancelled" rows only (see attachAttendance). */
+  attendance?: Array<TpgAttendance & { enrolmentId: string }>;
 }
 
 export interface FloatingCredit {
@@ -90,6 +95,8 @@ export interface OverdueBreakdown {
   floatingCredit: FloatingCredit[];
   /** Enrolment statuses read live from TPG by the last "Refresh TPG" (carried into later QuickBooks-only refreshes). */
   liveEnrolmentStatus: LiveEnrolmentStatus;
+  /** TPG attendance by enrolment id, carried into later refreshes (only re-read by a TPG check). */
+  tpgAttendance?: Record<string, TpgAttendance>;
   tpgDataAsOf: {
     grantFileUpTo: string | null;
     sfcFileUpTo: string | null;
@@ -97,6 +104,15 @@ export interface OverdueBreakdown {
     claimsCheckedAt: string | null;
     enrolmentsCheckedAt: string | null;
   };
+}
+
+export interface CreditNoteRef {
+  doc: string;
+  date: string;
+  customer: string;
+  total: number;
+  /** The invoice / grant number the credit note cites. */
+  cites: string;
 }
 
 export type LiveEnrolmentStatus = Record<string, { status: string; checkedAt: string }>;
@@ -275,6 +291,7 @@ export async function computeOverdueBreakdown(
   const pays = await qbQueryAll('Payment', `TxnDate >= '2025-06-01'`, tick('payments'));
   const recentInv = await qbQueryAll('Invoice', `TxnDate >= '2025-06-01'`, tick('invoices'));
   const unappliedCms = await qbQueryAll('CreditMemo', `Balance > '0'`, tick('credit notes'));
+  const recentCms = await qbQueryAll('CreditMemo', `TxnDate >= '2025-06-01'`, tick('credit notes'));
   progress('Matching invoices against TPG…');
 
   const payById = new Map(pays.map((p) => [String(p.Id), p]));
@@ -445,12 +462,24 @@ export async function computeOverdueBreakdown(
         .map((l: any) => String(l.Description || ''))
         .find((d: string) => /To Less SkillsFuture Credit/i.test(d));
       const sfcAmt = sfcNote ? money((sfcNote.match(/\$\s*([\d,]+(?:\.\d+)?)/) || [])[1]) : 0;
+      let sfcGapNote = '';
       if (sfcAmt > 0) {
         const sfcRec = lk.filter((x) => SFC_PAYOUT_REF.test(x.ref)).reduce((s, x) => s + x.amt, 0);
-        const sOpen = Math.min(rest, Math.max(0, r2(sfcAmt - sfcRec)));
         const nonDa = enrs.filter((e) => !daEnr.has(e));
         const c = claimState(nonDa);
         const elsewhere = c.payout ? (appliedRefAmt.get(`${up(c.payout)}|${c.amt}`) || []).filter((id) => id !== String(i.Id)) : [];
+        // Disbursed claim: TPG owes only what of ITS payout (matched by payout id) is not on the TC yet.
+        // The TC's "To Less SkillsFuture Credit" amount is what the learner meant to use; the claim TPG
+        // paid can be smaller, and that difference is the learner's to pay — not TPG money. Counting it
+        // as "TPG paid – not received" (as before 2026-11-23) invited receiving TPG money twice.
+        const receivedForClaim = c.payout ? lk.filter((x) => x.ref === up(c.payout)).reduce((s, x) => s + x.amt, 0) : 0;
+        const sOpen =
+          c.status === 'DISBURSED'
+            ? Math.min(rest, Math.max(0, r2(c.amt - receivedForClaim)))
+            : Math.min(rest, Math.max(0, r2(sfcAmt - sfcRec)));
+        if (c.status === 'DISBURSED' && c.amt < sfcAmt - 0.005) {
+          sfcGapNote = ` · SFC claim paid by TPG $${c.amt} is less than the $${sfcAmt} SFC on the TC — the $${r2(sfcAmt - c.amt)} difference is the learner's`;
+        }
         const status: StatusKey =
           c.status === 'DISBURSED' && elsewhere.length
             ? 'paid_elsewhere'
@@ -466,17 +495,36 @@ export async function computeOverdueBreakdown(
           'sfc_tc',
           status,
           sOpen,
-          `SFC on TC $${sfcAmt}, received $${r2(sfcRec)} · claim ${c.claimId || '— (none in LMS)'} ${c.status} $${c.amt}${c.payout ? ` · payout ${c.payout} on ${c.disb}` : ''}${elsewhere.length ? ` · already on ${docsOf(elsewhere)}` : ''}`,
+          `SFC on TC $${sfcAmt}, received $${r2(sfcRec)} · claim ${c.claimId || '— (none in LMS)'} ${c.status} $${c.amt}${c.payout ? ` · payout ${c.payout} on ${c.disb}, $${r2(receivedForClaim)} of it received` : ''}${elsewhere.length ? ` · already on ${docsOf(elsewhere)}` : ''}`,
           { enr: nonDa, claims: c.claimId ? [c.claimId] : [] }
         );
         rest = r2(rest - sOpen);
       }
       const paid = lk.length ? ` · paid so far: ${lk.map((x) => `${x.ref || 'no ref'} $${x.amt} (${x.date})`).join('; ')}` : '';
       const someCancelled = !cancelled && enrs.some(cancelledEnr) ? ` · cancelled on TPG: ${enrs.filter(cancelledEnr).join(', ')}` : '';
-      add(i, company ? 'company_tc' : 'individual_tc', cancelled ? 'cancelled' : 'customer_owes', rest, `${enrs.join(', ') || 'Not linked to an LMS enrolment'}${someCancelled}${paid}`, { enr: enrs });
+      add(i, company ? 'company_tc' : 'individual_tc', cancelled ? 'cancelled' : 'customer_owes', rest, `${enrs.join(', ') || 'Not linked to an LMS enrolment'}${someCancelled}${sfcGapNote}${paid}`, { enr: enrs });
     } else {
       add(i, 'other', 'customer_owes', bal, '');
     }
+  }
+
+  // Credit notes already raised in QuickBooks, shown in their own column next to the row's status
+  // (the status itself is never changed). A credit note counts when its number or text cites the
+  // invoice number; for a GRN invoice also when it cites one of the invoice's grants (company TC
+  // credit notes list every learner's "Grant Ref #"). TC and SFC-CA invoices match on their own
+  // number only — their lines cite grants too, which would pull in other learners.
+  const cnByRef = new Map<string, Array<{ doc: string; date: string; customer: string; total: number }>>();
+  const REF = /GRN-\d{4}-\d{6}|SFC-CA-\d{4}-\d{6}(?:-R\d+)?|\bTC\d{2}-\d{4}-[0-9A-Z]+(?:-R\d+)?/g;
+  for (const cm of recentCms) {
+    const cmText = up([cm.DocNumber, cm.PrivateNote, cm.CustomerMemo?.value, ...A(cm.Line).map((l: any) => l.Description || '')].join(' ')).replace(/`/g, '');
+    const note = { doc: String(cm.DocNumber || cm.Id), date: String(cm.TxnDate || ''), customer: String(cm.CustomerRef?.name || ''), total: r2(cm.TotalAmt) };
+    for (const ref of new Set(cmText.match(REF) || [])) (cnByRef.get(ref) || cnByRef.set(ref, []).get(ref)!).push(note);
+  }
+  for (const row of rows) {
+    const refs = [up(row.invoiceNo), ...(row.source === 'grn' ? row.grantIds : [])];
+    const hits = new Map<string, CreditNoteRef>();
+    for (const ref of refs) for (const note of cnByRef.get(ref) || []) if (!hits.has(note.doc)) hits.set(note.doc, { ...note, cites: ref });
+    if (hits.size) row.creditNotes = [...hits.values()];
   }
 
   const floatingCredit: FloatingCredit[] = [
@@ -518,4 +566,22 @@ export async function computeOverdueBreakdown(
       enrolmentsCheckedAt: enrolmentsCheckedAt || null,
     },
   };
+}
+
+/** Enrolments behind the rows TPG cancelled — the ones whose attendance Finance needs to see. */
+export function cancelledEnrolmentIds(result: OverdueBreakdown): string[] {
+  return [...new Set(result.rows.filter((r) => r.status === 'cancelled').flatMap((r) => r.enrolmentIds.map((e) => up(e))))];
+}
+
+/** Put TPG attendance on the cancelled rows and keep the map on the result. */
+export function attachAttendance(result: OverdueBreakdown, attendance: Record<string, TpgAttendance>): void {
+  result.tpgAttendance = attendance;
+  for (const row of result.rows) {
+    if (row.status !== 'cancelled') continue;
+    const found = row.enrolmentIds
+      .map((e) => ({ enrolmentId: up(e), a: attendance[up(e)] }))
+      .filter((x) => x.a)
+      .map(({ enrolmentId, a }) => ({ enrolmentId, ...a }));
+    if (found.length) row.attendance = found;
+  }
 }
