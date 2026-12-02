@@ -20,6 +20,7 @@ import type { drive_v3 } from 'googleapis';
 import pool from '../db';
 import { getDriveClient, extractGoogleFileId } from '../google-drive/drive-helpers';
 import { ensureLearnerAssessmentFolder } from '../google-drive/assessmentRecordFolder';
+import { assessmentHomeProperties } from '../google-drive/assessmentFileHomeRule';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { formatSignDate, signatureDataUrlToPng } from './assessorStamp';
 import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails } from './summaryRecordStamp';
@@ -388,7 +389,11 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
       trainerCommonName: run.trainerCommonName,
     }, learnerName);
     const created = await drive.files.create({
-      requestBody: { name: fileName, parents: [folderId] },
+      requestBody: {
+        name: fileName,
+        parents: [folderId],
+        properties: assessmentHomeProperties({ folderId, courseRunId, learnerName }),
+      },
       media: { mimeType: PDF_MIME, body: Readable.from(stamped.buffer) },
       fields: 'id, webViewLink',
     });

@@ -1,4 +1,4 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -38,8 +38,23 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(400).json({ success: false, error: 'Missing required field: submissionId' });
     }
 
+    // Learners remove only their own, unsigned files (as the apps do); staff may remove any.
+    // The Drive file stays in the learner folder, stamped with its home, so the
+    // restore job can still send it back if it is ever removed from there.
+    const authUser = (req as AuthedApiRequest).authUser;
+    const isStaff = !!authUser?.isService || ['admin', 'trainingProvider', 'developer'].some(r => authUser?.roles.has(r));
+
     try {
-      await pool.query('DELETE FROM link_assessment_submission WHERE id = $1', [submissionId]);
+      const r = isStaff
+        ? await pool.query('DELETE FROM link_assessment_submission WHERE id::text = $1', [String(submissionId)])
+        : await pool.query(
+            `DELETE FROM link_assessment_submission
+              WHERE id::text = $1 AND user_id = $2 AND assessor_signed_at IS NULL`,
+            [String(submissionId), authUser?.id],
+          );
+      if (!r.rowCount) {
+        return res.status(404).json({ success: false, error: 'This file cannot be removed. It may already be marked by your assessor.' });
+      }
       return res.status(200).json({ success: true, message: 'Submission deleted' });
     } catch (error: any) {
       console.error('❌ Error deleting submission:', error);

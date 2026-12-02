@@ -14,6 +14,7 @@ import {
     buildSessionFolderName,
     buildStartDatePrefix,
 } from '../../../lib/google-drive/drive-helpers';
+import { assessmentHomeProperties } from '../../../lib/google-drive/assessmentFileHomeRule';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -237,11 +238,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             trainerCommonName
         );
 
-        // 4. Upload file into the student's subfolder
+        // 4. Upload file into the student's subfolder. The file carries its home
+        // folder so it can be sent back if it ever leaves the class folder, even
+        // after its submission row is gone (assessmentFileHomeRule.ts).
         const driveResponse = await drive.files.create({
             requestBody: {
                 name: originalName,
                 parents: [studentFolderId],
+                properties: assessmentHomeProperties({ folderId: studentFolderId, courseRunId, learnerName: studentName }),
             },
             media: {
                 mimeType,
