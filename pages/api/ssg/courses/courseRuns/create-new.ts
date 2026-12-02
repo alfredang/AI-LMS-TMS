@@ -13,6 +13,7 @@ import {
   DuplicateCourseRunDateError,
 } from '../../../../../lib/ssg/courseRunDuplicateGuard';
 import { CourseRunPublishBusyError, withCourseRunPublishLock } from '../../../../../lib/ssg/courseRunPublishLock';
+import { withVenueRooms } from '../../../../../lib/ssg/venueRoom';
 import { getDirectApplicationInstantConfirmSettings } from '../../../../../lib/directApplicationInstantConfirmSettings';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -151,7 +152,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
 
       // Encrypt the payload (matches Python post_encrypted method)
-      const encryptedPayload = Cryptography.encryptJSON(credentials.encryptionKey, finalPayload);
+      const encryptedPayload = Cryptography.encryptJSON(credentials.encryptionKey, withVenueRooms(finalPayload));
       builder.withBody(encryptedPayload);
 
       const config = builder.build();

@@ -8,6 +8,7 @@ import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import SearchableSelect from '../ui/SearchableSelect';
+import { maskNricFirstDigits } from '@utils/index';
 import { extractCourseRun, normalizeCourseRunResponse } from '@/lib/ssg/course-run-response';
 
 // Helper to safely extract local YYYY-MM-DD from a date string (avoids timezone shift bugs from .slice(0, 10) on UTC strings)
@@ -2940,17 +2941,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                         />
                                     </div>
                                     <div>
-                                        <label className="block text-sm font-bold text-on-surface-secondary mb-1">Room *</label>
-                                        <input
-                                            type="text"
-                                            value={editFormData.room || ''}
-                                            onChange={(e) => handleInputChange('room', e.target.value)}
-                                            className={inputClasses}
-                                            placeholder="Enter room"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
                                         <label className="block text-sm font-bold text-on-surface-secondary mb-1">Wheelchair Access *</label>
                                         <select
                                             value={editFormData.wheelChairAccess || ''}
@@ -3297,23 +3287,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                                         />
                                                                     </div>
                                                                     <div>
-                                                                        <label className="block text-sm font-medium mb-1">Room</label>
-                                                                        <input
-                                                                            type="text"
-                                                                            value={session.venue?.room || ''}
-                                                                            onChange={(e) => {
-                                                                                const updatedSessions = [...existingSessions];
-                                                                                updatedSessions[index] = {
-                                                                                    ...updatedSessions[index],
-                                                                                    venue: { ...updatedSessions[index].venue, room: e.target.value }
-                                                                                };
-                                                                                setExistingSessions(updatedSessions);
-                                                                            }}
-                                                                            className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                                                            placeholder="Enter room"
-                                                                        />
-                                                                    </div>
-                                                                    <div>
                                                                         <label className="block text-sm font-medium mb-1">Wheelchair Access</label>
                                                                         <select
                                                                             value={session.venue?.wheelChairAccess !== undefined ? (session.venue.wheelChairAccess ? 'true' : 'false') : ''}
@@ -3496,17 +3469,6 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                                     className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
                                                                     maxLength={6}
                                                                     placeholder="Enter postal code"
-                                                                />
-                                                            </div>
-                                                            <div>
-                                                                <label className="block text-sm font-medium mb-1">Room *</label>
-                                                                <input
-                                                                    type="text"
-                                                                    value={session.room || ''}
-                                                                    onChange={(e) => updateNewSessionField(index, 'room', e.target.value)}
-                                                                    className="w-full px-3 py-2 border border-strong rounded-md bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                                                    maxLength={255}
-                                                                    placeholder="Enter room"
                                                                 />
                                                             </div>
                                                         </div>
@@ -3757,7 +3719,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                     }
                                                 };
                                                 showConfirmPopup(
-                                                    `Assign trainer ${localName} (NRIC: ${nric}) to TPG via SSG API?`,
+                                                    `Assign trainer ${localName} (NRIC: ${maskNricFirstDigits(nric)}) to TPG via SSG API?`,
                                                     async () => {
                                                         setLoading(true);
                                                         try {
@@ -3891,7 +3853,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                         <div>
                                                             <span className="font-bold text-on-surface-secondary">NRIC:</span>{' '}
                                                             {trainerDetail?.nric && trainerDetail.nric !== 'NA' ? (
-                                                                <span className="text-on-surface font-mono">{trainerDetail.nric}</span>
+                                                                <span className="text-on-surface font-mono">{maskNricFirstDigits(trainerDetail.nric)}</span>
                                                             ) : (
                                                                 <span className="text-amber-500 dark:text-amber-400 text-xs italic">Not on file</span>
                                                             )}
@@ -3938,7 +3900,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                             <div>
                                                 <span className="font-bold text-on-surface-secondary">NRIC:</span>{' '}
                                                 {trainerDetail?.nric && trainerDetail.nric !== 'NA' ? (
-                                                    <span className="text-on-surface font-mono">{trainerDetail.nric}</span>
+                                                    <span className="text-on-surface font-mono">{maskNricFirstDigits(trainerDetail.nric)}</span>
                                                 ) : (
                                                     <span className="text-amber-500 dark:text-amber-400 text-xs italic">Not on file</span>
                                                 )}
@@ -4191,7 +4153,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                         >
                                             <option value="">-- Reassign TPG Trainer --</option>
                                             {availableTrainers.filter((t: any) => t.nric && t.nric !== 'NA').map((t: any) => (
-                                                <option key={t.user_id} value={t.user_id}>{t.trainer_name} (NRIC: {t.nric})</option>
+                                                <option key={t.user_id} value={t.user_id}>{t.trainer_name} (NRIC: {maskNricFirstDigits(t.nric)})</option>
                                             ))}
                                         </select>
                                         <Button
@@ -4220,7 +4182,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                     return;
                                                 }
 
-                                                showConfirmPopup(`Assign ${trainerName} (NRIC: ${nric}) as TPG trainer via SSG?`, async () => {
+                                                showConfirmPopup(`Assign ${trainerName} (NRIC: ${maskNricFirstDigits(nric)}) as TPG trainer via SSG?`, async () => {
                                                     setLoading(true);
                                                     try {
                                                         const requestBody = {
@@ -4287,7 +4249,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                                 {tpgId && (
                                                     <div>
                                                         <span className="font-bold text-on-surface-secondary">NRIC:</span>{' '}
-                                                        <span className="text-on-surface font-mono">{tpgId}</span>
+                                                        <span className="text-on-surface font-mono">{maskNricFirstDigits(tpgId)}</span>
                                                     </div>
                                                 )}
                                             </div>
@@ -9327,6 +9289,8 @@ export const MailerliteSyncLogView: React.FC = () => {
 // ── Auto Send Courseware/Attendance + Course Completion Logs ─────────────────
 
 interface AutoSendEmailLogRow {
+  source_system?: string;
+  mms_class_id?: string | null;
   id: number;
   run_id: string;
   created_at: string;
@@ -9407,7 +9371,7 @@ const AutoSendEmailLogView: React.FC<{
 
   const statusBadge = (status: string) => {
     const cls = status === 'sent' ? 'bg-success-bg text-success'
-      : status === 'error' ? 'bg-danger-bg text-danger'
+      : ['error', 'failed', 'review'].includes(status) ? 'bg-danger-bg text-danger'
       : status === 'skipped' ? 'bg-warning-bg text-warning'
       : 'bg-surface-elevated text-on-surface-secondary';
     return (
@@ -9461,7 +9425,7 @@ const AutoSendEmailLogView: React.FC<{
         });
         const sentCount    = rows.filter(r => r.status === 'sent').length;
         const skippedCount = rows.filter(r => r.status === 'skipped').length;
-        const errorCount   = rows.filter(r => r.status === 'error').length;
+        const errorCount   = rows.filter(r => ['error', 'failed', 'review'].includes(r.status)).length;
 
         return (
           <div key={runId} className="mb-3 border border-default rounded-xl overflow-hidden">
@@ -9484,7 +9448,7 @@ const AutoSendEmailLogView: React.FC<{
                 <table className="min-w-full text-xs">
                   <thead className="bg-surface-elevated">
                     <tr>
-                      {['Course Run ID', 'Course Code', 'Course Title', 'Learner Name', 'Learner Email', 'Status', 'Error'].map(h => (
+                      {['Source', 'Class / Course Run ID', 'Course Code', 'Course Title', 'Learner Name', 'Learner Email', 'Status', 'Error / Note'].map(h => (
                         <th key={h} className="px-3 py-2 text-left font-semibold text-on-surface-secondary whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -9492,6 +9456,7 @@ const AutoSendEmailLogView: React.FC<{
                   <tbody className="divide-y divide-default">
                     {rows.map(row => (
                       <tr key={row.id} className="hover:bg-surface-hover">
+                        <td className="px-3 py-2 uppercase">{row.source_system || 'lms'}</td>
                         <td className="px-3 py-2 font-mono text-on-surface-secondary whitespace-nowrap">{row.course_run_id ?? '—'}</td>
                         <td className="px-3 py-2 font-mono text-on-surface-secondary whitespace-nowrap">{row.course_code ?? '—'}</td>
                         <td className="px-3 py-2 max-w-[260px] truncate" title={row.course_title ?? ''}>{row.course_title ?? '—'}</td>
@@ -9515,7 +9480,7 @@ const AutoSendEmailLogView: React.FC<{
 export const AutoSendCoursewareAttendanceLogView: React.FC = () => (
   <AutoSendEmailLogView
     title="Auto Send Courseware and Attendance Log"
-    description={<>Daily at 7:00 AM SGT. Sends the <strong>Courseware and Attendance Taking</strong> email template to all confirmed learners enrolled in course runs starting today. Use <strong>Run Now</strong> to trigger manually.</>}
+    description={<>Daily at 7:00 AM SGT. Sends the <strong>Courseware and Attendance Taking</strong> template. When MMS delivery is enabled, non-funded classes and learner emails come from today’s MMS class rosters, including Pending classes. Other courses retain their existing enrolment rules. Use <strong>Run Now</strong> to trigger manually.</>}
     logsEndpoint="/api/admin/auto-send-courseware-attendance-logs"
     runEndpoint="/api/admin/run-auto-send-courseware-attendance"
   />

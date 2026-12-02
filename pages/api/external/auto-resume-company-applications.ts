@@ -62,23 +62,25 @@ async function findStaleCompanyApplicationIds(limit: number): Promise<string[]> 
           -- "TGS-407 Course run not found" for a run that is brand new: SSG
           -- had not finished registering it (seen 17 Nov 2026 — run 1488902
           -- created 09:39, enrolment rejected 09:45, run fine in SSG later), or
-          -- the learners were uploaded before the run existed at all. Keep
-          -- retrying while the rejection is within 2 hours of the run's
-          -- creation in the LMS. Rows are only picked once idle for
-          -- STALE_AFTER_MINUTES, so that is at most ~4 attempts, after which
-          -- the window closes by itself and the row waits for a human.
+          -- the learners were uploaded before the run existed at all.
+          -- SSG's enrolment side only sees a new run the NEXT DAY: 1488902's
+          -- learners all enrolled on 18 Nov, and run 1513627 (created 30 Nov
+          -- 16:47) was still TGS-407 at 17:16. The old 2-hour window always
+          -- closed before SSG caught up. So keep retrying while the run is
+          -- under 3 days old and its class has not ended, at most once every
+          -- 2 hours per row (each try is one SSG call). Older runs or finished
+          -- classes wait for a human — there TGS-407 is a real problem.
           OR (
                LOWER(COALESCE(auto_enrol_status, '')) = 'failed'
            AND COALESCE(enrolment_id, '') = ''
            AND auto_enrol_error ILIKE '%TGS-407%'
-           -- Only fresh failures: old ones (often for classes already over)
-           -- are left for an admin to retry deliberately.
-           AND updated_at > now() - interval '1 day'
+           AND updated_at < now() - interval '2 hours'
            AND EXISTS (
                  SELECT 1 FROM public.course_run cr
                   WHERE cr.course_run_id::text = TRIM(company_application.course_run_id)
                     AND COALESCE(cr.is_deleted, false) = false
-                    AND company_application.updated_at < cr.created_at + interval '2 hours'
+                    AND cr.created_at > now() - interval '3 days'
+                    AND (cr.end_date IS NULL OR cr.end_date >= now() - interval '1 day')
                )
           )
         )

@@ -3,6 +3,7 @@
  * Converted from Python core/courses modules
  */
 
+import { withVenueRooms } from '../venueRoom';
 import { 
   AddRunInfo as BaseAddRunInfo, 
   EditRunInfo as BaseEditRunInfo, 
@@ -189,7 +190,7 @@ export class SSGCourseAPI {
         const cleanedPayload = AddCourseRunUtils.removeNullFields(payload, ['runs']);
 
         // Encrypt the payload
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, cleanedPayload);
+        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(cleanedPayload));
 
         builder.withBody(encryptedPayload);
 
@@ -293,7 +294,7 @@ export class SSGCourseAPI {
       console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
       
       try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
+        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
         console.log('🔐 Payload encrypted successfully, length:', encryptedPayload.length);
         console.log('🔐 Encrypted payload sample:', encryptedPayload.substring(0, 100) + '...');
         
@@ -412,7 +413,7 @@ export class SSGCourseAPI {
           break;
       }
 
-      const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
+      const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
       builder.withBody(encryptedPayload);
 
       const config = builder.build();
@@ -476,7 +477,7 @@ export class SSGCourseAPI {
       console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
       
       try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
+        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
         console.log('🔐 ADD SESSION payload encrypted successfully, length:', encryptedPayload.length);
         console.log('🔐 Encrypted ADD SESSION payload sample:', encryptedPayload.substring(0, 100) + '...');
         
@@ -620,7 +621,7 @@ export class SSGCourseAPI {
       console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
       
       try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
+        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
         console.log('🔐 UPDATE SESSION payload encrypted successfully, length:', encryptedPayload.length);
         console.log('🔐 Encrypted UPDATE SESSION payload sample:', encryptedPayload.substring(0, 100) + '...');
         

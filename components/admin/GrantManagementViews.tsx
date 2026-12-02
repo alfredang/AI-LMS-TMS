@@ -2108,8 +2108,8 @@ export const UploadCourseRunsView: React.FC = () => {
                     // Venue (with defaults matching office address)
                     const postalCode  = String(row['Venue - Postal Code'] || '737715').trim();
                     const floor       = String(row['Venue - Floor Number'] || '07').trim();
-                    const unit        = String(row['Venue - Unit Number'] || '85-87').trim();
-                    const room        = String(row['Venue - Room'] || 'Training room').trim();
+                    const unit        = String(row['Venue - Unit Number'] || '86').trim();
+                    const room        = String(row['Venue - Room'] || '').trim();
                     const wheelchair  = !row['Wheelchair Access'] || isTruthy(row['Wheelchair Access']);
 
                     const venue = {

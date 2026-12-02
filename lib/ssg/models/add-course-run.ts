@@ -226,9 +226,7 @@ export class AddCourseRunUtils {
     if (!run.postalCode) {
       errors.push('Postal code is required');
     }
-    if (!run.room) {
-      errors.push('Room is required');
-    }
+    // No room check: the room is not asked for, SSG gets the unit (lib/ssg/venueRoom.ts).
     if (!run.courseAdminEmail) {
       errors.push('Course admin email is required');
     }

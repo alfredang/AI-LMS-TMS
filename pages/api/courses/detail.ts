@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { stripQuizAnswers } from '../../../lib/quiz/quizRules';
 
 interface CourseDetailRow {
   title: string;
@@ -257,7 +258,8 @@ async function handler(
         startDate: (courseDetail as any).start_date || null,
         endDate: (courseDetail as any).end_date || null,
         certificate: courseDetail.certificate,
-        resourceLinks: (courseDetail as any).resource_links ? (typeof (courseDetail as any).resource_links === 'string' ? JSON.parse((courseDetail as any).resource_links) : (courseDetail as any).resource_links) : [],
+        // Learner view: quizzes carry questions and options only; submit-quiz returns the answers.
+        resourceLinks: stripQuizAnswers((courseDetail as any).resource_links ? (typeof (courseDetail as any).resource_links === 'string' ? JSON.parse((courseDetail as any).resource_links) : (courseDetail as any).resource_links) : []),
         fundingValidity: (courseDetail as any).funding_validity || null,
         fundingValidityStart: (courseDetail as any).funding_validity_start || null,
         skillsfutureLink: (courseDetail as any).skillsfuture_link || null,

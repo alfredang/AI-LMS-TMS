@@ -17,16 +17,26 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import crypto from 'node:crypto';
 import pool from './db';
 import { createSession } from './auth/session';
+import { loadAppRoles } from './mobile/roles';
 import { getGoogleOauthRedirectUri } from './googleOauthRenew';
 
 export const MOBILE_STATE_PREFIX = 'm_';
 const APP_SCHEME = 'tiatms';
 const APP_CALLBACK = `${APP_SCHEME}://auth`;
 
-/** Who may use admin sign-in. Env MOBILE_ADMIN_GOOGLE_EMAILS (comma separated) overrides. */
+/** The academy's admins who may use admin sign-in in the apps (each also holds Admin on the website). */
+export const MOBILE_ADMIN_GOOGLE_EMAILS = [
+  'angch@tertiaryinfotech.com',
+  'danny@tertiaryinfotech.com',
+  'deepa@tertiaryinfotech.com',
+  'angss@tertiaryinfotech.com',
+  'tansc@tertiaryinfotech.com',
+];
+
+/** Who may use admin sign-in: the list above plus any in env MOBILE_ADMIN_GOOGLE_EMAILS (comma separated). */
 export function mobileAdminEmails(): string[] {
-  const raw = process.env.MOBILE_ADMIN_GOOGLE_EMAILS || 'angch@tertiaryinfotech.com';
-  return raw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  const extra = (process.env.MOBILE_ADMIN_GOOGLE_EMAILS || '').split(',');
+  return [...new Set([...MOBILE_ADMIN_GOOGLE_EMAILS, ...extra].map(s => s.trim().toLowerCase()).filter(Boolean))];
 }
 
 let schema: Promise<unknown> | undefined;
@@ -165,9 +175,7 @@ export async function exchangeMobileGoogleCode(req: NextApiRequest, res: NextApi
     if (!u || !mobileAdminEmails().includes(String(u.email).toLowerCase())) {
       return res.status(403).json({ error: 'Admin sign-in is not available for this account.' });
     }
-    const roles = (await pool.query(
-      `SELECT lower(role::text) AS role FROM user_role_map WHERE user_id = $1 AND lower(role::text) IN ('learner','trainer')`, [u.id]
-    )).rows.map((r: { role: string }) => r.role);
+    const roles = await loadAppRoles(u.id);
     if (!roles.length) return res.status(403).json({ error: 'This app is for learners and trainers. Your account has neither role.' });
     const token = await createSession(u.id);
     return res.json({ data: { user: { ...u, role: roles[0], roles }, token } });

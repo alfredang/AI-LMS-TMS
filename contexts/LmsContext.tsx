@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { View, UserRole, AdminPage, TrainerPage, DeveloperPage, CurrentUserProfile, CalendarEvent, Course, CourseDetail, LearningUnit, CourseAssessment, Submission } from '@app-types';
 import { TrainingProviderProfile } from '@app-types/profile';
@@ -591,6 +591,43 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     checkAuth().finally(() => clearTimeout(timeout));
   }, []);
 
+  // Latest loadCourseData, for callers that may hold a stale closure.
+  const loadCourseDataRef = useRef<((course: Course) => Promise<void>) | null>(null);
+  // A URL restore can be started twice on refresh (after sign-in and when the
+  // router becomes ready); only one lookup per course/run runs at a time.
+  const courseRestoreInFlightRef = useRef<string | null>(null);
+
+  // Find the course (class) a URL names, from the list the signed-in role
+  // opens it from: a trainer's assigned classes, otherwise the learner's
+  // enrolled classes. `runId` (the course_run UUID) picks the exact class
+  // when the trainer or learner has more than one run of the same course.
+  const findCourseForUrl = async (courseId: string, runId?: string): Promise<Course | null> => {
+    const key = `${courseId}|${runId || ''}`;
+    if (courseRestoreInFlightRef.current === key) return null;
+    courseRestoreInFlightRef.current = key;
+    try {
+      const userId = getCurrentUserId();
+      const effectiveRole = authService.getCurrentRole() || role;
+      let list: Course[] = [];
+      if (effectiveRole === UserRole.Trainer) {
+        list = (await courseService.getTrainerCourses(userId)) || [];
+      } else {
+        const response = await fetch(`/api/courses/enrolled?userId=${userId}`);
+        if (response.ok) {
+          const result = await response.json();
+          if (result.success && Array.isArray(result.data)) list = result.data;
+        }
+      }
+      const byRun = runId ? list.find(c => String(c.courseRunId || '') === runId) : undefined;
+      return byRun || list.find(c => c.id === courseId) || null;
+    } catch (error) {
+      console.error('❌ LmsContext: Failed to restore course from URL:', error);
+      return null;
+    } finally {
+      courseRestoreInFlightRef.current = null;
+    }
+  };
+
   // Function to restore state from URL parameters
   const restoreStateFromURL = useCallback(async () => {
     console.log('🔄 LmsContext: Restoring state from URL...', { query: router.query, isReady: router.isReady });
@@ -601,7 +638,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    const { view, courseId, adminPage, trainerPage, courseRunId: courseRunIdParam } = router.query;
+    const { view, courseId, runId, adminPage, trainerPage, courseRunId: courseRunIdParam } = router.query;
 
     // Restore current view - View enum values are lowercase, URL values are lowercase
     if (view && typeof view === 'string') {
@@ -661,24 +698,12 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // Restore selected course
+    // Restore the open class (course page) so a refresh stays on it
     if (courseId && typeof courseId === 'string') {
-      try {
-        // Get enrolled courses to find the course data
-        const userId = getCurrentUserId();
-        const response = await fetch(`/api/courses/enrolled?userId=${userId}`);
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success && Array.isArray(result.data)) {
-            const course = result.data.find((c: Course) => c.id === courseId);
-            if (course) {
-              await loadCourseData(course);
-            }
-          }
-        }
-      } catch (error) {
-        console.error('❌ LmsContext: Failed to restore course from URL:', error);
-      }
+      const course = await findCourseForUrl(courseId, typeof runId === 'string' ? runId : undefined);
+      // loadCourseData through a ref: this callback can be a stale closure
+      // from before sign-in finished, whose loadCourseData has no user yet.
+      if (course) await loadCourseDataRef.current?.(course);
     }
   }, [router.query]);
 
@@ -691,7 +716,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [router.isReady, isAuthenticated]);
 
   // Function to update URL when state changes
-  const updateURL = useCallback((view?: View, courseId?: string) => {
+  const updateURL = useCallback((view?: View, courseId?: string, runId?: string) => {
     const newQuery: any = { ...router.query };
 
     // Update view in URL
@@ -706,6 +731,13 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       newQuery.courseId = courseId;
     } else {
       delete newQuery.courseId;
+    }
+    // The class (course run) — a course alone is ambiguous when the same
+    // course has several runs, and a refresh must reopen the same class.
+    if (courseId && runId) {
+      newQuery.runId = runId;
+    } else {
+      delete newQuery.runId;
     }
 
     // Skip the push if the resulting URL would be identical to the current
@@ -731,6 +763,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const urlObj = new URL(url, window.location.origin);
         const viewParam = urlObj.searchParams.get('view');
         const courseIdParam = urlObj.searchParams.get('courseId');
+        const runIdParam = urlObj.searchParams.get('runId') || undefined;
         const adminPageParam = urlObj.searchParams.get('adminPage');
         const trainerPageParam = urlObj.searchParams.get('trainerPage');
 
@@ -777,27 +810,15 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         // If courseIdParam is present, loadCourseData will be triggered separately
         // We only need to restore it if the user navigated back TO a course page
-        if (courseIdParam && (!selectedCourse || selectedCourse.id !== courseIdParam)) {
-          // Fetch the course and reload it
-          const restoreCourse = async () => {
-            try {
-              const userId = getCurrentUserId();
-              const response = await fetch(`/api/courses/enrolled?userId=${userId}`);
-              if (response.ok) {
-                const result = await response.json();
-                if (result.success && Array.isArray(result.data)) {
-                  const course = result.data.find((c: Course) => c.id === courseIdParam);
-                  if (course) {
-                    // Load course data WITHOUT updating URL again (avoid infinite loop)
-                    setSelectedCourse(course);
-                  }
-                }
-              }
-            } catch (error) {
-              console.error('❌ LmsContext: Failed to restore course from back/forward:', error);
-            }
-          };
-          restoreCourse();
+        const sameClass =
+          !!selectedCourse &&
+          selectedCourse.id === courseIdParam &&
+          (!runIdParam || String(selectedCourse.courseRunId || '') === runIdParam);
+        if (courseIdParam && !sameClass) {
+          // Navigated back/forward TO a class page: reopen that class
+          findCourseForUrl(courseIdParam, runIdParam).then(course => {
+            if (course) loadCourseDataRef.current?.(course);
+          });
         }
       } catch (error) {
         console.error('❌ LmsContext: Failed to parse route change URL:', error);
@@ -835,6 +856,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       newQuery.view = View.Admin;
     }
     delete newQuery.courseId;
+    delete newQuery.runId;
     pushQueryIfDifferent(newQuery);
   }, [role, router, pushQueryIfDifferent]);
 
@@ -844,6 +866,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedCourse(null);
     const newQuery: any = { ...router.query, trainerPage: page };
     delete newQuery.courseId;
+    delete newQuery.runId;
     // Clear stale view param so profile view doesn't persist
     delete newQuery.view;
     pushQueryIfDifferent(newQuery);
@@ -855,6 +878,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedCourse(null);
     const newQuery: any = { ...router.query, developerPage: page };
     delete newQuery.courseId;
+    delete newQuery.runId;
     delete newQuery.view;
     pushQueryIfDifferent(newQuery);
   }, [router, pushQueryIfDifferent]);
@@ -1146,7 +1170,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     console.log('🔄 Full course object:', course);
     setSelectedCourse(course);
-    updateURL(currentView || View.Courses, course.id); // Update URL with both view and course ID
+    updateURL(currentView || View.Courses, course.id, course.courseRunId ? String(course.courseRunId) : undefined); // view, course and class (run) in the URL
 
     if (!currentUser?.id) {
       console.error('❌ No authenticated user found for course data loading');
@@ -1443,6 +1467,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.error('❌ LmsContext: Failed to load course data:', error);
     }
   }, [role, updateURL, currentUser, bookmarkedSubtopics, currentView]);
+  loadCourseDataRef.current = loadCourseData;
 
   // Learners load the course page once, so an assessment the trainer publishes
   // afterwards stayed invisible until they reloaded (2026-09-26 class: every

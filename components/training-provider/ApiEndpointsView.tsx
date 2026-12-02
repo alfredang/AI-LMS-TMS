@@ -541,7 +541,7 @@ const sections: EndpointSection[] = [
   "trainer": { "trainer_id": "<uuid>", "name": "Sivanesan Sivakaruniam", "email": "...", "phone_e164": "+65..." },
   "pax": 12, "attendance_code": "RA798853",
   "e_attendance_url": "https://www.myskillsfuture.gov.sg/api/take-attendance/RA798853",
-  "venue": "#07-85/87, Room Training room, S(737715)"
+  "venue": "#07-86, S(737715)"
 }]`,
       },
       {

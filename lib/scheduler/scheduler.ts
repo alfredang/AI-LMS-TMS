@@ -135,6 +135,7 @@ async function seedDefaults() {
         days_in_advance?: number;
         default_enabled?: boolean;
     }> = [
+        {id:'google_automation_source_sync',name:'Google Apps Script Source Inventory',description:'Refresh encrypted Google Script source snapshots and preserve changed revisions. Does not execute scripts or change Google triggers.',cron_expression:'15 3 * * *',api_endpoint:'/api/external/sync-google-automation-sources',default_enabled:process.env.GOOGLE_AUTOMATIONS_SYNC_ENABLED==='true'},
         {id:'mms_nonfunded_discovery',name:'MMS Non-funded Master List Sync',description:'Queue existing C-code Master List classes for MMS at 10 pm SGT, including pending, ongoing and future classes. Calendar does not discover classes.',cron_expression:'0 22 * * *',api_endpoint:'/api/external/mms-sync',default_enabled:false},
         {id:'mms_nonfunded_reconcile',name:'MMS Non-funded Class Reconciliation',description:'Synchronize existing non-funded Master List classes and reconcile MMS registrations every two minutes. TGS courses are excluded.',cron_expression:'*/2 * * * *',api_endpoint:'/api/external/mms-sync?mode=reconcile',default_enabled:false},
         {id:'mms_nonfunded_worker',name:'MMS Non-funded Sync Worker',description:'Deliver committed non-funded changes and retry failures every minute. Requires the configured pilot allowlist and integration credentials.',cron_expression:'* * * * *',api_endpoint:'/api/external/mms-sync?mode=worker',default_enabled:false},
@@ -161,6 +162,13 @@ async function seedDefaults() {
             description: 'Creates assessment folders in Google Drive for all course runs starting today. Trainer names are sourced from local DB (course_run_trainer / assigned_trainer_name / trainer_profile).',
             cron_expression: '0 14 * * *', // 2:00 PM daily
             api_endpoint: '/api/external/auto-create-assessment-records',
+        },
+        {
+            id: 'restore_stray_assessment_files',
+            name: 'Restore Stray Assessment Files',
+            description: 'Moves learner assessment files found loose in the Google Drive root back to the learner folder of their class (Course → Assessment Records → Class → Learner). Drive drops a file there when a trainer removes it from the class folder. Runs hourly.',
+            cron_expression: '20 * * * *', // hourly at :20
+            api_endpoint: '/api/external/restore-stray-assessment-files',
         },
         {
             id: 'auto_create_learners',
@@ -301,7 +309,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_class_evaluation',
             name: 'Auto Send Class Evaluation to Trainers',
-            description: 'Compiles learner Course Feedback responses for confirmed course runs that have ended and emails the compiled class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc. Each response is emailed once.',
+            description: 'Daily at 6:30 PM SGT: compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
             cron_expression: '30 18 * * *', // 6:30 PM SGT daily
             api_endpoint: '/api/external/auto-send-class-evaluation',
         },
@@ -445,6 +453,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         }
         directHandlers.set('auto_create_trainer_folders', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-create-assessment-records');
+            return runAutomation();
+        });
+        directHandlers.set('restore_stray_assessment_files', async () => {
+            const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
             return runAutomation();
         });
         directHandlers.set('auto_create_learners', async () => {

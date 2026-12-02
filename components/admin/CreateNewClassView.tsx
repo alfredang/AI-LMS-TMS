@@ -180,9 +180,10 @@ export const CreateNewClassView: React.FC = () => {
     const [building, setBuilding] = useState('WOODS SQUARE');
     const [wheelchairAccess, setWheelchairAccess] = useState(OptionalSelector.YES);
     const [floor, setFloor] = useState('07');
-    const [unit, setUnit] = useState('85-87');
+    const [unit, setUnit] = useState('86');
     const [postalCode, setPostalCode] = useState('737715');
-    const [room, setRoom] = useState('Training room');
+    // No room box: SSG gets the unit as the room (lib/ssg/venueRoom.ts).
+    const room = '';
 
     // Intake Details
     const [registeredUserCount, setRegisteredUserCount] = useState(0);
@@ -499,7 +500,6 @@ export const CreateNewClassView: React.FC = () => {
         if (!floor.trim()) missingFields.push('Floor');
         if (!unit.trim()) missingFields.push('Unit');
         if (!postalCode.trim()) missingFields.push('Postal Code');
-        if (!room.trim()) missingFields.push('Room');
         if (!modeOfTraining) missingFields.push('Mode of Training');
         if (!courseAdminEmail.trim()) missingFields.push('Course Admin Email');
         if (!courseVacancy) missingFields.push('Course Vacancy');
@@ -520,11 +520,9 @@ export const CreateNewClassView: React.FC = () => {
                     const sessionFloor = session.useDefaultVenue ? floor : session.floor;
                     const sessionUnit = session.useDefaultVenue ? unit : session.unit;
                     const sessionPostalCode = session.useDefaultVenue ? postalCode : session.postalCode;
-                    const sessionRoom = session.useDefaultVenue ? room : session.room;
                     if (!sessionFloor.trim()) missingFields.push(`${sessionPrefix} - Floor`);
                     if (!sessionUnit.trim()) missingFields.push(`${sessionPrefix} - Unit`);
                     if (!sessionPostalCode.trim()) missingFields.push(`${sessionPrefix} - Postal Code`);
-                    if (!sessionRoom.trim()) missingFields.push(`${sessionPrefix} - Room`);
                 });
             }
         }
@@ -1073,7 +1071,7 @@ export const CreateNewClassView: React.FC = () => {
                                 </select>
                             </div>
 
-                            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                 <div>
                                     <label className="block text-sm font-medium text-on-surface-secondary mb-1">
                                         * Floor
@@ -1097,7 +1095,7 @@ export const CreateNewClassView: React.FC = () => {
                                         value={unit}
                                         onChange={(e) => setUnit(e.target.value)}
                                         className={inputClasses}
-                                        placeholder="85-87"
+                                        placeholder="86"
                                         maxLength={5}
                                     />
                                 </div>
@@ -1113,20 +1111,6 @@ export const CreateNewClassView: React.FC = () => {
                                         className={inputClasses}
                                         placeholder="737715"
                                         maxLength={6}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-medium text-on-surface-secondary mb-1">
-                                        * Room
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={room}
-                                        onChange={(e) => setRoom(e.target.value)}
-                                        className={inputClasses}
-                                        placeholder="Training room"
-                                        maxLength={255}
                                     />
                                 </div>
                             </div>
@@ -1522,7 +1506,7 @@ export const CreateNewClassView: React.FC = () => {
                                                 </label>
                                             </div>
                                         </div>
-                                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                             <div>
                                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">
                                                     * Floor
@@ -1564,21 +1548,6 @@ export const CreateNewClassView: React.FC = () => {
                                                     className={`${inputClasses} ${session.useDefaultVenue ? 'bg-gray-100 dark:bg-gray-600 cursor-not-allowed' : ''}`}
                                                     placeholder="123456"
                                                     maxLength={6}
-                                                    disabled={session.useDefaultVenue}
-                                                />
-                                            </div>
-
-                                            <div>
-                                                <label className="block text-sm font-medium text-on-surface-secondary mb-1">
-                                                    * Room
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    value={session.useDefaultVenue ? room : session.room}
-                                                    onChange={(e) => updateSessionField(index, 'room', e.target.value)}
-                                                    className={`${inputClasses} ${session.useDefaultVenue ? 'bg-gray-100 dark:bg-gray-600 cursor-not-allowed' : ''}`}
-                                                    placeholder="12A"
-                                                    maxLength={255}
                                                     disabled={session.useDefaultVenue}
                                                 />
                                             </div>

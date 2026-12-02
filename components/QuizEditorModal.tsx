@@ -8,6 +8,8 @@ export interface QuizQuestion {
   question: string;
   options: string[]; // 2-4 options
   correctIndex: number;
+  /** Optional: shown under the question after the learner submits. */
+  explanation?: string;
 }
 
 interface QuizEditorModalProps {
@@ -25,8 +27,9 @@ const MAX_OPTIONS = 4;
  * Modal UI for authoring a small in-app quiz. Opens from the CourseEditor
  * when a developer clicks "Edit Quiz" on a Quiz-type resource row.
  *
- * Developers can add up to 10 questions, each with 2–4 options and one
- * designated correct answer (radio group). The modal maintains local
+ * Developers can add up to 10 questions, each with 2–4 options, one
+ * designated correct answer (radio group) and an optional explanation that
+ * learners see with the correct answers after they submit. The modal maintains local
  * working state; only on Save does it call back to the parent which
  * persists the result into the resource_link object on the course.
  *
@@ -202,11 +205,16 @@ const QuizEditorModal: React.FC<QuizEditorModalProps> = ({
     }
     setValidationError(null);
     // Trim text and strip trailing empty options before saving
-    const cleaned = questions.map(q => ({
-      ...q,
-      question: q.question.trim(),
-      options: q.options.map(o => o.trim()),
-    }));
+    const cleaned = questions.map(q => {
+      const { explanation, ...rest } = q;
+      const note = (explanation || '').trim();
+      return {
+        ...rest,
+        question: q.question.trim(),
+        options: q.options.map(o => o.trim()),
+        ...(note ? { explanation: note } : {}),
+      };
+    });
     onSave(title.trim(), cleaned);
   };
 
@@ -454,6 +462,14 @@ const QuizEditorModal: React.FC<QuizEditorModalProps> = ({
                       + Add option
                     </button>
                   )}
+                  <textarea
+                    value={q.explanation || ''}
+                    onChange={(e) => updateQuestion(q.id, 'explanation', e.target.value)}
+                    rows={2}
+                    placeholder="Explanation (optional) — learners see it with the correct answer after they submit"
+                    aria-label={`Explanation for question ${qi + 1}`}
+                    className="w-full mt-2 px-2.5 py-1.5 text-xs text-on-surface bg-surface border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                  />
                 </div>
               </div>
             ))}

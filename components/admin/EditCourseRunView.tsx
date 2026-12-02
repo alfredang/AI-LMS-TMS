@@ -75,6 +75,7 @@ export const EditCourseRunView: React.FC = () => {
     const [floor, setFloor] = useState('');
     const [unit, setUnit] = useState('');
     const [postalCode, setPostalCode] = useState('');
+    // No Room box: an existing class keeps the room SSG has; with none, SSG gets the unit (lib/ssg/venueRoom.ts).
     const [room, setRoom] = useState('');
     const [wheelchairAccess, setWheelchairAccess] = useState(OptionalSelector.YES);
 
@@ -224,7 +225,6 @@ export const EditCourseRunView: React.FC = () => {
         if (!floor.trim()) missing.push('Floor');
         if (!unit.trim()) missing.push('Unit');
         if (!postalCode.trim()) missing.push('Postal Code');
-        if (!room.trim()) missing.push('Room');
         if (!modeOfTraining) missing.push('Mode of Training');
         if (!courseAdminEmail.trim()) missing.push('Course Admin Email');
         if (!courseVacancy) missing.push('Course Vacancy');
@@ -523,10 +523,6 @@ export const EditCourseRunView: React.FC = () => {
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Postal Code</label>
                                 <input type="text" value={postalCode} onChange={e => setPostalCode(e.target.value)} className={inputClasses} />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Room</label>
-                                <input type="text" value={room} onChange={e => setRoom(e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Wheelchair Access</label>

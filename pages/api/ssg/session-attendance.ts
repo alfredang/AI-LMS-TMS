@@ -12,6 +12,48 @@ import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-
 import { HttpClient, HTTPRequestBuilder, HttpMethod } from '../../../lib/ssg/utils/http-utils';
 import crypto from 'crypto';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
+import pool from '../../../lib/db';
+import { loadLiveAttendanceForRun, mergeLiveAttendance } from '../../../lib/ssg/liveAttendance';
+
+/**
+ * The TPG attendance API lags SSG's own E-Attendance List by tens of minutes, so the
+ * session now running also gets SSG's live list (lib/ssg/liveAttendance). Learners who
+ * signed in there but are not in the TPG answer yet are added as present.
+ */
+async function withLiveAttendance(attendanceData: any, courseRunId: string, sessionId: string) {
+  const live = { added: 0, unmatched: [] as string[], checked: false };
+  try {
+    const run = await pool.query(
+      `SELECT id, digital_attendance_id FROM course_run
+        WHERE course_run_id = $1 AND COALESCE(is_deleted, false) = false
+        ORDER BY updated_at DESC LIMIT 1`,
+      [courseRunId]
+    );
+    const row = run.rows[0];
+    if (!row?.digital_attendance_id) return { attendanceData, live };
+    const feed = await loadLiveAttendanceForRun(pool, row.id, row.digital_attendance_id);
+    if (!feed || !feed.live.some(l => l.sessionId === sessionId)) return { attendanceData, live };
+    live.checked = true;
+
+    const data = attendanceData ?? {};
+    const holder = data?.data?.courseRun ? data.data : data;
+    if (!holder.courseRun) holder.courseRun = { sessions: [] };
+    if (!Array.isArray(holder.courseRun.sessions)) holder.courseRun.sessions = [];
+    let session = holder.courseRun.sessions.find((s: any) => s?.id === sessionId);
+    if (!session) {
+      session = { id: sessionId, attendance: [] };
+      holder.courseRun.sessions.push(session);
+    }
+    const merged = mergeLiveAttendance(session.attendance ?? [], feed.live, sessionId, feed.roster);
+    session.attendance = merged.records;
+    live.added = merged.added;
+    live.unmatched = merged.unmatched;
+    return { attendanceData: data, live };
+  } catch (err) {
+    console.warn('[session-attendance] live list merge skipped:', err instanceof Error ? err.message : err);
+    return { attendanceData, live };
+  }
+}
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -64,6 +106,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const httpStatus = httpResponse.status;
 
     if (httpStatus === 404) {
+      // TPG has nothing yet; SSG's live list may already have sign-ins for this session
+      const fromLive = await withLiveAttendance(null, String(courseRunId), String(sessionId));
+      if (fromLive.live.added > 0 || fromLive.live.unmatched.length > 0) {
+        return res.status(200).json({ success: true, data: fromLive.attendanceData, live: fromLive.live });
+      }
       return res.status(404).json({ success: false, error: 'No attendance data found for this session.' });
     }
 
@@ -84,9 +131,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const decipher = crypto.createDecipheriv('aes-256-cbc', encKey, iv);
     let decrypted = decipher.update(rawBody, 'base64', 'utf8');
     decrypted += decipher.final('utf8');
-    const attendanceData = JSON.parse(decrypted);
+    const parsed = JSON.parse(decrypted);
+    const { attendanceData, live } = await withLiveAttendance(parsed, String(courseRunId), String(sessionId));
 
-    return res.status(200).json({ success: true, data: attendanceData });
+    return res.status(200).json({ success: true, data: attendanceData, live });
 
   } catch (error) {
     console.error('❌ Session attendance error:', error);

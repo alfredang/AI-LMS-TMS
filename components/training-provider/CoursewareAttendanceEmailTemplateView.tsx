@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
+import MmsCoursewareControls from './MmsCoursewareControls';
 import { COURSEWARE_CONDITIONS, COURSEWARE_SCENARIOS, COURSEWARE_VARIABLES, coursewareSample,
   isConditionalCoursewareTemplate, renderCoursewareEmail, type CoursewareScenario, type CoursewareValues } from '@lib/learner/coursewareEmailTemplate';
 
@@ -170,6 +171,8 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
           {saveMessage.text}
         </div>
       )}
+
+      <MmsCoursewareControls />
 
       {/* Available Variables */}
       <Card>
