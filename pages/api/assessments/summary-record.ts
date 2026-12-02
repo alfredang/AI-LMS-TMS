@@ -13,6 +13,7 @@ import {
   signSummaryRecord,
 } from '@lib/assessment/summaryRecord';
 import type { Party } from '@lib/assessment/summaryRecordStamp';
+import { listSummarySignatures } from '@lib/assessment/summaryRecordBundle';
 
 // Generating the PDF downloads the template, stamps it and re-uploads it.
 export const config = { api: { responseLimit: false }, maxDuration: 120 };
@@ -26,7 +27,9 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
  *   Learner (enrolled, not the class trainer) or ?view=learner: their own
  *   signing state. Trainer of the class / staff: every learner's state (or
  *   one learner).
- *   Also returns the run's dates and template link for the UI.
+ *   Also returns the run's dates and template link for the UI, and the
+ *   signature images of the records the caller may see (`signatures`, by
+ *   learner user id) so the page can show who signed with what.
  *
  * POST { courseRunId, learnerUserId?, party?, signDate?, signed? }
  *   party 'learner' → the caller signs the Candidate block of their own
@@ -61,21 +64,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const asLearner = req.query.view === 'learner';
       const canSeeAll = !asLearner && (isStaff(auth) || (auth.roles.has('trainer') && (await isAssignedTrainer(auth.id, courseRunId))));
       if (canSeeAll) {
+        const signatures = await listSummarySignatures(courseRunId);
         if (learnerUserId) {
-          return res.status(200).json({ success: true, run: runInfo, record: await getSummaryRecord(courseRunId, learnerUserId) });
+          return res.status(200).json({
+            success: true, run: runInfo, record: await getSummaryRecord(courseRunId, learnerUserId),
+            signatures: signatures[learnerUserId] ? { [learnerUserId]: signatures[learnerUserId] } : {},
+          });
         }
-        return res.status(200).json({ success: true, run: runInfo, learners: await listSummaryRecords(courseRunId) });
+        return res.status(200).json({ success: true, run: runInfo, learners: await listSummaryRecords(courseRunId), signatures });
       }
 
       if (!(await isLearnerEnrolled(auth.id, courseRunId))) {
         return res.status(403).json({ success: false, error: 'You are not enrolled in this class' });
       }
       const signature = await getLearnerSignature(auth.id);
+      const own = (await listSummarySignatures(courseRunId))[auth.id];
       return res.status(200).json({
         success: true,
         run: runInfo,
         record: await getSummaryRecord(courseRunId, auth.id),
         hasSignature: !!signature?.signature_png,
+        signatures: own ? { [auth.id]: own } : {},
       });
     }
 

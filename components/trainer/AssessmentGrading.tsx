@@ -37,6 +37,12 @@ interface StudentData {
   emails?: string[];
   /** Every learner account behind the merged row — uploads may sit under any of them. */
   user_ids?: string[];
+  /** Assessment Summary Record: the learner signed their Candidate block (LS). */
+  asr_learner_signed?: boolean;
+  /** Assessment Summary Record: the assessor signed the Assessor block (TS). */
+  asr_trainer_signed?: boolean;
+  /** The account the learner's Assessment Summary Record is kept under. */
+  asr_user_id?: string | null;
 }
 
 const enrolmentIdsOf = (s: StudentData) =>
@@ -80,6 +86,9 @@ const AssessmentGrading: React.FC = () => {
 
   const [students, setStudents] = useState<StudentData[]>([]);
   const [assessmentMethods, setAssessmentMethods] = useState<string[]>([]);
+  // The course has an Assessment Summary Record template, so LS / TS can be signed.
+  const [asrEnabled, setAsrEnabled] = useState(false);
+  const [signingAsr, setSigningAsr] = useState<Record<string, boolean>>({});
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [refreshingStudents, setRefreshingStudents] = useState(false);
   const [savingStatus, setSavingStatus] = useState<Record<string, boolean>>({});
@@ -97,8 +106,8 @@ const AssessmentGrading: React.FC = () => {
   const [assessorLoaded, setAssessorLoaded] = useState(false);
   const [showAssessorDialog, setShowAssessorDialog] = useState(false);
   const [signingStudent, setSigningStudent] = useState<Record<string, boolean>>({});
-  // Learner whose SIGN tick was interrupted by the dialog; resumes once saved.
-  const [pendingSign, setPendingSign] = useState<{ student: StudentData; index: number } | null>(null);
+  // Learner whose SIGN (or TS) tick was interrupted by the dialog; resumes once saved.
+  const [pendingSign, setPendingSign] = useState<{ student: StudentData; index: number; target?: 'asr' } | null>(null);
   const [signResult, setSignResult] = useState<{ name: string; lines: string[]; ok: boolean } | null>(null);
   const [showSignDemo, setShowSignDemo] = useState(false);
 
@@ -162,6 +171,7 @@ const AssessmentGrading: React.FC = () => {
         if (Array.isArray(list)) {
           setStudents(list);
           setAssessmentMethods(Array.isArray(data?.assessment_methods) ? data.assessment_methods : []);
+          setAsrEnabled(data?.asr_enabled === true);
           if (silent) {
             // Keep the trainer's cert selection, dropping enrolments no longer in the roster
             setSelectedForCert(prev => new Set(list.filter(s => prev.has(s.enrolment_id)).map(s => s.enrolment_id)));
@@ -348,13 +358,72 @@ const AssessmentGrading: React.FC = () => {
     runSign(student, index, next);
   };
 
+  // ── Assessment Summary Record: TS = the assessor signs the learner's record ──
+
+  /** The class's last day once it has passed, else today (as on the Assessment Summary Record card). */
+  const asrSignDate = () => {
+    const today = new Date().toLocaleDateString('en-CA');
+    const cls = classes.find(c => c.run_id === selectedCourseRunId);
+    const end = cls?.end_date ? new Date(cls.end_date).toLocaleDateString('en-CA') : '';
+    return end && end <= today ? end : today;
+  };
+
+  const runAsrSign = async (student: StudentData, index: number, signed: boolean) => {
+    const learnerUserId = student.asr_user_id || student.user_id;
+    if (!learnerUserId || !selectedCourseRunId) return;
+    const studentId = student.enrolment_id || student.student_name;
+    setSigningAsr(prev => ({ ...prev, [studentId]: true }));
+    setSignResult(null);
+    try {
+      const res = await fetch('/api/assessments/summary-record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseRunId: selectedCourseRunId, party: 'trainer', learnerUserId, signed, signDate: asrSignDate() }),
+      });
+      const json = await res.json();
+      if (res.status === 409 && (json?.code === 'NO_ASSESSOR_PROFILE' || json?.code === 'NO_SIGNATURE')) {
+        setPendingSign({ student, index, target: 'asr' });
+        setShowAssessorDialog(true);
+        return;
+      }
+      if (!res.ok || !json?.success) throw new Error(json?.error || 'Failed to update the Assessment Summary Record');
+      setStudents(prev => prev.map((s, i) => (i === index
+        ? { ...s, asr_trainer_signed: !!json.signed, asr_learner_signed: !!json.record?.learner, asr_user_id: learnerUserId }
+        : s)));
+      if (json.generationError) {
+        setSignResult({
+          name: `${student.student_name} (Assessment Summary Record)`,
+          lines: [`Your signature is saved, but the signed PDF could not be updated: ${json.generationError}`],
+          ok: true,
+        });
+      }
+    } catch (e: any) {
+      console.error('Assessment Summary Record sign failed', e);
+      alert(e?.message || 'Failed to update the Assessment Summary Record. Please try again.');
+    } finally {
+      setSigningAsr(prev => ({ ...prev, [studentId]: false }));
+    }
+  };
+
+  const handleToggleAsrTrainer = (student: StudentData, index: number) => {
+    const next = !student.asr_trainer_signed;
+    if (next && !assessor) {
+      setPendingSign({ student, index, target: 'asr' });
+      setShowAssessorDialog(true);
+      return;
+    }
+    if (!next && !confirm(`Remove your signature from ${student.student_name}'s Assessment Summary Record?`)) return;
+    runAsrSign(student, index, next);
+  };
+
   const handleAssessorSaved = (record: AssessorRecord) => {
     setAssessor(record.signature_png ? record : null);
     setShowAssessorDialog(false);
     if (pendingSign && record.signature_png) {
-      const { student, index } = pendingSign;
+      const { student, index, target } = pendingSign;
       setPendingSign(null);
-      runSign(student, index, true);
+      if (target === 'asr') runAsrSign(student, index, true);
+      else runSign(student, index, true);
     }
   };
 
@@ -545,6 +614,24 @@ const AssessmentGrading: React.FC = () => {
                   </div>
                 );
               })}
+              {/* Assessment Summary Record counts — learner (LS) and assessor (TS) signatures */}
+              {students.length > 0 && asrEnabled && (() => {
+                const ls = students.filter(s => s.asr_learner_signed).length;
+                const ts = students.filter(s => s.asr_trainer_signed).length;
+                return (
+                  <div
+                    title={`Assessment Summary Record: ${ls} of ${students.length} learners signed (LS), ${ts} of ${students.length} signed by the assessor (TS)`}
+                    className={`text-xs px-3 py-1 rounded-full border ${
+                      ls === students.length && ts === students.length
+                        ? 'text-info bg-info-bg border-default'
+                        : 'text-info bg-surface border-default'
+                    }`}
+                  >
+                    <span className="font-semibold">ASR</span>{' '}
+                    <span className="font-semibold">LS {ls}/{students.length} · TS {ts}/{students.length}</span>
+                  </div>
+                );
+              })()}
               {/* TRAQOM completion count — manually ticked by the trainer */}
               {students.length > 0 && (() => {
                 const traqomCount = students.filter(s => s.traqom_completed).length;
@@ -752,6 +839,7 @@ const AssessmentGrading: React.FC = () => {
                   {assessmentMethods.length > 0 && (
                     <>Submission status: {assessmentMethods.map(m => `${(METHOD_INFO[m] || { abbr: m }).abbr} = ${(METHOD_INFO[m] || { label: m }).label}`).join(' · ')} · </>
                   )}
+                  {asrEnabled && <>LS / TS = Learner / Trainer signed the Assessment Summary Record · </>}
                   TQ = TRAQOM Survey (tick manually) · SIGN = Assessor signature stamped on submissions
                 </span>
               </div>
@@ -761,8 +849,10 @@ const AssessmentGrading: React.FC = () => {
                   const sId = student.enrolment_id || student.student_name;
                   const isSaving = savingStatus[sId];
                   return (
-                    <li key={sId} className="px-5 py-4 flex items-center justify-between hover:bg-surface-hover transition-colors">
-                      <div className="flex items-center">
+                    <li key={sId} className="px-5 py-4 flex items-center gap-6 hover:bg-surface-hover transition-colors">
+                      {/* Fixed-width name column, so the status checkboxes start at the same
+                          place on every row, right after the learner's name */}
+                      <div className="flex items-center w-80 flex-shrink-0 min-w-0">
                         <input
                           type="checkbox"
                           checked={selectedForCert.has(student.enrolment_id)}
@@ -772,8 +862,8 @@ const AssessmentGrading: React.FC = () => {
                         <div className="flex-shrink-0 mr-4 text-muted font-mono text-sm w-6 text-right">
                           {idx + 1}.
                         </div>
-                        <div>
-                          <p className="text-sm font-medium text-on-surface">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-on-surface break-words">
                             {student.student_name}
                             {student.source === 'ssg' && (
                               <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400">
@@ -784,8 +874,8 @@ const AssessmentGrading: React.FC = () => {
                           {/* A merged learner lists every email they enrolled under; the first
                               line also links to their assessment-records folder in Drive */}
                           {(student.emails && student.emails.length > 0 ? student.emails : [student.email]).map((email, i) => (
-                            <p key={email || i} className="text-xs text-muted flex items-center gap-2">
-                              <span>{email || 'No email provided'}</span>
+                            <p key={email || i} className="text-xs text-muted flex items-center gap-2 flex-wrap">
+                              <span className="break-all">{email || 'No email provided'}</span>
                               {i === 0 && student.assessment_folder_url && (
                                 <a
                                   href={student.assessment_folder_url}
@@ -803,10 +893,54 @@ const AssessmentGrading: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-4">
-                        {/* Assessment submission status — ticked when the learner has submitted
-                            that method — plus the trainer-ticked TRAQOM survey box */}
-                        <div className="flex items-center gap-3 pr-3 border-r border-default">
+                      {/* Assessment Summary Record (LS / TS), assessment submission status — ticked
+                          when the learner has submitted that method — the trainer-ticked TRAQOM
+                          survey box and the assessor's SIGN on submissions */}
+                      <div className="flex items-center gap-3 pr-3 border-r border-default flex-shrink-0">
+                          {asrEnabled && (() => {
+                            const busy = !!signingAsr[sId];
+                            const canSign = !!(student.asr_user_id || student.user_id);
+                            return (
+                              <>
+                                <label
+                                  title={`Assessment Summary Record: ${student.asr_learner_signed ? 'signed by the learner' : 'not signed by the learner yet (the learner signs on their course page or phone)'}`}
+                                  className="flex items-center gap-1 w-10 cursor-default select-none"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={!!student.asr_learner_signed}
+                                    readOnly
+                                    tabIndex={-1}
+                                    className="w-3.5 h-3.5 rounded border-strong accent-sky-600 pointer-events-none"
+                                  />
+                                  <span className={`text-[10px] font-semibold ${student.asr_learner_signed ? 'text-info' : 'text-muted'}`}>LS</span>
+                                </label>
+                                <label
+                                  title={!canSign
+                                    ? 'Assessment Summary Record: this learner has no account yet'
+                                    : student.asr_trainer_signed
+                                      ? 'Assessment Summary Record: signed by you — untick to remove your signature'
+                                      : 'Assessment Summary Record: tick to sign the Assessor block with your saved signature'}
+                                  className={`flex items-center gap-1 w-10 select-none ${
+                                    busy ? 'opacity-50 cursor-wait' : canSign ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                                  }`}
+                                >
+                                  {busy ? (
+                                    <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin text-info" />
+                                  ) : (
+                                    <input
+                                      type="checkbox"
+                                      checked={!!student.asr_trainer_signed}
+                                      onChange={() => handleToggleAsrTrainer(student, idx)}
+                                      disabled={!canSign}
+                                      className="w-3.5 h-3.5 rounded border-strong accent-sky-600 cursor-pointer disabled:cursor-not-allowed"
+                                    />
+                                  )}
+                                  <span className={`text-[10px] font-semibold ${student.asr_trainer_signed ? 'text-info' : 'text-muted'}`}>TS</span>
+                                </label>
+                              </>
+                            );
+                          })()}
                           {assessmentMethods.map(m => {
                             const info = METHOD_INFO[m] || { abbr: m, label: m };
                             const submitted = student.submitted_assessments?.includes(m);
@@ -887,8 +1021,9 @@ const AssessmentGrading: React.FC = () => {
                               </label>
                             );
                           })()}
-                        </div>
+                      </div>
 
+                      <div className="flex items-center space-x-4 ml-auto">
                         {/* Certificate Status Badge — verified against Google Drive.
                             Fixed-width column (always rendered) so the submission
                             checkboxes stay aligned across rows. */}

@@ -314,6 +314,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/auto-send-class-evaluation',
         },
         {
+            id: 'auto_send_asr_to_assessor',
+            name: 'Email Assessment Summary Records to Assessor',
+            description: 'Daily at 7:30 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: merges every learner\'s signed record into one PDF, saves it in the class\'s Assessment Records folder on Google Drive (each learner\'s own copy stays in their learner folder) and emails it to the assessor (the class trainers and whoever signed the Assessor block) with the course title, course code, course run ID and assessment date. CC Recipients below; blank = the company mailbox (Gmail sender). Each class is emailed once.',
+            cron_expression: '30 19 * * *', // 7:30 PM SGT daily
+            api_endpoint: '/api/external/auto-send-asr-to-assessor',
+        },
+        {
             id: 'auto_send_trainer_invitations',
             name: 'Auto Send Trainer Invitations',
             description: 'Weekly Monday sweep: first EXPIRES any invitation still pending after a week with no response (its links stop working), then, for every upcoming class with no locally-assigned trainer, invites the next approved trainer in the course\'s preference order. Together with the Thursday reminder task this forms the weekly cycle: invite Monday → remind Thursday → expire & move to the next trainer the following Monday. Default schedule is Monday at 10:00 AM SGT.',
@@ -517,6 +524,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('auto_send_class_evaluation', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-class-evaluation');
+            return runAutomation();
+        });
+        directHandlers.set('auto_send_asr_to_assessor', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-send-asr-to-assessor');
             return runAutomation();
         });
         directHandlers.set('auto_send_trainer_invitations', async () => {

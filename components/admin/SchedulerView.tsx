@@ -29,7 +29,7 @@ const EMAIL_TEMPLATE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_
 const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'sync_google_calendar', 'auto_send_trainer_invitations'];
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
-const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation'];
+const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor'];
 
 // Per-task wording for that list; tasks not named here use the alert wording.
 const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string; saved: string; cleared: string }> = {
@@ -38,6 +38,12 @@ const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string;
         placeholder: 'Copied on every class evaluation. Blank = Feedback Email CC. Separate with commas.',
         saved: 'Class evaluations will be copied to',
         cleared: 'CC recipients cleared - class evaluations copy the Feedback Email CC list',
+    },
+    auto_send_asr_to_assessor: {
+        label: 'CC Recipients',
+        placeholder: 'Copied on every Assessment Summary Record email. Blank = company mailbox. Separate with commas.',
+        saved: 'Assessment Summary Record emails will be copied to',
+        cleared: 'CC recipients cleared - Assessment Summary Record emails copy the company mailbox',
     },
 };
 const DEFAULT_RECIPIENT_FIELD_COPY = {

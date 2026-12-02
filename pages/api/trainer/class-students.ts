@@ -36,6 +36,12 @@ interface RosterRow {
     assessor_signed: boolean;
     /** Learner's "Assessment Records" folder in Google Drive, when known. */
     assessment_folder_url: string | null;
+    /** Assessment Summary Record: the learner signed their Candidate block. */
+    asr_learner_signed: boolean;
+    /** Assessment Summary Record: the assessor signed the Assessor block. */
+    asr_trainer_signed: boolean;
+    /** The account the learner's Assessment Summary Record is kept under, when there is one. */
+    asr_user_id: string | null;
 }
 
 export interface RosterLearner extends RosterRow {
@@ -98,6 +104,9 @@ function mergeDuplicateLearners(rows: RosterRow[]): RosterLearner[] {
             assessor_signed: ordered.some(r => r.submission_count > 0)
                 && ordered.every(r => r.submission_count === 0 || r.assessor_signed),
             assessment_folder_url: ordered.find(r => r.assessment_folder_url)?.assessment_folder_url ?? null,
+            asr_learner_signed: ordered.some(r => r.asr_learner_signed),
+            asr_trainer_signed: ordered.some(r => r.asr_trainer_signed),
+            asr_user_id: ordered.find(r => r.asr_user_id)?.asr_user_id ?? null,
         };
     });
 }
@@ -144,7 +153,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     OR e.assessment_status IN ('Competent', 'Passed')
               )
         `;
-        const [resData, subsData, methodsData] = await Promise.all([
+        const [resData, subsData, methodsData, asrData] = await Promise.all([
             pool.query(query, [courseRunId]),
             pool.query(
                 `SELECT user_id,
@@ -159,13 +168,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 [courseRunId]
             ),
             pool.query(
-                `SELECT c.assessment_methods, c.written_assessment_link, c.practical_performance_assessment_link
+                `SELECT c.assessment_methods, c.written_assessment_link, c.practical_performance_assessment_link,
+                        c.assessment_summary_record_url
                  FROM course_run cr
                  JOIN course c ON c.id = cr.course_id
                  WHERE cr.id = $1`,
                 [courseRunId]
             ),
+            // Assessment Summary Record signing state (lib/assessment/summaryRecord.ts)
+            pool.query(
+                `SELECT learner_user_id,
+                        learner_signed_at IS NOT NULL AS learner_signed,
+                        trainer_signed_at IS NOT NULL AS trainer_signed
+                 FROM assessment_summary_record
+                 WHERE course_run_id = $1`,
+                [courseRunId]
+            ).catch(() => ({ rows: [] as { learner_user_id: string; learner_signed: boolean; trainer_signed: boolean }[] })),
         ]);
+        const asrByUser: Record<string, { learner: boolean; trainer: boolean }> = {};
+        asrData.rows.forEach(row => {
+            asrByUser[row.learner_user_id] = { learner: row.learner_signed === true, trainer: row.trainer_signed === true };
+        });
         const students = resData.rows;
 
         // Per-user set of submitted assessment methods (normalized to canonical keys),
@@ -210,13 +233,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             submission_count: (s.user_id && submissionMetaByUser[s.user_id]?.count) || 0,
             assessor_signed: !!(s.user_id && submissionMetaByUser[s.user_id]?.signed),
             assessment_folder_url: s.user_id && folderByUser[s.user_id] ? driveFolderUrl(folderByUser[s.user_id]) : null,
+            asr_learner_signed: !!(s.user_id && asrByUser[s.user_id]?.learner),
+            asr_trainer_signed: !!(s.user_id && asrByUser[s.user_id]?.trainer),
+            asr_user_id: s.user_id && asrByUser[s.user_id] ? s.user_id : null,
         }));
 
         const finalStudents = mergeDuplicateLearners(normalized)
             .sort((a, b) => a.student_name.localeCompare(b.student_name));
 
         if (withMeta === '1') {
-            return res.status(200).json({ students: finalStudents, assessment_methods: assessmentMethods });
+            return res.status(200).json({
+                students: finalStudents,
+                assessment_methods: assessmentMethods,
+                // E-signing the Assessment Summary Record needs the course's template.
+                asr_enabled: !!courseRow?.assessment_summary_record_url,
+            });
         }
         return res.status(200).json(finalStudents);
     } catch (error: any) {

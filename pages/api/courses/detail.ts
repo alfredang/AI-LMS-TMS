@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { stripQuizAnswers } from '../../../lib/quiz/quizRules';
+import { formatClassVenue, getTenantDefaultClassVenue } from '@lib/class/classVenue';
 
 interface CourseDetailRow {
   title: string;
@@ -106,7 +107,13 @@ async function handler(
           c.skillsfuture_link,
           COALESCE(cr.class_type, 'Physical') AS class_type,
           cr.virtual_meeting_link,
-          cr.virtual_meeting_provider
+          cr.virtual_meeting_provider,
+          cr.venue_block,
+          cr.venue_street,
+          cr.venue_building,
+          cr.venue_floor,
+          cr.venue_unit,
+          cr.venue_postal_code
         FROM enrollment e
         JOIN course_run cr
           ON e.course_run_id = cr.id
@@ -164,7 +171,13 @@ async function handler(
           c.skillsfuture_link,
           COALESCE(cr.class_type, 'Physical') AS class_type,
           cr.virtual_meeting_link,
-          cr.virtual_meeting_provider
+          cr.virtual_meeting_provider,
+          cr.venue_block,
+          cr.venue_street,
+          cr.venue_building,
+          cr.venue_floor,
+          cr.venue_unit,
+          cr.venue_postal_code
         FROM enrollment e
         JOIN course_run cr
           ON e.course_run_id = cr.id
@@ -265,7 +278,8 @@ async function handler(
         skillsfutureLink: (courseDetail as any).skillsfuture_link || null,
         classType: (courseDetail as any).class_type || 'Physical',
         virtualMeetingLink: (courseDetail as any).virtual_meeting_link || null,
-        virtualMeetingProvider: (courseDetail as any).virtual_meeting_provider || null
+        virtualMeetingProvider: (courseDetail as any).virtual_meeting_provider || null,
+        venue: formatClassVenue(courseDetail as any, await getTenantDefaultClassVenue()) || null
       }
     });
 

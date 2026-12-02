@@ -4,6 +4,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { quizLinksFor } from '../../../lib/quiz/quizRules';
 import { ensureCaslSkillsColumn } from '@lib/course-casl-skills-ensure-column';
+import { formatClassVenue, getTenantDefaultClassVenue } from '@lib/class/classVenue';
 
 // Types for the response data
 interface LearningUnitRow {
@@ -113,6 +114,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         END AS virtual_meeting_link,
         cr.virtual_meeting_host_link,
         cr.virtual_meeting_link AS virtual_meeting_join_link,
+        cr.venue_block,
+        cr.venue_street,
+        cr.venue_building,
+        cr.venue_floor,
+        cr.venue_unit,
+        cr.venue_postal_code,
         cr.virtual_meeting_provider
       FROM trainer_profile tp
       JOIN course_run cr ON (
@@ -278,7 +285,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           virtualMeetingLink: courseDetail.virtual_meeting_link || null,
           virtualMeetingHostLink: courseDetail.virtual_meeting_host_link || null,
           virtualMeetingJoinLink: courseDetail.virtual_meeting_join_link || null,
-          virtualMeetingProvider: courseDetail.virtual_meeting_provider || null
+          virtualMeetingProvider: courseDetail.virtual_meeting_provider || null,
+          venue: formatClassVenue(courseDetail, await getTenantDefaultClassVenue()) || null
         },
         learningUnits,
         bookmarkedSubtopics
