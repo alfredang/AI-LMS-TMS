@@ -14,6 +14,7 @@ import {
 } from '@lib/assessment/summaryRecord';
 import { markRecordSigned, markSignatureSaved, readSignTicket, type SignTicket } from '@lib/assessment/signOnPhone';
 import { defaultSignDate, parseSignDate, signatureDataUrlOrNull, UUID_RE } from '@lib/assessment/signOnPhoneRule';
+import { alsoSignSubmissions } from '@lib/assessment/assessorSignOff';
 
 // Signing regenerates the record's PDF from the course template on Drive.
 export const config = { api: { bodyParser: { sizeLimit: '2mb' } }, maxDuration: 120 };
@@ -167,6 +168,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         signer: { userId: ticket.userId, name: assessor.assessor_name, nric: assessor.nric, signaturePng: assessor.signature_png },
       });
       await markRecordSigned(ticket.id);
+      // One assessor sign-off: stamp the learner's submitted assessments too. In the
+      // background, so the phone moves on to the next learner without waiting on Drive.
+      void alsoSignSubmissions({ courseRunId, learnerUserIds: [learnerUserId], trainerUserId: ticket.userId, assessor });
       return res.status(200).json({
         success: true,
         trainerSignDate: out.record.trainer?.signDate || null,

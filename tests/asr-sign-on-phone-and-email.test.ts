@@ -65,7 +65,7 @@ test('a signature must be a PNG data URL of sensible size', () => {
   assert.equal(signatureDataUrlOrNull({}), null);
 });
 
-// ── 7:30 PM email to the assessor ─────────────────────────────────────────────
+// ── 7 PM email to the assessor ───────────────────────────────────────────────
 
 test('To = the class trainers; Cc = task CC list, else the company mailbox', () => {
   assert.deepEqual(

@@ -36,11 +36,12 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  * External API: Email the Assessment Summary Records to the assessor
  * (rule: lib/assessment/summaryRecordEmailRule.ts, user rule 2026-12-02).
  *
- * SCHEDULE: daily at 7:30 PM SGT.
+ * SCHEDULE: daily at 7 PM SGT (user rule, 2026-12-02).
  *
  * For every class whose LAST DAY is today (SGT), not cancelled, with at least
  * one signed Assessment Summary Record, and not emailed before:
- *   1. rebuilds any out-of-date signed PDF and merges every record into one PDF;
+ *   1. rebuilds every signed PDF from the template (so each carries the
+ *      COMPETENT tick and the latest signatures) and merges them into one PDF;
  *   2. saves that PDF in the class's Assessment Records folder on Drive (each
  *      learner's own copy is already in their learner folder);
  *   3. emails it to the assessor: the class trainer(s) plus whoever signed the
@@ -159,7 +160,7 @@ async function runInner(options: RunOptions) {
           continue;
         }
 
-        const pdf = await buildCombinedSummaryPdf(courseRunId);
+        const pdf = await buildCombinedSummaryPdf(courseRunId, { rebuildAll: true });
         if (!pdf) {
           skipped++;
           results.push({ courseRunId, status: 'skipped', reason: 'no signed PDF could be built' });

@@ -4,7 +4,7 @@
  * - `listSummarySignatures`: the signature images for the trainer's roster.
  * - `buildCombinedSummaryPdf`: every learner's signed PDF (refreshed first when
  *   out of date) merged into one PDF, in learner-name order: the "Download All"
- *   file and the 7:30 PM email attachment.
+ *   file and the 7 PM email attachment (which rebuilds every record first).
  * - `saveCombinedToClassFolder`: that PDF in the class folder,
  *   <course> / Assessment Records / <class>, replacing the previous copy. Each
  *   learner's own signed copy stays in <class> / <learner> (summaryRecord.ts).
@@ -97,10 +97,12 @@ export interface CombinedPdf {
 
 /**
  * Every signed record of the class in one PDF. Out-of-date PDFs are rebuilt
- * first. Null when no learner has a signed PDF yet.
+ * first; `rebuildAll` rebuilds every signed record from the template, so the
+ * emailed copy always carries the current layout (e.g. the COMPETENT tick).
+ * Null when no learner has a signed PDF yet.
  */
-export async function buildCombinedSummaryPdf(courseRunId: string): Promise<CombinedPdf | null> {
-  const regen = await regenerateStaleSummaryRecordPdfs(courseRunId);
+export async function buildCombinedSummaryPdf(courseRunId: string, opts: { rebuildAll?: boolean } = {}): Promise<CombinedPdf | null> {
+  const regen = await regenerateStaleSummaryRecordPdfs(courseRunId, { all: opts.rebuildAll === true });
   const learners = await listSummaryRecords(courseRunId);
   const withFile = learners.filter(l => l.record?.file?.id);
   if (withFile.length === 0) return null;

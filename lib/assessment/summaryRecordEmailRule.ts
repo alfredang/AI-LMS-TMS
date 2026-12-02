@@ -1,7 +1,7 @@
 /**
  * The Assessment Summary Record email to the assessor (user rule, 2026-12-02).
  *
- * At 7:30 PM SGT on the last day of a class, the class's signed Assessment
+ * At 7 PM SGT on the last day of a class, the class's signed Assessment
  * Summary Records go to the assessor (the class trainer), copied to the
  * company's own mailbox (training_provider.email_user, e.g. sales@) unless the
  * task's CC list in the Task Scheduler names other people. The email carries

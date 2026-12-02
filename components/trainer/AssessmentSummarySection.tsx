@@ -22,7 +22,7 @@ import { QrOverlay, SignOnPhonePanel } from './SignOnPhone';
  * (learners sign in on their phone and sign), or sign every Assessor block on
  * their own phone. Trainers and staff can download every signed record as one
  * PDF; the same file is saved in the class's Assessment Records folder and
- * emailed to the assessor at 7:30 PM on the class's last day.
+ * emailed to the assessor at 7 PM on the class's last day.
  */
 
 interface Course {

@@ -316,8 +316,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_asr_to_assessor',
             name: 'Email Assessment Summary Records to Assessor',
-            description: 'Daily at 7:30 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: merges every learner\'s signed record into one PDF, saves it in the class\'s Assessment Records folder on Google Drive (each learner\'s own copy stays in their learner folder) and emails it to the assessor (the class trainers and whoever signed the Assessor block) with the course title, course code, course run ID and assessment date. CC Recipients below; blank = the company mailbox (Gmail sender). Each class is emailed once.',
-            cron_expression: '30 19 * * *', // 7:30 PM SGT daily
+            description: 'Daily at 7 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: rebuilds every learner\'s signed record (COMPETENT ticked) and merges them into one PDF, saves it in the class\'s Assessment Records folder on Google Drive (each learner\'s own copy stays in their learner folder) and emails it to the assessor (the class trainers and whoever signed the Assessor block) with the course title, course code, course run ID and assessment date. CC Recipients below; blank = the company mailbox (Gmail sender). Each class is emailed once.',
+            cron_expression: '0 19 * * *', // 7 PM SGT daily (user rule, 2026-12-02)
             api_endpoint: '/api/external/auto-send-asr-to-assessor',
         },
         {

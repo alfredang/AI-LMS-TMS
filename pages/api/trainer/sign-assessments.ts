@@ -6,6 +6,7 @@ import {
   signLearnerSubmissions,
   unsignLearnerSubmissions,
 } from '@lib/assessment/signSubmissions';
+import { alsoSignSummaryRecord } from '@lib/assessment/assessorSignOff';
 
 // Stamping downloads, edits and re-uploads each file; a learner with several
 // large submissions can take a while.
@@ -22,6 +23,10 @@ export const config = { api: { responseLimit: false }, maxDuration: 120 };
  *                onto every unsigned PDF/DOCX/ODT/Pages file the learner submitted
  *                for the run (Pages is converted to PDF first).
  * signed=false → restore the learner's original files.
+ *
+ * Signing also signs the Assessor block of the learner's Assessment Summary
+ * Record (one assessor sign-off, lib/assessment/assessorSignOff.ts); the
+ * outcome comes back as `asr`. Unsigning leaves the record alone.
  *
  * The "SIG" checkbox on the Student Grading Roster drives this.
  */
@@ -71,17 +76,26 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
-    const results = await signLearnerSubmissions({ trainerUserId, learnerUserIds, courseRunId, assessor });
+    // The record is signed even when the files cannot be stamped (e.g. Drive is down).
+    let results: Awaited<ReturnType<typeof signLearnerSubmissions>>;
+    try {
+      results = await signLearnerSubmissions({ trainerUserId, learnerUserIds, courseRunId, assessor });
+    } catch (e) {
+      const asr = await alsoSignSummaryRecord({ courseRunId, learnerUserIds, trainerUserId, assessor });
+      throw Object.assign(e as Error, { asr });
+    }
+    const asr = await alsoSignSummaryRecord({ courseRunId, learnerUserIds, trainerUserId, assessor });
     const anySigned = results.some(r => r.status === 'signed');
     const allSignedOrSkipped = results.length > 0 && results.every(r => r.status === 'signed' || (r.status === 'skipped' && r.reason === 'Already signed'));
     return res.status(200).json({
       success: true,
       signed: anySigned || allSignedOrSkipped,
       results,
+      asr,
     });
   } catch (error: any) {
     console.error('sign-assessments error:', error);
-    return res.status(500).json({ success: false, error: error?.message || 'Internal server error' });
+    return res.status(500).json({ success: false, error: error?.message || 'Internal server error', asr: error?.asr });
   }
 }
 

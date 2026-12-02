@@ -3,7 +3,7 @@ import test from 'node:test';
 import zlib from 'node:zlib';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
-import { findSignOffTable, maskNric, stampSummaryRecord } from '../lib/assessment/summaryRecordStamp';
+import { findSignOffTable, inspectCompetentBox, maskNric, stampSummaryRecord } from '../lib/assessment/summaryRecordStamp';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -190,4 +190,59 @@ test('stampSummaryRecord returns the template untouched when no sign-off table e
   assert.equal(r.tableNotFound, true);
   assert.equal(r.buffer, tpl);
   assert.deepEqual(r.filled, { learner: [], trainer: [] });
+});
+
+// ── COMPETENT tick ────────────────────────────────────────────────────────────
+
+/**
+ * The house outcome block as Google Docs exports it: each box is a ~28×19 pt
+ * image just left of its label, and page 1 carries the "C: Competent; NYC: …"
+ * legend that must not be mistaken for the label.
+ */
+async function asrTemplateWithOutcome(withBoxes = true): Promise<Buffer> {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const box = withBoxes ? await pdf.embedPng(new Uint8Array(signaturePng(37, 25))) : null;
+  const p1 = pdf.addPage([842, 596]);
+  p1.drawText('C: Competent; NYC: Not Yet Competent', { x: 77, y: 160, size: 10, font });
+  const p2 = pdf.addPage([842, 596]);
+  const t = (s: string, x: number, y: number, f = font) => p2.drawText(s, { x, y, size: 10, font: f });
+  t('This candidate has been assessed as', 54, 429);
+  if (box) p2.drawImage(box, { x: 59, y: 400, width: 27.75, height: 18.75 });
+  t('COMPETENT', 90, 403, bold); t('in the Learning Unit:', 156, 403);
+  if (box) p2.drawImage(box, { x: 59, y: 373, width: 27.75, height: 18.75 });
+  t('NOT YET COMPETENT', 90.6, 377, bold); t('in the Learning Unit', 203, 377);
+  t('Candidate Name (As in NRIC)', 74, 341); t('Assessor Name', 480, 341);
+  t('NRIC (Last 3 digits & alphabet)', 70, 310); t('NRIC (Last 3 digits & alphabet)', 440, 310);
+  t('Candidate Signature', 95, 280); t('Assessor Signature', 465, 280);
+  t('Date:', 130, 250); t('Date:', 500, 250);
+  t('By signing, the assessor is agreeing to have duly assessed the', 456, 212);
+  return Buffer.from(await pdf.save());
+}
+
+test('the COMPETENT box is the image just left of the COMPETENT label, not the NOT YET COMPETENT one', async () => {
+  const mark = await inspectCompetentBox(await asrTemplateWithOutcome());
+  assert.ok(mark);
+  assert.equal(mark.label.str, 'COMPETENT');
+  assert.equal(mark.boxFound, true);
+  assert.ok(Math.abs(mark.box.x - 59) < 0.5 && Math.abs(mark.box.y - 400) < 0.5, JSON.stringify(mark.box));
+  assert.ok(Math.abs(mark.box.width - 27.75) < 0.5 && Math.abs(mark.box.height - 18.75) < 0.5);
+});
+
+test('without a drawn box the tick goes just left of the COMPETENT label', async () => {
+  const mark = await inspectCompetentBox(await asrTemplateWithOutcome(false));
+  assert.ok(mark);
+  assert.equal(mark.boxFound, false);
+  assert.ok(mark.box.x + mark.box.width <= 90 && mark.box.x + mark.box.width >= 80, JSON.stringify(mark.box));
+});
+
+test('stampSummaryRecord ticks COMPETENT only when asked', async () => {
+  const tpl = await asrTemplateWithOutcome();
+  const ticked = await stampSummaryRecord(tpl, { learner, trainer, outcome: 'competent' });
+  assert.equal(ticked.outcomeTicked, 'competent');
+  assert.deepEqual(ticked.filled.trainer, ['name', 'nric', 'signature', 'date']);
+  const plain = await stampSummaryRecord(tpl, { learner, trainer });
+  assert.equal(plain.outcomeTicked, null);
+  assert.ok(ticked.buffer.length > plain.buffer.length);
 });
