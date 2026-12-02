@@ -12,6 +12,7 @@ import pool from '../db';
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { DA_AUTOMATION_TASK, DA_AUTOMATION_CRON } from '../directApplicationAutomation';
+import { missedSlot } from './catchUp';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -40,6 +41,7 @@ export interface SchedulerTask {
     days_in_advance: number | null;
     alert_recipients: string | null;
     last_run_at: string | null;
+    last_started_at?: string | null;
     last_status: string | null;
     created_at: string;
     updated_at: string;
@@ -58,6 +60,7 @@ type SchedulerGlobals = {
     activeJobs: Map<string, ScheduledTask>;
     inFlight: Set<string>;
     initialized: boolean;
+    catchUpTimer?: ReturnType<typeof setInterval>;
 };
 
 const globalRef = globalThis as unknown as { __lmsScheduler?: SchedulerGlobals };
@@ -109,6 +112,11 @@ async function ensureSchedulerTable() {
     // report). NULL = the task's own fallback. Set per tenant on the Scheduler page.
     await pool.query(`
         ALTER TABLE scheduler_config ADD COLUMN IF NOT EXISTS alert_recipients TEXT
+    `);
+    // When the latest run began. last_run_at is written only when a run ends, so a
+    // run that hangs or is killed by a container swap shows started > last_run_at.
+    await pool.query(`
+        ALTER TABLE scheduler_config ADD COLUMN IF NOT EXISTS last_started_at TIMESTAMPTZ
     `);
 }
 
@@ -641,6 +649,10 @@ async function executeTask(task: SchedulerTask) {
 
     const startTime = new Date();
     console.log(`⏰ [Scheduler] Running "${task.name}" at ${startTime.toISOString()} [instance=${INSTANCE_ID}]`);
+    await pool.query(
+        `UPDATE scheduler_config SET last_started_at = NOW() WHERE id = $1`,
+        [task.id]
+    ).catch(() => {});
 
     try {
         let data: any;
@@ -760,6 +772,38 @@ function scheduleTask(task: SchedulerTask) {
     console.log(`⏰ [Scheduler] Scheduled "${task.name}" — cron: ${task.cron_expression} (SGT) [instance=${INSTANCE_ID}]`);
 }
 
+// ── Missed-run catch-up (lib/scheduler/catchUp.ts) ────────────────────────────
+// A daily/weekly job whose slot today passed while the app was being redeployed,
+// or whose run was killed by the container swap, is run once the same day.
+
+const CATCH_UP_FIRST_CHECK_MS = 3 * 60 * 1000;  // let the old container finish first
+const CATCH_UP_INTERVAL_MS = 15 * 60 * 1000;
+
+export async function runMissedTasks(now: Date = new Date()): Promise<string[]> {
+    const { rows } = await pool.query<SchedulerTask>(
+        `SELECT * FROM scheduler_config WHERE enabled = true ORDER BY name ASC`
+    );
+    const started: string[] = [];
+    for (const task of rows) {
+        const slot = missedSlot(task, now);
+        if (!slot || schedulerState.inFlight.has(task.id)) continue;
+        console.warn(`⏰ [Scheduler] "${task.name}" has no completed run since its ${slot.toISOString()} slot — running it now (catch-up) [instance=${INSTANCE_ID}]`);
+        started.push(task.id);
+        executeTask(task).catch(console.error);
+    }
+    return started;
+}
+
+function startCatchUpWatch() {
+    if (schedulerState.catchUpTimer) return;
+    const tick = () => {
+        runMissedTasks().catch((err) => console.error('⏰ [Scheduler] catch-up check failed:', err));
+    };
+    setTimeout(tick, CATCH_UP_FIRST_CHECK_MS).unref?.();
+    schedulerState.catchUpTimer = setInterval(tick, CATCH_UP_INTERVAL_MS);
+    schedulerState.catchUpTimer.unref?.();
+}
+
 // ── Initialise all scheduled tasks ────────────────────────────────────────────
 
 export async function initScheduler() {
@@ -788,6 +832,8 @@ export async function initScheduler() {
         for (const task of result.rows) {
             scheduleTask(task);
         }
+
+        startCatchUpWatch();
 
         console.log(`⏰ [Scheduler] Initialised ${result.rows.length} task(s) [instance=${INSTANCE_ID}]`);
     } catch (err) {
