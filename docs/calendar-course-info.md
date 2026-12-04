@@ -204,8 +204,9 @@ helper now checks every verified funded event with a numeric Course Run ID for a
 Google Meet, including otherwise complete descriptions and IDs filled during
 this invocation. Physical, Hybrid and Virtual events share this rule. The
 today-through-365-days window and existing three-hour enrolment task remain in
-place. MMS Class IDs and partial/unverified SSG identities do not authorize Meet
-creation. No job, public endpoint, trigger, Google project or deployment is added.
+place. This initially excluded MMS Class IDs; the 4 December extension below
+includes verified MMS classes. Partial/unverified SSG identities do not authorize
+Meet creation. No job, public endpoint, trigger or Google project is added.
 
 Existing native Meet details and valid Meet URLs already in the description are
 preserved. A different provider's native conference, incomplete conference or
@@ -271,6 +272,52 @@ An isolated production webpack build completed with exit 0, with no private
 configuration copied, schedulers/Calendar writes disabled and a non-operational
 database address. This is a local implementation; no deployment or live Calendar
 mutation was performed for verification.
+
+## MMS Meet creation during description refresh (4 December 2026)
+
+Verified C-code classes now use the same MMS match for description enrichment and
+Meet creation: a unique active schedule with compatible course code, class ID,
+explicit teaching days and Singapore start/end times. A verified MMS Class ID
+authorizes a room without requiring a numeric SSG Course Run ID. A missing class
+ID still permits partial description enrichment but never a new room.
+
+The existing description refresh checks for a Meet even when every description
+field is already populated. Events matched to the same MMS class ID share one
+room, including separate recurring series for that class. An existing native room
+on any matched session day is reused; otherwise the first eligible event requests
+one, and later days wait for it or receive its conference details. Different class
+IDs on the same course keep separate rooms. Native room creation/sharing, the
+description link and the existing update footer remain in this same pass.
+
+MMS identity is rechecked from the configured schedule API after asynchronous
+Meet processing before a successful update is recorded. These additional reads
+use the same tenant connection, request timeout and credential-safe errors. MMS
+IDs are never sent to the SSG `course_run` storage callback. Existing locks,
+conditional silent Calendar patches, readback, dry-run behavior, conference
+conflict protection and the auto-recording helper apply. No separate task,
+Google script edit or trigger change is required.
+
+Inspection on 4 December found the C814/C004174 events on 10–11 December already
+enriched but without Meet links. All 23 registered Google projects had stored
+source, with no missing coverage. Add Orders to Calendar (script
+`1asgHHBNg9nyJqtLavNdzVuUP2pkjKvbzhcmOKq6NnQj8btHBvSPMOFTY`) was refreshed
+at 05:02:24 UTC (13:02:24 SGT), hash
+`2bdffbcafcdcac81123a6754799e2d3617515a14aa989e98a3a9d45d276d1440`.
+`Code.gs/createNewEvent:262–270,305–309` requests a room only for new events
+whose mode contains `ZOOM`; `Code.gs/detectNewOrders:126–129` only adds an
+attendee to an existing match. The trigger read returned `mode:not_connected`,
+with inventory observed on 5 November, so current Google trigger execution is
+unverified. The saved human TMS login failed with HTTP 400; current native
+scheduler enablement/execution was not verified. These observations do not claim
+that this local code change has been deployed or that any live event was changed.
+
+Local verification: 86 focused Calendar/Meet/trainer tests passed, including MMS
+creation, reuse across recurring series, separate class IDs, pending completion,
+dry-run, source changes and the configured runtime HTTP/write behavior. Focused
+TypeScript checks reported zero diagnostics, API authentication coverage passed
+for 673 routes on the latest main, and the isolated production webpack build completed with exit 0.
+The existing Windows design-token path mismatch remains; the same guard passed
+with portable path keys in memory. No live Calendar writes were used for testing.
 
 ## Verification and existing automation scope
 

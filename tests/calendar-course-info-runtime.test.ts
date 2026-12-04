@@ -129,7 +129,8 @@ test('existing shared stamper preserves notes and its timestamp on repeated chec
 });
 
 function mmsEvents() {
-  for (const [id, entry] of remote) remote.set(id, { ...entry, description: 'C1097', recurringEventId: 'mms-series',
+  for (const [id, entry] of remote) remote.set(id, { ...entry, hangoutLink: undefined, conferenceData: undefined,
+    description: 'C1097', recurringEventId: 'mms-series',
     end: { dateTime: entry.start!.dateTime!.replace('09:30:00', '17:30:00') } });
   mmsSettings = { tertiary_courses_sg_url: 'https://mms.example.test', tertiary_courses_sg_api_key: 'synthetic-mms-key' };
 }
@@ -146,7 +147,14 @@ test('existing runtime reads its configured MMS connection, caches per SKU, and 
   }) as typeof fetch;
   try {
     const result = await syncExistingCalendarCourseInfo({ now });
-    assert.equal(result.nonFunded!.updated, 2); assert.equal(calls.length, 2);
+    assert.equal(result.nonFunded!.updated, 2); assert.equal(result.errors, 0); assert.equal(result.conflicts, 0);
+    assert.equal(calls.length, 4); // Initial/cached pre-write lookup, then identity readback after each Meet operation.
+    assert.equal(patches.filter(p => p.params.requestBody.conferenceData?.createRequest).length, 1);
+    assert.equal(patches.filter(p => p.params.requestBody.conferenceData && !p.params.requestBody.conferenceData.createRequest).length, 1);
+    assert.equal(remote.get('day-two')!.hangoutLink, remote.get('day-one')!.hangoutLink);
+    assert.match(remote.get('day-one')!.description!, /Google Meet: https:\/\/meet.google.com\/abc-defg-hij/);
+    assert.equal(recordings.length, 1);
+    assert.equal(queries.filter(q => q.sql.includes('UPDATE course_run')).length, 0);
     assert.equal(queries.filter(q => q.sql.includes('tertiary_courses_sg_api_key')).length, 1);
     assert.equal(lists[0].timeMin, '2026-11-23T00:00:00+08:00');
     assert.equal(lists[0].timeMax, '2027-11-24T00:00:00+08:00');

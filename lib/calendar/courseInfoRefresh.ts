@@ -183,7 +183,7 @@ function mmsRuns(code: string, payload: unknown): CourseInfoRun[] {
     }
     const [startTime, endTime] = row.time.split('-');
     if (endTime <= startTime) throw new Error('mms_invalid_response');
-    return { id: `mms:${code}:${row.start_date}:${row.end_date}:${row.time}`, title: data.course_title as string,
+    return { id: row.class_id ? `mms:${code}:${row.class_id}` : `mms:${code}:${row.start_date}:${row.end_date}:${row.time}`, title: data.course_title as string,
       courseCode: code, mmsClassId: row.class_id as string | null, startDate: row.start_date, endDate: row.end_date,
       startTime, endTime, active: !/cancel|deleted/i.test(String(row.status || '')),
       sessionDates: mmsTeachingDates(row.raw, row.start_date, row.end_date) || [], mappings: [] };
@@ -251,13 +251,28 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
     try { return { ...run, coursewareUrl: await deps.coursewareUrl(run) }; }
     catch { return { ...run, coursewareUrl: null }; } // Other verified fields can still be completed.
   };
-  const checksMeet = (run: CourseInfoRun) => !!deps.ensureMeet && /^\d+$/.test(run.courseRunId || '');
+  const checksMeet = (run: CourseInfoRun) => !!deps.ensureMeet
+    && (/^\d+$/.test(run.courseRunId || '') || /^C\d+$/.test(run.courseCode || '') && !!run.mmsClassId);
   // One Meet per class: day one's room is copied to the other session days.
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit' })
     .format(options.now || new Date());
   const ordered = [...events].sort((a, b) => startOf(a) - startOf(b));
   let members: Map<string, Event[]> | undefined;
-  const membersOf = (runId: string) => {
+  const mmsMembers = new Map<string, Promise<Map<string, Event[]>>>();
+  const membersOf = async (run: CourseInfoRun) => {
+    if (run.mmsClassId && /^C\d+$/.test(run.courseCode || '')) {
+      const code = run.courseCode!;
+      if (!mmsMembers.has(code)) mmsMembers.set(code, loadMms(code).then(source => {
+        const groups = new Map<string, Event[]>();
+        for (const entry of ordered) {
+          if (!entry.id || entry.status === 'cancelled' || !mmsEventCodes(entry).includes(code)) continue;
+          const found = identifyMms(entry, source, events, code);
+          if (found.run && !found.conflict) groups.set(found.run.id, [...(groups.get(found.run.id) || []), entry]);
+        }
+        return groups;
+      }));
+      return (await mmsMembers.get(code)!).get(run.id) || [];
+    }
     if (!members) {
       members = new Map();
       for (const entry of ordered) {
@@ -267,12 +282,12 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
         if (found.run && !found.conflict) members.set(found.run.id, [...(members.get(found.run.id) || []), entry]);
       }
     }
-    return members.get(runId) || [];
+    return members.get(run.id) || [];
   };
   const classMeets = new Map<string, Promise<ClassMeet | { creatorId: string } | null>>();
   const classMeet = (run: CourseInfoRun) => {
     if (!classMeets.has(run.id)) classMeets.set(run.id, (async () => {
-      const group = membersOf(run.id), first = group[0] ? dateOf(group[0]) : '';
+      const group = await membersOf(run), first = group[0] ? dateOf(group[0]) : '';
       // A class already under way: its earlier days are outside this inventory window.
       const earlier = run.mappings.filter(m => first && m.date < first && !group.some(e => e.id === m.eventId))
         .sort((a, b) => a.date < b.date ? -1 : 1).slice(0, 5);
@@ -288,7 +303,8 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
   };
   const stored = new Set<string>();
   const storeClassMeet = async (run: CourseInfoRun, link: string) => {
-    if (options.dryRun || !deps.storeMeet || stored.has(run.id)) return;
+    // MMS identity is authoritative on its Calendar events, not a course_run UUID.
+    if (options.dryRun || run.mmsClassId || !deps.storeMeet || stored.has(run.id)) return;
     stored.add(run.id);
     await deps.storeMeet(run.id, link).catch(() => undefined); // The daily calendar sync stores it as well.
   };
@@ -390,16 +406,20 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
             }
             fresh = meet.event;
             if (sharedStatus) meeting.meetStatus = sharedStatus;
-            // A room just created on the class's first day is the one its other days copy.
-            else if (state !== 'ready') {
-              const made = classMeetOf(fresh), known = await classMeet(current.run);
-              if (made && (!known || 'creatorId' in known)) { classMeets.set(current.run.id, Promise.resolve(made)); await storeClassMeet(current.run, made.link); }
-            }
             // Conference creation can finish asynchronously; validate source and
             // identity again before stamping or changing any description.
-            const latest = identify(fresh, await deps.runs(), events.map(e => e.id === fresh.id ? fresh : e));
-            if (latest.conflict || !latest.run || latest.run.id !== current.run.id) {
+            const latestInventory = events.map(e => e.id === fresh.id ? fresh : e);
+            const latest = isMms
+              ? identifyMms(fresh, mmsRuns(mmsCode, await deps.mmsCourse!(mmsCode)), latestInventory, mmsCode)
+              : identify(fresh, await deps.runs(), latestInventory);
+            if (latest.conflict || !latest.run || latest.run.id !== current.run.id
+              || latest.run.mmsClassId !== current.run.mmsClassId) {
               count('conflicts'); record(event, 'conflict', 'identity_changed_after_meet', current.run, undefined, meeting); return;
+            }
+            // A room just created on the class's first day is the one its other days copy.
+            if (!sharedStatus && state !== 'ready') {
+              const made = classMeetOf(fresh), known = await classMeet(current.run);
+              if (made && (!known || 'creatorId' in known)) { classMeets.set(current.run.id, Promise.resolve(made)); await storeClassMeet(current.run, made.link); }
             }
             update = await describe(fresh, latest.run);
             if (update.status === 'conflict') { count('conflicts'); record(event, 'conflict', update.reason, latest.run, undefined, meeting); return; }
