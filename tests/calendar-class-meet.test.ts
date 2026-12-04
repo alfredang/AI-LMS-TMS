@@ -163,3 +163,130 @@ test('planClassMeet: attach, replace, wait and leave alone', () => {
   assert.equal(planClassMeet(day(1), { creatorId: 'day-1' }, '2026-12-01'), null);
   assert.equal(planClassMeet(day(2), null, '2026-12-01'), null);
 });
+
+const mmsSource: CourseInfoRun = { ...run, id: 'mms:C814:C004174', courseCode: 'C814',
+  courseRunId: null, mmsClassId: 'C004174' };
+const mmsSchedule = (classId: string | null = 'C004174') => ({ data: {
+  course_code: 'C814', course_title: mmsSource.title, classes_count: 1,
+  classes: [{ class_id: classId, raw: '2/3/4 Dec 2026', start_date: '2026-12-02', end_date: '2026-12-04',
+    time: '09:30-17:30', status: 'Pending' }],
+} });
+function mmsFixture(completeDescription = true) {
+  const description = completeDescription ? enrichCalendarCourseDescription('', mmsSource, now).description : 'C814';
+  const f = fixture([day(3), day(1), day(2)].map(e => ({ ...e, description, recurringEventId: 'mms-series' })), mmsSource);
+  f.deps.runs = async () => []; // No numeric SSG run or local course_run record.
+  f.deps.mmsCourse = async () => mmsSchedule();
+  return f;
+}
+
+test('MMS description refresh creates one class room even when the description is already complete', async () => {
+  for (const completeDescription of [false, true]) {
+    const f = mmsFixture(completeDescription);
+    const before = structuredClone([...f.remote.values()]);
+    const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+    assert.equal(result.errors, 0); assert.equal(result.conflicts, 0); assert.equal(result.nonFunded!.updated, 3);
+    assert.deepEqual(f.creates, ['day-1']); assert.deepEqual(f.shares.map(s => s.id), ['day-2', 'day-3']);
+    assert.deepEqual(new Set(links(f)), new Set([dayOneLink]));
+    assert.deepEqual(f.recordings, [dayOneLink]); assert.deepEqual(f.storedLinks, []);
+    for (const entry of f.remote.values()) {
+      assert.match(entry.description!, /MMS Class ID: C004174/);
+      assert.match(entry.description!, /Google Meet: https:\/\/meet\.google\.com\/abc-defg-hij/);
+      assert.doesNotMatch(entry.description!, /Course Run ID:/);
+      const previous = before.find(e => e.id === entry.id)!;
+      assert.deepEqual(entry.start, previous.start); assert.deepEqual(entry.end, previous.end);
+      assert.deepEqual(entry.attendees, previous.attendees);
+    }
+    const written = structuredClone([...f.remote.values()]);
+    const again = await refreshExistingCalendarCourseInfo(f.deps, { now: new Date('2026-12-01T11:00:00Z') });
+    assert.equal(again.nonFunded!.unchanged, 3); assert.deepEqual([...f.remote.values()], written);
+    assert.equal(f.creates.length, 1); assert.equal(f.shares.length, 2);
+  }
+});
+
+test('MMS refresh reuses a class room on another session day instead of creating another', async () => {
+  const f = mmsFixture();
+  f.remote.set('day-3', { ...f.remote.get('day-3'), ...room(dayOneLink) });
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(result.errors, 0); assert.equal(result.conflicts, 0);
+  assert.deepEqual(f.creates, []); assert.deepEqual(f.shares.map(s => s.id), ['day-1', 'day-2']);
+  assert.deepEqual(new Set(links(f)), new Set([dayOneLink]));
+});
+
+test('separate MMS series matched to the same class ID share the same room', async () => {
+  const f = mmsFixture();
+  for (const entry of [...f.remote.values()]) {
+    const duplicate = { ...entry, id: entry.id + '-duplicate', recurringEventId: 'other-mms-series' };
+    f.remote.set(duplicate.id, duplicate);
+  }
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(result.nonFunded!.updated, 6); assert.equal(result.conflicts, 0); assert.equal(result.errors, 0);
+  assert.equal(f.creates.length, 1); assert.equal(f.shares.length, 5);
+  assert.deepEqual(new Set(links(f)), new Set([dayOneLink]));
+});
+
+test('different MMS class IDs on the same course get separate rooms', async () => {
+  const f = mmsFixture();
+  for (const entry of [...f.remote.values()]) {
+    const other = { ...entry, id: entry.id + '-other', recurringEventId: 'other-class-series',
+      description: entry.description!.replace('C004174', 'C004175') };
+    f.remote.set(other.id, other);
+  }
+  f.deps.mmsCourse = async () => {
+    const payload = mmsSchedule();
+    payload.data.classes.push({ ...payload.data.classes[0], class_id: 'C004175' });
+    payload.data.classes_count = 2;
+    return payload;
+  };
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(result.nonFunded!.updated, 6); assert.equal(result.conflicts, 0); assert.equal(result.errors, 0);
+  assert.deepEqual(f.creates, ['day-1', 'day-1-other']);
+  for (const id of ['day-1', 'day-2', 'day-3']) {
+    assert.equal(f.remote.get(id)!.hangoutLink, dayOneLink);
+    assert.equal(f.remote.get(id + '-other')!.hangoutLink, otherLink);
+  }
+});
+
+test('pending MMS room creation holds other days and the next refresh shares the completed room', async () => {
+  const f = mmsFixture(); f.pending(true);
+  const first = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.deepEqual(f.creates, ['day-1']); assert.equal(first.updated, 0);
+  assert.equal(first.details.filter(d => d.reason === 'waiting_for_class_meet').length, 2);
+  f.remote.set('day-1', { ...f.remote.get('day-1'), ...room(dayOneLink) }); f.pending(false);
+  const second = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(second.errors, 0); assert.deepEqual(f.creates, ['day-1']);
+  assert.deepEqual(new Set(links(f)), new Set([dayOneLink]));
+});
+
+test('MMS Meet preview reports creation and sharing with no writes or recording changes', async () => {
+  const f = mmsFixture(); const before = structuredClone([...f.remote.values()]);
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now, dryRun: true });
+  assert.equal(result.updated, 0);
+  assert.deepEqual(result.details.map(d => d.meetStatus), ['would_create', 'would_share', 'would_share']);
+  assert.deepEqual([...f.remote.values()], before);
+  assert.deepEqual([f.creates, f.shares, f.patches, f.recordings, f.storedLinks], [[], [], [], [], []]);
+});
+
+test('the existing MMS identity and schedule checks also gate Meet creation', async () => {
+  for (const mode of ['missing-class-id', 'wrong-class-id', 'wrong-time', 'incomplete-series', 'unavailable-source']) {
+    const f = mmsFixture(false);
+    if (mode === 'incomplete-series') f.remote.delete('day-3');
+    if (mode === 'wrong-class-id') f.remote.get('day-1')!.description += '\nMMS Class ID: C999999';
+    f.deps.mmsCourse = async () => {
+      if (mode === 'unavailable-source') throw Error('synthetic upstream unavailable');
+      const payload = mmsSchedule(mode === 'missing-class-id' ? null : 'C004174');
+      if (mode === 'wrong-time') payload.data.classes[0].time = '10:00-18:00';
+      return payload;
+    };
+    await refreshExistingCalendarCourseInfo(f.deps, { now });
+    assert.deepEqual(f.creates, [], mode); assert.deepEqual(f.shares, [], mode);
+  }
+});
+
+test('MMS source identity is checked again after asynchronous Meet creation', async () => {
+  const f = mmsFixture(false); let reads = 0;
+  f.deps.mmsCourse = async () => mmsSchedule(++reads > 2 ? 'C004175' : 'C004174');
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now });
+  assert.equal(result.updated, 0); assert.deepEqual(f.creates, ['day-1']); assert.deepEqual(f.shares, []);
+  assert.ok(result.details.some(d => d.reason === 'identity_changed_after_meet'));
+  assert.deepEqual(f.patches, []); assert.deepEqual(f.recordings, []);
+});
