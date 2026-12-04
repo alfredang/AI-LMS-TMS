@@ -80,7 +80,7 @@ export async function syncEnrolmentToDB(
     const inserted = await client.query(
       `INSERT INTO app_user (id, email, full_name, password, password_hash, account_status, created_at)
        VALUES ($1, $2, $3, $4, $5, 'active', NOW())
-       ON CONFLICT (email) DO NOTHING
+       ON CONFLICT ((LOWER(email))) DO NOTHING
        RETURNING id`,
       [newId, traineeEmail, traineeName || traineeEmail, tpIdentifiers.defaultPassword, hashedPassword]
     );

@@ -186,11 +186,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (!email) { skipped++; continue; }
 
         // Find or create app_user
-        let userRow = await client.query(`SELECT id FROM app_user WHERE email = $1 LIMIT 1`, [email]);
+        let userRow = await client.query(`SELECT id FROM app_user WHERE LOWER(email) = LOWER($1) LIMIT 1`, [email]);
         let userId: string;
         if (userRow.rows.length === 0) {
           const ins = await client.query(
-            `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, $3, $3, $2) ON CONFLICT (email) DO NOTHING RETURNING id`,
+            `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, $3, $3, $2) ON CONFLICT ((LOWER(email))) DO NOTHING RETURNING id`,
             [email, fullName || email, tp.defaultPassword]
           );
           if (ins.rows.length > 0) {
@@ -198,7 +198,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             await client.query(`INSERT INTO learner_profile (user_id, nric, tel) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING`, [userId, nric, tel]);
             await client.query(`INSERT INTO user_role_map (user_id, role) VALUES ($1, 'Learner') ON CONFLICT (user_id, role) DO NOTHING`, [userId]);
           } else {
-            const re = await client.query(`SELECT id FROM app_user WHERE email = $1 LIMIT 1`, [email]);
+            const re = await client.query(`SELECT id FROM app_user WHERE LOWER(email) = LOWER($1) LIMIT 1`, [email]);
             userId = re.rows[0].id;
           }
         } else {

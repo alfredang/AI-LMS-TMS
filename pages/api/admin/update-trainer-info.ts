@@ -150,7 +150,7 @@ async function handler(
         const newUser = await pool.query(
           `INSERT INTO app_user (email, full_name, account_status)
            VALUES ($1, $2, 'active')
-           ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name
+           ON CONFLICT ((LOWER(email))) DO UPDATE SET full_name = EXCLUDED.full_name
            RETURNING id`,
           [trainerEmail.trim(), trainerName.trim()]
         );
