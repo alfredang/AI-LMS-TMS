@@ -21,6 +21,7 @@ import type { SSGCredentials } from '../ssg/services/credentials-service';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { refreshGrantsForEnrolments } from './billingSync';
 import { tryEnqueueInvoiceFromSsgRecord } from './invoiceJobs';
+import { syncEnrolmentToDB } from '../ssg/utils/sync-enrolment-to-db';
 
 /** Only real SSG enrolment references (ENR-YYMM-NNNNNN) — keeps test/placeholder ids out. */
 const SSG_ENROLMENT_REF_RE = `'^ENR-[0-9]{4}-[0-9]+$'`;
@@ -236,6 +237,8 @@ export interface RunEnrolmentImportResult {
   enrolmentsUpserted: number;
   /** Local enrolments for this run that SSG search did not return but were added from LMS data. */
   enrolmentsAddedFromLocal: number;
+  /** Active SSG enrolments newly added to the LMS class roster (`enrollment`) — only with `addToClassRoster`. */
+  enrolmentsAddedToClass: number;
   enrolmentSyncError: string | null;
 }
 
@@ -249,12 +252,13 @@ export interface RunEnrolmentImportResult {
 export async function importSsgEnrolmentsForRun(
   courseRunId: string,
   credentials: SSGCredentials,
-  opts: { ssgApp?: string; enqueueInvoices?: boolean } = {}
+  opts: { ssgApp?: string; enqueueInvoices?: boolean; addToClassRoster?: boolean } = {}
 ): Promise<RunEnrolmentImportResult> {
   const out: RunEnrolmentImportResult = {
     enrolmentsFetched: 0,
     enrolmentsUpserted: 0,
     enrolmentsAddedFromLocal: 0,
+    enrolmentsAddedToClass: 0,
     enrolmentSyncError: null,
   };
   const touched: string[] = [];
@@ -282,6 +286,33 @@ export async function importSsgEnrolmentsForRun(
         }
       } catch (e) {
         console.warn('[consolidatedFinanceSync] upsert enrolment failed:', e);
+      }
+    }
+
+    // Import Course Run (admin): also put the run's learners on the LMS class roster, the way
+    // the 2 AM "Fetch TGS Enrolments" job does — otherwise the class showed 0 learners and was
+    // hidden from Upcoming Classes ("With Learners") until the next night (run 1461386,
+    // 2026-12-04). Same rule as that job: only an active enrolment the LMS does not have yet
+    // is added (learner account + enrollment); a cancelled one is skipped and existing rows are
+    // never changed, so an Admin Removed learner stays removed.
+    if (opts.addToClassRoster) {
+      for (const row of records) {
+        const rec = row?.enrolment ?? row;
+        const enrolId = rec?.referenceNumber ? String(rec.referenceNumber) : '';
+        if (!enrolId) continue;
+        if (String(rec?.status ?? '').trim().toLowerCase() === 'cancelled') continue;
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const r = await syncEnrolmentToDB(client, rec);
+          await client.query('COMMIT');
+          if (r === 'inserted') out.enrolmentsAddedToClass++;
+        } catch (e) {
+          await client.query('ROLLBACK').catch(() => {});
+          console.warn(`[consolidatedFinanceSync] add ${enrolId} to class roster failed:`, e);
+        } finally {
+          client.release();
+        }
       }
     }
   } catch (e) {

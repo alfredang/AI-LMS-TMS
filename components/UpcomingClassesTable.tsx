@@ -756,15 +756,18 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             if (result.success) {
                 const {
                     courseTitle, courseRunId: runId, startDate, endDate, action,
-                    enrolmentsFetched, enrolmentsAddedFromLocal, enrolmentSyncError,
+                    enrolmentsFetched, enrolmentsAddedFromLocal, enrolmentsAddedToClass, enrolmentSyncError,
                 } = result.data;
                 const learnerCount = (enrolmentsFetched ?? 0) + (enrolmentsAddedFromLocal ?? 0);
                 const enrolPart = enrolmentSyncError
                     ? ` SSG enrolment pull failed (${enrolmentSyncError}); ${enrolmentsAddedFromLocal ?? 0} learner(s) added to Consolidated Finance from LMS data.`
                     : ` ${learnerCount} learner(s) synced to Consolidated Finance.`;
+                const classPart = (enrolmentsAddedToClass ?? 0) > 0
+                    ? ` ${enrolmentsAddedToClass} new learner(s) added to the class.`
+                    : '';
                 setImportResult({
                     success: true,
-                    message: `Course run ${action === 'created' ? 'added' : 'updated'} successfully.${enrolPart}`,
+                    message: `Course run ${action === 'created' ? 'added' : 'updated'} successfully.${enrolPart}${classPart}`,
                     detail: `${courseTitle} (Run ID: ${runId}, ${startDate ?? 'N/A'} → ${endDate ?? 'N/A'})`,
                 });
                 fetchUpcomingClasses();

@@ -156,8 +156,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     // Also bring this run's learners into ssg_enrolments so they show on Consolidated
-    // Finance Data. No invoices are enqueued from here — only the Finance import does that.
-    const enrolments = await importSsgEnrolmentsForRun(courseRunId, credentials, { ssgApp });
+    // Finance Data, and onto the class roster so the class shows its learners (Upcoming
+    // Classes hides 0-learner runs by default). No invoices are enqueued from here — only
+    // the Finance import does that.
+    const enrolments = await importSsgEnrolmentsForRun(courseRunId, credentials, { ssgApp, addToClassRoster: true });
 
     return res.status(200).json({
       success: true,
