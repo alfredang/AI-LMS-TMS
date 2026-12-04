@@ -1160,7 +1160,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                     <img
                                         src={getImageUrl(formData.companyLogoUrl)}
                                         alt={formData.companyName}
-                                        className="w-24 h-24 rounded-md object-cover ring-4 ring-primary/20"
+                                        className="w-24 h-24 rounded-md object-cover"
                                     />
                                     {isEditing && (
                                         <>
