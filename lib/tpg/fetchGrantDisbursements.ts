@@ -300,7 +300,9 @@ async function runJob(id: string, opts: StartGrantFetchOptions): Promise<void> {
         phase: 'done',
         message: 'Done — landed in Step 2 for review.',
         rowsFound: result.summary.totalRows,
-        result,
+        // Rows left out on purpose (see grantImportUploadJob.ts): the page loads them from the
+        // batch preview route; returning them here made the poll reply several MB.
+        result: { ...result, rows: [] },
       });
     } finally {
       fs.unlink(downloaded.filepath, () => {}); // best-effort cleanup — the file may contain real trainee/employer data

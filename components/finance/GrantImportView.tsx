@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
@@ -104,6 +104,8 @@ function extractDoneTotal(message: string): { done: number; total: number } | nu
   return { done, total };
 }
 
+const UPLOAD_REQUEST_TIMEOUT_MS = 3 * 60 * 1000;
+
 const GrantImportView: React.FC = () => {
   const { currentUser } = useLms();
   const actorUserId = currentUser?.id ? String(currentUser.id) : '';
@@ -125,6 +127,10 @@ const GrantImportView: React.FC = () => {
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadMsg, setUploadMsg] = useState('Processing…');
   const [uploadCounts, setUploadCounts] = useState<{ done: number; total: number } | null>(null);
+  // Another Bulk Grant run holds the one-at-a-time lock (upload answered 409) — offer "Clear".
+  const [runBusy, setRunBusy] = useState(false);
+  const [clearingRun, setClearingRun] = useState(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [applyCounts, setApplyCounts] = useState<{ done: number; total: number } | null>(null);
   const [applyPct, setApplyPct] = useState(0);
   const [applyMsg, setApplyMsg] = useState('Applying payments…');
@@ -234,8 +240,9 @@ const GrantImportView: React.FC = () => {
       const res = await fetch(`/api/grant-import/batches/${encodeURIComponent(id)}/preview`, {
         headers: { 'x-actor-user-id': actorUserId },
       });
-      const json = await res.json();
-      if (!res.ok || !json?.success) throw new Error(json?.error || 'Failed to load preview');
+      // A proxy error page (e.g. "Bad Gateway") is not JSON — say so instead of "Unexpected token 'B'".
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.error || `Failed to load preview (HTTP ${res.status}). Please try again.`);
       setPreview(json.data);
     },
     [actorUserId]
@@ -255,6 +262,16 @@ const GrantImportView: React.FC = () => {
     setUploadPct(0);
     setUploadMsg('Uploading…');
     setUploadCounts(null);
+    setRunBusy(false);
+    // The upload request only sends the file and starts the job, so it should answer in seconds.
+    // Never let it hang the dialog at "Uploading… 0%": give up after UPLOAD_REQUEST_TIMEOUT_MS.
+    const ctrl = new AbortController();
+    uploadAbortRef.current = ctrl;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, UPLOAD_REQUEST_TIMEOUT_MS);
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -262,18 +279,71 @@ const GrantImportView: React.FC = () => {
         method: 'POST',
         headers: { 'x-actor-user-id': actorUserId },
         body: fd,
+        signal: ctrl.signal,
       });
-      const json = await res.json();
-      if (!res.ok || !json?.success) throw new Error(json?.error || 'Upload failed');
+      const json = await res.json().catch(() => null);
+      if (res.status === 409) setRunBusy(true);
+      if (!res.ok || !json?.success) throw new Error(json?.error || `Upload failed (HTTP ${res.status})`);
       const jobId = String(json?.data?.jobId || '').trim();
       if (!jobId) throw new Error('Upload job did not start');
       setUploadJobId(jobId);
     } catch (e: any) {
       // Close the progress dialog too — otherwise a failed upload left it stuck at "Uploading… 0%".
-      setError(e?.message === 'Failed to fetch' ? 'Upload failed — the connection to the server dropped. Please try again.' : e?.message || 'Upload failed');
+      if (e?.name === 'AbortError') {
+        if (timedOut) {
+          setError('The upload did not get a reply from the server in time. Please try again — if it keeps happening, use "Clear stuck run" below first.');
+          setRunBusy(true);
+        }
+      } else {
+        setError(e?.message === 'Failed to fetch' ? 'Upload failed — the connection to the server dropped. Please try again.' : e?.message || 'Upload failed');
+      }
       setUploading(false);
       setUploadPct(0);
+    } finally {
+      clearTimeout(timer);
+      if (uploadAbortRef.current === ctrl) uploadAbortRef.current = null;
     }
+  };
+
+  // Stops whatever Bulk Grant upload is still queued/running on the server and frees the
+  // one-at-a-time lock. Never touches QuickBooks (Step 1 is read-only there).
+  const clearStuckRun = async (): Promise<boolean> => {
+    setClearingRun(true);
+    try {
+      const res = await fetch('/api/grant-import/run-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-actor-user-id': actorUserId },
+        body: JSON.stringify({ action: 'clear' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) throw new Error(json?.error || `Clear failed (HTTP ${res.status})`);
+      const n = Number(json?.data?.clearedJobs || 0);
+      const h = json?.data?.clearedHolder;
+      setRunBusy(false);
+      setError(null);
+      setInfo(
+        h || n > 0
+          ? `Cleared: ${n} upload job(s) stopped${h ? `; freed the run started by ${h.actorName}` : ''}. You can upload the file now.`
+          : 'Nothing else was running. You can upload the file now.'
+      );
+      return true;
+    } catch (e: any) {
+      setError(e?.message || 'Clear failed');
+      return false;
+    } finally {
+      setClearingRun(false);
+    }
+  };
+
+  // "Cancel" in the progress dialog: stop waiting here and stop the job on the server.
+  const cancelUpload = async () => {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setUploadJobId(null);
+    setUploading(false);
+    setUploadPct(0);
+    setUploadCounts(null);
+    await clearStuckRun();
   };
 
   // Poll upload job progress until it finishes (accurate backend progress).
@@ -286,8 +356,8 @@ const GrantImportView: React.FC = () => {
         const res = await fetch(`/api/grant-import/jobs/${encodeURIComponent(uploadJobId)}`, {
           headers: { 'x-actor-user-id': actorUserId },
         });
-        const json = await res.json();
-        if (!res.ok || !json?.success) throw new Error(json?.error || 'Failed to fetch upload progress');
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) throw new Error(json?.error || `Failed to fetch upload progress (HTTP ${res.status})`);
         const job = json.data as { status: string; pct: number; message: string; result?: any; error?: string };
         if (cancelled) return;
         setUploadPct(Number(job.pct) || 0);
@@ -297,8 +367,14 @@ const GrantImportView: React.FC = () => {
 
         if (job.status === 'done') {
           const data = job.result;
-          setBatchId(data?.batch?.id || null);
-          setPreview({ batch: data.batch, rows: data.rows, enrolmentImpact: data.enrolmentImpact });
+          const doneBatchId = String(data?.batch?.id || '');
+          if (!doneBatchId) throw new Error('Upload finished but no batch was returned');
+          // The job reply carries no rows (too large for big files); load them from the slim preview route.
+          setUploadPct(99);
+          setUploadMsg('Loading preview…');
+          await loadPreview(doneBatchId);
+          if (cancelled) return;
+          setBatchId(doneBatchId);
           const synced = Number(data?.summary?.qbSyncedRows || 0);
           if (synced > 0) {
             setInfo(`Updated in FMS: ${synced} row(s) (found in QuickBooks, not previously recorded in FMS).`);
@@ -333,7 +409,7 @@ const GrantImportView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [uploadJobId, actorUserId]);
+  }, [uploadJobId, actorUserId, loadPreview]);
 
   // <input type="date"> gives/needs ISO (YYYY-MM-DD); TPGateway's own Payment From
   // field uses DD-MM-YYYY, so convert only at the boundary.
@@ -476,9 +552,11 @@ const GrantImportView: React.FC = () => {
 
         if (job.phase === 'done') {
           const data = job.result;
-          if (data) {
-            setBatchId(data.batch?.id || null);
-            setPreview({ batch: data.batch, rows: data.rows, enrolmentImpact: data.enrolmentImpact });
+          const doneBatchId = String(data?.batch?.id || '');
+          if (doneBatchId) {
+            // Rows are not in the job reply (too large); load them from the slim preview route.
+            setBatchId(doneBatchId);
+            await loadPreview(doneBatchId).catch((e: any) => setFetchError(e?.message || 'Failed to load preview'));
           }
           setFetching(false);
           setFetchJobId(null);
@@ -516,7 +594,7 @@ const GrantImportView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [fetchJobId, actorUserId]);
+  }, [fetchJobId, actorUserId, loadPreview]);
 
   // Where the bar "wants" to be for the current phase — the creep eases toward this,
   // same idea as the Direct Application "Confirm & fetch from TPGateway" panel.
@@ -1068,6 +1146,17 @@ const GrantImportView: React.FC = () => {
               <div className="flex-1 min-w-0">
                 <h4 className="font-semibold text-on-surface">Something went wrong!</h4>
                 <p className="text-sm text-on-surface-secondary mt-1 whitespace-pre-line">{error}</p>
+                {runBusy && (
+                  <button
+                    type="button"
+                    className="btn btn-outline mt-3 text-sm"
+                    disabled={clearingRun}
+                    onClick={() => void clearStuckRun()}
+                    title="Stops any Bulk Grant upload still running on the server and frees it for a new upload. Does not change QuickBooks."
+                  >
+                    {clearingRun ? 'Clearing…' : 'Clear stuck run'}
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -1488,6 +1577,18 @@ const GrantImportView: React.FC = () => {
 
             <div className="mt-3 text-[11px] text-on-surface-secondary text-center">
               This step does read-only QuickBooks checks and builds the preview.
+            </div>
+
+            <div className="mt-4 flex justify-center">
+              <button
+                type="button"
+                className="btn btn-ghost text-sm"
+                disabled={clearingRun}
+                onClick={() => void cancelUpload()}
+                title="Stop this upload. Nothing is written to QuickBooks in this step."
+              >
+                {clearingRun ? 'Cancelling…' : 'Cancel'}
+              </button>
             </div>
           </div>
         </div>

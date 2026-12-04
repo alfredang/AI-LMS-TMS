@@ -74,6 +74,22 @@ export async function acquireGrantImportRunLock(
   return { ok: true, token };
 }
 
+/** The run holding the lock right now, or null (a stale lock counts as free). */
+export function getGrantImportRunHolder(): GrantImportRunHolder | null {
+  return currentHolder();
+}
+
+/**
+ * Frees the lock whoever holds it — the "Clear stuck run" button. Returns the holder it cleared.
+ * Its own work, if still alive, carries on without the lock; the upload job runner stops
+ * a cleared upload at its next progress step (see cancelActiveGrantImportUploadJobs).
+ */
+export function forceReleaseGrantImportRunLock(): GrantImportRunHolder | null {
+  const h = globalThis.__grantImportRunLock ?? null;
+  globalThis.__grantImportRunLock = null;
+  return h;
+}
+
 export function releaseGrantImportRunLock(token: string | null | undefined): void {
   if (token && globalThis.__grantImportRunLock?.token === token) globalThis.__grantImportRunLock = null;
 }

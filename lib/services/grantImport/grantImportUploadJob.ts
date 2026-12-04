@@ -2,7 +2,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import type { GrantImportBatchPreview } from './tpGatewayDisbursementTypes';
 import { stage1UploadParseValidateMatchAndPersist } from './grantImportStage1';
-import { acquireGrantImportRunLock, withGrantImportRunLock } from './grantImportRunLock';
+import { acquireGrantImportRunLock, releaseGrantImportRunLock, withGrantImportRunLock } from './grantImportRunLock';
 import os from 'os';
 import path from 'path';
 
@@ -27,7 +27,18 @@ type Job = GrantImportUploadJobSnapshot & {
   lockToken?: string | null;
   cleanupTimer?: NodeJS.Timeout;
   lastPersistedAtMs?: number;
+  /** Set by "Clear stuck run": the job stops at its next progress step before it saves anything. */
+  cancelled?: boolean;
 };
+
+/**
+ * Progress past this point means the batch row is being written (Stage 1 inserts the batch
+ * just before reporting 82% "Saving rows"). A cleared job is only stopped before it, so a
+ * clear can never leave a half-saved batch; after it, the job finishes on its own.
+ */
+const CANCEL_BEFORE_PCT = 80;
+
+class GrantImportUploadCancelled extends Error {}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -110,8 +121,8 @@ async function loadPersistedJobsOnce(): Promise<void> {
       JOBS.set(job.id, job);
       scheduleCleanup(job);
 
-      // If dev server restarted mid-run, resume automatically.
-      if (job.status === 'queued' || job.status === 'running') {
+      // If dev server restarted mid-run, resume automatically (never a cleared job).
+      if ((job.status === 'queued' || job.status === 'running') && !job.cancelled) {
         job.status = 'queued';
         job.message = 'Resuming after restart';
         job.updatedAt = nowIso();
@@ -170,8 +181,13 @@ export function createGrantImportUploadJob(input: {
   scheduleCleanup(job);
   void persistJob(job, true);
 
-  // fire-and-forget processing
-  void runJob(job).catch(() => {});
+  // Fire-and-forget processing, started on the next turn of the event loop. Stage 1 reads and
+  // parses the whole Excel file synchronously before its first await, so starting it in this
+  // tick held back the upload request's reply until the parse was done — the page sat on
+  // "Uploading… 0%" with no job id to poll.
+  setImmediate(() => {
+    void runJob(job).catch(() => {});
+  });
   return { jobId: id };
 }
 
@@ -188,15 +204,15 @@ export function getGrantImportUploadJob(jobId: string): GrantImportUploadJobSnap
           const hydrated: Job = { ...parsed };
           JOBS.set(jobId, hydrated);
           scheduleCleanup(hydrated);
-          // Resume if it was mid-run.
-          if (hydrated.status === 'queued' || hydrated.status === 'running') {
+          // Resume if it was mid-run (never a cleared job).
+          if ((hydrated.status === 'queued' || hydrated.status === 'running') && !hydrated.cancelled) {
             hydrated.status = 'queued';
             hydrated.message = 'Resuming after restart';
             hydrated.updatedAt = nowIso();
             void persistJob(hydrated, true);
             void runJob(hydrated).catch(() => {});
           }
-          const { tempFilePath, filename, actorUserId, cleanupTimer, lastPersistedAtMs, lockToken, ...snap } = hydrated;
+          const { tempFilePath, filename, actorUserId, cleanupTimer, lastPersistedAtMs, lockToken, cancelled, ...snap } = hydrated;
           return snap;
         }
       }
@@ -205,11 +221,50 @@ export function getGrantImportUploadJob(jobId: string): GrantImportUploadJobSnap
     }
     return null;
   }
-  const { tempFilePath, filename, actorUserId, cleanupTimer, lockToken, ...snap } = job;
+  const { tempFilePath, filename, actorUserId, cleanupTimer, lockToken, lastPersistedAtMs, cancelled, ...snap } = job;
   return snap;
 }
 
+/** Upload jobs still queued or running in this app process. */
+export function listActiveGrantImportUploadJobs(): Array<GrantImportUploadJobSnapshot & { filename: string | null; actorUserId: string | null }> {
+  return [...JOBS.values()]
+    .filter((j) => (j.status === 'queued' || j.status === 'running') && !j.cancelled)
+    .map((j) => ({
+      id: j.id,
+      status: j.status,
+      pct: j.pct,
+      message: j.message,
+      createdAt: j.createdAt,
+      updatedAt: j.updatedAt,
+      filename: j.filename,
+      actorUserId: j.actorUserId,
+    }));
+}
+
+/**
+ * "Clear stuck run": marks every queued/running upload job as failed (so its page stops waiting
+ * and it is never resumed after a restart) and frees its run lock. A job still before the save
+ * step stops at its next progress report; one already saving its batch finishes in the background.
+ * Returns how many jobs were cleared.
+ */
+export function cancelActiveGrantImportUploadJobs(clearedBy: string): number {
+  let n = 0;
+  for (const job of JOBS.values()) {
+    if (job.status !== 'queued' && job.status !== 'running') continue;
+    job.cancelled = true;
+    job.status = 'failed';
+    job.message = 'Cleared';
+    job.error = `This upload was cleared by ${clearedBy}. Please upload the file again.`;
+    job.updatedAt = nowIso();
+    releaseGrantImportRunLock(job.lockToken);
+    void persistJob(job, true);
+    n++;
+  }
+  return n;
+}
+
 async function runJob(job: Job): Promise<void> {
+  if (job.cancelled) return;
   // A job resumed after a restart carries a token from the old process — take the lock afresh.
   if (!job.lockToken || globalThis.__grantImportRunLock?.token !== job.lockToken) {
     const lock = job.actorUserId ? await acquireGrantImportRunLock('upload', job.actorUserId) : null;
@@ -232,19 +287,27 @@ async function runJobUnlocked(job: Job): Promise<void> {
       filename: job.filename,
       actorUserId: job.actorUserId,
       onProgress: (p) => {
+        if (job.cancelled && p.pct < CANCEL_BEFORE_PCT) throw new GrantImportUploadCancelled('Cleared');
+        if (job.cancelled) return; // already saving — let it finish, keep the "cleared" status
         job.pct = clampPct(p.pct);
         job.message = p.message || job.message;
         job.updatedAt = nowIso();
         void persistJob(job, false);
       },
     });
+    if (job.cancelled) return; // cleared while saving; the batch exists but this page gave up on it
     job.status = 'done';
     job.pct = 100;
     job.message = 'Completed';
-    job.result = result;
+    // Keep the batch, summary and enrolment impact, not the rows. Every row (with its whole
+    // original Excel row) made the final progress reply ~7 MB for a ~4,900-row TPG file and it
+    // failed with "Bad Gateway" after a successful upload — the same failure the preview route
+    // had (ce17d62f). The page loads the rows from /batches/<id>/preview, which is slimmed.
+    job.result = { ...result, rows: [] };
     job.updatedAt = nowIso();
     void persistJob(job, true);
   } catch (e: unknown) {
+    if (job.cancelled) return; // status/error already set by the clear
     job.status = 'failed';
     job.pct = Math.max(1, job.pct);
     job.message = 'Failed';

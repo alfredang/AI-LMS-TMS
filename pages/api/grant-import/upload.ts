@@ -15,6 +15,8 @@ export const config = {
   },
 };
 
+const UPLOAD_RECEIVE_TIMEOUT_MS = 2 * 60 * 1000;
+
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', ['POST']);
@@ -42,8 +44,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       keepExtensions: true,
     });
 
+    // A stalled upload (connection dropped mid-body) must not hold the run lock: give up after
+    // UPLOAD_RECEIVE_TIMEOUT_MS so the lock is released below and the next try can start.
     const { files } = await new Promise<{ fields: formidable.Fields; files: formidable.Files }>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('The file took too long to arrive. Please check your connection and upload it again.')),
+        UPLOAD_RECEIVE_TIMEOUT_MS
+      );
       form.parse(req, (err, fields, files) => {
+        clearTimeout(timer);
         if (err) return reject(err);
         resolve({ fields, files });
       });
