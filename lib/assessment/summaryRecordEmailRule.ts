@@ -11,6 +11,13 @@
  * Assessment Records folder; each learner's own signed copy stays in their
  * learner folder.
  *
+ * Every link in the email opens for whoever received it (user rule,
+ * 2026-12-04): each learner's signed PDF and the combined PDF can be viewed by
+ * anyone with the link, and the class's Assessment Records folder is shared
+ * read-only with every recipient (To and Cc). Trainers often use a personal
+ * Gmail address, which the company's domain-only sharing does not let in.
+ * 2026-12-04: trainer Ken Hiong (run 1426482) was asked to request access.
+ *
  * This file holds the rule only (no DB, Drive or mail access) so it can be
  * tested. `summaryRecordBundle.ts` applies it.
  */
@@ -45,6 +52,11 @@ export function resolveAssessorRecipients(
   if (to.length > 0) return { to, cc, noTrainer: false };
   if (cc.length > 0) return { to: cc, cc: [], noTrainer: true };
   return null;
+}
+
+/** Everyone the email goes to gets read access to the class folder. */
+export function asrFolderViewers(recipients: { to: string[]; cc: string[] }): string[] {
+  return splitEmails([...recipients.to, ...recipients.cc].join(','));
 }
 
 /** dd/mm/yyyy from yyyy-mm-dd (anything else is returned as is). */
@@ -117,6 +129,10 @@ export function assessorEmailText(input: AssessorEmailInput): string {
     const trainer = l.trainerSignDate ? `assessor signed ${ddmmyyyy(l.trainerSignDate)}` : 'assessor NOT signed';
     lines.push(`${i + 1}. ${l.name}: ${learner}, ${trainer}${l.fileUrl ? ` - ${l.fileUrl}` : ''}`);
   });
+  if (input.combinedFileUrl) {
+    lines.push('');
+    lines.push(`All records in one PDF: ${input.combinedFileUrl}`);
+  }
   if (input.classFolderUrl) {
     lines.push('');
     lines.push(`Class folder in Google Drive: ${input.classFolderUrl}`);
@@ -157,6 +173,7 @@ ${row('Signed', `learner ${c.learner}/${c.total} · assessor ${c.trainer}/${c.to
 <tr style="background:#f3f4f6"><th style="padding:6px 8px;text-align:left">#</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Assessor</th><th style="padding:6px 8px;text-align:left">Record</th></tr>
 ${learnerRows}
 </table>
+${input.combinedFileUrl ? `<p><a href="${escapeHtml(input.combinedFileUrl)}">Open all records in one PDF</a></p>` : ''}
 ${input.classFolderUrl ? `<p><a href="${escapeHtml(input.classFolderUrl)}">Open the class's Assessment Records folder in Google Drive</a></p>` : ''}
 <p>Best regards,<br>${escapeHtml(input.companyName)}</p>
 </div>`;

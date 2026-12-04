@@ -23,6 +23,7 @@ import { ensureLearnerAssessmentFolder } from '../google-drive/assessmentRecordF
 import { assessmentHomeProperties } from '../google-drive/assessmentFileHomeRule';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { formatSignDate, signatureDataUrlToPng } from './assessorStamp';
+import { ensureAnyoneCanView } from './summaryRecordSharing';
 import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails, type SummaryOutcome } from './summaryRecordStamp';
 
 /**
@@ -411,8 +412,9 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
     });
     fileId = created.data.id!;
     fileUrl = created.data.webViewLink || `https://drive.google.com/file/d/${fileId}/view`;
-    await drive.permissions.create({ fileId, requestBody: { role: 'reader', type: 'anyone' } });
   }
+  // Viewable by link, also for a copy made before this was enforced (summaryRecordEmailRule.ts).
+  await ensureAnyoneCanView(drive, fileId!);
 
   await pool.query(
     `UPDATE assessment_summary_record

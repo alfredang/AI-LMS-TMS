@@ -6,7 +6,8 @@
  *   out of date) merged into one PDF, in learner-name order: the "Download All"
  *   file and the 7 PM email attachment (which rebuilds every record first).
  * - `saveCombinedToClassFolder`: that PDF in the class folder,
- *   <course> / Assessment Records / <class>, replacing the previous copy. Each
+ *   <course> / Assessment Records / <class>, replacing the previous copy, and
+ *   viewable by anyone with the link like each learner's own copy. Each
  *   learner's own signed copy stays in <class> / <learner> (summaryRecord.ts).
  */
 
@@ -18,6 +19,7 @@ import { ensureSessionAssessmentFolder } from '../google-drive/assessmentRecordF
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { getSummaryRunInfo, listSummaryRecords, regenerateStaleSummaryRecordPdfs, type LearnerSummaryStatus } from './summaryRecord';
 import { combinedFileName } from './summaryRecordEmailRule';
+import { ensureAnyoneCanView } from './summaryRecordSharing';
 
 const PDF_MIME = 'application/pdf';
 
@@ -186,6 +188,7 @@ export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<C
     fileUrl = created.data.webViewLink || null;
   }
   fileUrl = fileUrl || `https://drive.google.com/file/d/${fileId}/view`;
+  await ensureAnyoneCanView(drive, fileId);
 
   await pool.query(
     `INSERT INTO assessment_summary_record_bundle (course_run_id, folder_id, file_id, file_url, file_name, generated_at, updated_at)

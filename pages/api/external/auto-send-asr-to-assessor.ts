@@ -8,7 +8,10 @@ import {
   getClassRunDetails,
   saveCombinedToClassFolder,
 } from '../../../lib/assessment/summaryRecordBundle';
+import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
+import { shareFolderWithRecipients } from '../../../lib/assessment/summaryRecordSharing';
 import {
+  asrFolderViewers,
   assessorEmailHtml,
   assessorEmailSubject,
   assessorEmailText,
@@ -44,7 +47,9 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  *      COMPETENT tick and the latest signatures) and merges them into one PDF;
  *   2. saves that PDF in the class's Assessment Records folder on Drive (each
  *      learner's own copy is already in their learner folder);
- *   3. emails it to the assessor: the class trainer(s) plus whoever signed the
+ *   3. shares the class folder read-only with every recipient (the PDFs are
+ *      already viewable by link), so each link in the email opens for them;
+ *   4. emails it to the assessor: the class trainer(s) plus whoever signed the
  *      Assessor block, Cc the task's CC list (Task Scheduler) or, when blank,
  *      the company mailbox (training_provider.email_user). The email names the
  *      course title, course code, course run ID and assessment date and lists
@@ -175,6 +180,13 @@ async function runInner(options: RunOptions) {
           console.warn(`[auto-send-asr-to-assessor] ${label}: combined PDF not saved to Drive:`, (e as Error).message);
         }
 
+        // Every link in the email must open for its recipients (summaryRecordEmailRule.ts):
+        // the PDFs are viewable by link; the class folder is shared with each recipient.
+        let sharingErrors: string[] = [];
+        if (saved) {
+          sharingErrors = await shareFolderWithRecipients(await getDriveClient(), saved.folderId, asrFolderViewers(recipients));
+        }
+
         const input = {
           trainerNames: trainers.map(t => t.name),
           courseTitle: details?.courseTitle || '',
@@ -224,7 +236,10 @@ async function runInner(options: RunOptions) {
           [courseRunId, [...recipients.to, ...recipients.cc.map(c => `cc:${c}`)].join(', ')],
         );
         emailed++;
-        results.push({ courseRunId, runCode: details?.runCode, status: 'emailed', records: pdf.included.length, to: recipients.to, cc: recipients.cc });
+        results.push({
+          courseRunId, runCode: details?.runCode, status: 'emailed', records: pdf.included.length, to: recipients.to, cc: recipients.cc,
+          ...(sharingErrors.length ? { sharingErrors } : {}),
+        });
         console.log(`[auto-send-asr-to-assessor] ${label}: emailed ${pdf.included.length} record(s) to ${recipients.to.join(', ')}${recipients.cc.length ? ` cc ${recipients.cc.join(', ')}` : ''}`);
       } catch (err) {
         errors++;

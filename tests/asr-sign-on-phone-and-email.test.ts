@@ -11,6 +11,7 @@ import {
   signOnPhoneLink,
 } from '../lib/assessment/signOnPhoneRule';
 import {
+  asrFolderViewers,
   assessorEmailHtml,
   assessorEmailSubject,
   assessorEmailText,
@@ -147,4 +148,18 @@ test('combined file name is Drive and attachment safe', () => {
   assert.equal(combinedFileName(null, null), 'Assessment Summary Records.pdf');
   assert.equal(combinedFileName('A/B:C', '1'), 'Assessment Summary Records - A B C - 1.pdf');
   assert.equal(ddmmyyyy('2026-12-02'), '02/12/2026');
+});
+
+test('every email recipient, To and Cc, can open the class folder', () => {
+  assert.deepEqual(
+    asrFolderViewers({ to: ['hiongken@gmail.com'], cc: ['sales@x.com', 'HiongKen@gmail.com'] }),
+    ['hiongken@gmail.com', 'sales@x.com'],
+  );
+});
+
+test('the email links the combined PDF when it was saved to Drive', () => {
+  const input = { ...emailInput, combinedFileUrl: 'https://drive.google.com/file/d/C/view' };
+  assert.match(assessorEmailText(input), /All records in one PDF: https:\/\/drive.google.com\/file\/d\/C\/view/);
+  assert.match(assessorEmailHtml(input), /<a href="https:\/\/drive.google.com\/file\/d\/C\/view">Open all records in one PDF<\/a>/);
+  assert.doesNotMatch(assessorEmailText(emailInput), /All records in one PDF/);
 });
