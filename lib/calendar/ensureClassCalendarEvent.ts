@@ -108,12 +108,18 @@ export async function ensureClassCalendarEvent(input: string | BasicCalendarClas
     const resolved = typeof input === 'string' ? await loadBasicLmsClass(input) : input;
     if (!resolved) return { ...empty, reason: 'course run not found' };
     if (resolved.sessions.some(session => session.mode !== 'Virtual' && !session.venue)) {
-      const address = (await getTrainingPartnerIdentifiers()).companyAddress || '';
+      let address='';
+      try { address=(await getTrainingPartnerIdentifiers()).companyAddress || ''; }
+      catch(error){if(!resolved.registrationFirst)throw error;}
+      if(!address && resolved.registrationFirst) {
+        address='Venue to be arranged by TIA';
+        resolved.warnings=[...(resolved.warnings || []),'venue_for_human_review'];
+      }
       resolved.sessions = resolved.sessions.map(session => ({ ...session, venue: session.venue || address }));
     }
     return await writeBasicCalendar(resolved, client, options);
   } catch (error) {
-    return { ...empty, errors: 1, reason: error instanceof Error && /^(session_schedule|invalid_basic|multiple_sessions|mms_class_mapping|class_source_changed)/.test(error.message)
+    return { ...empty, errors: 1, reason: error instanceof Error && /^(ssg_|session_schedule|invalid_basic|multiple_sessions|mms_class_mapping|class_source_changed)/.test(error.message)
       ? error.message : 'basic_calendar_requires_review' };
   }
 }
