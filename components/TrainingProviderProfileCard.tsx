@@ -1151,8 +1151,8 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
 
     return (
         <>
-            <Card className="overflow-visible p-8 dark:bg-gray-800 dark:border-gray-700">
-                <div className="-mx-8 -mt-8 mb-6 border-b border-gray-700/60 bg-slate-800/95 px-8 pt-8 pb-6">
+            <Card className="overflow-visible p-8">
+                <div className="-mx-8 -mt-8 mb-6 border-b border-default bg-surface-elevated px-8 pt-8 pb-6">
                     <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
                         <div className="flex min-w-0 flex-1 flex-col items-center gap-6 sm:flex-row sm:items-center">
                             <div className="flex-shrink-0 text-center">
@@ -1160,7 +1160,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                     <img
                                         src={getImageUrl(formData.companyLogoUrl)}
                                         alt={formData.companyName}
-                                        className="w-24 h-24 rounded-md object-cover ring-4 ring-blue-500/20"
+                                        className="w-24 h-24 rounded-md object-cover ring-4 ring-primary/20"
                                     />
                                     {isEditing && (
                                         <>
@@ -1183,8 +1183,8 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                             </div>
 
                             <div className="min-w-0 flex-1 text-center sm:text-left">
-                                <h1 className="text-3xl font-bold text-on-surface dark:text-white">{formData.companyName}</h1>
-                                <p className="text-subtle text-lg dark:text-gray-400">{formData.companyShortname}</p>
+                                <h1 className="text-3xl font-bold text-on-surface">{formData.companyName}</h1>
+                                <p className="text-lg text-on-surface-secondary">{formData.companyShortname}</p>
                             </div>
                         </div>
 
@@ -1200,7 +1200,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                         </Button>
                                     </>
                                 ) : (
-                                    <Button className="w-full !text-white sm:w-auto" onClick={() => setIsEditing(true)}>
+                                    <Button className="w-full sm:w-auto" onClick={() => setIsEditing(true)}>
                                         <Icon name={IconName.Edit} className="w-4 h-4 mr-2" />
                                         Edit Company Setting
                                     </Button>
