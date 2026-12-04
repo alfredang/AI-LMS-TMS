@@ -655,21 +655,6 @@ const AssessmentGrading: React.FC = () => {
                 <Icon name={IconName.Sync} className={`w-3.5 h-3.5 ${refreshingStudents ? 'animate-spin' : ''}`} />
                 {refreshingStudents ? 'Refreshing...' : 'Refresh'}
               </button>
-              {/* Assessment Summary Record count — learners who signed their record */}
-              {students.length > 0 && asrEnabled && (() => {
-                const ls = students.filter(s => s.asr_learner_signed).length;
-                return (
-                  <div
-                    title={`Assessment Summary Record: ${ls} of ${students.length} learners signed`}
-                    className={`text-xs px-3 py-1 rounded-full border ${
-                      ls === students.length ? 'text-info bg-info-bg border-default' : 'text-info bg-surface border-default'
-                    }`}
-                  >
-                    <span className="font-semibold">ASR</span>{' '}
-                    <span className="font-semibold">{ls}/{students.length}</span>
-                  </div>
-                );
-              })()}
               {/* Per-method submission counts, e.g. WA 11/17 */}
               {students.length > 0 && assessmentMethods.map(m => {
                 const info = METHOD_INFO[m] || { abbr: m, label: m };
@@ -703,6 +688,21 @@ const AssessmentGrading: React.FC = () => {
                   >
                     <span className="font-semibold">TRAQOM</span>{' '}
                     <span className="font-semibold">{traqomCount}/{students.length}</span>
+                  </div>
+                );
+              })()}
+              {/* Assessment Summary Record count — learners who signed their record */}
+              {students.length > 0 && asrEnabled && (() => {
+                const ls = students.filter(s => s.asr_learner_signed).length;
+                return (
+                  <div
+                    title={`Assessment Summary Record: ${ls} of ${students.length} learners signed`}
+                    className={`text-xs px-3 py-1 rounded-full border ${
+                      ls === students.length ? 'text-info bg-info-bg border-default' : 'text-info bg-surface border-default'
+                    }`}
+                  >
+                    <span className="font-semibold">ASR</span>{' '}
+                    <span className="font-semibold">{ls}/{students.length}</span>
                   </div>
                 );
               })()}
@@ -893,11 +893,10 @@ const AssessmentGrading: React.FC = () => {
                   {selectedForCert.size === students.length ? 'Deselect All' : 'Select All'}
                 </span>
                 <span className="ml-auto text-[10px] text-muted">
-                  {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}
                   {assessmentMethods.length > 0 && (
                     <>Submission status: {assessmentMethods.map(m => `${(METHOD_INFO[m] || { abbr: m }).abbr} = ${(METHOD_INFO[m] || { label: m }).label}`).join(' · ')} · </>
                   )}
-                  TQ = TRAQOM Survey (tick manually) · AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
+                  TQ = TRAQOM Survey (tick manually) · {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
                 </span>
               </div>
 
@@ -952,27 +951,11 @@ const AssessmentGrading: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* In this order (user rule, 2026-12-02): the learner's Assessment Summary
-                          Record signature (ASR), the assessment submission status (WA, PP, …
-                          ticked when the learner has submitted that method), the trainer-ticked
-                          TRAQOM survey box, AS (Assessor Sign), then the Assessor Sign button */}
+                      {/* In this order (user rule, 2026-12-04): the assessment submission status
+                          (WA, PP, … ticked when the learner has submitted that method), the
+                          trainer-ticked TRAQOM survey box (TQ), the learner's Assessment Summary
+                          Record signature (ASR), AS (Assessor Sign), then the Assessor Sign button */}
                       <div className="flex items-center gap-3 pr-3 border-r border-default flex-shrink-0">
-                          {/* ASR: the learner has signed their Assessment Summary Record (read only) */}
-                          {asrEnabled && (
-                            <label
-                              title={`Assessment Summary Record: ${student.asr_learner_signed ? 'signed by the learner' : 'not signed by the learner yet (the learner signs on their course page or phone)'}`}
-                              className="flex items-center gap-1 w-12 cursor-default select-none"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={!!student.asr_learner_signed}
-                                readOnly
-                                tabIndex={-1}
-                                className="w-3.5 h-3.5 rounded border-strong accent-sky-600 pointer-events-none"
-                              />
-                              <span className={`text-[10px] font-semibold ${student.asr_learner_signed ? 'text-info' : 'text-muted'}`}>ASR</span>
-                            </label>
-                          )}
                           {assessmentMethods.map(m => {
                             const info = METHOD_INFO[m] || { abbr: m, label: m };
                             const submitted = student.submitted_assessments?.includes(m);
@@ -1017,6 +1000,22 @@ const AssessmentGrading: React.FC = () => {
                               TQ
                             </span>
                           </label>
+                          {/* ASR: the learner has signed their Assessment Summary Record (read only) */}
+                          {asrEnabled && (
+                            <label
+                              title={`Assessment Summary Record: ${student.asr_learner_signed ? 'signed by the learner' : 'not signed by the learner yet (the learner signs on their course page or phone)'}`}
+                              className="flex items-center gap-1 w-12 cursor-default select-none"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={!!student.asr_learner_signed}
+                                readOnly
+                                tabIndex={-1}
+                                className="w-3.5 h-3.5 rounded border-strong accent-sky-600 pointer-events-none"
+                              />
+                              <span className={`text-[10px] font-semibold ${student.asr_learner_signed ? 'text-info' : 'text-muted'}`}>ASR</span>
+                            </label>
+                          )}
                           {/* Assessor sign-off — stamps name/NRIC/date/signature onto the
                               learner's uploaded PDF/DOCX/ODT/Pages files (tick to sign, untick to restore) */}
                           {(() => {
