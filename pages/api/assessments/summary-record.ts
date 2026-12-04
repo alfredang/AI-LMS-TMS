@@ -1,6 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { isAssignedTrainer, isStaff, requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { alsoSignSubmissions } from '@lib/assessment/assessorSignOff';
 import { getAssessorRecord } from '@lib/assessment/signSubmissions';
 import {
   clearSummaryRecordSignature,
@@ -13,6 +14,7 @@ import {
   signSummaryRecord,
 } from '@lib/assessment/summaryRecord';
 import type { Party } from '@lib/assessment/summaryRecordStamp';
+import { listSummarySignatures } from '@lib/assessment/summaryRecordBundle';
 
 // Generating the PDF downloads the template, stamps it and re-uploads it.
 export const config = { api: { responseLimit: false }, maxDuration: 120 };
@@ -26,7 +28,9 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
  *   Learner (enrolled, not the class trainer) or ?view=learner: their own
  *   signing state. Trainer of the class / staff: every learner's state (or
  *   one learner).
- *   Also returns the run's dates and template link for the UI.
+ *   Also returns the run's dates and template link for the UI, and the
+ *   signature images of the records the caller may see (`signatures`, by
+ *   learner user id) so the page can show who signed with what.
  *
  * POST { courseRunId, learnerUserId?, party?, signDate?, signed? }
  *   party 'learner' → the caller signs the Candidate block of their own
@@ -39,9 +43,10 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
  *   signed so far and returns the Drive link. The signature is saved even if
  *   the PDF can't be built; the reason comes back as `generationError`.
  *
- * POST { courseRunId, action: 'regenerate' }
+ * POST { courseRunId, action: 'regenerate', all? }
  *   Class trainer / staff: rebuild every missing or out-of-date PDF in the run
- *   (e.g. after the template was re-shared with the Drive account).
+ *   (e.g. after the template was re-shared with the Drive account); with
+ *   all=true, every signed record (e.g. after the stamped layout changed).
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const auth = (req as AuthedApiRequest).authUser!;
@@ -61,21 +66,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const asLearner = req.query.view === 'learner';
       const canSeeAll = !asLearner && (isStaff(auth) || (auth.roles.has('trainer') && (await isAssignedTrainer(auth.id, courseRunId))));
       if (canSeeAll) {
+        const signatures = await listSummarySignatures(courseRunId);
         if (learnerUserId) {
-          return res.status(200).json({ success: true, run: runInfo, record: await getSummaryRecord(courseRunId, learnerUserId) });
+          return res.status(200).json({
+            success: true, run: runInfo, record: await getSummaryRecord(courseRunId, learnerUserId),
+            signatures: signatures[learnerUserId] ? { [learnerUserId]: signatures[learnerUserId] } : {},
+          });
         }
-        return res.status(200).json({ success: true, run: runInfo, learners: await listSummaryRecords(courseRunId) });
+        return res.status(200).json({ success: true, run: runInfo, learners: await listSummaryRecords(courseRunId), signatures });
       }
 
       if (!(await isLearnerEnrolled(auth.id, courseRunId))) {
         return res.status(403).json({ success: false, error: 'You are not enrolled in this class' });
       }
       const signature = await getLearnerSignature(auth.id);
+      const own = (await listSummarySignatures(courseRunId))[auth.id];
       return res.status(200).json({
         success: true,
         run: runInfo,
         record: await getSummaryRecord(courseRunId, auth.id),
         hasSignature: !!signature?.signature_png,
+        signatures: own ? { [auth.id]: own } : {},
       });
     }
 
@@ -89,7 +100,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     if (body.action === 'regenerate') {
       if (!(await requireCourseRunTrainer(auth, res, courseRunId))) return;
-      const out = await regenerateStaleSummaryRecordPdfs(courseRunId);
+      const out = await regenerateStaleSummaryRecordPdfs(courseRunId, { all: body.all === true });
       return res.status(200).json({ success: true, ...out, learners: await listSummaryRecords(courseRunId) });
     }
 
@@ -163,7 +174,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       courseRunId, learnerUserId, party, signDate,
       signer: { userId: trainerUserId, name: assessor.assessor_name, nric: assessor.nric, signaturePng: assessor.signature_png },
     });
-    return res.status(200).json({ success: true, signed: true, party, ...out });
+    // One assessor sign-off: the same signature goes on the learner's submitted
+    // assessments (every account of the learner the roster merged, when given).
+    const extraIds: string[] = Array.isArray(body.learnerUserIds)
+      ? body.learnerUserIds.filter((v: unknown): v is string => typeof v === 'string' && !!v)
+      : [];
+    const submissions = await alsoSignSubmissions({
+      courseRunId, trainerUserId, assessor,
+      learnerUserIds: Array.from(new Set([learnerUserId, ...extraIds])),
+    });
+    return res.status(200).json({ success: true, signed: true, party, ...out, submissions });
   } catch (error: any) {
     console.error('summary-record error:', error);
     return res.status(500).json({ success: false, error: error?.message || 'Internal server error' });

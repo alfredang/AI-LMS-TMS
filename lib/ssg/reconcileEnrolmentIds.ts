@@ -148,7 +148,7 @@ export async function reconcileEnrolmentIdsForUpcomingRuns(): Promise<ReconcileS
   const runs = (await pool.query<{ id: string }>(
     `SELECT id FROM course_run
       WHERE end_date >= CURRENT_DATE - INTERVAL '1 day'
-        AND LOWER(COALESCE(class_status, '')) <> 'cancelled'
+        AND LOWER(COALESCE(class_status::text, '')) <> 'cancelled'
       ORDER BY start_date ASC`
   )).rows;
 

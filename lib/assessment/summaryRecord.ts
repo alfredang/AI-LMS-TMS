@@ -20,9 +20,17 @@ import type { drive_v3 } from 'googleapis';
 import pool from '../db';
 import { getDriveClient, extractGoogleFileId } from '../google-drive/drive-helpers';
 import { ensureLearnerAssessmentFolder } from '../google-drive/assessmentRecordFolder';
+import { assessmentHomeProperties } from '../google-drive/assessmentFileHomeRule';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { formatSignDate, signatureDataUrlToPng } from './assessorStamp';
-import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails } from './summaryRecordStamp';
+import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails, type SummaryOutcome } from './summaryRecordStamp';
+
+/**
+ * The outcome ticked on every learner's record: COMPETENT, for all learners
+ * (user rule, 2026-12-02). It does not follow the grading roster's
+ * Competent / Not Yet Competent toggle.
+ */
+export const SUMMARY_RECORD_OUTCOME: SummaryOutcome = 'competent';
 
 // ── Learner signature (candidate block, saved once per learner) ───────────────
 
@@ -282,7 +290,11 @@ async function fetchTemplatePdf(
     );
   }
   const mimeType = meta.data.mimeType || '';
-  const name = (meta.data.name || 'Assessment Summary Record').replace(/\.(pdf|docx?|gdoc)$/i, '');
+  // Drive names of converted files can read "<name>.docx - Google Docs": keep <name>.
+  const name = (meta.data.name || 'Assessment Summary Record')
+    .replace(/\s*-\s*Google Docs$/i, '')
+    .replace(/\.(pdf|docx?|gdoc)$/i, '')
+    .trim() || 'Assessment Summary Record';
 
   if (mimeType === PDF_MIME) {
     const res = await drive.files.get({ fileId, alt: 'media', supportsAllDrives: true }, { responseType: 'arraybuffer' });
@@ -351,6 +363,7 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
   const stamped = await stampSummaryRecord(template.bytes, {
     learner: partyDetails(row, 'learner'),
     trainer: partyDetails(row, 'trainer'),
+    outcome: SUMMARY_RECORD_OUTCOME,
   });
   if (stamped.tableNotFound) {
     throw new Error('Could not find the Candidate / Assessor sign-off table in the Assessment Summary Record template');
@@ -388,7 +401,11 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
       trainerCommonName: run.trainerCommonName,
     }, learnerName);
     const created = await drive.files.create({
-      requestBody: { name: fileName, parents: [folderId] },
+      requestBody: {
+        name: fileName,
+        parents: [folderId],
+        properties: assessmentHomeProperties({ folderId, courseRunId, learnerName }),
+      },
       media: { mimeType: PDF_MIME, body: Readable.from(stamped.buffer) },
       fields: 'id, webViewLink',
     });
@@ -440,12 +457,14 @@ const STALE_PDF_CONDITION = `
 
 /**
  * Rebuild every missing/out-of-date PDF in a run, e.g. after the course's
- * template was re-shared with the Drive account.
+ * template was re-shared with the Drive account. `all` rebuilds every signed
+ * record, e.g. after the stamped layout changed (the outcome tick).
  */
-export async function regenerateStaleSummaryRecordPdfs(courseRunId: string): Promise<{ regenerated: number; errors: string[] }> {
+export async function regenerateStaleSummaryRecordPdfs(courseRunId: string, opts: { all?: boolean } = {}): Promise<{ regenerated: number; errors: string[] }> {
   const r = await pool.query(
     `SELECT learner_user_id FROM assessment_summary_record
-      WHERE course_run_id::text = $1 AND ${STALE_PDF_CONDITION}`,
+      WHERE course_run_id::text = $1
+        AND ${opts.all ? '(learner_signed_at IS NOT NULL OR trainer_signed_at IS NOT NULL)' : STALE_PDF_CONDITION}`,
     [courseRunId],
   );
   let regenerated = 0;

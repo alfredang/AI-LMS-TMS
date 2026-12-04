@@ -101,6 +101,7 @@ async function run(command,options,request){
   if(command==='draft')return request({},{action:'draft',...readCheckout(required(options,'dir')),reason:required(options,'reason')});
   required(options,'script');
   if(command==='read')return request({view:'storedSource',scriptId});
+  if(command==='triggers')return request({view:'triggers',scriptId});
   if(command==='refresh')return request({},{action:'refresh',scriptId});
   if(command==='revisions')return request({view:'sourceRevisions',scriptId});
   if(command==='revision')return request({view:'sourceRevision',scriptId,revisionId:required(options,'revision')});
@@ -132,7 +133,7 @@ function keygen(options){
 const help=`Google Apps Script tool for TMS
 Usage: node scripts/google-automations.cjs <command> [--config <private.json>] [options]
 Commands: list [--query text], coverage, search --query text, sync [--missing-only]
-  read | refresh | revisions | history --script ID
+  read | refresh | revisions | history | triggers --script ID
   revision --script ID --revision UUID
   checkout --script ID --dir NEW_DIRECTORY [--refresh]
   draft --dir DIRECTORY --reason TEXT
@@ -143,7 +144,9 @@ Commands: list [--query text], coverage, search --query text, sync [--missing-on
   agents | authorize-agent --grant GRANT_JSON --acknowledge-agent-access | revoke-agent --agent ID (human Admin/Developer session)
 Client config: --config, GOOGLE_AUTOMATIONS_CLIENT_CONFIG, or config/google-automations-agent.private.json.
 Use scratch/ for source checkouts. --legacy-source on sync uses the existing GET source route during rollout.
-Saved reads/search never refresh Google. Refresh/sync never write Google source or execute scripts.`;
+Saved source reads/search never refresh Google. Triggers reads dated inventory and, when connected, the owner helper.
+Trigger inspection does not change schedules or execute business functions. Not-connected inventory is historical, not live verification.
+Refresh/sync never write Google source or execute scripts.`;
 if(require.main===module){
   (async()=>{
     const {command,options}=argumentsFor(process.argv.slice(2));

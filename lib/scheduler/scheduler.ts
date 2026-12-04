@@ -12,6 +12,7 @@ import pool from '../db';
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { DA_AUTOMATION_TASK, DA_AUTOMATION_CRON } from '../directApplicationAutomation';
+import { missedSlot } from './catchUp';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -40,6 +41,7 @@ export interface SchedulerTask {
     days_in_advance: number | null;
     alert_recipients: string | null;
     last_run_at: string | null;
+    last_started_at?: string | null;
     last_status: string | null;
     created_at: string;
     updated_at: string;
@@ -58,6 +60,7 @@ type SchedulerGlobals = {
     activeJobs: Map<string, ScheduledTask>;
     inFlight: Set<string>;
     initialized: boolean;
+    catchUpTimer?: ReturnType<typeof setInterval>;
 };
 
 const globalRef = globalThis as unknown as { __lmsScheduler?: SchedulerGlobals };
@@ -110,6 +113,11 @@ async function ensureSchedulerTable() {
     await pool.query(`
         ALTER TABLE scheduler_config ADD COLUMN IF NOT EXISTS alert_recipients TEXT
     `);
+    // When the latest run began. last_run_at is written only when a run ends, so a
+    // run that hangs or is killed by a container swap shows started > last_run_at.
+    await pool.query(`
+        ALTER TABLE scheduler_config ADD COLUMN IF NOT EXISTS last_started_at TIMESTAMPTZ
+    `);
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -136,6 +144,7 @@ async function seedDefaults() {
         default_enabled?: boolean;
     }> = [
         {id:'google_automation_source_sync',name:'Google Apps Script Source Inventory',description:'Refresh encrypted Google Script source snapshots and preserve changed revisions. Does not execute scripts or change Google triggers.',cron_expression:'15 3 * * *',api_endpoint:'/api/external/sync-google-automation-sources',default_enabled:process.env.GOOGLE_AUTOMATIONS_SYNC_ENABLED==='true'},
+        {id:'mms_registration_calendar',name:'MMS Registration Calendar',description:'Read MMS registrations, ensure basic class events and immediately run existing LMS enrichment. Requires verified writer cutover; disabled by default.',cron_expression:'*/30 * * * *',api_endpoint:'/api/external/mms-registration-calendar',default_enabled:false},
         {id:'mms_nonfunded_discovery',name:'MMS Non-funded Master List Sync',description:'Queue existing C-code Master List classes for MMS at 10 pm SGT, including pending, ongoing and future classes. Calendar does not discover classes.',cron_expression:'0 22 * * *',api_endpoint:'/api/external/mms-sync',default_enabled:false},
         {id:'mms_nonfunded_reconcile',name:'MMS Non-funded Class Reconciliation',description:'Synchronize existing non-funded Master List classes and reconcile MMS registrations every two minutes. TGS courses are excluded.',cron_expression:'*/2 * * * *',api_endpoint:'/api/external/mms-sync?mode=reconcile',default_enabled:false},
         {id:'mms_nonfunded_worker',name:'MMS Non-funded Sync Worker',description:'Deliver committed non-funded changes and retry failures every minute. Requires the configured pilot allowlist and integration credentials.',cron_expression:'* * * * *',api_endpoint:'/api/external/mms-sync?mode=worker',default_enabled:false},
@@ -312,6 +321,13 @@ async function seedDefaults() {
             description: 'Daily at 6:30 PM SGT: compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
             cron_expression: '30 18 * * *', // 6:30 PM SGT daily
             api_endpoint: '/api/external/auto-send-class-evaluation',
+        },
+        {
+            id: 'auto_send_asr_to_assessor',
+            name: 'Email Assessment Summary Records to Assessor',
+            description: 'Daily at 7 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: rebuilds every learner\'s signed record (COMPETENT ticked) and merges them into one PDF, saves it in the class\'s Assessment Records folder on Google Drive (each learner\'s own copy stays in their learner folder) and emails it to the assessor (the class trainers and whoever signed the Assessor block) with the course title, course code, course run ID and assessment date. CC Recipients below; blank = the company mailbox (Gmail sender). Each class is emailed once.',
+            cron_expression: '0 19 * * *', // 7 PM SGT daily (user rule, 2026-12-02)
+            api_endpoint: '/api/external/auto-send-asr-to-assessor',
         },
         {
             id: 'auto_send_trainer_invitations',
@@ -519,6 +535,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
             const { runAutomation } = await import('../../pages/api/external/auto-send-class-evaluation');
             return runAutomation();
         });
+        directHandlers.set('auto_send_asr_to_assessor', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-send-asr-to-assessor');
+            return runAutomation();
+        });
         directHandlers.set('auto_send_trainer_invitations', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-trainer-invitations');
             return runAutomation();
@@ -546,6 +566,12 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('reconcile_enrolment_cancellations', async () => {
             const { runAutomation } = await import('../../pages/api/external/reconcile-enrolment-cancellations');
             return runAutomation();
+        });
+        directHandlers.set('mms_registration_calendar', async () => {
+            const { runMmsRegistrationCalendar } = await import('../calendar/mmsCalendarService');
+            const report = await runMmsRegistrationCalendar({ dryRun: false });
+            if (report.status === 'error') throw new Error(`MMS Calendar processing failed; review run ${report.id}`);
+            return report;
         });
         directHandlers.set('auto_add_today_enrolments_to_calendar', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-add-today-enrolments-to-calendar');
@@ -623,6 +649,10 @@ async function executeTask(task: SchedulerTask) {
 
     const startTime = new Date();
     console.log(`⏰ [Scheduler] Running "${task.name}" at ${startTime.toISOString()} [instance=${INSTANCE_ID}]`);
+    await pool.query(
+        `UPDATE scheduler_config SET last_started_at = NOW() WHERE id = $1`,
+        [task.id]
+    ).catch(() => {});
 
     try {
         let data: any;
@@ -742,6 +772,38 @@ function scheduleTask(task: SchedulerTask) {
     console.log(`⏰ [Scheduler] Scheduled "${task.name}" — cron: ${task.cron_expression} (SGT) [instance=${INSTANCE_ID}]`);
 }
 
+// ── Missed-run catch-up (lib/scheduler/catchUp.ts) ────────────────────────────
+// A daily/weekly job whose slot today passed while the app was being redeployed,
+// or whose run was killed by the container swap, is run once the same day.
+
+const CATCH_UP_FIRST_CHECK_MS = 3 * 60 * 1000;  // let the old container finish first
+const CATCH_UP_INTERVAL_MS = 15 * 60 * 1000;
+
+export async function runMissedTasks(now: Date = new Date()): Promise<string[]> {
+    const { rows } = await pool.query<SchedulerTask>(
+        `SELECT * FROM scheduler_config WHERE enabled = true ORDER BY name ASC`
+    );
+    const started: string[] = [];
+    for (const task of rows) {
+        const slot = missedSlot(task, now);
+        if (!slot || schedulerState.inFlight.has(task.id)) continue;
+        console.warn(`⏰ [Scheduler] "${task.name}" has no completed run since its ${slot.toISOString()} slot — running it now (catch-up) [instance=${INSTANCE_ID}]`);
+        started.push(task.id);
+        executeTask(task).catch(console.error);
+    }
+    return started;
+}
+
+function startCatchUpWatch() {
+    if (schedulerState.catchUpTimer) return;
+    const tick = () => {
+        runMissedTasks().catch((err) => console.error('⏰ [Scheduler] catch-up check failed:', err));
+    };
+    setTimeout(tick, CATCH_UP_FIRST_CHECK_MS).unref?.();
+    schedulerState.catchUpTimer = setInterval(tick, CATCH_UP_INTERVAL_MS);
+    schedulerState.catchUpTimer.unref?.();
+}
+
 // ── Initialise all scheduled tasks ────────────────────────────────────────────
 
 export async function initScheduler() {
@@ -770,6 +832,8 @@ export async function initScheduler() {
         for (const task of result.rows) {
             scheduleTask(task);
         }
+
+        startCatchUpWatch();
 
         console.log(`⏰ [Scheduler] Initialised ${result.rows.length} task(s) [instance=${INSTANCE_ID}]`);
     } catch (err) {

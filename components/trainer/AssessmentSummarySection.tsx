@@ -4,6 +4,7 @@ import { Icon, IconName } from '../ui/Icon';
 import { UserRole } from '@app-types';
 import { useLms } from '@contexts/LmsContext';
 import { AssessorSignatureDialog, LearnerSignatureDialog, AssessorRecord } from './AssessorSignatureForm';
+import { QrOverlay, SignOnPhonePanel } from './SignOnPhone';
 
 /**
  * Assessment Summary Record (ASR) card on the course page.
@@ -15,6 +16,13 @@ import { AssessorSignatureDialog, LearnerSignatureDialog, AssessorRecord } from 
  * block signed so far, so once both have signed the file in the learner's
  * Assessment Records folder carries both names, NRICs, signatures and dates.
  * A manually signed copy can still be uploaded as a fallback.
+ *
+ * Phone signing (lib/assessment/signOnPhoneRule.ts): a learner can show their
+ * own QR code and sign on their phone; the trainer can show the class QR code
+ * (learners sign in on their phone and sign), or sign every Assessor block on
+ * their own phone. Trainers and staff can download every signed record as one
+ * PDF; the same file is saved in the class's Assessment Records folder and
+ * emailed to the assessor at 7 PM on the class's last day.
  */
 
 interface Course {
@@ -117,6 +125,18 @@ const ContentSection: React.FC<{ title?: string; children: React.ReactNode; clas
     );
 };
 
+type Signatures = Record<string, { learner: string | null; trainer: string | null }>;
+
+/** The drawn signature as it sits on the record. */
+const SignatureThumb: React.FC<{ png: string | null | undefined; alt: string }> = ({ png, alt }) => (
+    png ? (
+        <span className="mt-1 inline-flex rounded border border-default bg-white px-1">{/* design-tokens-allow */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={png} alt={alt} className="h-8 max-w-[8rem] object-contain" />
+        </span>
+    ) : null
+);
+
 const SignedBadge: React.FC<{ party: PartyState | null; label: string }> = ({ party, label }) => (
     party ? (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-success" title={`${party.name || ''} · signed ${fmtDate(party.signDate)}`}>
@@ -161,6 +181,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
     const [myRecord, setMyRecord] = useState<RecordView | null>(null);
     const [hasLearnerSignature, setHasLearnerSignature] = useState(false);
     const [learners, setLearners] = useState<LearnerStatus[]>([]);
+    const [signatures, setSignatures] = useState<Signatures>({});
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [signDate, setSignDate] = useState(todayIso());
@@ -175,6 +196,11 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
     const [showLearnerDialog, setShowLearnerDialog] = useState(false);
     const [showAssessorDialog, setShowAssessorDialog] = useState(false);
     const [showSignDemo, setShowSignDemo] = useState(false);
+    // Phone signing: the learner's own QR, the class QR for learners, the trainer's own QR.
+    const [showMyPhoneQr, setShowMyPhoneQr] = useState(false);
+    const [showClassQr, setShowClassQr] = useState(false);
+    const [showAssessorPhoneQr, setShowAssessorPhoneQr] = useState(false);
+    const [downloading, setDownloading] = useState(false);
     const [assessor, setAssessor] = useState<AssessorRecord | null>(null);
     const [assessorLoaded, setAssessorLoaded] = useState(false);
     const [pendingSign, setPendingSign] = useState<'self' | string[] | null>(null);
@@ -198,6 +224,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
             if (Array.isArray(json.learners)) setLearners(json.learners);
             if (json.record !== undefined) setMyRecord(json.record);
             if (typeof json.hasSignature === 'boolean') setHasLearnerSignature(json.hasSignature);
+            if (json.signatures && typeof json.signatures === 'object') setSignatures(json.signatures);
         } catch (e: any) {
             setLoadError(e.message || 'Failed to load signing status');
         } finally {
@@ -206,6 +233,13 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
     }, [courseRunUuid, isLearner]);
 
     useEffect(() => { loadStatus(); }, [loadStatus]);
+
+    // While the class QR code is on screen, keep the signed counts current.
+    useEffect(() => {
+        if (!showClassQr) return;
+        const timer = setInterval(() => { loadStatus(); }, 10000);
+        return () => clearInterval(timer);
+    }, [showClassQr, loadStatus]);
 
     // Trainer side: the caller's assessor block (drives the button label).
     useEffect(() => {
@@ -348,6 +382,41 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
         }
     };
 
+    /** Every signed record of the class as one PDF (also saved in the class folder on Drive). */
+    const downloadAll = async () => {
+        setSignError(null);
+        setSignNotice(null);
+        setSignWarning(null);
+        setDownloading(true);
+        try {
+            const res = await fetch(`/api/assessments/summary-record-download?courseRunId=${encodeURIComponent(courseRunUuid)}`);
+            if (!res.ok) {
+                const j = await res.json().catch(() => null);
+                throw new Error(j?.error || 'Download failed');
+            }
+            const blob = await res.blob();
+            const disposition = res.headers.get('Content-Disposition') || '';
+            const name = disposition.match(/filename="([^"]+)"/)?.[1] || 'Assessment Summary Records.pdf';
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            const included = Number(res.headers.get('X-Asr-Included') || 0);
+            const total = Number(res.headers.get('X-Asr-Learners') || 0);
+            setSignNotice(`Downloaded ${included} signed record${included === 1 ? '' : 's'} of ${total} learner${total === 1 ? '' : 's'} as one PDF. A copy is saved in the class's Assessment Records folder.`);
+            if (Number(res.headers.get('X-Asr-Errors') || 0) > 0) setSignWarning('Some records could not be included: refresh, then use Generate PDFs and download again.');
+            loadStatus();
+        } catch (e: any) {
+            setSignError(e.message || 'Download failed');
+        } finally {
+            setDownloading(false);
+        }
+    };
+
     const regeneratePdfs = async () => {
         setSignError(null);
         setSignNotice(null);
@@ -417,7 +486,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
     const stalePdfCount = learners.filter(l => pdfIsStale(l.record)).length;
 
     return (
-        <ContentSection title="Assessment Summary Record (Virtual Class)" collapsible defaultOpen={userRole !== UserRole.Trainer}>
+        <ContentSection title="Assessment Summary Record" collapsible defaultOpen={userRole !== UserRole.Trainer}>
             <div className="space-y-4">
                 {templateUrl && (
                     <a
@@ -465,8 +534,11 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                             </button>
                         </div>
 
-                        <div className="flex items-center gap-4 flex-wrap">
-                            <SignedBadge party={myRecord?.learner || null} label="Learner" />
+                        <div className="flex items-start gap-4 flex-wrap">
+                            <div className="flex flex-col">
+                                <SignedBadge party={myRecord?.learner || null} label="Learner" />
+                                <SignatureThumb png={currentUser?.id ? signatures[currentUser.id]?.learner : null} alt="Your signature on the record" />
+                            </div>
                             <SignedBadge party={myRecord?.trainer || null} label="Trainer" />
                             <PdfLink file={myRecord?.file || null} />
                         </div>
@@ -499,7 +571,30 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                     {signing.has('self') ? 'Signing…' : 'Sign Assessment Summary Record'}
                                 </button>
                             )}
+                            {!noTemplate && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMyPhoneQr(v => !v)}
+                                    title="Show a QR code: scan it with your phone and sign there with your finger"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-strong text-on-surface-secondary hover:bg-surface-hover transition-colors"
+                                    aria-expanded={showMyPhoneQr}
+                                >
+                                    <Icon name={IconName.QrCode} className="w-3.5 h-3.5" />
+                                    {showMyPhoneQr ? 'Hide QR code' : 'Sign on my phone'}
+                                </button>
+                            )}
                         </div>
+                        {showMyPhoneQr && (
+                            <div className="rounded-lg border border-default bg-surface p-4">
+                                <SignOnPhonePanel
+                                    kind="learner"
+                                    courseRunId={courseRunUuid}
+                                    hint="Scan with your phone, check your name and NRIC, sign with your finger and tap Sign. This page updates by itself."
+                                    onRecordSigned={() => { loadStatus(); setSignNotice('Your Assessment Summary Record was signed on your phone.'); }}
+                                    onSignatureSaved={() => setHasLearnerSignature(true)}
+                                />
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -517,7 +612,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <span className="text-[11px] text-muted">
                                     Learner {learnerSignedCount}/{learners.length} · Trainer {trainerSignedCount}/{learners.length} · Both {bothSignedCount}/{learners.length}
                                 </span>
-                                {/* How-to video for signing the ASR online (virtual classes) */}
+                                {/* How-to video for signing the ASR online */}
                                 <button
                                     type="button"
                                     onClick={() => setShowSignDemo(true)}
@@ -555,6 +650,41 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                     Date
                                     <input type="date" value={signDate} onChange={e => setSignDate(e.target.value)} className={dateInputClass} />
                                 </label>
+                            </div>
+                        </div>
+
+                        {/* Phone signing + download */}
+                        <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowClassQr(true)}
+                                    disabled={noTemplate}
+                                    title="Show the class QR code: learners scan it, sign in with their email code and sign their record on their phone"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-strong bg-surface text-on-surface-secondary hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                >
+                                    <Icon name={IconName.QrCode} className="w-3.5 h-3.5" />
+                                    Learner QR
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAssessorPhoneQr(true)}
+                                    disabled={noTemplate || unsignedLearners.length === 0}
+                                    title="Show your own QR code: sign every unsigned Assessor block on your phone"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-strong bg-surface text-on-surface-secondary hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                >
+                                    <Icon name={IconName.QrCode} className="w-3.5 h-3.5" />
+                                    Sign on Phone
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={downloadAll}
+                                    disabled={downloading || learners.every(l => !l.record?.learner && !l.record?.trainer)}
+                                    title="Download every signed Assessment Summary Record of this class as one PDF"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                >
+                                    <Icon name={downloading ? IconName.Spinner : IconName.Download} className={`w-3.5 h-3.5 ${downloading ? 'animate-spin' : ''}`} />
+                                    {downloading ? 'Preparing…' : `Download All (${learners.filter(l => l.record?.learner || l.record?.trainer).length})`}
+                                </button>
                                 <button
                                     type="button"
                                     onClick={() => signAsTrainer(unsignedLearners, true)}
@@ -576,7 +706,6 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                         {regenerating ? 'Generating…' : `Generate PDFs (${stalePdfCount})`}
                                     </button>
                                 )}
-                            </div>
                         </div>
 
                         {loadError && <p className="text-xs text-danger">{loadError}</p>}
@@ -607,8 +736,18 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                                         <div className="font-medium text-on-surface">{l.learnerName}</div>
                                                         {l.email && <div className="text-[11px] text-muted">{l.email}</div>}
                                                     </td>
-                                                    <td className="px-3 py-2"><SignedBadge party={l.record?.learner || null} label="Learner" /></td>
-                                                    <td className="px-3 py-2"><SignedBadge party={l.record?.trainer || null} label="Trainer" /></td>
+                                                    <td className="px-3 py-2 align-top">
+                                                        <div className="flex flex-col items-start">
+                                                            <SignedBadge party={l.record?.learner || null} label="Learner" />
+                                                            <SignatureThumb png={signatures[l.learnerUserId]?.learner} alt={`${l.learnerName}'s signature`} />
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-3 py-2 align-top">
+                                                        <div className="flex flex-col items-start">
+                                                            <SignedBadge party={l.record?.trainer || null} label="Trainer" />
+                                                            <SignatureThumb png={signatures[l.learnerUserId]?.trainer} alt="Assessor's signature" />
+                                                        </div>
+                                                    </td>
                                                     <td className="px-3 py-2"><PdfLink file={l.record?.file || null} /></td>
                                                     <td className="px-3 py-2 text-right">
                                                         {trainerSigned ? (
@@ -714,14 +853,14 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                 </details>
             </div>
 
-            {/* Trainer demo: signing the Assessment Summary Record online (virtual classes only) */}
+            {/* Trainer demo: signing the Assessment Summary Record online (every class) */}
             {showSignDemo && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={() => setShowSignDemo(false)}>
                     <div className="relative bg-surface rounded-2xl shadow-2xl p-4 w-full max-w-4xl mx-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between mb-3 px-1">
                             <div>
                                 <h3 className="text-base font-bold text-on-surface">Demo: Sign the Assessment Summary Record online</h3>
-                                <p className="text-xs text-muted">Virtual classes only — physical classes keep the printed record.</p>
+                                <p className="text-xs text-muted">Every learner and trainer signs online, for every class.</p>
                             </div>
                             <button
                                 onClick={() => setShowSignDemo(false)}
@@ -740,6 +879,48 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                         >
                             <track kind="captions" src="/videos/asr-sign-off-demo.vtt" srcLang="en" label="English" />
                         </video>
+                    </div>
+                </div>
+            )}
+
+            {/* Class QR: learners sign in on their phone and sign their own record */}
+            {showClassQr && typeof window !== 'undefined' && (
+                <QrOverlay
+                    title="Sign your Assessment Summary Record"
+                    subtitle="Scan, sign in with your email code, then sign with your finger"
+                    link={`${window.location.origin}/asr/${encodeURIComponent(courseRunUuid)}`}
+                    footer={<>{learnerSignedCount} of {learners.length} learner{learners.length === 1 ? '' : 's'} signed</>}
+                    onClose={() => { setShowClassQr(false); loadStatus(); }}
+                />
+            )}
+
+            {/* The trainer's own QR: sign every unsigned Assessor block on their phone */}
+            {showAssessorPhoneQr && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowAssessorPhoneQr(false)}>{/* design-tokens-allow: dialog backdrop */}
+                    <div className="relative bg-surface rounded-2xl shadow-2xl p-6 w-full max-w-md mx-4" onClick={e => e.stopPropagation()}>
+                        <button
+                            onClick={() => setShowAssessorPhoneQr(false)}
+                            className="absolute top-3 right-3 p-1.5 rounded-full text-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                            aria-label="Close"
+                        >
+                            <Icon name={IconName.Close} className="w-5 h-5" />
+                        </button>
+                        <h3 className="text-base font-bold text-on-surface mb-1">Sign on your phone</h3>
+                        <p className="text-xs text-muted mb-4">
+                            Your own QR code: it signs the Assessor block of the {unsignedLearners.length} record{unsignedLearners.length === 1 ? '' : 's'} not yet signed, with your name, NRIC and the signature you draw on the phone. Do not show it to the class.
+                        </p>
+                        <SignOnPhonePanel
+                            kind="assessor"
+                            courseRunId={courseRunUuid}
+                            qrSize={220}
+                            hint="Scan with your phone, check your name and NRIC, sign with your finger and tap Sign. The table updates by itself."
+                            onRecordSigned={() => loadStatus()}
+                            onSignatureSaved={() => {
+                                fetch('/api/trainer/assessor-signature').then(r => r.json())
+                                    .then(json => { if (json?.success && json.exists && json.data?.signature_png) setAssessor(json.data); })
+                                    .catch(() => { /* the button label only */ });
+                            }}
+                        />
                     </div>
                 </div>
             )}

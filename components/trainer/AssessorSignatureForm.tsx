@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon, IconName } from '../ui/Icon';
 import { SignaturePad, SignaturePadHandle } from './SignaturePad';
+import { SignOnPhonePanel } from './SignOnPhone';
 
 /**
  * The trainer's assessor block — Name, NRIC, Date and a drawn signature —
@@ -260,6 +261,82 @@ export const AssessorSignatureForm: React.FC<Props> = ({
   );
 };
 
+/**
+ * Mouse or phone: the dialog's two ways to give the signature. "Sign on phone"
+ * shows a QR code (lib/assessment/signOnPhoneRule.ts); once the phone saves the
+ * signature, the saved record is loaded here and handed to `onSaved`, exactly
+ * as if it had been drawn with the mouse.
+ */
+const SignatureDialogBody: React.FC<{
+  variant: SignatureFormVariant;
+  kind: 'assessor' | 'learner';
+  showDate: boolean;
+  defaultSignDate?: string;
+  onSaved: (record: AssessorRecord) => void;
+  onClose: () => void;
+}> = ({ variant, kind, showDate, defaultSignDate, onSaved, onClose }) => {
+  const [mode, setMode] = useState<'mouse' | 'phone'>('mouse');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+
+  const pickUpFromPhone = async () => {
+    try {
+      const r = await fetch(variant.endpoint);
+      const json = await r.json();
+      if (!json?.success || !json.data?.signature_png) throw new Error(json?.error || 'Signature not found');
+      onSaved({ ...json.data, assessor_name: json.data?.[variant.nameKey] ?? json.data?.assessor_name ?? '' });
+    } catch (e: any) {
+      setPhoneError(e.message || 'The signature from your phone could not be loaded');
+    }
+  };
+
+  const tab = (m: 'mouse' | 'phone', label: string, icon: IconName) => (
+    <button
+      type="button"
+      onClick={() => setMode(m)}
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+        mode === m ? 'bg-primary text-on-primary' : 'text-on-surface-secondary hover:bg-surface-hover'
+      }`}
+      aria-pressed={mode === m}
+    >
+      <Icon name={icon} className="w-3.5 h-3.5" /> {label}
+    </button>
+  );
+
+  return (
+    <>
+      <div className="inline-flex gap-1 p-1 mb-4 rounded-lg border border-default bg-surface-elevated">
+        {tab('mouse', 'Sign with mouse', IconName.Edit)}
+        {tab('phone', 'Sign on phone', IconName.QrCode)}
+      </div>
+      {mode === 'mouse' ? (
+        <AssessorSignatureForm
+          variant={variant}
+          showDate={showDate}
+          defaultSignDate={defaultSignDate}
+          onSaved={onSaved}
+          onCancel={onClose}
+          saveLabel="Save & Use"
+          compact
+        />
+      ) : (
+        <div className="py-2">
+          <SignOnPhonePanel
+            kind={kind}
+            hint="Scan with your phone, enter your name and NRIC, sign with your finger and tap Save. This window picks the signature up by itself."
+            onSignatureSaved={pickUpFromPhone}
+          />
+          {phoneError && <p className="text-xs text-danger text-center mt-2">{phoneError}</p>}
+          <div className="flex justify-end mt-4">
+            <button type="button" onClick={onClose} className="px-3 py-2 text-sm border border-strong rounded text-on-surface-secondary hover:bg-surface-hover transition-colors">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
 /** Modal wrapper used by the Student Grading Roster. */
 export const AssessorSignatureDialog: React.FC<{
   open: boolean;
@@ -270,7 +347,7 @@ export const AssessorSignatureDialog: React.FC<{
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="relative bg-surface rounded-2xl shadow-2xl p-6 w-full max-w-2xl mx-4" onClick={e => e.stopPropagation()}>
+      <div className="relative bg-surface rounded-2xl shadow-2xl p-6 w-full max-w-2xl mx-4 max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <button
           onClick={onClose}
           className="absolute top-3 right-3 p-1.5 rounded-full text-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
@@ -280,9 +357,16 @@ export const AssessorSignatureDialog: React.FC<{
         </button>
         <h3 className="text-base font-bold text-on-surface mb-1">Assessor Sign-off</h3>
         <p className="text-xs text-muted mb-4">
-          Your name, NRIC, the date and your signature are stamped into the <span className="font-semibold">Assessor</span> block of each learner&apos;s submitted assessment (PDF or Word). The signature you save here is also kept on your Trainer Profile.
+          Your name, NRIC, the date and your signature are stamped into the <span className="font-semibold">Assessor</span> block of each learner&apos;s submitted assessment (PDF or Word) and Assessment Summary Record. Sign with your mouse here, or scan the QR code and sign on your phone. The signature is also kept on your Trainer Profile.
         </p>
-        <AssessorSignatureForm defaultSignDate={defaultSignDate} onSaved={onSaved} onCancel={onClose} saveLabel="Save & Use" compact />
+        <SignatureDialogBody
+          variant={ASSESSOR_VARIANT}
+          kind="assessor"
+          showDate
+          defaultSignDate={defaultSignDate}
+          onSaved={onSaved}
+          onClose={onClose}
+        />
       </div>
     </div>
   );
@@ -297,7 +381,7 @@ export const LearnerSignatureDialog: React.FC<{
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="relative bg-surface rounded-2xl shadow-2xl p-6 w-full max-w-2xl mx-4" onClick={e => e.stopPropagation()}>
+      <div className="relative bg-surface rounded-2xl shadow-2xl p-6 w-full max-w-2xl mx-4 max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <button
           onClick={onClose}
           className="absolute top-3 right-3 p-1.5 rounded-full text-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
@@ -307,9 +391,15 @@ export const LearnerSignatureDialog: React.FC<{
         </button>
         <h3 className="text-base font-bold text-on-surface mb-1">Learner Signature</h3>
         <p className="text-xs text-muted mb-4">
-          Your name, NRIC (only the last 3 digits and letter are printed), the date and your signature are stamped into the <span className="font-semibold">Candidate</span> block of the Assessment Summary Record. Saved once and reused for every class you sign.
+          Your name, NRIC (only the last 3 digits and letter are printed), the date and your signature are stamped into the <span className="font-semibold">Candidate</span> block of the Assessment Summary Record. Saved once and reused for every class you sign. Sign with your mouse here, or scan the QR code and sign on your phone.
         </p>
-        <AssessorSignatureForm variant={LEARNER_VARIANT} showDate={false} onSaved={onSaved} onCancel={onClose} saveLabel="Save & Use" compact />
+        <SignatureDialogBody
+          variant={LEARNER_VARIANT}
+          kind="learner"
+          showDate={false}
+          onSaved={onSaved}
+          onClose={onClose}
+        />
       </div>
     </div>
   );

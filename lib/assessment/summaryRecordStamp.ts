@@ -21,9 +21,19 @@
  * and ends just before the next column's labels (or the table's right edge),
  * so the same code serves every course's ASR as long as it keeps the house
  * layout. Nothing is stamped when the sign-off table cannot be found.
+ *
+ * Above the table the template asks for the outcome:
+ *
+ *     This candidate has been assessed as
+ *     [ ]  COMPETENT in the Learning Unit:
+ *     [ ]  NOT YET COMPETENT in the Learning Unit
+ *
+ * With `outcome: 'competent'` a tick is drawn in the COMPETENT box. The box is
+ * a small image (or drawn square) just left of the label; it is found from the
+ * page's drawing operators, with a fixed offset from the label as fallback.
  */
 
-import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf-lib';
+import { LineCapStyle, PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import { ensurePdfjsNodeGlobals } from './pdfjsNodePolyfill';
 
 export type Party = 'learner' | 'trainer';
@@ -38,9 +48,13 @@ export interface PartyDetails {
   signaturePng: Buffer | null;
 }
 
+export type SummaryOutcome = 'competent';
+
 export interface SummaryStampInput {
   learner?: PartyDetails | null;
   trainer?: PartyDetails | null;
+  /** Tick this outcome's box above the sign-off table */
+  outcome?: SummaryOutcome | null;
 }
 
 export interface SummaryStampResult {
@@ -49,6 +63,8 @@ export interface SummaryStampResult {
   filled: { learner: FieldKey[]; trainer: FieldKey[] };
   /** True when the sign-off table was not found in the template */
   tableNotFound: boolean;
+  /** The outcome box that was ticked (null when none was asked for or no label was found) */
+  outcomeTicked: SummaryOutcome | null;
   /** 0-based page index of the sign-off table (-1 when not found) */
   page: number;
 }
@@ -61,6 +77,22 @@ interface TextItem {
   y: number;
   width: number;
   size: number;
+}
+
+/** Bounding box of a drawn image or small square, in PDF user space */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface PageContent {
+  width: number;
+  height: number;
+  items: TextItem[];
+  /** Small images / squares on the page: the template's tick boxes are among them */
+  boxes: Box[];
 }
 
 interface CellLabel extends TextItem {
@@ -103,7 +135,61 @@ const MIN_TEXT_SIZE = 7;
 const MAX_SIGNATURE_HEIGHT = 28;
 const INK = rgb(0.05, 0.05, 0.4);
 
-async function extractPageItems(bytes: Buffer): Promise<{ width: number; height: number; items: TextItem[] }[]> {
+type Matrix = [number, number, number, number, number, number];
+const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+/** m applied first, then n (PDF `cm` sets CTM' = M × CTM). */
+function multiply(m: Matrix, n: Matrix): Matrix {
+  return [
+    m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3],
+    m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+    m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5],
+  ];
+}
+function boxOf(ctm: Matrix, x0: number, y0: number, x1: number, y1: number): Box {
+  const pts = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [
+    x * ctm[0] + y * ctm[2] + ctm[4],
+    x * ctm[1] + y * ctm[3] + ctm[5],
+  ]);
+  const xs = pts.map(p => p[0]);
+  const ys = pts.map(p => p[1]);
+  return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
+/** A tick box: roughly square-ish and small (Google Docs exports them as ~28×19 pt images). */
+const isTickBoxSize = (b: Box) => b.width >= 6 && b.width <= 48 && b.height >= 6 && b.height <= 48;
+
+/** Images and small squares drawn on a page, with the transform applied. */
+function collectBoxes(ops: { fnArray: number[]; argsArray: any[] }, OPS: Record<string, number>): Box[] {
+  const boxes: Box[] = [];
+  const stack: Matrix[] = [];
+  let ctm: Matrix = IDENTITY;
+  for (let k = 0; k < ops.fnArray.length; k++) {
+    const fn = ops.fnArray[k];
+    const args = ops.argsArray[k];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || IDENTITY;
+    else if (fn === OPS.transform) ctm = multiply(args as Matrix, ctm);
+    else if (fn === OPS.paintFormXObjectBegin) {
+      stack.push(ctm);
+      const m = args?.[0];
+      if (Array.isArray(m) && m.length === 6) ctm = multiply(m as Matrix, ctm);
+    } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || IDENTITY;
+    else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) {
+      const b = boxOf(ctm, 0, 0, 1, 1);
+      if (isTickBoxSize(b)) boxes.push(b);
+    } else if (fn === OPS.constructPath) {
+      // [paintOp, pathData, minMax]: minMax is [minX, minY, maxX, maxY] in user space
+      const mm = args?.[2];
+      const v = mm ? Array.from(mm as ArrayLike<number>) : [];
+      if (v.length === 4 && v.every(Number.isFinite)) {
+        const b = boxOf(ctm, v[0], v[1], v[2], v[3]);
+        if (isTickBoxSize(b)) boxes.push(b);
+      }
+    }
+  }
+  return boxes;
+}
+
+async function extractPageItems(bytes: Buffer): Promise<PageContent[]> {
   ensurePdfjsNodeGlobals();
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const doc = await pdfjs.getDocument({
@@ -114,7 +200,7 @@ async function extractPageItems(bytes: Buffer): Promise<{ width: number; height:
     verbosity: 0,
   }).promise;
 
-  const pages: { width: number; height: number; items: TextItem[] }[] = [];
+  const pages: PageContent[] = [];
   try {
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);
@@ -130,7 +216,11 @@ async function extractPageItems(bytes: Buffer): Promise<{ width: number; height:
           width: it.width,
           size: Math.abs(it.transform[3]) || it.height || 11,
         }));
-      pages.push({ width: vp.width, height: vp.height, items });
+      let boxes: Box[] = [];
+      try {
+        boxes = collectBoxes(await page.getOperatorList(), pdfjs.OPS as unknown as Record<string, number>);
+      } catch { /* boxes are optional: the fallback offset is used */ }
+      pages.push({ width: vp.width, height: vp.height, items, boxes });
     }
   } finally {
     await doc.destroy();
@@ -213,6 +303,58 @@ export function findSignOffTable(pages: { width: number; height: number; items: 
     return { page: p, pageWidth: width, pageHeight: height, learner: learnerCol, trainer: trainerCol };
   }
   return null;
+}
+
+// ── Outcome tick box ──────────────────────────────────────────────────────────
+
+const COMPETENT_LABEL_RE = /^competent\b/i;
+
+export interface OutcomeMark {
+  label: TextItem;
+  /** The template's box, or an estimate left of the label when none was found */
+  box: Box;
+  boxFound: boolean;
+}
+
+/**
+ * The COMPETENT box on the sign-off page: the "COMPETENT" label closest above
+ * the candidate-name label (never "NOT YET COMPETENT" or the "C: Competent"
+ * legend), and the box that sits just left of it on the same line.
+ */
+export function findCompetentBox(page: PageContent): OutcomeMark | null {
+  const candName = page.items.find(it => CANDIDATE_NAME_RE.test(it.str));
+  const labels = page.items.filter(it => COMPETENT_LABEL_RE.test(it.str) && (!candName || it.y > candName.y));
+  if (labels.length === 0) return null;
+  const label = candName
+    ? labels.reduce((a, b) => (b.y - candName.y < a.y - candName.y ? b : a))
+    : labels[0];
+
+  const lineMid = label.y + label.size * 0.35;
+  const near = page.boxes.filter(b => {
+    const right = b.x + b.width;
+    const midY = b.y + b.height / 2;
+    return right <= label.x + 2 && right >= label.x - 40 && Math.abs(midY - lineMid) <= Math.max(b.height, label.size * 1.5);
+  });
+  if (near.length > 0) {
+    // The box nearest the label (rightmost)
+    const box = near.reduce((a, b) => (b.x + b.width > a.x + a.width ? b : a));
+    return { label, box, boxFound: true };
+  }
+  const size = Math.max(12, label.size * 1.6);
+  return { label, box: { x: label.x - 6 - size, y: lineMid - size / 2, width: size, height: size }, boxFound: false };
+}
+
+/** A hand-drawn-looking tick centred in the box. */
+function drawTick(page: PDFPage, box: Box) {
+  const s = Math.min(box.width, box.height) * 0.8;
+  const x0 = box.x + (box.width - s) / 2;
+  const y0 = box.y + (box.height - s) / 2;
+  const thickness = Math.max(1.2, s * 0.1);
+  const p1 = { x: x0 + s * 0.12, y: y0 + s * 0.5 };
+  const p2 = { x: x0 + s * 0.4, y: y0 + s * 0.15 };
+  const p3 = { x: x0 + s * 0.9, y: y0 + s * 0.88 };
+  page.drawLine({ start: p1, end: p2, thickness, color: INK, lineCap: LineCapStyle.Round });
+  page.drawLine({ start: p2, end: p3, thickness, color: INK, lineCap: LineCapStyle.Round });
 }
 
 // ── Values ────────────────────────────────────────────────────────────────────
@@ -316,7 +458,7 @@ export async function stampSummaryRecord(templateBytes: Buffer, input: SummarySt
   const pages = await extractPageItems(templateBytes);
   const table = findSignOffTable(pages);
   if (!table) {
-    return { buffer: templateBytes, filled: { learner: [], trainer: [] }, tableNotFound: true, page: -1 };
+    return { buffer: templateBytes, filled: { learner: [], trainer: [] }, tableNotFound: true, outcomeTicked: null, page: -1 };
   }
 
   const pdf = await PDFDocument.load(new Uint8Array(templateBytes), { ignoreEncryption: true, updateMetadata: false });
@@ -331,8 +473,24 @@ export async function stampSummaryRecord(templateBytes: Buffer, input: SummarySt
     filled[party] = stampColumn(page, font, table[party], details, sig);
   }
 
+  let outcomeTicked: SummaryOutcome | null = null;
+  if (input.outcome === 'competent') {
+    const mark = findCompetentBox(pages[table.page]);
+    if (mark) {
+      drawTick(page, mark.box);
+      outcomeTicked = 'competent';
+    }
+  }
+
   const out = await pdf.save({ useObjectStreams: false });
-  return { buffer: Buffer.from(out), filled, tableNotFound: false, page: table.page };
+  return { buffer: Buffer.from(out), filled, tableNotFound: false, outcomeTicked, page: table.page };
+}
+
+/** Where the COMPETENT tick goes in a template (null when the page has no such label). */
+export async function inspectCompetentBox(templateBytes: Buffer): Promise<OutcomeMark | null> {
+  const pages = await extractPageItems(templateBytes);
+  const table = findSignOffTable(pages);
+  return table ? findCompetentBox(pages[table.page]) : null;
 }
 
 /** Inspect a template without drawing — used to validate a course's ASR link. */

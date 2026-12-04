@@ -50,6 +50,12 @@ only for an authorized publisher. Server `allowPublish` must also be enabled,
 and publishing requires explicit acknowledgement. Agents cannot configure the
 Google connection, modify metadata, manage triggers or deploy web apps.
 
+Read-only trigger inspection uses the existing `read` scope and the same account
+and project allowlist. Existing read grants need no replacement after the server
+update. Agents always receive `canEdit:false` and `canApply:false` for triggers,
+including agents with source `draft` or `publish` permission. Trigger draft/apply
+operations remain human-only.
+
 With a human Admin/Developer client configuration, grant management also supports
 `agents`, `authorize-agent --grant GRANT_JSON --acknowledge-agent-access` and
 `revoke-agent --agent ID`. Agent credentials themselves cannot use these commands.
@@ -62,6 +68,7 @@ node scripts/google-automations.cjs coverage
 node scripts/google-automations.cjs sync --missing-only
 node scripts/google-automations.cjs search --query createEvent
 node scripts/google-automations.cjs read --script SCRIPT_ID
+node scripts/google-automations.cjs triggers --script SCRIPT_ID
 node scripts/google-automations.cjs revisions --script SCRIPT_ID
 node scripts/google-automations.cjs revision --script SCRIPT_ID --revision REVISION_UUID
 node scripts/google-automations.cjs checkout --script SCRIPT_ID --refresh --dir scratch/calendar-script-review
@@ -87,6 +94,30 @@ Use narrower search terms when truncated. Coverage is separate and identifies
 projects that have no saved source. Neither search nor source presence establishes
 trigger activation or successful execution. A database snapshot is explicitly
 last-known source; refresh it when current Google state matters.
+
+`triggers --script SCRIPT_ID` calls GET `view=triggers` with the existing agent
+credential. `mode:not_connected` and `checkedAt:null` mean live trigger access is
+unavailable; rows are dated inventory, and empty rows do not establish no triggers.
+`mode:local_review` is an isolated preview. `mode:connected` and a `checkedAt` value
+mean the per-project owner helper was contacted; rows cover the configured trigger
+inventory, not an exhaustive account-wide list. Original clock schedules can
+still come from older UI evidence because Google trigger reflection has no clock
+schedule getter. Inspect `observedAt`, `evidence` and `localReview` per row.
+
+If production returns HTTP 403 for trigger inspection, deploy the read-only
+agent-access update first; replacing or widening the credential will not fix the
+old operation allowlist. No Google OAuth change is needed to read saved inventory.
+For current state without modifying Google code, sign Chrome in as the trigger
+owner (for the recorded sales inventory, `sales@tertiarycourses.com.sg`) and open
+[My Triggers](https://script.google.com/home/triggers). An agent can then inspect
+the UI and existing schedule dialogs without saving changes. Other owners' triggers
+need their own account access. Persistent API inspection requires the separately
+owner-authorized per-project helper described in
+[trigger setup](google-automation-triggers.md); adding an OAuth scope to the TMS
+source connection alone does not install that helper. Preserve production scopes
+and existing web handlers, validate on a disposable project, then obtain owner
+consent before any production source/deployment change. Trigger source publication,
+owner authorization and web-app deployment are separate from this TMS fix.
 
 Checkouts use numbered safe filenames and retain original Google filenames/types
 in `checkout.json`. The server preserves the complete file set and credentials,
@@ -128,6 +159,7 @@ Authenticated `/api/admin/google-automations` supports:
 
 - GET `view=coverage` and `view=search&q=...`, filtered to the agent's project grants.
 - GET `view=storedSource&scriptId=...` without a Google refresh.
+- GET `view=triggers&scriptId=...` with read scope and read-only trigger capabilities.
 - GET `view=sourceRevisions&scriptId=...` and `view=sourceRevision&scriptId=...&revisionId=...`.
 - POST `action=refresh,scriptId=...` to observe Google source.
 - Existing draft/review/history/restore/publish operations, with separate agent scopes.

@@ -78,6 +78,8 @@ interface Course {
     modeOfLearning: string[];
     classStatus?: string;
     classType?: string;
+    /** Physical class address: the run's venue, else the tenant's default class venue (lib/class/classVenue.ts). */
+    venue?: string | null;
     virtualMeetingLink?: string | null;
     virtualMeetingHostLink?: string | null;
     virtualMeetingJoinLink?: string | null;
@@ -1661,7 +1663,8 @@ const CertificateSection: React.FC<{ userRole: UserRole }> = ({ userRole }) => {
 //---- Course Info Panel ---
 // Two cards: "Course Details" holds the course-level facts (title, codes, TSC,
 // funding, duration); "Class Details" holds the facts of this one class run
-// (trainer, dates, Course Run ID, Digital Attendance ID, class type and status).
+// (trainer, dates, Course Run ID, Digital Attendance ID, class type, venue for a
+// Physical class, and status).
 const CourseInfoPanel: React.FC<{ course: Course; userRole: UserRole }> = ({ course, userRole }) => {
     const totalDuration = Number(course.trainingHours) + Number(course.assessmentHours);
     // Admin / TP / Developer view the course, not a class run, so run-level fields are hidden.
@@ -1746,6 +1749,9 @@ const CourseInfoPanel: React.FC<{ course: Course; userRole: UserRole }> = ({ cou
                                 {course.classType || 'Physical'}
                             </span>
                         } />
+                        {(course.classType || 'Physical') === 'Physical' && (
+                            <DetailRow label="Class Venue" value={course.venue || 'N/A'} />
+                        )}
                         <DetailRow label="Class Status" value={
                             <span className={`px-2 py-0.5 rounded text-xs font-semibold ${classStatusStyle[classStatus] || 'bg-surface-elevated text-on-surface-secondary'}`}>
                                 {course.classStatus || 'N/A'}
@@ -2543,6 +2549,7 @@ export const CourseDetail: React.FC = () => {
         writtenAssessmentLink: effectiveDetail?.writtenAssessmentLink,
         practicalPerformanceAssessmentLink: effectiveDetail?.practicalPerformanceAssessmentLink,
         classType: (effectiveDetail as any)?.classType || selectedCourse.classType || 'Physical',
+        venue: (effectiveDetail as any)?.venue || null,
         virtualMeetingLink: manualMeetingLink !== undefined
             ? manualMeetingLink
             : ((effectiveDetail as any)?.virtualMeetingLink || selectedCourse.virtualMeetingLink || null),

@@ -1,0 +1,169 @@
+/**
+ * The Assessment Summary Record email to the assessor (user rule, 2026-12-02).
+ *
+ * At 7 PM SGT on the last day of a class, the class's signed Assessment
+ * Summary Records go to the assessor (the class trainer), copied to the
+ * company's own mailbox (training_provider.email_user, e.g. sales@) unless the
+ * task's CC list in the Task Scheduler names other people. The email carries
+ * the class details (course title, course code, course run ID, assessment
+ * date), one line per learner, the Drive folder, and every signed record
+ * combined into one PDF. The same combined PDF is saved in the class's
+ * Assessment Records folder; each learner's own signed copy stays in their
+ * learner folder.
+ *
+ * This file holds the rule only (no DB, Drive or mail access) so it can be
+ * tested. `summaryRecordBundle.ts` applies it.
+ */
+
+export function splitEmails(raw: string | null | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of String(raw ?? '').split(/[,;\s]+/)) {
+    const e = part.trim();
+    if (e && e.includes('@') && !seen.has(e.toLowerCase())) {
+      seen.add(e.toLowerCase());
+      out.push(e);
+    }
+  }
+  return out;
+}
+
+/**
+ * To = the class's trainers; Cc = the task's CC list, else the company mailbox,
+ * minus anyone already in To. With no trainer on record the Cc list becomes To
+ * so the records still reach someone. Null when there is nobody to send to.
+ */
+export function resolveAssessorRecipients(
+  trainerEmails: string[],
+  taskCc: string[],
+  companyMailbox: string | null | undefined,
+): { to: string[]; cc: string[]; noTrainer: boolean } | null {
+  const to = splitEmails(trainerEmails.join(','));
+  const toSet = new Set(to.map(e => e.toLowerCase()));
+  const ccSource = taskCc.length > 0 ? taskCc : splitEmails(companyMailbox);
+  const cc = splitEmails(ccSource.join(',')).filter(e => !toSet.has(e.toLowerCase()));
+  if (to.length > 0) return { to, cc, noTrainer: false };
+  if (cc.length > 0) return { to: cc, cc: [], noTrainer: true };
+  return null;
+}
+
+/** dd/mm/yyyy from yyyy-mm-dd (anything else is returned as is). */
+export function ddmmyyyy(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+export interface EmailLearnerLine {
+  name: string;
+  learnerSignDate: string | null; // yyyy-mm-dd, null = not signed
+  trainerSignDate: string | null;
+  fileUrl: string | null;
+}
+
+export interface AssessorEmailInput {
+  trainerNames: string[];
+  courseTitle: string;
+  courseCode: string;
+  runCode: string;           // course_run.course_run_id (SSG run id)
+  assessmentDate: string;    // yyyy-mm-dd, the class's last day
+  startDate: string | null;  // yyyy-mm-dd
+  learners: EmailLearnerLine[];
+  classFolderUrl: string | null;
+  combinedFileUrl: string | null;
+  companyName: string;
+  noTrainer: boolean;
+}
+
+export function assessorEmailSubject(tag: string, input: Pick<AssessorEmailInput, 'courseTitle' | 'runCode' | 'noTrainer'>): string {
+  return `[${tag}] Assessment Summary Records - ${input.courseTitle} (${input.runCode})${input.noTrainer ? ' - no trainer on record' : ''}`;
+}
+
+function counts(learners: EmailLearnerLine[]) {
+  return {
+    total: learners.length,
+    learner: learners.filter(l => l.learnerSignDate).length,
+    trainer: learners.filter(l => l.trainerSignDate).length,
+    both: learners.filter(l => l.learnerSignDate && l.trainerSignDate).length,
+  };
+}
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function assessorEmailText(input: AssessorEmailInput): string {
+  const c = counts(input.learners);
+  const lines: string[] = [];
+  if (input.noTrainer) {
+    lines.push('No trainer is recorded for this class in the LMS, so these records were not sent to a trainer. Assign the trainer on the class and forward this email to them.');
+    lines.push('');
+  }
+  lines.push(`Hello ${input.noTrainer ? 'Team' : input.trainerNames.join(', ')},`);
+  lines.push('');
+  lines.push('The signed Assessment Summary Records for your class are attached as one PDF and saved in Google Drive.');
+  lines.push('');
+  lines.push(`Course Title: ${input.courseTitle}`);
+  lines.push(`Course Code: ${input.courseCode}`);
+  lines.push(`Course Run ID: ${input.runCode}`);
+  lines.push(`Assessment Date: ${ddmmyyyy(input.assessmentDate)}`);
+  if (input.startDate && input.startDate !== input.assessmentDate) {
+    lines.push(`Class Dates: ${ddmmyyyy(input.startDate)} - ${ddmmyyyy(input.assessmentDate)}`);
+  }
+  lines.push('');
+  lines.push(`Signed by the learner: ${c.learner}/${c.total} · by the assessor: ${c.trainer}/${c.total} · by both: ${c.both}/${c.total}`);
+  lines.push('');
+  input.learners.forEach((l, i) => {
+    const learner = l.learnerSignDate ? `learner signed ${ddmmyyyy(l.learnerSignDate)}` : 'learner NOT signed';
+    const trainer = l.trainerSignDate ? `assessor signed ${ddmmyyyy(l.trainerSignDate)}` : 'assessor NOT signed';
+    lines.push(`${i + 1}. ${l.name}: ${learner}, ${trainer}${l.fileUrl ? ` - ${l.fileUrl}` : ''}`);
+  });
+  if (input.classFolderUrl) {
+    lines.push('');
+    lines.push(`Class folder in Google Drive: ${input.classFolderUrl}`);
+  }
+  lines.push('');
+  lines.push('Best regards,');
+  lines.push(input.companyName);
+  return lines.join('\n');
+}
+
+export function assessorEmailHtml(input: AssessorEmailInput): string {
+  const c = counts(input.learners);
+  const row = (label: string, value: string) =>
+    `<tr><td style="padding:4px 12px 4px 0;color:#555">${escapeHtml(label)}</td><td style="padding:4px 0"><b>${escapeHtml(value)}</b></td></tr>`;
+  const signed = (d: string | null) =>
+    d ? `<span style="color:#15803d">Signed ${escapeHtml(ddmmyyyy(d))}</span>` : '<span style="color:#b91c1c">Not signed</span>';
+  const learnerRows = input.learners.map((l, i) => `
+    <tr>
+      <td style="padding:6px 8px;border-top:1px solid #e5e7eb">${i + 1}</td>
+      <td style="padding:6px 8px;border-top:1px solid #e5e7eb">${escapeHtml(l.name)}</td>
+      <td style="padding:6px 8px;border-top:1px solid #e5e7eb">${signed(l.learnerSignDate)}</td>
+      <td style="padding:6px 8px;border-top:1px solid #e5e7eb">${signed(l.trainerSignDate)}</td>
+      <td style="padding:6px 8px;border-top:1px solid #e5e7eb">${l.fileUrl ? `<a href="${escapeHtml(l.fileUrl)}">Open PDF</a>` : '-'}</td>
+    </tr>`).join('');
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111">
+${input.noTrainer ? '<p style="color:#b45309"><b>No trainer is recorded for this class in the LMS, so these records were not sent to a trainer. Assign the trainer on the class and forward this email to them.</b></p>' : ''}
+<p>Hello ${escapeHtml(input.noTrainer ? 'Team' : input.trainerNames.join(', '))},</p>
+<p>The signed Assessment Summary Records for your class are attached as one PDF and saved in Google Drive.</p>
+<table style="border-collapse:collapse;margin:8px 0 16px">
+${row('Course Title', input.courseTitle)}
+${row('Course Code', input.courseCode)}
+${row('Course Run ID', input.runCode)}
+${row('Assessment Date', ddmmyyyy(input.assessmentDate))}
+${input.startDate && input.startDate !== input.assessmentDate ? row('Class Dates', `${ddmmyyyy(input.startDate)} - ${ddmmyyyy(input.assessmentDate)}`) : ''}
+${row('Signed', `learner ${c.learner}/${c.total} · assessor ${c.trainer}/${c.total} · both ${c.both}/${c.total}`)}
+</table>
+<table style="border-collapse:collapse;font-size:13px">
+<tr style="background:#f3f4f6"><th style="padding:6px 8px;text-align:left">#</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Assessor</th><th style="padding:6px 8px;text-align:left">Record</th></tr>
+${learnerRows}
+</table>
+${input.classFolderUrl ? `<p><a href="${escapeHtml(input.classFolderUrl)}">Open the class's Assessment Records folder in Google Drive</a></p>` : ''}
+<p>Best regards,<br>${escapeHtml(input.companyName)}</p>
+</div>`;
+}
+
+/** File name of the combined PDF, safe for Drive and email attachments. */
+export function combinedFileName(courseCode: string | null, runCode: string | null): string {
+  const parts = ['Assessment Summary Records', courseCode, runCode].filter((p): p is string => !!p && !!p.trim());
+  return `${parts.join(' - ').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim()}.pdf`;
+}

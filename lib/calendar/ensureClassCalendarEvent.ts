@@ -1,7 +1,11 @@
+import type { BasicCalendarClass } from './basicClassCalendar';
+import { loadBasicLmsClass, writeBasicCalendar } from './basicCalendarRuntime';
+import { classMemberSql } from '../enrolment/classMembership';
+import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import type { calendar_v3 } from 'googleapis';
 import pool from '../db';
 import { getCalendarClient, getCalendarReadClient } from './calendarClient';
-import { findEventOnDate, stripPrefixes, eventBelongsToRun } from './eventMatch';
+import { eventBelongsToRun } from './eventMatch';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { getBaseUrl } from '../config';
@@ -16,9 +20,8 @@ import { ensureMeetAutoRecording } from './meetRecording';
  * a durable per-session-date mapping (course_run_calendar_event) guarded by a
  * Postgres advisory lock, so creation is exact and race-safe.
  *
- * NOTE: creation matches the CA/DA title/description format ("WSQ - <title>",
- * with "Course Run ID: <ssgId>" in the description) so the existing CA/DA
- * matchers adopt these events and vice-versa — they coexist without duplicating.
+ * MMS, DA/CA and scheduled enrolment callers delegate basic event writes to
+ * the same engine. Existing description enrichment remains a separate phase.
  */
 
 const SGT = 'Asia/Singapore';
@@ -28,9 +31,6 @@ const sessionIso = (v: string | null): string | null => {
   const s = String(v).replace(/-/g, '');
   return s.length >= 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : null;
 };
-
-const baseOf = (eventId: string | null | undefined): string | null =>
-  eventId && eventId.includes('_') ? eventId.split('_')[0] : null;
 
 interface RunMeta {
   id: string; course_run_id: string; course_code: string | null;
@@ -95,129 +95,27 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
 }
 
 /**
- * Ensure a calendar event exists for every session date of the class. Also
- * backfills the Course Title/Code/Run ID block onto a kept or adopted event
- * that's missing it (append-only — never overwrites existing description
- * text), which is how a pre-LMS or manually-created event picks up a
- * resolvable Run ID. Does NOT touch attendees (see syncClassAttendees).
- * Idempotent + advisory-locked.
+ * Resolve an LMS run or accept a verified MMS/LMS class snapshot. Share basic
+ * event creation/adoption and optional explicit guest changes under one lock.
+ * Callers run syncExistingCalendarCourseInfo for description/Meet enrichment.
  */
-export async function ensureClassCalendarEvent(courseRunId: string): Promise<EnsureResult> {
-  const out: EnsureResult = { status: 'ok', created: 0, adopted: 0, kept: 0, errors: 0, descriptionsUpdated: 0, descriptionConflicts: 0 };
-  const client = await getCalendarClient();
-  if (!client) return { ...out, status: 'skipped', reason: 'calendar sync disabled' };
-  const run = await loadRun(courseRunId);
-  if (!run) return { ...out, status: 'skipped', reason: 'course run not found' };
-  const dates = await sessionDates(run.id, run.start_date);
-  if (dates.length === 0) return { ...out, status: 'skipped', reason: 'no session dates' };
-
-  const { calendar, calendarId } = client;
-  const cleanTitle = stripPrefixes(run.title || '');
-  const title = `WSQ - ${cleanTitle}`;
-
-  let tpAddress = 'Office';
-  try { tpAddress = (await getTrainingPartnerIdentifiers()).companyAddress || 'Office'; } catch { /* default */ }
-  const isVirtual = /virtual|online|e-learning/i.test(run.title || '');
-  const location = isVirtual ? 'Virtual / Online' : tpAddress;
-  const info: CalendarCourseInfo = { title: run.title, courseCode: run.course_code, courseRunId: run.course_run_id,
-    courseCodeAliases: run.course_code_aliases };
-  const description = enrichCalendarCourseDescription('', info).description;
-
-  return withRunLock(run.id, async () => {
-    // One events.list across the whole window, reused for all dates.
-    const timeMin = new Date(dates[0] + 'T00:00:00Z'); timeMin.setUTCDate(timeMin.getUTCDate() - 1);
-    const timeMax = new Date(dates[dates.length - 1] + 'T00:00:00Z'); timeMax.setUTCDate(timeMax.getUTCDate() + 2);
-    // No `q:` text filter — Google's full-text search silently missed events whose
-    // titles differ from the run title (renamed course, "Day 2 - WSQ - …" prefixes,
-    // en-dashes/parentheses), so the adopt step saw nothing and CREATED a duplicate
-    // next to the CA/DA-created series. The window is a few days, so list it all.
-    let events: calendar_v3.Schema$Event[] = [];
-    let listFailed = false;
-    try {
-      events = (await calendar.events.list({ calendarId, timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(), singleEvents: true, maxResults: 2500 })).data.items || [];
-    } catch (e) {
-      // A failed list (rate limit / transient 5xx) must NOT fall through to create —
-      // we cannot know what already exists, and a blind insert duplicates the class
-      // for every attendee. Keep/adopt still work from the durable mapping; creation
-      // is retried on the next run.
-      listFailed = true;
-      console.error(`❌ [ensureClassCalendarEvent] events.list failed for run=${run.course_run_id}; skipping event creation this pass:`, e instanceof Error ? e.message : e);
+export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
+  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[] }> {
+  const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
+  const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
+  if (!client) return { ...empty, reason: 'calendar sync disabled' };
+  try {
+    const resolved = typeof input === 'string' ? await loadBasicLmsClass(input) : input;
+    if (!resolved) return { ...empty, reason: 'course run not found' };
+    if (resolved.sessions.some(session => session.mode !== 'Virtual' && !session.venue)) {
+      const address = (await getTrainingPartnerIdentifiers()).companyAddress || '';
+      resolved.sessions = resolved.sessions.map(session => ({ ...session, venue: session.venue || address }));
     }
-
-    // Fill each missing field, preserving operator notes and existing valid values.
-    // A description check alone must never advance the last-update timestamp.
-    const stampDescriptionIfMissing = async (evt: calendar_v3.Schema$Event) => {
-      if (!evt.id) return;
-      const proposal = enrichCalendarCourseDescription(evt.description, info);
-      if (proposal.status === 'unchanged') return;
-      if (proposal.status === 'conflict') { out.descriptionConflicts!++; return; }
-      try {
-        const result = await stampCalendarCourseInfo(calendar, calendarId, evt.id, info);
-        if (result.status === 'updated') out.descriptionsUpdated!++;
-        else if (result.status === 'conflict') out.descriptionConflicts!++;
-      } catch { out.errors++; }
-    };
-
-    for (const dateIso of dates) {
-      try {
-        // 1) exact path — stored mapping that still exists in Calendar
-        const mapped = (await pool.query(
-          `SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id = $1 AND event_date = $2::date`,
-          [run.id, dateIso]
-        )).rows[0];
-        if (mapped?.google_event_id) {
-          // NOTE: a manually-DELETED event is not a 404 — Google's events.get returns it with
-          // status:'cancelled' (and events.list excludes cancelled by default). So "get succeeded"
-          // is NOT proof it's live; we must check status !== 'cancelled', else a deleted event is
-          // wrongly "kept" and never recreated.
-          const live = events.find(e => e.id === mapped.google_event_id)
-            || await calendar.events.get({ calendarId, eventId: mapped.google_event_id }).then(r => r.data).catch(() => null);
-          if (live && live.status !== 'cancelled') {
-            out.kept++;
-            await stampDescriptionIfMissing(live);
-            continue;
-          }
-          // stored event vanished (404) or was deleted/cancelled — drop the stale row, fall through to adopt/create
-          await pool.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND event_date = $2::date`, [run.id, dateIso]);
-        }
-
-        // 2) adopt path — an existing event matches this class+date
-        const match = findEventOnDate(events, { courseRunId: run.course_run_id, courseTitle: run.title, dateIso });
-        if (match?.id) {
-          const ins = await pool.query(
-            `INSERT INTO course_run_calendar_event (course_run_id, event_date, google_event_id, base_event_id)
-             VALUES ($1, $2::date, $3, $4) ON CONFLICT (google_event_id) DO NOTHING`,
-            [run.id, dateIso, match.id, baseOf(match.id)]
-          );
-          if (ins.rowCount && ins.rowCount > 0) out.adopted++; else out.kept++;
-          await stampDescriptionIfMissing(match);
-          continue;
-        }
-
-        // 3) create path — only when we could actually see the calendar window
-        if (listFailed) { out.errors++; continue; }
-        const created = await calendar.events.insert({
-          calendarId,
-          requestBody: {
-            summary: title, description, location,
-            start: { dateTime: `${dateIso}T09:30:00`, timeZone: SGT },
-            end: { dateTime: `${dateIso}T18:30:00`, timeZone: SGT },
-            guestsCanInviteOthers: false, guestsCanSeeOtherGuests: false,
-          },
-          sendUpdates: 'none',
-        });
-        if (created.data.id) {
-          await pool.query(
-            `INSERT INTO course_run_calendar_event (course_run_id, event_date, google_event_id, base_event_id)
-             VALUES ($1, $2::date, $3, $4) ON CONFLICT (course_run_id, event_date) DO UPDATE SET google_event_id = EXCLUDED.google_event_id, updated_at = now()`,
-            [run.id, dateIso, created.data.id, baseOf(created.data.id)]
-          );
-          out.created++;
-        } else { out.errors++; }
-      } catch (e) { out.errors++; }
-    }
-    return out;
-  });
+    return await writeBasicCalendar(resolved, client, options);
+  } catch (error) {
+    return { ...empty, errors: 1, reason: error instanceof Error && /^(session_schedule|invalid_basic|multiple_sessions|mms_class_mapping|class_source_changed)/.test(error.message)
+      ? error.message : 'basic_calendar_requires_review' };
+  }
 }
 
 /** Appended to the existing three-hour job and reused after SSG imports/syncs.
@@ -431,12 +329,13 @@ export async function syncClassAttendees(
   // by the old 02:00 auto-assign TPG still holds an unconfirmed approved-list #1,
   // which this sync used to add to the event. includeTpgTrainer:true restores it.
   const tpg = opts.includeTpgTrainer === true;
+  await ensureClassMembershipTables();
 
   // Desired = confirmed learners + local trainers (+ the TPG trainer only if opted in).
   const desiredRows = await pool.query<{ email: string }>(
     `SELECT lower(btrim(au.email)) AS email
        FROM enrollment e JOIN app_user au ON au.id = e.user_id
-      WHERE e.course_run_id = $1 AND e.enrolment_status = 'Confirmed' AND nullif(btrim(au.email),'') IS NOT NULL
+      WHERE e.course_run_id = $1 AND ${classMemberSql('e')} AND nullif(btrim(au.email),'') IS NOT NULL
       UNION
      SELECT lower(btrim(t.trainer_email)) AS email
        FROM course_run_trainer t WHERE t.course_run_id = $1 AND nullif(btrim(t.trainer_email),'') IS NOT NULL
@@ -446,6 +345,12 @@ export async function syncClassAttendees(
     [run.id, tpg]
   );
   const desired = new Set(desiredRows.rows.map(r => r.email));
+  // Received MMS bookings can be invited before formal SSG enrolment. An unrelated
+  // native reconciliation must not remove them merely because they are not Confirmed.
+  const receiptTable = (await pool.query("SELECT to_regclass('public.mms_calendar_receipt') AS present")).rows[0]?.present;
+  const websiteRows = receiptTable ? (await pool.query(`SELECT receipt#>>'{person,email}' AS email,result,state,receipt->>'sourceStatus' AS source_status
+    FROM mms_calendar_receipt WHERE result->>'lmsRunId'=$1`, [run.id])).rows : [];
+  for (const row of websiteRows) if (row.source_status === 'Received' && row.email) desired.add(row.email.toLowerCase());
 
   // Known LMS-managed emails (any enrollment status + any current/invited trainer)
   // — only these may be removed if not desired; everyone else on the event is left
@@ -471,6 +376,7 @@ export async function syncClassAttendees(
     [run.id, tpg]
   );
   const known = new Set(knownRows.rows.map(r => r.email));
+  for (const row of websiteRows) for (const address of row.result?.managedEmails || []) known.add(address.toLowerCase());
 
   return withRunLock(run.id, async () => {
     const eventIds = (await pool.query<{ google_event_id: string }>(

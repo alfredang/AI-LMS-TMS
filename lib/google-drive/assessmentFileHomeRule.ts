@@ -43,3 +43,64 @@ export function isInsideAssessmentRecords(ancestorNames: Array<string | null | u
 export function isValidAssessmentHome(folderAndAncestorNames: Array<string | null | undefined>): boolean {
   return isInsideAssessmentRecords(folderAndAncestorNames.slice(1));
 }
+
+/**
+ * Every assessment file the app writes carries its home in Drive `properties`
+ * (2026-12-02). A file can lose its database row (a learner deletes an upload
+ * and sends a new one; only the row goes, the file stays in the learner
+ * folder), and when a trainer then removes it from the folder, Drive drops it
+ * in My Drive root with nothing to say where it came from. The properties
+ * travel with the file, so the hourly restore job can still send it home.
+ * 2026-12-01: two of learner CHONG JUNQUAN, SAMUEL's replaced uploads (run
+ * 79665d52, TGS-2021010195) reached the root this way.
+ *
+ * `properties` (not `appProperties`) because the Drive client can be the
+ * service account or the OAuth client, and appProperties are private to one
+ * of them. Drive caps each key + value at 124 bytes.
+ */
+export const HOME_PROPERTY = {
+  record: 'lmsRecord',
+  folder: 'lmsHomeFolderId',
+  courseRun: 'lmsCourseRunId',
+  learner: 'lmsLearnerName',
+} as const;
+export const ASSESSMENT_RECORD_VALUE = 'assessment';
+
+const MAX_PROPERTY_BYTES = 124;
+
+function fitProperty(key: string, value: string): string {
+  let v = value.trim();
+  while (v && Buffer.byteLength(key + v, 'utf8') > MAX_PROPERTY_BYTES) v = v.slice(0, -1);
+  return v;
+}
+
+export interface AssessmentFileHome {
+  /** The learner folder under <course> / Assessment Records / <class>. */
+  folderId: string;
+  courseRunId?: string | null;
+  learnerName?: string | null;
+}
+
+/** Drive `properties` that record where an assessment file belongs. */
+export function assessmentHomeProperties(home: AssessmentFileHome): Record<string, string> {
+  const props: Record<string, string> = {
+    [HOME_PROPERTY.record]: ASSESSMENT_RECORD_VALUE,
+    [HOME_PROPERTY.folder]: home.folderId,
+  };
+  if (home.courseRunId) props[HOME_PROPERTY.courseRun] = String(home.courseRunId);
+  const learner = home.learnerName ? fitProperty(HOME_PROPERTY.learner, home.learnerName) : '';
+  if (learner) props[HOME_PROPERTY.learner] = learner;
+  return props;
+}
+
+/** The home recorded on a Drive file, or null when the app did not stamp it as an assessment record. */
+export function homeFromProperties(props: Record<string, string> | null | undefined): AssessmentFileHome | null {
+  if (!props || props[HOME_PROPERTY.record] !== ASSESSMENT_RECORD_VALUE) return null;
+  const folderId = props[HOME_PROPERTY.folder];
+  if (!folderId || !/^[A-Za-z0-9_-]{10,}$/.test(folderId)) return null;
+  return {
+    folderId,
+    courseRunId: props[HOME_PROPERTY.courseRun] || null,
+    learnerName: props[HOME_PROPERTY.learner] || null,
+  };
+}

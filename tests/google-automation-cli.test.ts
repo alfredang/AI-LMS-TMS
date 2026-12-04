@@ -33,6 +33,16 @@ test('saved reads stay offline; synchronization fills missing projects and repor
   assert.equal(calls.length,before);
 });
 
+test('trigger inspection uses only the project-scoped GET endpoint',async()=>{
+  const calls:any[]=[];
+  const inventory={success:true,mode:'not_connected',rows:[],checkedAt:null,canEdit:false,canApply:false};
+  const request=async(query:any,body:any)=>{calls.push({query,body});return inventory;};
+  assert.equal(await run('triggers',{script:'synthetic-project'},request),inventory);
+  assert.deepEqual(calls,[{query:{view:'triggers',scriptId:'synthetic-project'},body:undefined}]);
+  await assert.rejects(run('triggers',{},request),/Missing --script/);
+  assert.equal(calls.length,1);
+});
+
 test('source checkout round-trips the complete project, preserves names and refuses file path escapes',()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'tms-google-cli-'));
   try{

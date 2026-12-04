@@ -20,6 +20,7 @@ import { Readable } from 'stream';
 import type { drive_v3 } from 'googleapis';
 import pool from '../db';
 import { getDriveClient, extractGoogleFileId } from '../google-drive/drive-helpers';
+import { assessmentHomeProperties, homeFromProperties } from '../google-drive/assessmentFileHomeRule';
 import {
   detectStampFormat,
   STAMP_MIME,
@@ -126,9 +127,11 @@ export function toAssessorDetails(rec: AssessorRecord): AssessorDetails {
 // ── Drive I/O ─────────────────────────────────────────────────────────────────
 
 async function downloadSubmission(drive: drive_v3.Drive, fileId: string) {
-  const meta = await drive.files.get({ fileId, fields: 'id, name, mimeType, parents' });
+  const meta = await drive.files.get({ fileId, fields: 'id, name, mimeType, parents, properties' });
   const mimeType = meta.data.mimeType || '';
   let name = meta.data.name || 'assessment';
+  const parents = meta.data.parents || [];
+  const properties = (meta.data.properties as Record<string, string>) || null;
 
   let data: ArrayBuffer;
   if (mimeType === GOOGLE_DOC_MIME) {
@@ -136,12 +139,12 @@ async function downloadSubmission(drive: drive_v3.Drive, fileId: string) {
     const exp = await drive.files.export({ fileId, mimeType: DOCX_MIME }, { responseType: 'arraybuffer' });
     data = exp.data as ArrayBuffer;
     if (!/\.docx$/i.test(name)) name = `${name}.docx`;
-    return { buffer: Buffer.from(data), name, mimeType: DOCX_MIME, parents: meta.data.parents || [] };
+    return { buffer: Buffer.from(data), name, mimeType: DOCX_MIME, parents, properties };
   }
 
   const res = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' });
   data = res.data as ArrayBuffer;
-  return { buffer: Buffer.from(data), name, mimeType, parents: meta.data.parents || [] };
+  return { buffer: Buffer.from(data), name, mimeType, parents, properties };
 }
 
 function signedFileName(original: string): string {
@@ -150,9 +153,34 @@ function signedFileName(original: string): string {
   return `${original.slice(0, dot)} (signed)${original.slice(dot)}`;
 }
 
-async function uploadSigned(drive: drive_v3.Drive, params: { name: string; mimeType: string; parents: string[]; buffer: Buffer }) {
+/**
+ * The signed copy goes in the learner's folder, never My Drive root: the
+ * original's folder, else the home stamped on the original, else the folder
+ * recorded at upload. It carries the same home stamp (assessmentFileHomeRule.ts).
+ */
+async function uploadSigned(drive: drive_v3.Drive, params: {
+  name: string;
+  mimeType: string;
+  parents: string[];
+  sourceProperties: Record<string, string> | null;
+  recordedFolderId: string | null;
+  courseRunId: string;
+  learnerName: string | null;
+  buffer: Buffer;
+}) {
+  const stamped = homeFromProperties(params.sourceProperties);
+  const folderId = params.parents[0] || stamped?.folderId || params.recordedFolderId;
+  if (!folderId) throw new Error("The learner's assessment folder for this file could not be found, so the signed copy was not saved");
   const created = await drive.files.create({
-    requestBody: { name: params.name, parents: params.parents.length ? params.parents : undefined },
+    requestBody: {
+      name: params.name,
+      parents: params.parents.length ? params.parents : [folderId],
+      properties: assessmentHomeProperties({
+        folderId,
+        courseRunId: params.courseRunId,
+        learnerName: stamped?.learnerName || params.learnerName,
+      }),
+    },
     media: { mimeType: params.mimeType, body: Readable.from(params.buffer) },
     fields: 'id, name, webViewLink',
   });
@@ -176,14 +204,18 @@ interface SubmissionRow {
   assessor_signed_at: string | null;
   original_file_url: string | null;
   original_file_name: string | null;
+  drive_folder_id: string | null;
+  learner_name: string | null;
 }
 
 async function listSubmissions(learnerUserIds: string[], courseRunId: string): Promise<SubmissionRow[]> {
   const r = await pool.query(
-    `SELECT id, assessment_type, file_name, file_url, assessor_signed_at, original_file_url, original_file_name
-       FROM link_assessment_submission
-      WHERE user_id = ANY($1) AND course_run_id = $2
-      ORDER BY assessment_type, submitted_at`,
+    `SELECT s.id, s.assessment_type, s.file_name, s.file_url, s.assessor_signed_at, s.original_file_url, s.original_file_name,
+            s.drive_folder_id, u.full_name AS learner_name
+       FROM link_assessment_submission s
+       LEFT JOIN app_user u ON u.id = s.user_id
+      WHERE s.user_id = ANY($1) AND s.course_run_id = $2
+      ORDER BY s.assessment_type, s.submitted_at`,
     [learnerUserIds, courseRunId],
   );
   return r.rows;
@@ -244,6 +276,10 @@ export async function signLearnerSubmissions(params: {
         name: signedFileName(src.name),
         mimeType: STAMP_MIME[format],
         parents: src.parents,
+        sourceProperties: src.properties,
+        recordedFolderId: row.drive_folder_id,
+        courseRunId: params.courseRunId,
+        learnerName: row.learner_name,
         buffer: stamped.buffer,
       });
 

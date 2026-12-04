@@ -9,6 +9,7 @@ import pool from '../../../lib/db';
 import { getGoogleDriveFolderId } from '../../../lib/googleDriveFolder';
 import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
 import { ensureLearnerAssessmentFolder } from '../../../lib/google-drive/assessmentRecordFolder';
+import { assessmentHomeProperties } from '../../../lib/google-drive/assessmentFileHomeRule';
 
 export const config = {
     api: {
@@ -112,6 +113,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             requestBody: {
                 name: originalName,
                 parents: [studentFolderId],
+                properties: assessmentHomeProperties({ folderId: studentFolderId, courseRunId, learnerName: studentName }),
             },
             media: {
                 mimeType,

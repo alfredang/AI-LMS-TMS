@@ -14,8 +14,12 @@
  *   - 'recent': every file recorded in the last N days, wherever it is now.
  *
  * Only files the app recorded are touched, and only when they are outside
- * every Assessment Records folder. A file a trainer moved within the tree
- * (for example up into the class folder) is left where it is.
+ * every Assessment Records folder. "Recorded" means a database row points at
+ * the file, or (root sweep) the file carries the home the app stamped on it at
+ * upload (`assessmentHomeProperties`), which still works after the learner
+ * deleted the upload's row and a trainer then removed the file. A file a
+ * trainer moved within the tree (for example up into the class folder) is left
+ * where it is.
  */
 
 import type { drive_v3 } from 'googleapis';
@@ -23,7 +27,7 @@ import pool from '../db';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { getDriveClient, extractGoogleFileId } from './drive-helpers';
 import { ensureLearnerAssessmentFolder } from './assessmentRecordFolder';
-import { isInsideAssessmentRecords, isValidAssessmentHome } from './assessmentFileHomeRule';
+import { isInsideAssessmentRecords, isValidAssessmentHome, homeFromProperties } from './assessmentFileHomeRule';
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const MAX_ANCESTORS = 12;
@@ -134,22 +138,45 @@ async function listFilesById(fileIds: string[]): Promise<RecordedFile[]> {
   return [...subs.rows.flatMap(submissionRowFiles), ...asr.rows.map(summaryRowFile)].filter(f => wanted.has(f.fileId));
 }
 
-/** Ids of the files sitting loose in the app account's My Drive. */
-async function listRootFileIds(drive: drive_v3.Drive): Promise<string[]> {
-  const ids: string[] = [];
+/** The files sitting loose in the app account's My Drive, with their Drive properties. */
+async function listRootFiles(drive: drive_v3.Drive): Promise<Array<{ id: string; properties: Record<string, string> | null }>> {
+  const files: Array<{ id: string; properties: Record<string, string> | null }> = [];
   let pageToken: string | undefined;
   do {
     const r = await drive.files.list({
       q: `'root' in parents and mimeType != '${FOLDER_MIME}' and trashed = false`,
-      fields: 'nextPageToken, files(id)',
+      fields: 'nextPageToken, files(id, properties)',
       spaces: 'drive',
       pageSize: 1000,
       pageToken,
     });
-    for (const f of r.data.files || []) if (f.id) ids.push(f.id);
+    for (const f of r.data.files || []) if (f.id) files.push({ id: f.id, properties: (f.properties as Record<string, string>) || null });
     pageToken = r.data.nextPageToken || undefined;
   } while (pageToken);
-  return ids;
+  return files;
+}
+
+/**
+ * Root files with no database row that the app stamped as assessment records
+ * (for example an upload the learner deleted and replaced, which a trainer
+ * then removed from the learner folder).
+ */
+function stampedFiles(rootFiles: Array<{ id: string; properties: Record<string, string> | null }>, recorded: Set<string>): RecordedFile[] {
+  const out: RecordedFile[] = [];
+  for (const f of rootFiles) {
+    if (recorded.has(f.id)) continue;
+    const home = homeFromProperties(f.properties);
+    if (!home) continue;
+    out.push({
+      fileId: f.id,
+      courseRunId: home.courseRunId || '',
+      learnerUserId: '',
+      learnerName: home.learnerName || '',
+      recordedFolderId: home.folderId,
+      submissionId: null,
+    });
+  }
+  return out;
 }
 
 /** Folder names from a folder upward, cached for the length of one run. */
@@ -206,12 +233,13 @@ async function resolveHomeFolder(
       return file.recordedFolderId;
     }
   }
+  if (!file.courseRunId) return null;
   // Another upload of the same learner in this class may have a good folder.
-  const sibling = await pool.query(
+  const sibling = file.learnerUserId ? await pool.query(
     `SELECT DISTINCT drive_folder_id FROM link_assessment_submission
       WHERE course_run_id::text = $1 AND user_id::text = $2 AND drive_folder_id IS NOT NULL`,
     [file.courseRunId, file.learnerUserId],
-  );
+  ) : { rows: [] as Array<{ drive_folder_id: string }> };
   for (const row of sibling.rows) {
     const folder = await tree.get(row.drive_folder_id);
     if (folder && folder.isFolder && !folder.trashed && isValidAssessmentHome(await tree.namesFrom(row.drive_folder_id))) {
@@ -260,9 +288,14 @@ export async function restoreStrayAssessmentFiles(options: RestoreOptions = {}):
     return { ...summary, skipped: `Google Drive is not configured: ${err?.message || err}` };
   }
 
-  const files = mode === 'root'
-    ? await listFilesById(await listRootFileIds(drive))
-    : await listRecentFiles(Math.max(1, Math.min(options.days || DEFAULT_RECENT_DAYS, 3650)));
+  let files: RecordedFile[];
+  if (mode === 'root') {
+    const rootFiles = await listRootFiles(drive);
+    const recorded = await listFilesById(rootFiles.map(f => f.id));
+    files = [...recorded, ...stampedFiles(rootFiles, new Set(recorded.map(f => f.fileId)))];
+  } else {
+    files = await listRecentFiles(Math.max(1, Math.min(options.days || DEFAULT_RECENT_DAYS, 3650)));
+  }
 
   // One file can back several rows (file_url and original_file_url); check it once.
   const byId = new Map<string, RecordedFile>();
