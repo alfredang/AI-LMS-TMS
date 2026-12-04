@@ -14,6 +14,10 @@ export interface FeedRequest { schemaVersion: 1; mode: 'feed'; purpose?: 'calend
   limit: number; after: FeedCursor; through?: string; throughItemId?: number }
 export interface FeedPage { schemaVersion: 1; mode: 'feed'; target: FeedTarget; scan: FeedRequest['scan'];
   through: string; throughItemId: number; complete: true; hasMore: boolean; next: FeedCursor; receipts: MmsCalendarReceipt[] }
+/** Catch-up may revisit old sales rows, but must not send fresh invitations for expired historical bookings. */
+export function mmsCalendarSnapshotInScope(receipt: MmsCalendarReceipt, since: string, today: string): boolean {
+  return receipt.modifiedAt >= since || (receipt.endDate || receipt.startDate || '') >= today;
+}
 const timestamp = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
   && Number.isFinite(Date.parse(s.replace(' ', 'T') + 'Z')) && new Date(s.replace(' ', 'T') + 'Z').toISOString().slice(0,19).replace('T',' ') === s;
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;

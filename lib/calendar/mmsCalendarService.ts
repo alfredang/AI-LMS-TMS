@@ -6,7 +6,7 @@ import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { basicHash, type BasicCalendarClass } from './basicClassCalendar';
 import { mmsBookingClass, currentMmsBooking } from './mmsCalendarResolution';
 import { calendarCourseTitle } from './ssgCalendarSchedule';
-import { readMmsFeed, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
+import { readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
 import { mmsCalendarConfig } from './mmsCalendarConfig';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -123,7 +123,10 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
       if (!sweep || sweep.completedDay !== singaporeDay()) {
         const snapshot = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion:1,mode:'feed',purpose:'calendar',target:config.target,limit:100,
           scan:'snapshot',after:{modifiedAt:'1970-01-01 00:00:00',itemId:0},...sweep });
-        await persistPage(scope,snapshot,snapshotScope);
+        // Advance across the complete validated page while persisting only the cutover/current scope.
+        // Current assignments can move an old booking into a future class without changing sales timestamps.
+        await persistPage(scope,{...snapshot,receipts:snapshot.receipts.filter(receipt=>
+          mmsCalendarSnapshotInScope(currentMmsBooking(receipt),config.since,singaporeDay()))},snapshotScope);
         report.read += snapshot.receipts.length;
       }
     }

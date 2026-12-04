@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicCalendarDependencies } from '../lib/calendar/basicClassCalendar';
-import { validateMmsFeedPage, readMmsFeed, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
+import { validateMmsFeedPage, readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
 import { mmsBookingClass } from '../lib/calendar/mmsCalendarResolution';
 import { ssgCalendarSessions } from '../lib/calendar/ssgCalendarSchedule';
 
@@ -28,6 +28,14 @@ function fixture() {
 function existing(id='manual') { return { id, etag:'manual-v1', summary:'Operator title', description:'C1097\nBring laptop', status:'confirmed',
   start:{dateTime:'2026-12-09T10:00:00+08:00'},end:{dateTime:'2026-12-09T16:30:00+08:00'},
   attendees:[{email:'trainer@example.test',responseStatus:'accepted'},{email:'external@example.test',responseStatus:'declined'}] }; }
+test('catch-up excludes expired history but includes current classes and source changes since cutover',()=>{
+  const scope=(dates:Partial<MmsCalendarReceipt>)=>mmsCalendarSnapshotInScope({modifiedAt:'2015-01-01 00:00:00',startDate:'2015-01-24',endDate:'2015-01-24',...dates} as MmsCalendarReceipt,'2026-12-01 16:00:00','2026-12-04');
+  assert.equal(scope({}),false);
+  assert.equal(scope({startDate:null,endDate:null}),false);
+  assert.equal(scope({startDate:'2026-12-03',endDate:'2026-12-04'}),true);
+  assert.equal(scope({startDate:'2099-01-01',endDate:null}),true);
+  assert.equal(scope({modifiedAt:'2026-12-01 16:00:00'}),true);
+});
 test('MMS event uses actual session times; basic stage does not generate Meet or enrichment footer', async()=>{
   const f=fixture(); const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});
   assert.equal(out.created,1); assert.equal(out.attendeesAdded,1); assert.equal(out.notificationRequests,1);

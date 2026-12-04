@@ -111,6 +111,12 @@ the reviewed cutover/backfill scope. The incremental scan has fixed page bounds;
 an independent, bounded daily item sweep catches changes to old/native facts.
 Receipts are committed before their cursor advances.
 
+The daily item sweep advances through historical rows without newly inviting
+expired bookings outside `since`. It includes source changes since the cutover
+and current/future course runs, including an old booking's current transfer
+assignment. Historical rows outside that scope do not enter the invitation or
+auxiliary-email queues.
+
 `legacyWritersRetired=false` permits preview but blocks execution. Change it only
 after recording the actual old-writer cutover for the exact Calendar scope.
 The existing environment Calendar-write guard and provider sync toggle also apply.

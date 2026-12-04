@@ -26,16 +26,23 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
     INSERT INTO course_run VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','1513627',false,'Confirmed','2026-12-09','2026-12-09','Physical','Fixture Room',now());
     INSERT INTO course_session VALUES('33333333-3333-4333-8333-333333333333','22222222-2222-4222-8222-222222222222','2026-12-09','10:00','16:30',false);`);
   const events=new Map<string,any>();const effects:string[]=[];let sourceStatus='Received',modifiedAt='2026-12-02 01:00:00';let malformed=false;
-  const alerts:any[]=[];let ssgEnd='16:30',bookingEmail='fixture@example.test',quantity='1',enrichmentFails=false;
+  const alerts:any[]=[];let ssgEnd='16:30',bookingEmail='fixture@example.test',quantity='1',enrichmentFails=false,snapshotScopeProbe=false;
   const receipt=()=>({orderId:1,orderItemId:2,productId:3,registrationNumber:'FIXTURE-10001',modifiedAt,courseCode:'C1097',courseTitle:'Power Query',
     sourceStatus,startDate:'2026-12-09',endDate:'2026-12-09',externalRunId:null,person:{email:bookingEmail,name:'Synthetic Learner'},
     sessions:[{startAt:'2026-12-09T10:00:00+08:00',endAt:'2026-12-09T16:30:00+08:00',deliveryMode:'Physical',venue:'Fixture Room'}],facts:{quantity,courseDateLabel:'9 Dec 2026'},issues:[]});
   const server=createServer(async(req,res)=>{
     assert.equal(req.headers['x-api-key'],'fixture-key');let body='';for await(const chunk of req)body+=chunk;
     const input=JSON.parse(body);const rows=receipt().modifiedAt>input.after.modifiedAt || input.scan==='snapshot'? [receipt()] : [];
-    const receipts=input.scan==='snapshot'&&input.after.itemId>=2?[]:rows;
+    const probeRows=[
+      {...receipt(),orderItemId:400,modifiedAt:'2015-01-01 00:00:00',startDate:'2015-01-24',endDate:'2015-01-24',sessions:[],facts:{quantity:'1'},person:{email:'expired@example.test',name:'Historical'}},
+      {...receipt(),orderItemId:401,modifiedAt:'2015-01-01 00:00:00',startDate:'2099-01-24',endDate:'2099-01-24',sessions:[],facts:{quantity:'1'},person:{email:'future@example.test',name:'Future'}},
+      {...receipt(),orderItemId:402,modifiedAt:'2015-01-01 00:00:00',startDate:null,endDate:null,sessions:[],facts:{quantity:'1'}},
+      {...receipt(),orderItemId:403,startDate:'2026-12-03',endDate:'2026-12-03',sessions:[],facts:{quantity:'1'},person:{email:'recent@example.test',name:'Recent'}}
+    ];
+    const receipts=snapshotScopeProbe?(input.scan==='snapshot'?probeRows.filter(r=>r.orderItemId>input.after.itemId):[]):input.scan==='snapshot'&&input.after.itemId>=2?[]:rows;
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({schemaVersion:1,mode:'feed',target:{...input.target,...(malformed?{storeId:99}:{})},scan:input.scan,
-      through:input.through || '2026-12-02 03:00:00',throughItemId:2,complete:true,hasMore:false,next:receipts.length?{modifiedAt,itemId:2}:input.after,receipts}));
+      through:input.through || '2026-12-02 03:00:00',throughItemId:snapshotScopeProbe?403:2,complete:true,hasMore:snapshotScopeProbe&&receipts.length>0,
+      next:receipts.length?{modifiedAt:receipts[receipts.length-1].modifiedAt,itemId:receipts[receipts.length-1].orderItemId}:input.after,receipts}));
   });
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=(server.address() as {port:number}).port;
@@ -136,6 +143,18 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
     await db.query(`INSERT INTO mms_sync_source VALUES('55555555-5555-4555-8555-555555555555','C1097','{"class_id":"C004124"}')`);
     const linked=await service.resolveMmsCalendarClass({...receipt(),nativeClass:{runId:11,classId:'C004124',eventId:'existing-fixture-event'}},'fixture','Fixture Room');
     assert.equal(linked.lmsRunId,'55555555-5555-4555-8555-555555555555');assert.equal(linked.courseRunId,undefined);assert.equal(linked.mmsClassId,'C004124');
+    // First activation must not invite expired historical snapshot rows or stall its cursor on them.
+    config.legacyWritersRetired=true;snapshotScopeProbe=true;
+    await db.query("DELETE FROM mms_calendar_cursor WHERE scope LIKE '%:snapshot'");
+    const snapshotResult=await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(snapshotResult.errors,0);
+    assert.equal((await db.query('SELECT count(*)::int n FROM mms_calendar_receipt WHERE item_id IN (400,402)')).rows[0].n,0);
+    assert.deepEqual((await db.query('SELECT item_id::int,state FROM mms_calendar_receipt WHERE item_id IN (401,403) ORDER BY item_id')).rows,[{item_id:401,state:'applied'},{item_id:403,state:'applied'}]);
+    assert.equal((await db.query("SELECT scan FROM mms_calendar_cursor WHERE scope LIKE '%:snapshot'")).rows[0].scan.after.itemId,403);
+    assert.ok(![...events.values()].some(e=>e.attendees?.some((a:any)=>a.email==='expired@example.test')));
+    const snapshotWrites=effects.filter(x=>x!=='enrich').length;await service.runMmsRegistrationCalendar({dryRun:false});assert.equal(effects.filter(x=>x!=='enrich').length,snapshotWrites);
+    snapshotScopeProbe=false;
+    await db.query('DELETE FROM mms_calendar_receipt WHERE item_id IN (401,403)');
+    await db.query("DELETE FROM mms_calendar_cursor WHERE scope LIKE '%:snapshot'");
     // Real PHP controller + real MySQL sales rows -> HTTP client -> real PostgreSQL -> shared writer.
     if(process.env.MMS_CALENDAR_HTTP_TEST==='1') {
       config.legacyWritersRetired=true;config.baseUrl='http://127.0.0.1:18097';config.since='2026-11-30 00:00:00';
