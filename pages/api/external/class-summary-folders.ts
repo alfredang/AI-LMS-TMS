@@ -15,9 +15,10 @@ export const config = { maxDuration: 600 };
  * POST { action: 'backfill', fromDate?: 'YYYY-MM-DD', courseRunIds?: string[] }
  *   Each class from fromDate onwards (and the named runs) gets its Assessment
  *   Summary Records folder; its signed ASRs and combined PDF move into it.
- * POST { action: 'merge-course-folder', courseCode }
- *   A renewed course's old-code Drive folder is merged into its new-code
- *   folder (or renamed to the new code when there is none).
+ * POST { action: 'merge-course-folder', courseCode, scope?: 'assessment-records' | 'all' }
+ *   A renewed course's old-code Assessment Records (scope 'all': the whole
+ *   folder) is merged into its new-code folder, or the old folder is renamed
+ *   to the new code when there is none.
  * POST { action: 'list-split-courses' }
  *   Renewed courses that still have a folder under their old code.
  */
@@ -36,7 +37,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     if (body.action === 'merge-course-folder') {
       if (typeof body.courseCode !== 'string' || !body.courseCode.trim()) return res.status(400).json({ success: false, error: 'courseCode required' });
-      const result = await mergeRenewedCourseFolder(body.courseCode.trim(), { dryRun });
+      const scope = body.scope === 'all' ? 'all' : 'assessment-records';
+      const result = await mergeRenewedCourseFolder(body.courseCode.trim(), { dryRun, scope });
       return res.status(200).json({ success: result.errors.length === 0, dryRun, result });
     }
     if (body.action === 'list-split-courses') {

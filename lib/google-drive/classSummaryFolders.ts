@@ -5,11 +5,13 @@
  *   its Assessment Summary Records folder and move the class's signed ASRs and
  *   combined PDF into it (they keep their file ids, so emailed links still open).
  * - `mergeRenewedCourseFolder`: a renewed course whose Drive course folder
- *   exists under both its old code and its new code. Everything in the old
- *   folder moves into the new one: class folders are merged by name (learner
- *   folders too), other items move as they are, and the emptied old folder is
- *   put in the Drive trash (recoverable for 30 days). With no new-code folder,
- *   the old folder is renamed to the new code instead.
+ *   exists under both its old code and its new code. By default only the old
+ *   folder's Assessment Records move into the new one (class folders merged by
+ *   name, learner folders too; the emptied old Assessment Records is renamed
+ *   "Assessment Records (moved to <new code>)") and the courseware stays put;
+ *   scope 'all' merges the whole folder. Nothing is ever trashed or deleted:
+ *   files and folders only move (keeping their ids), emptied folders stay. With no new-code folder, the old folder is
+ *   renamed to the new code instead.
  *
  * Both take `dryRun` and return what they did (or would do). Callers:
  * POST /api/external/class-summary-folders (x-api-key).
@@ -201,14 +203,8 @@ async function mergeInto(
     if (twin) {
       steps.push(`merge ${path}/${item.name}/ into the existing folder`);
       folderMoves.set(item.id, twin.id);
+      // The emptied folder stays where it is: nothing is ever trashed (user rule 2026-12-05).
       await mergeInto(drive, item.id, twin.id, depth - 1, `${path}/${item.name}`, dryRun, steps, errors, folderMoves);
-      if (!dryRun) {
-        const left = await listChildren(drive, item.id);
-        if (left.length === 0) {
-          try { await drive.files.update({ fileId: item.id, requestBody: { trashed: true }, supportsAllDrives: true }); }
-          catch (e) { errors.push(`trash empty ${path}/${item.name}: ${(e as Error).message}`); }
-        }
-      }
       continue;
     }
     steps.push(`move ${path}/${item.name}${item.isFolder ? '/' : ''}`);
@@ -219,8 +215,22 @@ async function mergeInto(
   }
 }
 
-export async function mergeRenewedCourseFolder(courseCode: string, opts: { dryRun?: boolean } = {}): Promise<MergeResult> {
+/**
+ * `scope: 'assessment-records'` (the default) moves only the old folder's
+ * Assessment Records into the new-code course folder and leaves the
+ * courseware (slides, LG, LP, FG/AP, …) where it is. `scope: 'all'` merges the
+ * whole course folder (used for TGS-2024048312 on 2026-12-05). Nothing is
+ * trashed or deleted. Either way, with no new-code folder the old
+ * folder is renamed to the new code, and a renewal to a non-TGS code (a
+ * non-WSQ C-code twin) is skipped. Folders that move keep their ids, so links
+ * already sent still open.
+ */
+export async function mergeRenewedCourseFolder(
+  courseCode: string,
+  opts: { dryRun?: boolean; scope?: 'assessment-records' | 'all' } = {},
+): Promise<MergeResult> {
   const dryRun = !!opts.dryRun;
+  const scope = opts.scope || 'assessment-records';
   const c = await pool.query(
     `SELECT course_code, btrim(new_course_code) AS new_course_code, title FROM course
       WHERE course_code = $1 OR btrim(new_course_code) = $1 LIMIT 1`,
@@ -232,13 +242,17 @@ export async function mergeRenewedCourseFolder(courseCode: string, opts: { dryRu
   const newCode: string = course.new_course_code || '';
   const result: MergeResult = { courseCode: oldCode, newCourseCode: newCode, oldFolderId: null, newFolderId: null, action: 'nothing_to_do', steps: [], errors: [] };
   if (!newCode || newCode === oldCode) return result;
+  if (!/^TGS-/i.test(newCode)) {
+    result.steps.push(`skipped: renewed code ${newCode} is not a TGS code`);
+    return result;
+  }
 
   const rootFolderId = await getGoogleDriveFolderId();
   if (!rootFolderId) throw new Error('Google Drive Root Folder ID is not configured');
   const drive = await getDriveClient();
   result.oldFolderId = await findCourseFolderByTgsRef(drive, rootFolderId, oldCode, oldCode, course.title);
   result.newFolderId = await findCourseFolderByTgsRef(drive, rootFolderId, newCode, newCode, course.title);
-  if (!result.oldFolderId) return result;
+  if (!result.oldFolderId || result.oldFolderId === result.newFolderId) return result;
 
   if (!result.newFolderId) {
     const meta = await drive.files.get({ fileId: result.oldFolderId, fields: 'name', supportsAllDrives: true });
@@ -249,24 +263,43 @@ export async function mergeRenewedCourseFolder(courseCode: string, opts: { dryRu
     return result;
   }
 
-  result.action = 'merged';
   const folderMoves = new Map<string, string>();
-  // Depth 3: Assessment Records → class folders → learner folders; files never merge.
-  await mergeInto(drive, result.oldFolderId, result.newFolderId, 3, '', dryRun, result.steps, result.errors, folderMoves);
+  if (scope === 'all') {
+    result.action = 'merged';
+    // Depth 3: Assessment Records → class folders → learner folders; files never merge.
+    await mergeInto(drive, result.oldFolderId, result.newFolderId, 3, '', dryRun, result.steps, result.errors, folderMoves);
+  } else {
+    const oldAr = await findSubfolder(drive, result.oldFolderId, 'Assessment Records');
+    if (!oldAr) return result;
+    result.action = 'merged';
+    const newAr = await findSubfolder(drive, result.newFolderId, 'Assessment Records');
+    if (!newAr) {
+      result.steps.push('move /Assessment Records/ (none under the new code yet)');
+      if (!dryRun) {
+        try { await moveFileIntoFolder(drive, oldAr, result.newFolderId); }
+        catch (e) { result.errors.push(`move /Assessment Records: ${(e as Error).message}`); }
+      }
+    } else {
+      // Depth 2: class folders → learner / Assessment Summary Records folders.
+      await mergeInto(drive, oldAr, newAr, 2, '/Assessment Records', dryRun, result.steps, result.errors, folderMoves);
+      const movedName = `Assessment Records (moved to ${newCode})`;
+      result.steps.push(`rename the old Assessment Records to "${movedName}"`);
+      if (!dryRun) {
+        try { await drive.files.update({ fileId: oldAr, requestBody: { name: movedName }, supportsAllDrives: true }); }
+        catch (e) { result.errors.push(`rename old Assessment Records: ${(e as Error).message}`); }
+      }
+    }
+  }
 
   if (!dryRun) {
-    // Submissions recorded against a learner folder that was merged now point at its twin.
+    // Rows that point at a folder that was merged now point at its twin.
     for (const [fromId, toId] of folderMoves) {
       await pool.query(`UPDATE link_assessment_submission SET drive_folder_id = $2 WHERE drive_folder_id = $1`, [fromId, toId]).catch(e => {
         result.errors.push(`submission folder ${fromId}: ${(e as Error).message}`);
       });
-    }
-    const left = await listChildren(drive, result.oldFolderId);
-    if (left.length === 0) {
-      await drive.files.update({ fileId: result.oldFolderId, requestBody: { trashed: true }, supportsAllDrives: true });
-      result.steps.push('old course folder empty: moved to the Drive trash');
-    } else {
-      result.errors.push(`old course folder still holds ${left.length} item(s): ${left.map(l => l.name).join(', ')}`);
+      await pool.query(`UPDATE assessment_summary_record_bundle SET folder_id = $2 WHERE folder_id = $1`, [fromId, toId]).catch(e => {
+        result.errors.push(`summary bundle folder ${fromId}: ${(e as Error).message}`);
+      });
     }
   }
   return result;
