@@ -210,11 +210,19 @@ const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
           </div>
         )
       )}
+      {!loading && staffSignIns.length > 0 && (
+        <p className="text-xs text-muted">
+          The E-Attendance list also shows the trainer&apos;s own sign-in ({staffSignIns.join(', ')}), which is not counted as a learner.
+        </p>
+      )}
     </div>
   );
 };
 
-const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdminMode = false }) => {
+/** URL query param holding the class open on E-Attendance (trainer mode), so a refresh keeps it. */
+const ATTENDANCE_RUN_PARAM = 'attendanceRunId';
+
+const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdminMode = false }) => {
   const router = useRouter();
   const { currentUser, pendingAttendanceCourseRunId, setPendingAttendanceCourseRunId, loadCourseData } = useLms();
   const [sourceCourse, setSourceCourse] = useState<any | null>(null);
@@ -1453,6 +1461,32 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       setPendingAttendanceCourseRunId(null);
     }
   }, [pendingAttendanceCourseRunId, courses, coursesLoading]);
+
+  // Refresh keeps the class: the selected class lives in the URL (`attendanceRunId`,
+  // same pattern as Assessment Grading's `gradingRunId`). Once the class list has
+  // loaded, reselect the class the URL names; until then the param is left alone.
+  const [urlRunRestored, setUrlRunRestored] = useState(false);
+  useEffect(() => {
+    if (isAdminMode || urlRunRestored || !router.isReady || coursesLoading || courses.length === 0) return;
+    setUrlRunRestored(true);
+    if (pendingAttendanceCourseRunId || selectedCourseRunId) return;
+    const fromUrl = router.query[ATTENDANCE_RUN_PARAM];
+    if (typeof fromUrl !== 'string' || !fromUrl) return;
+    const match = courses.find(c => c.courseRunId === fromUrl || c.courseRunCode === fromUrl);
+    if (match?.courseRunId) selectTrainerClass(match.courseRunId);
+  }, [isAdminMode, urlRunRestored, router.isReady, coursesLoading, courses, pendingAttendanceCourseRunId, selectedCourseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the URL in step with the selected class (replace, so switching classes
+  // does not pile up browser history entries).
+  useEffect(() => {
+    if (isAdminMode || !router.isReady || !urlRunRestored) return;
+    const current = typeof router.query[ATTENDANCE_RUN_PARAM] === 'string' ? router.query[ATTENDANCE_RUN_PARAM] : '';
+    if (current === selectedCourseRunId) return;
+    const query: Record<string, any> = { ...router.query };
+    if (selectedCourseRunId) query[ATTENDANCE_RUN_PARAM] = selectedCourseRunId;
+    else delete query[ATTENDANCE_RUN_PARAM];
+    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+  }, [isAdminMode, selectedCourseRunId, router.isReady, urlRunRestored]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignedLearners = React.useMemo(() => {
     const list: Array<{ nric: string, fullName: string, email: string, source: string }> = [];

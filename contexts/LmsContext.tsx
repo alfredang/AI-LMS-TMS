@@ -869,8 +869,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newQuery: any = { ...router.query, trainerPage: page };
     delete newQuery.courseId;
     delete newQuery.runId;
-    // The grading page's selected class belongs to that page only
+    // The grading and E-Attendance pages' selected class belongs to that page only
     delete newQuery.gradingRunId;
+    delete newQuery.attendanceRunId;
     // Clear stale view param so profile view doesn't persist
     delete newQuery.view;
     pushQueryIfDifferent(newQuery);
