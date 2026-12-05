@@ -152,15 +152,17 @@ interface SessionKpiData {
   manual: number;
   missingEAttendance: string[];
   missingManual: string[];
+  /** Trainers/assessors who signed in on SSG: listed in the E-Attendance table, never counted. */
+  staffSignIns: string[];
   loading: boolean;
 }
 
 /** Three per-session numbers a trainer reconciles: they should all be equal. */
 const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
-  const { eAttendance, enrolments, manual, missingEAttendance, missingManual, loading } = kpis;
+  const { eAttendance, enrolments, manual, missingEAttendance, missingManual, staffSignIns, loading } = kpis;
   const allMatch = !loading && enrolments > 0 && eAttendance === enrolments && manual === enrolments;
   const tiles: Array<{ label: string; value: number; hint: string }> = [
-    { label: 'E-Attendance Taken', value: eAttendance, hint: 'Trainees signed in on SSG for this session' },
+    { label: 'E-Attendance Taken', value: eAttendance, hint: "Trainees signed in on SSG for this session (the trainer's own sign-in is not counted)" },
     { label: 'Confirmed Enrolments', value: enrolments, hint: 'Confirmed SSG enrolments for this class (pending enrolment-form submissions are not counted)' },
     { label: 'Manual Attendance', value: manual, hint: 'Marked present in Manual Attendance Taking' },
   ];
@@ -1507,10 +1509,15 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       if (nric && !enrolled.has(nric)) enrolled.set(nric, trainee?.fullName || trainee?.name || nric);
     }
 
-    // SSG e-attendance for the selected session (trainees only)
+    // SSG e-attendance for the selected session (trainees only; the trainer's sign-in is listed apart)
     const eAttendance = new Set<string>();
+    const staffSignIns = new Set<string>();
     for (const r of attendanceRecords) {
-      if (/trainer|assessor/i.test(String(r?.trainee?.attendeeType || ''))) continue;
+      if (!isTraineeRecord(r)) {
+        const name = String(r?.trainee?.name || '').trim();
+        if (name) staffSignIns.add(name);
+        continue;
+      }
       if (!isPresentStatus(r?.status)) continue;
       const nric = norm(r?.nric || r?.trainee?.id);
       if (nric) eAttendance.add(nric);
@@ -1528,6 +1535,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       manual: manualPresent.size,
       missingEAttendance,
       missingManual,
+      staffSignIns: [...staffSignIns].sort(),
       loading: isLoadingAttendance || isLoadingEnrolments || loadingManualAttendance,
     };
   }, [enrolmentRecords, attendanceRecords, manualAttendance, extraAttendees, isLoadingAttendance, isLoadingEnrolments, loadingManualAttendance]);
@@ -1685,6 +1693,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const dirtyCount = Object.keys(dirty).length;
   const manualBusy = !selectedManualSession || loadingManualAttendance || isLoadingEnrolments || isLoadingAttendance;
   const selectedSessionLabel = labelledSessions.find(s => s.id === selectedManualSession)?.label || '';
+  // E-Attendance table: learners first (numbered, and the header count), then the trainer's own
+  // sign-in, which SSG lists too but which is not a learner's attendance (2026-12-05: "11" in the
+  // header beside "E-Attendance Taken 10" read as an 11th learner).
+  const eAttTrainees = attendanceRecords.filter(isTraineeRecord);
+  const eAttStaff = attendanceRecords.filter(r => !isTraineeRecord(r));
+  const eAttRows = [...eAttTrainees, ...eAttStaff];
 
   return (
     <div className="space-y-5">
@@ -2058,7 +2072,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
         <SectionHeader
           title="E-Attendance"
           subtitle={`SSG e-attendance taken${selectedSessionLabel ? ` · ${selectedSessionLabel}` : ''}`}
-          count={attendanceRecords.length > 0 ? attendanceRecords.length : undefined}
+          count={attendanceRecords.length > 0 ? eAttTrainees.length : undefined}
+          badges={eAttStaff.length > 0 ? (
+            <span className="text-xs text-muted" title="The trainer's own SSG sign-in: listed below the learners, not counted">
+              learner{eAttTrainees.length === 1 ? '' : 's'} + {eAttStaff.length} trainer
+            </span>
+          ) : undefined}
           loading={isLoadingAttendance}
           right={
             <>
@@ -2113,7 +2132,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 </tr>
               ))
             ) : attendanceRecords.length > 0 ? (
-              attendanceRecords.map((record: any, idx: number) => {
+              eAttRows.map((record: any, idx: number) => {
+                const isStaff = idx >= eAttTrainees.length;
                 const nric: string = record.nric || record.trainee?.id || '';
                 const enrolMatch = enrolmentRecords.find((item: any) => {
                   const t = (item?.enrolment ?? item)?.trainee ?? {};
@@ -2125,8 +2145,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 const email = inline.email || looked.email || '—';
                 const phone = inline.phone || looked.phone || '—';
                 return (
-                  <tr key={idx} className="border-b border-default hover:bg-surface-elevated transition-colors">
-                    <td className="px-3 py-3 text-center text-on-surface-secondary">{idx + 1}</td>
+                  <tr key={idx} className={`border-b border-default hover:bg-surface-elevated transition-colors ${isStaff ? 'bg-surface-elevated/60' : ''}`}>
+                    <td className="px-3 py-3 text-center text-on-surface-secondary">{isStaff ? '–' : idx + 1}</td>
                     <td className="px-3 py-3 font-medium text-on-surface whitespace-nowrap">{record.trainee?.name || '—'}</td>
                     <td className="px-3 py-3 text-on-surface-secondary font-mono whitespace-nowrap">
                       {nric
