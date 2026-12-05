@@ -221,6 +221,8 @@ const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
 
 /** URL query param holding the class open on E-Attendance (trainer mode), so a refresh keeps it. */
 const ATTENDANCE_RUN_PARAM = 'attendanceRunId';
+/** URL query param holding the open session tab (SSG session id), so a refresh reopens it. */
+const ATTENDANCE_SESSION_PARAM = 'attendanceSessionId';
 
 const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdminMode = false }) => {
   const router = useRouter();
@@ -713,7 +715,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // No SSG sessions (e.g. the SSG call failed): open the current session from the local list.
   useEffect(() => {
     if (selectedManualSession || isFetchingSessions || sessions.length > 0 || manualSessions.length === 0) return;
-    const current = pickCurrentSession(labelSessions(manualSessions.filter(s => !s.deleted)));
+    const live = manualSessions.filter(s => !s.deleted);
+    const fromUrl = router.query[ATTENDANCE_SESSION_PARAM];
+    const urlSession = typeof fromUrl === 'string' ? live.find(s => s.ssg_session_id === fromUrl) : undefined;
+    const current = urlSession ?? pickCurrentSession(labelSessions(live));
     if (current) selectSessionTab(current);
   }, [manualSessions, sessions.length, isFetchingSessions, selectedManualSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1044,8 +1049,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
         setFetchError('No sessions found for this course run.');
       } else {
         setSessions(fetched);
-        // Open the session running now (else the next one; the last one for a past class)
-        const current = pickCurrentSession(labelSessions(fetched.map(f => ({
+        // Reopen the session the URL names (a refresh keeps the tab), else the session running
+        // now (else the next one; the last one for a past class)
+        const fromUrl = router.query[ATTENDANCE_SESSION_PARAM];
+        const urlSession = typeof fromUrl === 'string' ? fetched.find(f => f.id === fromUrl) : undefined;
+        const current = urlSession ? { id: urlSession.id } : pickCurrentSession(labelSessions(fetched.map(f => ({
           id: f.id, start_date: f.startDate, start_time: f.startTime, end_time: f.endTime,
         })))) ?? { id: fetched[0].id };
         setSelectedSession(current.id);
@@ -1476,17 +1484,21 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     if (match?.courseRunId) selectTrainerClass(match.courseRunId);
   }, [isAdminMode, urlRunRestored, router.isReady, coursesLoading, courses, pendingAttendanceCourseRunId, selectedCourseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep the URL in step with the selected class (replace, so switching classes
-  // does not pile up browser history entries).
+  // Keep the URL in step with the selected class and session tab (replace, so switching
+  // does not pile up browser history entries). While a class's sessions are still loading
+  // (no session yet) the session param is left alone, so a refresh can reopen it.
   useEffect(() => {
     if (isAdminMode || !router.isReady || !urlRunRestored) return;
-    const current = typeof router.query[ATTENDANCE_RUN_PARAM] === 'string' ? router.query[ATTENDANCE_RUN_PARAM] : '';
-    if (current === selectedCourseRunId) return;
+    const q = (k: string) => (typeof router.query[k] === 'string' ? router.query[k] as string : '');
+    const wantSession = selectedCourseRunId ? (selectedSession || q(ATTENDANCE_SESSION_PARAM)) : '';
+    if (q(ATTENDANCE_RUN_PARAM) === selectedCourseRunId && q(ATTENDANCE_SESSION_PARAM) === wantSession) return;
     const query: Record<string, any> = { ...router.query };
     if (selectedCourseRunId) query[ATTENDANCE_RUN_PARAM] = selectedCourseRunId;
     else delete query[ATTENDANCE_RUN_PARAM];
+    if (wantSession) query[ATTENDANCE_SESSION_PARAM] = wantSession;
+    else delete query[ATTENDANCE_SESSION_PARAM];
     router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
-  }, [isAdminMode, selectedCourseRunId, router.isReady, urlRunRestored]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isAdminMode, selectedCourseRunId, selectedSession, router.isReady, urlRunRestored]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignedLearners = React.useMemo(() => {
     const list: Array<{ nric: string, fullName: string, email: string, source: string }> = [];

@@ -718,8 +718,10 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Function to update URL when state changes
   const updateURL = useCallback((view?: View, courseId?: string, runId?: string) => {
     const newQuery: any = { ...router.query };
-    // Leaving Assessment Grading for a page/class: drop its selected class
+    // Leaving Assessment Grading / E-Attendance for a page/class: drop their selected class
     delete newQuery.gradingRunId;
+    delete newQuery.attendanceRunId;
+    delete newQuery.attendanceSessionId;
 
     // Update view in URL
     if (view) {
@@ -872,6 +874,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // The grading and E-Attendance pages' selected class belongs to that page only
     delete newQuery.gradingRunId;
     delete newQuery.attendanceRunId;
+    delete newQuery.attendanceSessionId;
     // Clear stale view param so profile view doesn't persist
     delete newQuery.view;
     pushQueryIfDifferent(newQuery);
