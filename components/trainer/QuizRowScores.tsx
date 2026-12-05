@@ -3,8 +3,9 @@ import { Icon, IconName } from '../ui/Icon';
 
 /**
  * A class's quiz scores, shown on the quiz itself in the Lesson (class page, trainer and
- * staff): a Scores button on the quiz row ("Scores 2/2" = learners who have taken it out
- * of the learners in the class) that opens the list of learners with their best score.
+ * staff): a Scores button on the quiz row ("Scores · 2 of 8 taken" = learners who have taken
+ * it out of the learners in the class; never "2/8", which reads as a score next to the
+ * question count) that opens the list of learners with their best score.
  * Same data as the Quiz Results section (`/api/trainer/class-quiz-results`); every topic's
  * rows share one request per class.
  */
@@ -51,10 +52,10 @@ export const QuizScoresButton: React.FC<{ data: ClassQuizResults | null; quizId:
       onClick={(e) => { e.stopPropagation(); onToggle(); }}
       aria-expanded={open}
       className="btn btn-outline flex-shrink-0 !px-2.5 !py-1 !text-xs gap-1.5"
-      title="Scores of the learners in this class"
+      title={`${taken} of ${data.learners.length} learners in this class have taken this quiz. Click for their scores.`}
     >
       <Icon name={IconName.ClipboardCheck} className="w-4 h-4" />
-      Scores {taken}/{data.learners.length}
+      Scores · {taken} of {data.learners.length} taken
     </button>
   );
 };
