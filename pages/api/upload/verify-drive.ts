@@ -85,7 +85,7 @@ function buildStartDatePrefix(startDate: Date): string {
 async function getCourseRunDetails(courseRunId: string) {
     const result = await pool.query(
         `SELECT cr.start_date, cr.end_date, cr.assigned_trainer_name,
-                c.course_code, c.title as course_title,
+                COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title as course_title,
                 tp.common_name as trainer_common_name
          FROM course_run cr
          JOIN course c ON cr.course_id = c.id
@@ -137,7 +137,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             return res.status(404).json({ success: false, exists: false, error: 'Course Run not found in DB' });
         }
 
-        const effectiveCourseCode = courseCode || runDetails.course_code;
+        const effectiveCourseCode = runDetails.course_code || courseCode;
         const effectiveCourseName = courseName || runDetails.course_title;
         const startDatePrefix = buildStartDatePrefix(new Date(runDetails.start_date));
 

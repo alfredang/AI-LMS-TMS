@@ -252,7 +252,7 @@ async function resolveHomeFolder(
   if (!rootFolderId) return null;
   const run = await pool.query(
     `SELECT to_char(cr.start_date, 'YYYY-MM-DD') AS start_date, to_char(cr.end_date, 'YYYY-MM-DD') AS end_date,
-            cr.assigned_trainer_name, c.course_code, c.title, tp.common_name AS trainer_common_name
+            cr.assigned_trainer_name, COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title, tp.common_name AS trainer_common_name
        FROM course_run cr
        JOIN course c ON c.id = cr.course_id
        LEFT JOIN trainer_profile tp ON tp.user_id = cr.assigned_trainer_id

@@ -5,17 +5,18 @@
  * - `buildCombinedSummaryPdf`: every learner's signed PDF (refreshed first when
  *   out of date) merged into one PDF, in learner-name order: the "Download All"
  *   file and the 7 PM email attachment (which rebuilds every record first).
- * - `saveCombinedToClassFolder`: that PDF in the class folder,
- *   <course> / Assessment Records / <class>, replacing the previous copy, and
- *   viewable by anyone with the link like each learner's own copy. Each
- *   learner's own signed copy stays in <class> / <learner> (summaryRecord.ts).
+ * - `saveCombinedToClassFolder`: that PDF in the class's Assessment Summary
+ *   Records folder, <course> / Assessment Records / <class> / Assessment
+ *   Summary Records, beside every learner's own signed copy (summaryRecord.ts;
+ *   rule: lib/google-drive/classFolderRule.ts), replacing the previous copy,
+ *   viewable by anyone with the link.
  */
 
 import { Readable } from 'stream';
 import { PDFDocument } from 'pdf-lib';
 import pool from '../db';
 import { getDriveClient } from '../google-drive/drive-helpers';
-import { ensureSessionAssessmentFolder } from '../google-drive/assessmentRecordFolder';
+import { ensureClassSummaryRecordsFolder, moveFileIntoFolder } from '../google-drive/assessmentRecordFolder';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { getSummaryRunInfo, listSummaryRecords, regenerateStaleSummaryRecordPdfs, type LearnerSummaryStatus } from './summaryRecord';
 import { combinedFileName } from './summaryRecordEmailRule';
@@ -64,6 +65,8 @@ export interface ClassRunDetails {
   runCode: string | null;
   courseTitle: string | null;
   courseCode: string | null;
+  /** The course's current code: names the course folder on Drive. */
+  folderCourseCode: string | null;
   startDate: string | null;
   endDate: string | null;
   trainerName: string | null;
@@ -79,6 +82,7 @@ export async function getClassRunDetails(courseRunId: string): Promise<ClassRunD
     runCode: r.rows[0]?.course_run_id ? String(r.rows[0].course_run_id) : null,
     courseTitle: run.courseTitle,
     courseCode: run.courseCode,
+    folderCourseCode: run.folderCourseCode,
     startDate: run.startDate,
     endDate: run.endDate,
     trainerName: run.trainerName,
@@ -140,10 +144,13 @@ export async function buildCombinedSummaryPdf(courseRunId: string, opts: { rebui
 }
 
 /**
- * Put the combined PDF in the class folder (<course> / Assessment Records /
- * <class>), replacing the copy saved before so the link stays the same.
+ * Put the combined PDF in the class's Assessment Summary Records folder,
+ * replacing the copy saved before so the link stays the same (a copy saved
+ * before 2026-12-05 in the class folder itself is moved there).
+ * `folderId` is the Assessment Summary Records folder, `classFolderId` the
+ * class folder above it.
  */
-export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<CombinedPdf, 'buffer' | 'fileName'>): Promise<{ fileId: string; fileUrl: string; folderId: string }> {
+export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<CombinedPdf, 'buffer' | 'fileName'>): Promise<{ fileId: string; fileUrl: string; folderId: string; classFolderId: string }> {
   await ensureSummaryBundleTable();
   const details = await getClassRunDetails(courseRunId);
   if (!details) throw new Error('Course run not found');
@@ -151,8 +158,8 @@ export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<C
   if (!rootFolderId) throw new Error('Google Drive Root Folder ID is not configured (Company Setting → Integration → Google)');
 
   const drive = await getDriveClient();
-  const folderId = await ensureSessionAssessmentFolder(drive, rootFolderId, {
-    courseCode: details.courseCode,
+  const { summaryFolderId: folderId, classFolderId } = await ensureClassSummaryRecordsFolder(drive, rootFolderId, {
+    courseCode: details.folderCourseCode,
     courseTitle: details.courseTitle,
     startDate: details.startDate,
     endDate: details.endDate,
@@ -161,7 +168,7 @@ export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<C
   });
 
   const prev = await pool.query(`SELECT file_id, folder_id FROM assessment_summary_record_bundle WHERE course_run_id::text = $1`, [courseRunId]);
-  let fileId: string | null = prev.rows[0]?.folder_id === folderId ? prev.rows[0]?.file_id || null : null;
+  let fileId: string | null = prev.rows[0]?.file_id || null;
   let fileUrl: string | null = null;
   if (fileId) {
     try {
@@ -173,6 +180,7 @@ export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<C
       });
       fileUrl = upd.data.webViewLink || null;
       if (upd.data.trashed) fileId = null;
+      else await moveFileIntoFolder(drive, fileId, folderId);
     } catch (e) {
       console.warn(`ASR bundle: could not update ${fileId}, creating a new copy:`, (e as Error).message);
       fileId = null;
@@ -198,5 +206,5 @@ export async function saveCombinedToClassFolder(courseRunId: string, pdf: Pick<C
             file_name = EXCLUDED.file_name, generated_at = now(), updated_at = now()`,
     [courseRunId, folderId, fileId, fileUrl, pdf.fileName],
   );
-  return { fileId, fileUrl, folderId };
+  return { fileId, fileUrl, folderId, classFolderId };
 }

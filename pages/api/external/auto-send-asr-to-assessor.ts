@@ -45,8 +45,8 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  * one signed Assessment Summary Record, and not emailed before:
  *   1. rebuilds every signed PDF from the template (so each carries the
  *      COMPETENT tick and the latest signatures) and merges them into one PDF;
- *   2. saves that PDF in the class's Assessment Records folder on Drive (each
- *      learner's own copy is already in their learner folder);
+ *   2. saves that PDF in the class's Assessment Summary Records folder on
+ *      Drive, beside each learner's own signed copy (classFolderRule.ts);
  *   3. shares the class folder read-only with every recipient (the PDFs are
  *      already viewable by link), so each link in the email opens for them;
  *   4. emails it to the assessor: the class trainer(s) plus whoever signed the
@@ -173,7 +173,7 @@ async function runInner(options: RunOptions) {
           continue;
         }
 
-        let saved: { fileUrl: string; folderId: string } | null = null;
+        let saved: { fileUrl: string; folderId: string; classFolderId: string } | null = null;
         try {
           saved = await saveCombinedToClassFolder(courseRunId, pdf);
         } catch (e) {
@@ -184,7 +184,9 @@ async function runInner(options: RunOptions) {
         // the PDFs are viewable by link; the class folder is shared with each recipient.
         let sharingErrors: string[] = [];
         if (saved) {
-          sharingErrors = await shareFolderWithRecipients(await getDriveClient(), saved.folderId, asrFolderViewers(recipients));
+          // The class folder, so the trainer also sees the learner folders; its
+          // Assessment Summary Records folder inherits the access.
+          sharingErrors = await shareFolderWithRecipients(await getDriveClient(), saved.classFolderId, asrFolderViewers(recipients));
         }
 
         const input = {
@@ -200,6 +202,7 @@ async function runInner(options: RunOptions) {
             trainerSignDate: l.record?.trainer?.signDate || null,
             fileUrl: l.record?.file?.url || null,
           })),
+          // The class's Assessment Summary Records folder: every learner's ASR and the combined PDF.
           classFolderUrl: saved ? `https://drive.google.com/drive/folders/${saved.folderId}` : null,
           combinedFileUrl: saved?.fileUrl || null,
           companyName,

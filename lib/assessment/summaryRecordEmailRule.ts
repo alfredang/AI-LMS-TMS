@@ -8,8 +8,10 @@
  * the class details (course title, course code, course run ID, assessment
  * date), one line per learner, the Drive folder, and every signed record
  * combined into one PDF. The same combined PDF is saved in the class's
- * Assessment Records folder; each learner's own signed copy stays in their
- * learner folder.
+ * Assessment Summary Records folder (<course> / Assessment Records / <class> /
+ * Assessment Summary Records), beside each learner's own signed copy (user
+ * rule 2026-12-05, lib/google-drive/classFolderRule.ts); the email links that
+ * folder.
  *
  * Every link in the email opens for whoever received it (user rule,
  * 2026-12-04): each learner's signed PDF and the combined PDF can be viewed by
@@ -135,7 +137,7 @@ export function assessorEmailText(input: AssessorEmailInput): string {
   }
   if (input.classFolderUrl) {
     lines.push('');
-    lines.push(`Class folder in Google Drive: ${input.classFolderUrl}`);
+    lines.push(`Assessment Summary Records folder in Google Drive: ${input.classFolderUrl}`);
   }
   lines.push('');
   lines.push('Best regards,');
@@ -174,7 +176,7 @@ ${row('Signed', `learner ${c.learner}/${c.total} · assessor ${c.trainer}/${c.to
 ${learnerRows}
 </table>
 ${input.combinedFileUrl ? `<p><a href="${escapeHtml(input.combinedFileUrl)}">Open all records in one PDF</a></p>` : ''}
-${input.classFolderUrl ? `<p><a href="${escapeHtml(input.classFolderUrl)}">Open the class's Assessment Records folder in Google Drive</a></p>` : ''}
+${input.classFolderUrl ? `<p><a href="${escapeHtml(input.classFolderUrl)}">Open the class's Assessment Summary Records folder in Google Drive</a></p>` : ''}
 <p>Best regards,<br>${escapeHtml(input.companyName)}</p>
 </div>`;
 }

@@ -6,6 +6,10 @@
  * Shared by the manual Assessment Summary Record upload and the e-signed ASR
  * generator so both land in the same learner folder. Class-level files (e.g.
  * documents a trainer posts in Announcements) go in the session folder itself.
+ *
+ * Every class (session) folder is created with its "Assessment Summary
+ * Records" folder, and callers pass the course's CURRENT code (rule:
+ * classFolderRule.ts).
  */
 
 import type { drive_v3 } from 'googleapis';
@@ -16,6 +20,7 @@ import {
     buildSessionFolderName,
     buildStartDatePrefix,
 } from './drive-helpers';
+import { SUMMARY_RECORDS_FOLDER } from './classFolderRule';
 
 export interface AssessmentRecordRun {
     courseCode: string | null;
@@ -26,6 +31,68 @@ export interface AssessmentRecordRun {
     trainerName: string | null;
     /** trainer_profile.common_name, used to match an existing session folder */
     trainerCommonName?: string | null;
+}
+
+/** Anyone with the link can open it (best effort: a failure is logged, not thrown). */
+export async function ensureAnyoneWithLinkCanView(drive: drive_v3.Drive, fileId: string): Promise<string | null> {
+    try {
+        await drive.permissions.create({
+            fileId,
+            supportsAllDrives: true,
+            requestBody: { role: 'reader', type: 'anyone' },
+        });
+        return null;
+    } catch (e) {
+        const message = (e as Error).message || 'sharing failed';
+        console.warn(`Drive sharing: could not make ${fileId} viewable by link:`, message);
+        return message;
+    }
+}
+
+/**
+ * Find or create the class's "Assessment Summary Records" folder, viewable by
+ * anyone with the link (classFolderRule.ts).
+ */
+export async function ensureSummaryRecordsFolder(drive: drive_v3.Drive, classFolderId: string): Promise<string> {
+    const existing = await findSubfolder(drive, classFolderId, SUMMARY_RECORDS_FOLDER);
+    if (existing) return existing;
+    const id = await createSubfolder(drive, classFolderId, SUMMARY_RECORDS_FOLDER);
+    await ensureAnyoneWithLinkCanView(drive, id);
+    return id;
+}
+
+/**
+ * Create a class (session) folder under Assessment Records together with its
+ * Assessment Summary Records folder. Every place that creates a class folder
+ * goes through here.
+ */
+export async function createClassFolder(drive: drive_v3.Drive, assessmentRecordsId: string, name: string): Promise<string> {
+    const classFolderId = await createSubfolder(drive, assessmentRecordsId, name);
+    try {
+        await ensureSummaryRecordsFolder(drive, classFolderId);
+    } catch (e) {
+        // The class folder is what the caller needs; the summary folder is made again when an ASR is saved.
+        console.warn(`Drive: class folder ${classFolderId} created without its ${SUMMARY_RECORDS_FOLDER} folder:`, (e as Error).message);
+    }
+    return classFolderId;
+}
+
+/**
+ * Put an existing file in `folderId` (and only there) when it sits elsewhere,
+ * so a regenerated record keeps its link and still ends up in its home.
+ */
+export async function moveFileIntoFolder(drive: drive_v3.Drive, fileId: string, folderId: string): Promise<void> {
+    const meta = await drive.files.get({ fileId, fields: 'parents', supportsAllDrives: true });
+    const parents = meta.data.parents || [];
+    if (parents.length === 1 && parents[0] === folderId) return;
+    const remove = parents.filter(p => p !== folderId);
+    await drive.files.update({
+        fileId,
+        addParents: parents.includes(folderId) ? undefined : folderId,
+        removeParents: remove.length ? remove.join(',') : undefined,
+        supportsAllDrives: true,
+        fields: 'id',
+    });
 }
 
 async function getOrCreateFolder(drive: drive_v3.Drive, parentId: string, name: string): Promise<string> {
@@ -83,7 +150,7 @@ export async function ensureSessionAssessmentFolder(
             let sessionFolderId = await findSessionFolderByStartDate(
                 drive, assessmentRecordsId, startDatePrefix, run.trainerCommonName || undefined,
             );
-            if (!sessionFolderId) sessionFolderId = await createSubfolder(drive, assessmentRecordsId, sessionFolderName);
+            if (!sessionFolderId) sessionFolderId = await createClassFolder(drive, assessmentRecordsId, sessionFolderName);
             targetParentId = sessionFolderId;
         }
     }
@@ -102,4 +169,18 @@ export async function ensureLearnerAssessmentFolder(
 ): Promise<string> {
     const sessionFolderId = await ensureSessionAssessmentFolder(drive, rootFolderId, run);
     return getOrCreateFolder(drive, sessionFolderId, studentName);
+}
+
+/**
+ * Find or create the class's Assessment Summary Records folder:
+ * <course> / Assessment Records / <class> / Assessment Summary Records.
+ */
+export async function ensureClassSummaryRecordsFolder(
+    drive: drive_v3.Drive,
+    rootFolderId: string,
+    run: AssessmentRecordRun,
+): Promise<{ classFolderId: string; summaryFolderId: string }> {
+    const classFolderId = await ensureSessionAssessmentFolder(drive, rootFolderId, run);
+    const summaryFolderId = await ensureSummaryRecordsFolder(drive, classFolderId);
+    return { classFolderId, summaryFolderId };
 }

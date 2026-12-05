@@ -12,7 +12,7 @@ export const config = { api: { responseLimit: false }, maxDuration: 300 };
  *
  * Every signed Assessment Summary Record of the class in one PDF, for the
  * class's assessor (assigned trainer) and back-office staff. The same file is
- * saved in the class's Assessment Records folder on Drive (best effort; the
+ * saved in the class's Assessment Summary Records folder on Drive (best effort; the
  * download does not wait on a Drive failure there). 404 when nothing is signed.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {

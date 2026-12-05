@@ -10,6 +10,7 @@ import {
     buildSessionFolderName,
     buildStartDatePrefix,
 } from '../../../lib/google-drive/drive-helpers';
+import { createClassFolder, ensureSummaryRecordsFolder } from '../../../lib/google-drive/assessmentRecordFolder';
 
 /**
  * External API — Auto Create Assessment Records
@@ -119,7 +120,7 @@ async function _runAutomationInner() {
         trainer_source: string;
     }>(
         `SELECT cr.id AS db_id, cr.course_run_id,
-                c.title AS course_title, c.course_code,
+                c.title AS course_title, COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code,
                 cr.start_date, cr.end_date,
                 COALESCE(
                     NULLIF((SELECT STRING_AGG(crt.trainer_name, ', ') FROM course_run_trainer crt WHERE crt.course_run_id = cr.id), ''),
@@ -261,8 +262,10 @@ async function _runAutomationInner() {
                 logEntry.status = 'existing';
                 existing++;
                 console.log(`  ✔️ Session folder already exists (${sessionFolderId})`);
+                // Every class folder holds its Assessment Summary Records folder (classFolderRule.ts).
+                await ensureSummaryRecordsFolder(drive, sessionFolderId);
             } else {
-                sessionFolderId = await createSubfolder(drive, assessmentRecordsId, sessionFolderName);
+                sessionFolderId = await createClassFolder(drive, assessmentRecordsId, sessionFolderName);
                 logEntry.status = 'created';
                 created++;
                 console.log(`  ✅ Created session folder: "${sessionFolderName}" (${sessionFolderId})`);

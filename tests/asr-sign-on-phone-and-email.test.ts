@@ -122,7 +122,7 @@ test('the email names the course title, code, run ID and assessment date', () =>
   assert.match(text, /Class Dates: 01\/12\/2026 - 02\/12\/2026/);
   assert.match(text, /Signed by the learner: 1\/2 · by the assessor: 2\/2 · by both: 1\/2/);
   assert.match(text, /2\. Tan Jun Han: learner NOT signed, assessor signed 02\/12\/2026/);
-  assert.match(text, /Class folder in Google Drive: https:\/\/drive.google.com\/drive\/folders\/F/);
+  assert.match(text, /Assessment Summary Records folder in Google Drive: https:\/\/drive.google.com\/drive\/folders\/F/);
   assert.equal(
     assessorEmailSubject('TIA', emailInput),
     '[TIA] Assessment Summary Records - Develop AI Agents with OpenAI Agent Development Kit (1513627)',
