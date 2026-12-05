@@ -350,6 +350,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const selectedCourse = isAdminMode
     ? adminCourse
     : (courses.find(c => c.courseRunId === selectedCourseRunId) ?? null);
+  // The class on screen now, for async results that may land after the trainer switched class
+  const selectedRunCodeRef = useRef<string | undefined>(undefined);
+  selectedRunCodeRef.current = selectedCourse?.courseRunCode;
 
   useEffect(() => {
     fetch('/api/training-provider/uen')
@@ -1165,25 +1168,44 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     return () => clearInterval(t);
   }, [selectedCourseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fetchEnrolments = async (courseRunCode: string, courseOverride?: typeof selectedCourse) => {
+  /**
+   * Load the class's SSG enrolments. `quiet` (used with every e-attendance refresh) keeps the
+   * current list on screen until SSG answers and keeps it when SSG fails: learners are often
+   * enrolled on TPGateway after the class page was opened, and the E-Attendance Check must not
+   * compare fresh e-attendance with an enrolment list from hours ago (run 1522083, 2026-12-05:
+   * 10 e-attendance vs 8 "Confirmed Enrolments" after two same-morning enrolments).
+   */
+  const enrolmentsInFlightRef = useRef(false);
+  const fetchEnrolments = async (courseRunCode: string, courseOverride?: typeof selectedCourse, opts?: { quiet?: boolean }) => {
+    const quiet = !!opts?.quiet;
+    if (quiet && enrolmentsInFlightRef.current) return; // a load is already on its way
+    enrolmentsInFlightRef.current = true;
     fetchEnrolmentRequests((courseOverride ?? selectedCourse)?.courseRunId);
-    setIsLoadingEnrolments(true);
-    setEnrolmentError(null);
-    setEnrolmentRecords([]);
+    if (!quiet) {
+      setIsLoadingEnrolments(true);
+      setEnrolmentError(null);
+      setEnrolmentRecords([]);
+    }
     try {
-      const res = await fetch(`/api/enrolments/by-run?courseRunId=${encodeURIComponent(courseRunCode)}`);
+      const res = await fetch(
+        `/api/enrolments/by-run?courseRunId=${encodeURIComponent(courseRunCode)}&_ts=${Date.now()}`,
+        { cache: 'no-store' }
+      );
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || `Request failed with status ${res.status}`);
       }
       const json = await res.json();
       const records: any[] = Array.isArray(json.data) ? json.data : [];
+      if (quiet && selectedRunCodeRef.current !== courseRunCode) return; // trainer moved to another class
       setEnrolmentRecords(records);
+      if (quiet) setEnrolmentError(null);
       if (records.length > 0) checkLearnerAccounts(records, courseOverride ?? selectedCourse);
     } catch (err) {
-      setEnrolmentError(err instanceof Error ? err.message : 'Failed to fetch enrolments.');
+      if (!quiet) setEnrolmentError(err instanceof Error ? err.message : 'Failed to fetch enrolments.');
     } finally {
-      setIsLoadingEnrolments(false);
+      enrolmentsInFlightRef.current = false;
+      if (!quiet) setIsLoadingEnrolments(false);
     }
   };
 
@@ -1334,6 +1356,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const handleFetchAttendance = async (sessionId: string, courseOverride?: typeof selectedCourse) => {
     const course = courseOverride ?? selectedCourse;
     if (!course || !sessionId) return;
+    // Re-read the enrolments with the e-attendance, so the E-Attendance Check compares like with like
+    if (course.courseRunCode) fetchEnrolments(course.courseRunCode, course, { quiet: true });
     setIsLoadingAttendance(true);
     setAttendanceError(null);
     setAttendanceSuccess(null);
