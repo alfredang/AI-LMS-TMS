@@ -234,6 +234,26 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
 
     useEffect(() => { loadStatus(); }, [loadStatus]);
 
+    // ASR Folder Link: the class's Assessment Summary Records folder on Drive (trainer / staff)
+    const [asrFolder, setAsrFolder] = useState<{ url: string | null; reason: string | null; loading: boolean }>({ url: null, reason: null, loading: false });
+    const loadAsrFolder = useCallback(async () => {
+        if (!courseRunUuid || isLearner) return;
+        setAsrFolder(prev => ({ ...prev, loading: true }));
+        try {
+            const res = await fetch(`/api/assessments/summary-record?courseRunId=${encodeURIComponent(courseRunUuid)}&folder=1`);
+            const json = await res.json().catch(() => null);
+            setAsrFolder({
+                url: res.ok && json?.success ? json.folderUrl || null : null,
+                reason: res.ok && json?.success ? json.reason || null : (json?.error || 'The folder could not be found'),
+                loading: false,
+            });
+        } catch {
+            setAsrFolder({ url: null, reason: 'The folder could not be found. Check your connection.', loading: false });
+        }
+    }, [courseRunUuid, isLearner]);
+
+    useEffect(() => { if (isTrainerSide) loadAsrFolder(); }, [isTrainerSide, loadAsrFolder]);
+
     // While the class QR code is on screen, keep the signed counts current.
     useEffect(() => {
         if (!showClassQr) return;
@@ -683,8 +703,32 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
                                     <Icon name={downloading ? IconName.Spinner : IconName.Download} className={`w-3.5 h-3.5 ${downloading ? 'animate-spin' : ''}`} />
-                                    {downloading ? 'Preparing…' : `Download All (${learners.filter(l => l.record?.learner || l.record?.trainer).length})`}
+                                    {downloading ? 'Preparing…' : `Download ASR (${learners.filter(l => l.record?.learner || l.record?.trainer).length})`}
                                 </button>
+                                {/* The class's Assessment Summary Records folder on Google Drive */}
+                                {asrFolder.url ? (
+                                    <a
+                                        href={asrFolder.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="Open the class's Assessment Summary Records folder in Google Drive (every learner's signed record and the combined PDF)"
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-lg border border-default bg-surface text-primary hover:bg-surface-hover transition-colors"
+                                    >
+                                        <Icon name={IconName.Folder} className="w-3.5 h-3.5" />
+                                        ASR Folder Link
+                                    </a>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={loadAsrFolder}
+                                        disabled={asrFolder.loading}
+                                        title={asrFolder.reason || 'Find the class\'s Assessment Summary Records folder in Google Drive'}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-lg border border-default bg-surface text-muted hover:bg-surface-hover transition-colors disabled:opacity-60"
+                                    >
+                                        <Icon name={asrFolder.loading ? IconName.Spinner : IconName.Folder} className={`w-3.5 h-3.5 ${asrFolder.loading ? 'animate-spin' : ''}`} />
+                                        {asrFolder.loading ? 'Finding folder…' : 'ASR Folder Link'}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => signAsTrainer(unsignedLearners, true)}

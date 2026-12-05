@@ -2,6 +2,7 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { isAssignedTrainer, isStaff, requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { alsoSignSubmissions } from '@lib/assessment/assessorSignOff';
+import { getClassSummaryRecordsFolderLink } from '@lib/assessment/summaryRecordFolderLink';
 import { getAssessorRecord } from '@lib/assessment/signSubmissions';
 import {
   clearSummaryRecordSignature,
@@ -32,6 +33,10 @@ const todayIso = () => new Date().toISOString().slice(0, 10);
  *   signature images of the records the caller may see (`signatures`, by
  *   learner user id) so the page can show who signed with what.
  *
+ * GET ?courseRunId=<uuid>&folder=1
+ *   Class trainer / staff: the link to the class's Assessment Summary Records
+ *   folder on Drive (`folderUrl`, or null with a `reason`).
+ *
  * POST { courseRunId, learnerUserId?, party?, signDate?, signed? }
  *   party 'learner' → the caller signs the Candidate block of their own
  *                     record (must be enrolled in the run).
@@ -56,6 +61,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const courseRunId = typeof req.query.courseRunId === 'string' ? req.query.courseRunId.trim() : '';
       const learnerUserId = typeof req.query.learnerUserId === 'string' ? req.query.learnerUserId.trim() : '';
       if (!courseRunId) return res.status(400).json({ success: false, error: 'courseRunId is required' });
+
+      // folder=1: the class's Assessment Summary Records folder on Drive (ASR Folder Link)
+      if (req.query.folder === '1') {
+        if (!(await requireCourseRunTrainer(auth, res, courseRunId))) return;
+        const link = await getClassSummaryRecordsFolderLink(courseRunId);
+        return res.status(200).json({ success: true, folderUrl: link.url, reason: link.reason || null });
+      }
 
       const run = await getSummaryRunInfo(courseRunId);
       if (!run) return res.status(404).json({ success: false, error: 'Course run not found' });
