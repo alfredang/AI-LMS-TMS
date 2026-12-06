@@ -329,6 +329,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinLoading, setCheckinLoading]            = useState(false);
   const [checkinError, setCheckinError]                = useState<string | null>(null);
   const [checkinZoom, setCheckinZoom]                  = useState(false);
+  // Side by side: SSG's own e-attendance page (its QR changes every 15 s) in a window on the left
+  // half of the screen, the Manual Attendance QR on the right half of this one.
+  const [checkinSplit, setCheckinSplit]                = useState(false);
+  const [ssgWindowBlocked, setSsgWindowBlocked]        = useState(false);
   const [checkinCopied, setCheckinCopied]              = useState(false);
   // 'class': the class-wide Manual Attendance QR (top card; the clock picks the session).
   // 'session': the QR of the selected session tab.
@@ -498,7 +502,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     if (!checkinZoom && !checkinOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (checkinZoom) setCheckinZoom(false); else setCheckinOpen(false);
+      if (checkinZoom) { setCheckinZoom(false); setCheckinSplit(false); } else setCheckinOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1578,16 +1582,29 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       ? `https://www.myskillsfuture.gov.sg/spface/splogin/select-session?course-run-code=${digitalAttendanceId}`
       : `https://www.myskillsfuture.gov.sg/api/take-attendance/${digitalAttendanceId}`;
 
-  // Take Attendance dialog: the class's SSG e-attendance QR (when its Digital Attendance ID is
-  // known) on the left and the Manual Attendance QR on the right, so one projected screen serves
-  // both (trainers used to open SSG's page, choose Trainer to show its QR, then come back here for
-  // the manual one). The SSG QR encodes the class's SSG attendance link (the page that asks
-  // Trainee / Trainer), as the staff app does; "Open SSG page" still shows SSG's own QR.
-  const ssgQrUrl = digitalAttendanceId ? attendanceLinkUrl('qr') : '';
-  const qrPanels = [
-    ...(ssgQrUrl ? [{ key: 'ssg', label: 'SSG E-Attendance', url: ssgQrUrl, hint: 'Choose Trainee, then sign in with Singpass' }] : []),
-    { key: 'manual', label: 'Manual Attendance', url: checkinUrl, hint: 'Sign and check in' },
-  ];
+  // Take Attendance side by side. SSG's e-attendance QR cannot be copied or embedded: it changes
+  // every 15 seconds and SSG's page refuses to load in a frame (X-Frame-Options: DENY). So SSG's own
+  // page opens in a browser window on the left half of the screen (the trainer chooses Trainer there
+  // to show the live QR) and this page shows the Manual Attendance QR on the right half.
+  const ssgPageUrl = digitalAttendanceId ? attendanceLinkUrl('qr') : '';
+  const openSsgSideBySide = () => {
+    if (!ssgPageUrl) return;
+    const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
+    const left = scr.availLeft ?? 0;
+    const top = scr.availTop ?? 0;
+    const width = Math.floor(scr.availWidth / 2);
+    const height = scr.availHeight;
+    // Opened blank first so the SSG page gets no handle on this one (opener cleared), then sent to SSG.
+    const win = window.open('about:blank', 'ssg-e-attendance', `popup=yes,left=${left},top=${top},width=${width},height=${height}`);
+    if (win) {
+      try { win.opener = null; } catch { /* already cross-origin */ }
+      win.location.href = ssgPageUrl;
+      win.focus();
+    }
+    setSsgWindowBlocked(!win);
+    setCheckinSplit(true);
+    setCheckinZoom(true);
+  };
 
   // Auto-select course run when navigating from CourseDetail E-Attendance link
   useEffect(() => {
@@ -3119,7 +3136,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             role="dialog"
             aria-modal="true"
             aria-labelledby="take-attendance-title"
-            className={`relative w-full ${ssgQrUrl ? 'max-w-3xl' : 'max-w-md'} max-h-[95vh] overflow-y-auto rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4`}
+            className={`relative w-full max-w-md max-h-[95vh] overflow-y-auto rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4`}
             onClick={e => e.stopPropagation()}
           >
             <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">{checkinTitle}</h3>
@@ -3130,30 +3147,31 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               </div>
             )}
             <p className="text-lg font-semibold text-blue-400">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-            {/* SSG e-attendance QR on the left, the Manual Attendance QR on its right (one screen to project) */}
-            <div className={`grid gap-4 ${ssgQrUrl ? 'sm:grid-cols-2' : ''}`}>
-              {qrPanels.map(panel => (
-                <div key={panel.key} className="flex flex-col items-center gap-2">
-                  {ssgQrUrl && <p className="text-base font-semibold text-on-surface">{panel.label}</p>}
-                  {panel.key === 'manual' && checkinLoading ? (
-                    <div className="w-64 h-64 rounded-xl flex items-center justify-center" style={{ background: '#ffffff' }}>
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-                    </div>
-                  ) : panel.key === 'manual' && checkinError ? (
-                    <p className="text-sm text-danger py-10">{checkinError}</p>
-                  ) : panel.url ? (
-                    <button type="button" onClick={() => setCheckinZoom(true)} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={qrSrc(panel.url, 600)} alt={`${panel.label} QR code`} width={240} height={240} />
-                    </button>
-                  ) : null}
-                  {ssgQrUrl && <p className="text-xs text-muted">{panel.hint}</p>}
-                  {panel.key === 'ssg' && (
-                    <a href={panel.url} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline">Open SSG page</a>
-                  )}
-                </div>
-              ))}
-            </div>
+            {checkinLoading ? (
+              <div className="w-64 h-64 mx-auto rounded-xl flex items-center justify-center" style={{ background: '#ffffff' }}>
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+              </div>
+            ) : checkinError ? (
+              <p className="text-sm text-danger py-10">{checkinError}</p>
+            ) : checkinUrl ? (
+              <button type="button" onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={qrSrc(checkinUrl, 600)} alt="Manual Attendance QR code" width={240} height={240} />
+              </button>
+            ) : null}
+            {ssgPageUrl && (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  disabled={!checkinUrl}
+                  onClick={openSsgSideBySide}
+                  className="btn btn-primary w-full disabled:opacity-50"
+                >
+                  Show SSG QR side by side
+                </button>
+                <p className="text-xs text-muted">Opens SSG&apos;s e-attendance page on the left (choose Trainer for its live QR) with this QR on the right.</p>
+              </div>
+            )}
             {checkinUrl && (
               <input
                 type="text"
@@ -3176,7 +3194,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               <button
                 type="button"
                 disabled={!checkinUrl}
-                onClick={() => setCheckinZoom(true)}
+                onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }}
                 className="px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors disabled:opacity-50"
               >
                 Full screen
@@ -3196,33 +3214,41 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Check-in QR code full screen"
-          onClick={() => setCheckinZoom(false)}
-          className="fixed inset-0 z-[60] bg-black/90 flex flex-col items-center justify-center gap-4 p-6 cursor-zoom-out"
+          aria-label="Manual Attendance QR code full screen"
+          onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+          className="fixed inset-0 z-[60] bg-black/90 flex cursor-zoom-out"
         >
           <button
             type="button"
-            onClick={() => setCheckinZoom(false)}
-            className="absolute top-4 right-4 p-2 rounded-full text-white bg-white/10 hover:bg-white/25 transition-colors"
+            onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+            className="absolute top-4 right-4 z-10 p-2 rounded-full text-white bg-white/10 hover:bg-white/25 transition-colors"
             aria-label="Close full screen QR code"
           >
             <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
-          <h2 className="text-2xl md:text-4xl font-bold text-white text-center">{checkinTitle}</h2>
-          <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-          <div className="flex flex-wrap items-start justify-center gap-6">
-            {qrPanels.filter(p => p.url).map(panel => (
-              <div key={panel.key} className="flex flex-col items-center gap-2">
-                {ssgQrUrl && <p className="text-lg md:text-2xl font-semibold text-on-primary">{panel.label}</p>}
-                <div className="p-4 md:p-6 rounded-2xl" style={{ background: '#ffffff' }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={qrSrc(panel.url, 1000)} alt={`${panel.label} QR code`} style={{ width: ssgQrUrl ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', height: ssgQrUrl ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
-                </div>
-              </div>
-            ))}
+          {/* Side by side: SSG's own window covers the left half; this half says what belongs there. */}
+          {checkinSplit && (
+            <div className="w-1/2 flex flex-col items-center justify-center gap-4 p-8 border-r border-strong text-center cursor-default" onClick={e => e.stopPropagation()}>
+              <p className="text-2xl md:text-3xl font-semibold text-on-primary">SSG E-Attendance</p>
+              <p className="text-base md:text-lg text-on-primary max-w-md">
+                {ssgWindowBlocked
+                  ? 'The browser blocked the SSG window. Allow pop-ups for this site, then open it again.'
+                  : 'SSG\u2019s page opens in its own window on this side. Choose Trainer there to show its live QR, which changes every 15 seconds.'}
+              </p>
+              <button type="button" onClick={openSsgSideBySide} className="btn btn-primary">Open SSG window again</button>
+            </div>
+          )}
+          <div className={`${checkinSplit ? 'w-1/2' : 'w-full'} flex flex-col items-center justify-center gap-4 p-6`}>
+            <h2 className="text-2xl md:text-4xl font-bold text-white text-center">{checkinTitle}</h2>
+            <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
+            {checkinSplit && <p className="text-lg md:text-2xl font-semibold text-on-primary">Manual Attendance</p>}
+            <div className="p-4 md:p-6 rounded-2xl" style={{ background: '#ffffff' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', height: checkinSplit ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+            </div>
+            {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
+            <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>
           </div>
-          {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
-          <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>
         </div>
       )}
 
