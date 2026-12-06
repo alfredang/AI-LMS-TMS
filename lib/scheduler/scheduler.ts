@@ -424,6 +424,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-course-availability',
         },
         {
+            id: 'sync_myskillsfuture_listings',
+            name: 'Sync MySkillsFuture Funding Listings',
+            description: 'Daily: reads the public MySkillsFuture page of every WSQ, CASL and IBF course (current TGS code) and caches its SSG funding tags (SFC, SFEC, MCES, Course Fee Grant, IBF-STS ...), SkillsFuture initiative tags (PSEA, Free AI Sub) and the course runs open for application there. Learner → Browse Courses shows these as funding badges and "Apply on MySkillsFuture" links. A failed page keeps the last good listing. Runs daily at 6:45 AM SGT.',
+            cron_expression: '45 6 * * *', // 6:45 AM SGT daily
+            api_endpoint: '/api/external/sync-myskillsfuture-listings',
+        },
+        {
             id: 'funding_renewal_reminder',
             name: 'Funding Renewal Reminder Email',
             description: 'Daily email listing funded courses whose funding validity has expired or expires within 1 month and are not yet marked as renewed on the Course Funding Validity page. Recipients come from the FUNDING_REMINDER_RECIPIENTS env var (comma-separated); tenants without it log a skipped run. No email is sent when nothing is pending. Runs daily at 8:00 AM SGT.',
@@ -602,6 +609,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('funding_renewal_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/funding-renewal-reminder');
+            return runAutomation();
+        });
+        directHandlers.set('sync_myskillsfuture_listings', async () => {
+            const { runAutomation } = await import('../../pages/api/external/sync-myskillsfuture-listings');
             return runAutomation();
         });
         directHandlers.set('sync_course_availability', async () => {

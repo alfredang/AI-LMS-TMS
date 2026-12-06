@@ -36,6 +36,7 @@ export enum View {
   FinanceManagement = 'financeManagement',
   BillingHistory = 'billingHistory',
   CertificateHistory = 'certificateHistory',
+  BrowseCourses = 'browseCourses',
   SsgApiSummary = 'ssgApiSummary',
   WorkflowGuides = 'workflowGuides',
   FeedbackForm = 'feedbackForm',

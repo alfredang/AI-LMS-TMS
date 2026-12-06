@@ -88,6 +88,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 ## Features
 
 ### Learner Features
+- **Browse Courses** (sidebar, in place of My Profile, which stays in the header's profile menu) — every active WSQ, CASL and IBF course, newest course code first: title, code, duration (hours and days), **funding badges** (SFC, SFEC, PSEA, UTAP, MCES, Course Fee Grant, IBF-STS, ETSS, Absentee Payroll, Workfare and **Free AI Subscription**), the **funding validity** period (amber within 3 months of the end, red once expired) and the upcoming SSG course runs (an **Apply on SSG** link on each class open for application on MySkillsFuture; classes the learner is in are marked *Enrolled*). Keyword search (title, code, TSC, domain, run ID, funding), course type filter (WSQ / CASL / IBF), a "with upcoming classes only" switch and sorting by code, title or next class date. Learners **star favourite courses**, see the courses they have **attended**, and KPI cards count Courses Attended, Courses Started, Favourites and Active Courses (a course counts as started once the class has begun and attended once its last day arrives; membership follows `classMemberSql()`). Each course links to **Register on Website** (our course page), **Apply on MySkillsFuture** and the **Grant Calculator**, which opens with the course title and code filled in and the learner's date of birth from their profile (when it is missing the learner enters it). Active = a WSQ/CASL/IBF course with an upcoming run, or whose approval is not rejected or expired; the SSG availability status never hides a course. Badges come from the course's MySkillsFuture listing (UTAP from `course.is_utap_eligible`; the course's own funding flags until the listing is cached). Code in `lib/learner/browseCourses.ts`, `lib/learner/fundingBadges.ts`, `pages/api/learner/browse-courses.ts`, `pages/api/learner/course-favourites.ts` (table `learner_course_favourite`) and `components/learner/BrowseCoursesView.tsx`
 - Course browsing and enrollment
 - Courseware access — Learner Guide, Learner Slides, Activities/Lab, Lab Simulator, Practice Exam and SkillsFuture link cards, unlocked from 8:30 AM SGT on the course start date (a card shows only when the course has that link)
 - Progress tracking through learning units and subtopics
@@ -275,6 +276,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 - **Course Run Date Sync** — Automatic synchronization of dates with SSG
 - **Enrolment Backfill** — Batch sync of enrollment data from SSG
 - **Trainer WhatsApp Notifications** — Rate-gated queue consumed by the external WhatsApp Business agent: invitation/reminder nudges (max 5/day, 10:00–13:00 SGT) and upcoming-class reminders composed from the LMS record 3 days ahead (max 7/day, 13:00–17:00 SGT). An accepted trainer RSVP excludes every reminder with the same TGS and class date, and acceptance is checked again immediately before release. The channels use non-overlapping windows, all messages are ≥15 minutes apart, and a read-only `confirmed-classes` feed supplies authoritative class data.
+- **Sync MySkillsFuture Funding Listings** — daily 6:45 AM SGT (`sync_myskillsfuture_listings`): reads the public MySkillsFuture page of every WSQ, CASL and IBF course (current TGS code) and caches in `course_msf_listing` its SSG funding tags (SFC, SFEC, MCES, Course Fee Grant, IBF-STS …), SkillsFuture initiative tags (PSEA, Free AI Sub) and the course runs open for application, for Browse Courses. A page that fails keeps the last good listing. `POST /api/external/sync-myskillsfuture-listings` runs it on demand (`dryRun`, `courseCodes`); parser in `lib/ssg/myskillsfutureListingParse.ts`
 - **Funding Renewal Reminder** — Daily 8:00 AM SGT email listing funded courses whose funding validity has expired or expires within 1 month and are not yet marked renewed on the Course Funding Validity page (recipients via `FUNDING_REMINDER_RECIPIENTS`; nothing pending → no email)
 - **Auto-Send Emails** — Configurable auto-send for proforma invoices, confirmation emails, invoices, receipts, certificates, and thank-you emails
 
@@ -294,7 +296,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 
 | Role | Description | Key Permissions |
 |------|-------------|-----------------|
-| **Learner** | Course participants | Enroll in courses, track progress, submit assessments, download certificates, raise support tickets |
+| **Learner** | Course participants | Browse active WSQ/CASL/IBF courses with funding and upcoming classes, star favourites, enroll in courses, track progress, submit assessments, download certificates, raise support tickets |
 | **Trainer** | Course instructors | View, publish assessments for, and grade only their assigned classes; take attendance; access Ed Tools and GenAI tools. Can also hold Learner (dual-role flag) to attend courses |
 | **Developer** | Course developers | Create and edit course content, assessments, learning materials, SEO metadata generation |
 | **Admin** | System administrators | Full class management, trainer/learner assignment, TPG management, certificate generation, ticket system, workflow guides |
@@ -347,6 +349,7 @@ POST /api/external/backfill-enrollments   # Execute enrollment backfill
 POST /api/external/wsq-submit-runs        # Create specific course runs in SSG (previews unless confirm:true)
 GET  /api/external/wsq-schedule-gap       # What course runs are missing, and why
 GET  /api/external/wsq-sync-status        # Outcome of the last schedule sync
+POST /api/external/sync-myskillsfuture-listings  # Refresh cached MySkillsFuture funding listings (dryRun, courseCodes)
 POST /api/external/create-course-run      # BROKEN (27 Aug 2026) — SSG rejects the payload shape. Use wsq-submit-runs.
 ```
 
