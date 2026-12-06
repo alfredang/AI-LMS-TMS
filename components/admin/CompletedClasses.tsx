@@ -6,6 +6,7 @@ import { Icon, IconName } from '../ui/Icon';
 import { useLms } from '@contexts/LmsContext';
 import { authService } from '@lib/services/authService';
 import { AdminPage } from '@app-types';
+import ClassRecordsPanel from './ClassRecordsPanel';
 
 interface CompletedClass {
   id: string;
@@ -68,6 +69,24 @@ const CompletedClasses: React.FC = () => {
   });
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [loading, setLoading] = useState(true);
+  // Rows opened to show the class's records (attendance sheet, ASRs, learners, trainers)
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const toggleExpand = (id: string) => setExpandedIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  // The table is wider than the screen; size an expanded panel to the visible part of it.
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const [wrapWidth, setWrapWidth] = useState(0);
+  useEffect(() => {
+    const el = tableWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWrapWidth(el.clientWidth));
+    ro.observe(el);
+    setWrapWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, [loading, completedClasses.length]);
 
   // Sync from SSG modal state
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -761,10 +780,10 @@ const CompletedClasses: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
-              <table className="divide-y divide-default" style={{ tableLayout: 'fixed', width: '1850px' }}>
+            <div className="overflow-x-auto" ref={tableWrapRef}>
+              <table className="divide-y divide-default" style={{ tableLayout: 'fixed', width: '1890px' }}>
                 <colgroup>
-                  <col style={{ width: '90px' }} />
+                  <col style={{ width: '130px' }} />
                   <col style={{ width: '420px' }} />
                   <col style={{ width: '160px' }} />
                   <col style={{ width: '110px' }} />
@@ -793,8 +812,14 @@ const CompletedClasses: React.FC = () => {
                 </thead>
                 <tbody className="bg-surface divide-y divide-default">
                   {completedClasses.map((classItem: any, index) => (
-                    <tr key={classItem.courseRunId || index} className="border-b dark:border-gray-700 hover:bg-surface-hover">
-                      <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseRunId}</td>
+                    <React.Fragment key={classItem.id || classItem.courseRunId || index}>
+                    <tr className={`border-b dark:border-gray-700 hover:bg-surface-hover ${expandedIds.has(classItem.id) ? 'bg-surface-hover' : ''}`}>
+                      <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">
+                        <button type="button" onClick={() => toggleExpand(classItem.id)} title="Show the records for this class" aria-expanded={expandedIds.has(classItem.id)} className={`mr-2 inline-flex items-center justify-center w-5 h-5 rounded border align-middle transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 ${expandedIds.has(classItem.id) ? 'bg-info-bg border-blue-300 text-primary dark:border-blue-700' : 'bg-surface-elevated border-strong text-on-surface-secondary hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300'}`}>
+                          <svg className={`w-3.5 h-3.5 transition-transform ${expandedIds.has(classItem.id) ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" /></svg>
+                        </button>
+                        {classItem.courseRunId}
+                      </td>
                       <td className="px-4 py-2 text-sm font-medium overflow-hidden text-ellipsis"><button type="button" onClick={() => handleViewDetails(classItem)} className="text-left text-primary hover:underline">{classItem.courseTitle}</button></td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseCode}</td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm">
@@ -842,6 +867,17 @@ const CompletedClasses: React.FC = () => {
                         </Button>
                       </td>
                     </tr>
+                    {expandedIds.has(classItem.id) && (
+                      <tr className="bg-surface-elevated border-b border-default">
+                        {/* sticky-left so the panel stays in view on the wide, scrolling table */}
+                        <td colSpan={11} className="px-6 py-4">
+                          <div className="sticky left-6" style={{ maxWidth: wrapWidth ? `${wrapWidth - 48}px` : undefined }}>
+                            <ClassRecordsPanel courseRunUuid={classItem.id} compact />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>

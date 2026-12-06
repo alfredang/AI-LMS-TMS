@@ -7,6 +7,7 @@ import { AdminPage } from '@app-types';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import SessionRescheduleModal from './SessionRescheduleModal';
+import ClassRecordsPanel from './ClassRecordsPanel';
 import SearchableSelect from '../ui/SearchableSelect';
 import { maskNricFirstDigits } from '@utils/index';
 import { extractCourseRun, normalizeCourseRunResponse } from '@/lib/ssg/course-run-response';
@@ -143,8 +144,10 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         }
     }, [courseToEdit?.virtualMeetingProvider, trainingProviderProfile]);
 
-    // Tab state for navigation
-    const [activeTab, setActiveTab] = useState<'courseRun' | 'sessions' | 'enrollments' | 'trainer' | 'assessment' | 'rescheduling'>('courseRun');
+    // Tab state for navigation. Opened from Completed Classes, Class Details starts on the
+    // class's records (signed attendance sheet, ASRs, learners, trainers).
+    const openOnRecords = viewOnly && classListReturnTo === AdminPage.CompletedClasses;
+    const [activeTab, setActiveTab] = useState<'courseRun' | 'sessions' | 'enrollments' | 'trainer' | 'assessment' | 'records' | 'rescheduling'>(openOnRecords ? 'records' : 'courseRun');
     const [assessmentLinks, setAssessmentLinks] = useState<{
         courseTitle?: string | null;
         courseCode?: string | null;
@@ -2297,7 +2300,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
             automaticallyFetchedCourseRef.current = fetchKey;
             fetchCourseRunData(runId);
             fetchCourseSessions(runId, refNumber);
-            setActiveTab('courseRun'); // Auto-switch to Course Run tab for data population
+            setActiveTab(openOnRecords ? 'records' : 'courseRun'); // Auto-switch to Course Run tab for data population
         }
     }, [
         courseToEdit?.id,
@@ -2438,7 +2441,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
             {isEditMode && (
                 <div className="border-b border-default mb-6">
                     <nav className="-mb-px flex space-x-8">
-                        {(['courseRun', 'sessions', 'enrollments', 'trainer', 'assessment', 'rescheduling'] as const).map(tab => (
+                        {(['courseRun', 'sessions', 'enrollments', 'trainer', 'assessment', 'records', 'rescheduling'] as const).map(tab => (
                             <button
                                 key={tab}
                                 onClick={() => setActiveTab(tab)}
@@ -2448,7 +2451,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                         : 'border-transparent text-muted hover:text-on-surface hover:border-gray-300 dark:hover:border-gray-500'
                                 }`}
                             >
-                                {tab === 'courseRun' ? 'Course Run' : tab === 'sessions' ? 'Sessions' : tab === 'enrollments' ? 'Enrolled Learners' : tab === 'trainer' ? 'Trainer' : tab === 'assessment' ? 'Assessment' : 'Rescheduling'}
+                                {tab === 'courseRun' ? 'Course Run' : tab === 'sessions' ? 'Sessions' : tab === 'enrollments' ? 'Enrolled Learners' : tab === 'trainer' ? 'Trainer' : tab === 'assessment' ? 'Assessment' : tab === 'records' ? 'Class Records' : 'Rescheduling'}
                             </button>
                         ))}
                     </nav>
@@ -4648,6 +4651,16 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                                 </p>
                             </div>
                         )}
+                    </FormSection>
+                )}
+
+                {/* Class Records Tab — signed attendance sheet, ASRs, learners and trainers */}
+                {isEditMode && activeTab === 'records' && courseToEdit?.id && (
+                    <FormSection title="Class Records">
+                        <p className="text-sm text-muted mb-4">
+                            The class's signed attendance sheet and Assessment Summary Records, its trainers and every learner in the class.
+                        </p>
+                        <ClassRecordsPanel courseRunUuid={courseToEdit.id} />
                     </FormSection>
                 )}
 

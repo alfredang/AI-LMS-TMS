@@ -1,9 +1,12 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classMemberSql } from '@lib/enrolment/classMembership';
+import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 
 // GET ?courseRunId=UUID
-// Returns enrolled learners for a course run
+// Returns the learners in a class (rule: classMemberSql, lib/enrolment/classMembership.ts —
+// a Cancelled TPGateway enrolment still counts when the learner attended or self-registered)
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -15,6 +18,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    await ensureClassMembershipTables();
     const result = await pool.query(
       `SELECT
          au.id AS user_id,
@@ -32,7 +36,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
        JOIN app_user au ON au.id = e.user_id
        LEFT JOIN learner_profile lp ON lp.user_id = au.id
        WHERE e.course_run_id = $1
-         AND LOWER(COALESCE(e.enrolment_status, '')) NOT IN ('admin removed', 'cancelled', 'withdrawn')
+         AND ${classMemberSql('e')}
        ORDER BY au.full_name ASC`,
       [courseRunId]
     );
