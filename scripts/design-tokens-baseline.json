@@ -153,7 +153,7 @@
   "components/trainer/StatToolsPage.tsx": 2,
   "components/trainer/SustainabilityToolsPage.tsx": 2,
   "components/trainer/SwdaEnrolmentSection.tsx": 5,
-  "components/trainer/TrainerAttendanceDashboard.tsx": 10,
+  "components/trainer/TrainerAttendanceDashboard.tsx": 7,
   "components/trainer/TrainerMyClasses.tsx": 9,
   "components/trainer/TrainerPayoutTable.tsx": 6,
   "components/trainer/TrainerSidebar.tsx": 20,

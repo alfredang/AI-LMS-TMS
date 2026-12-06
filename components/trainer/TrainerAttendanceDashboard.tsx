@@ -3139,7 +3139,17 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             className={`relative w-full max-w-md max-h-[95vh] overflow-y-auto rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4`}
             onClick={e => e.stopPropagation()}
           >
-            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">{checkinTitle}</h3>
+            <button
+              type="button"
+              disabled={!checkinUrl}
+              onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }}
+              title="Show full screen"
+              aria-label="Show the Manual Attendance QR full screen"
+              className="absolute top-3 right-3 p-2 rounded-xl border-2 border-primary text-primary hover:bg-info-bg transition-colors disabled:opacity-50"
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M11 8v6M8 11h6M19 11a8 8 0 11-16 0 8 8 0 0116 0z" /></svg>
+            </button>
+            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface px-10">{checkinTitle}</h3>
             {checkinMode === 'class' && selectedCourse?.courseRunCode && (
               <div className="inline-block rounded-xl border-2 border-primary bg-info-bg px-5 py-2">
                 <p className="text-xs font-semibold tracking-widest uppercase text-primary">Course Run ID</p>
@@ -3169,7 +3179,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 >
                   Show SSG QR side by side
                 </button>
-                <p className="text-xs text-muted">Opens SSG&apos;s e-attendance page on the left (choose Trainer for its live QR) with this QR on the right.</p>
+                <p className="text-xs text-muted">Learners do both: 1. SSG e-attendance (Singpass sign-in) on the left, 2. Manual attendance (signature and check-in) on the right. Choose Trainer on SSG&apos;s page for its live QR.</p>
               </div>
             )}
             {checkinUrl && (
@@ -3193,14 +3203,6 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               </button>
               <button
                 type="button"
-                disabled={!checkinUrl}
-                onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }}
-                className="px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors disabled:opacity-50"
-              >
-                Full screen
-              </button>
-              <button
-                type="button"
                 onClick={() => setCheckinOpen(false)}
                 className="px-4 py-2 rounded-lg border border-blue-500 text-sm font-medium text-blue-400 hover:bg-blue-500/10 transition-colors"
               >
@@ -3216,12 +3218,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           aria-modal="true"
           aria-label="Manual Attendance QR code full screen"
           onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
-          className="fixed inset-0 z-[60] bg-black/90 flex cursor-zoom-out"
+          className="fixed inset-0 z-[60] bg-background/90 backdrop-blur-sm flex cursor-zoom-out"
         >
           <button
             type="button"
             onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
-            className="absolute top-4 right-4 z-10 p-2 rounded-full text-white bg-white/10 hover:bg-white/25 transition-colors"
+            className="absolute top-4 right-4 z-10 p-2 rounded-full border-2 border-strong bg-surface text-on-surface hover:bg-surface-hover transition-colors"
             aria-label="Close full screen QR code"
           >
             <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -3229,8 +3231,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           {/* Side by side: SSG's own window covers the left half; this half says what belongs there. */}
           {checkinSplit && (
             <div className="w-1/2 flex flex-col items-center justify-center gap-4 p-8 border-r border-strong text-center cursor-default" onClick={e => e.stopPropagation()}>
-              <p className="text-2xl md:text-3xl font-semibold text-on-primary">SSG E-Attendance</p>
-              <p className="text-base md:text-lg text-on-primary max-w-md">
+              <p className="text-2xl md:text-3xl font-bold text-on-surface">1. SSG E-Attendance</p>
+              <p className="text-lg md:text-xl font-semibold text-primary">Learners sign in with Singpass</p>
+              <p className="text-base md:text-lg text-on-surface-secondary max-w-md">
                 {ssgWindowBlocked
                   ? 'The browser blocked the SSG window. Allow pop-ups for this site, then open it again.'
                   : 'SSG\u2019s page opens in its own window on this side. Choose Trainer there to show its live QR, which changes every 15 seconds.'}
@@ -3238,16 +3241,26 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               <button type="button" onClick={openSsgSideBySide} className="btn btn-primary">Open SSG window again</button>
             </div>
           )}
-          <div className={`${checkinSplit ? 'w-1/2' : 'w-full'} flex flex-col items-center justify-center gap-4 p-6`}>
-            <h2 className="text-2xl md:text-4xl font-bold text-white text-center">{checkinTitle}</h2>
-            <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-            {checkinSplit && <p className="text-lg md:text-2xl font-semibold text-on-primary">Manual Attendance</p>}
-            <div className="p-4 md:p-6 rounded-2xl" style={{ background: '#ffffff' }}>
+          <div className={`${checkinSplit ? 'w-1/2' : 'w-full'} flex flex-col items-center justify-center gap-2 md:gap-3 p-6 text-center overflow-y-auto`}>
+            {checkinSplit
+              ? <p className="text-2xl md:text-3xl font-bold text-on-surface">2. Manual Attendance</p>
+              : <p className="text-base md:text-xl font-semibold text-primary">{checkinTitle}</p>}
+            {checkinSplit
+              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners sign and check in</p>
+              : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
+            {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
+            <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
+            <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', height: checkinSplit ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', height: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', imageRendering: 'pixelated' }} />
             </div>
-            {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
-            <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>
+            {selectedCourse?.courseRunCode && (
+              <div className="rounded-2xl border-4 border-primary bg-surface px-8 py-2">
+                <p className="text-sm md:text-xl font-semibold tracking-widest uppercase text-on-surface">Course Run ID</p>
+                <p className="text-3xl md:text-5xl font-bold text-on-surface">{selectedCourse.courseRunCode}</p>
+              </div>
+            )}
+            <p className="text-xs md:text-base text-on-surface-secondary break-all max-w-3xl">{checkinUrl}</p>
           </div>
         </div>
       )}
