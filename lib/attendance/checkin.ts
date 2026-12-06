@@ -98,6 +98,8 @@ export interface CheckinContext {
   runEnd: string | null;
   sessionLabel: string;
   sessionDate: string; // YYYY-MM-DD or ''
+  /** The class's first session: the QR page reads "Register on TMS and Take Attendance". */
+  firstSession: boolean;
   status: CheckinStatus;
 }
 
@@ -161,7 +163,7 @@ export async function loadCheckinContext(token: string, now: Date = new Date()):
     runStart: row.run_start,
     runEnd: row.run_end,
   };
-  if (!me) return { ...base, sessionId: '', sessionLabel: '', sessionDate: '', status: 'no_session' };
+  if (!me) return { ...base, sessionId: '', sessionLabel: '', sessionDate: '', firstSession: false, status: 'no_session' };
 
   const today = sgtNow(now).date;
   const sessionDate = me.isoDate;
@@ -170,7 +172,7 @@ export async function loadCheckinContext(token: string, now: Date = new Date()):
   if (sessionDate && sessionDate > today) status = 'not_yet';
   else if (lastDay && today > addDays(lastDay, 1)) status = 'closed';
 
-  return { ...base, sessionId: me.id, sessionLabel: me.label, sessionDate, status };
+  return { ...base, sessionId: me.id, sessionLabel: me.label, sessionDate, firstSession: labelled[0]?.id === me.id, status };
 }
 
 export interface RosterPerson {

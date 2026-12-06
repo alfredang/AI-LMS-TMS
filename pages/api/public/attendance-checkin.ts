@@ -45,6 +45,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         success: true,
         status: ctx.status,
         classWide: ctx.classWide,
+        firstSession: ctx.firstSession,
         hours: CHECKIN_HOURS_TEXT,
         course: { title: ctx.title, code: ctx.courseCode, courseRunId: ctx.runCode },
         session: { label: ctx.sessionLabel, date: ctx.sessionDate },

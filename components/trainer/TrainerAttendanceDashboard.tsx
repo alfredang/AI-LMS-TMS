@@ -334,6 +334,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // 'session': the QR of the selected session tab.
   const [checkinMode, setCheckinMode]                  = useState<'class' | 'session'>('session');
   const [checkinSessionText, setCheckinSessionText]    = useState('');
+  // The class's first session: learners register on the TMS as they check in.
+  const [checkinFirst, setCheckinFirst]                = useState(false);
+  const checkinTitle = checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
   // Manual Attendance signatures of the selected session + sheet downloads
   const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string; source?: string } | null>(null);
   const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string; source?: string }>>([]);
@@ -1155,6 +1158,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Could not load the check-in QR');
       setCheckinUrl(`${window.location.origin}${json.path}`);
+      setCheckinFirst(!!json.firstSession);
       setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
     } catch (err) {
       setCheckinError(err instanceof Error ? err.message : 'Could not load the check-in QR');
@@ -1256,6 +1260,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     if (!selectedManualSession) return;
     setCheckinMode('session');
     setCheckinSessionText('');
+    setCheckinFirst(false);
     setCheckinOpen(true);
     setCheckinUrl('');
     setCheckinError(null);
@@ -1266,6 +1271,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Could not load the check-in QR');
       setCheckinUrl(`${window.location.origin}${json.path}`);
+      setCheckinFirst(!!json.firstSession);
     } catch (err) {
       setCheckinError(err instanceof Error ? err.message : 'Could not load the check-in QR');
     } finally {
@@ -1571,6 +1577,17 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     type === 'qr'
       ? `https://www.myskillsfuture.gov.sg/spface/splogin/select-session?course-run-code=${digitalAttendanceId}`
       : `https://www.myskillsfuture.gov.sg/api/take-attendance/${digitalAttendanceId}`;
+
+  // Take Attendance dialog: the class's SSG e-attendance QR (when its Digital Attendance ID is
+  // known) on the left and the Manual Attendance QR on the right, so one projected screen serves
+  // both (trainers used to open SSG's page, choose Trainer to show its QR, then come back here for
+  // the manual one). The SSG QR encodes the class's SSG attendance link (the page that asks
+  // Trainee / Trainer), as the staff app does; "Open SSG page" still shows SSG's own QR.
+  const ssgQrUrl = digitalAttendanceId ? attendanceLinkUrl('qr') : '';
+  const qrPanels = [
+    ...(ssgQrUrl ? [{ key: 'ssg', label: 'SSG E-Attendance', url: ssgQrUrl, hint: 'Choose Trainee, then sign in with Singpass' }] : []),
+    { key: 'manual', label: 'Manual Attendance', url: checkinUrl, hint: 'Sign and check in' },
+  ];
 
   // Auto-select course run when navigating from CourseDetail E-Attendance link
   useEffect(() => {
@@ -3102,10 +3119,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             role="dialog"
             aria-modal="true"
             aria-labelledby="take-attendance-title"
-            className="relative w-full max-w-md rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4"
+            className={`relative w-full ${ssgQrUrl ? 'max-w-3xl' : 'max-w-md'} max-h-[95vh] overflow-y-auto rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4`}
             onClick={e => e.stopPropagation()}
           >
-            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">Take Attendance</h3>
+            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">{checkinTitle}</h3>
             {checkinMode === 'class' && selectedCourse?.courseRunCode && (
               <div className="inline-block rounded-xl border-2 border-primary bg-info-bg px-5 py-2">
                 <p className="text-xs font-semibold tracking-widest uppercase text-primary">Course Run ID</p>
@@ -3113,25 +3130,29 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               </div>
             )}
             <p className="text-lg font-semibold text-blue-400">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-            <p className="text-sm text-on-surface-secondary">
-              {checkinMode === 'class'
-                ? 'One QR for the whole class — no login. Learners enter name, email, contact (optional) and sign; the session is picked by the clock. A learner not yet in this class is registered on their first check-in, and their details are filled in on the next scan. The trainer chooses Trainer and signs.'
-                : 'Learners scan this to check in for this session — no login. They enter name, email, contact (optional) and sign. A learner not yet in this class is registered automatically on their first check-in. The trainer chooses Trainer and signs.'}
-            </p>
-            <p className="text-xs text-warning">This marks Manual Attendance in the LMS. Learners still take SSG e-attendance with the SSG QR code.</p>
-            <div className="flex justify-center">
-              {checkinLoading ? (
-                <div className="w-64 h-64 rounded-xl bg-white flex items-center justify-center">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
+            {/* SSG e-attendance QR on the left, the Manual Attendance QR on its right (one screen to project) */}
+            <div className={`grid gap-4 ${ssgQrUrl ? 'sm:grid-cols-2' : ''}`}>
+              {qrPanels.map(panel => (
+                <div key={panel.key} className="flex flex-col items-center gap-2">
+                  {ssgQrUrl && <p className="text-base font-semibold text-on-surface">{panel.label}</p>}
+                  {panel.key === 'manual' && checkinLoading ? (
+                    <div className="w-64 h-64 rounded-xl flex items-center justify-center" style={{ background: '#ffffff' }}>
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+                    </div>
+                  ) : panel.key === 'manual' && checkinError ? (
+                    <p className="text-sm text-danger py-10">{checkinError}</p>
+                  ) : panel.url ? (
+                    <button type="button" onClick={() => setCheckinZoom(true)} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={qrSrc(panel.url, 600)} alt={`${panel.label} QR code`} width={240} height={240} />
+                    </button>
+                  ) : null}
+                  {ssgQrUrl && <p className="text-xs text-muted">{panel.hint}</p>}
+                  {panel.key === 'ssg' && (
+                    <a href={panel.url} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline">Open SSG page</a>
+                  )}
                 </div>
-              ) : checkinError ? (
-                <p className="text-sm text-danger py-10">{checkinError}</p>
-              ) : checkinUrl ? (
-                <button type="button" onClick={() => setCheckinZoom(true)} title="Show full screen" className="bg-white p-4 rounded-xl cursor-zoom-in">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={qrSrc(checkinUrl, 600)} alt={`Check-in QR code for ${checkinMode === 'class' ? 'this class' : selectedSessionLabel}`} width={240} height={240} />
-                </button>
-              ) : null}
+              ))}
             </div>
             {checkinUrl && (
               <input
@@ -3187,11 +3208,18 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           >
             <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
-          <h2 className="text-2xl md:text-4xl font-bold text-white text-center">Take Attendance</h2>
+          <h2 className="text-2xl md:text-4xl font-bold text-white text-center">{checkinTitle}</h2>
           <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-          <div className="bg-white p-4 md:p-6 rounded-2xl">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrSrc(checkinUrl, 1000)} alt={`Check-in QR code for ${checkinMode === 'class' ? 'this class' : selectedSessionLabel}`} style={{ width: 'min(68vh, 86vw)', height: 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+          <div className="flex flex-wrap items-start justify-center gap-6">
+            {qrPanels.filter(p => p.url).map(panel => (
+              <div key={panel.key} className="flex flex-col items-center gap-2">
+                {ssgQrUrl && <p className="text-lg md:text-2xl font-semibold text-on-primary">{panel.label}</p>}
+                <div className="p-4 md:p-6 rounded-2xl" style={{ background: '#ffffff' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={qrSrc(panel.url, 1000)} alt={`${panel.label} QR code`} style={{ width: ssgQrUrl ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', height: ssgQrUrl ? 'min(62vh, 42vw)' : 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+                </div>
+              </div>
+            ))}
           </div>
           {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
           <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>

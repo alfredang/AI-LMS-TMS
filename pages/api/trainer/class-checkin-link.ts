@@ -7,7 +7,7 @@ import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * GET ?courseRunId=<course_run.id> → { path: '/checkin/<class token>', session, hours }
+ * GET ?courseRunId=<course_run.id> → { path: '/checkin/<class token>', session, firstSession, hours }
  * The class-wide Manual Attendance QR (E-Attendance page, top card, beside the SSG QR): one QR
  * for the whole class; the clock picks the session a learner is checked into. `session` is the
  * session open right now (null outside the check-in hours). Only the class's assigned trainers
@@ -26,6 +26,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       success: true,
       path: `/checkin/${token}`,
       session: ctx && ctx.status !== 'no_session' ? ctx.sessionLabel : null,
+      firstSession: !!ctx?.firstSession,
       hours: CHECKIN_HOURS_TEXT,
     });
   } catch (err: any) {

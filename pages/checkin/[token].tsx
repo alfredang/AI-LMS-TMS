@@ -11,9 +11,12 @@ import SignaturePad, { type SignaturePadHandle } from '../../components/attendan
 //    email code. A returning learner's phone number alone finds them.
 //  - Trainer: the class's trainer signs the session (same record as "Sign as Trainer" on the
 //    E-Attendance page); they are never added as a learner.
-// The Course Run ID, session, date and time are filled in from the QR. The phone's browser
-// remembers the details it checked in with (localStorage, never sent anywhere else) to pre-fill
-// the next session. The signature prints on the signed attendance sheet. This marks the class's
+// Course Title, Course Code, Course Run ID, session, date and time are filled in from the QR.
+// The phone's browser remembers the name and email it checked in with (localStorage, never sent
+// anywhere else): from the next scan the page shows them filled in, so the learner only signs and
+// taps Check In ("Not you?" opens the full form). The class's first session is titled
+// "Register on TMS and Take Attendance" (learners are registered as they check in); later ones
+// "Take Attendance". The signature prints on the signed attendance sheet. This marks the class's
 // attendance in the LMS only; SSG e-attendance is still taken with the SSG QR.
 
 type Status = 'open' | 'not_yet' | 'closed' | 'no_session';
@@ -21,6 +24,7 @@ type Role = 'learner' | 'trainer';
 interface Ctx {
   status: Status;
   classWide: boolean;
+  firstSession?: boolean;
   hours: string;
   course: { title: string; code: string | null; courseRunId: string };
   session: { label: string; date: string };
@@ -70,6 +74,8 @@ export default function CheckinPage() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  // Details remembered on this phone: show them filled in, so the learner only signs.
+  const [remembered, setRemembered] = useState(false);
   const [clock, setClock] = useState<{ date: string; time: string }>({ date: '', time: '' });
   const honeypot = useRef<HTMLInputElement>(null);
   const lastLookup = useRef('');
@@ -95,7 +101,10 @@ export default function CheckinPage() {
   useEffect(() => {
     const p = loadProfiles();
     setProfiles(p);
-    if (!router.query.new && p.length) fill(p[0]);
+    if (!router.query.new && p.length) {
+      fill(p[0]);
+      setRemembered(!!(p[0].name && p[0].email));
+    }
   }, [router.query.new]);
 
   // Returning learner: the phone number finds them on this class. The email comes back masked.
@@ -164,8 +173,12 @@ export default function CheckinPage() {
   };
 
   const again = () => {
-    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); lastLookup.current = '';
+    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); setRemembered(false); lastLookup.current = '';
   };
+  const notMe = () => {
+    setRemembered(false); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); lastLookup.current = '';
+  };
+  const heading = ctx?.firstSession ? 'Register on TMS and Take Attendance' : 'Take Attendance';
 
   let body: React.ReactNode;
   if (loadError) {
@@ -212,6 +225,16 @@ export default function CheckinPage() {
     const isTrainer = role === 'trainer';
     body = (
       <form onSubmit={submit} className="space-y-4" autoComplete="on">
+        {remembered ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3">
+              <ReadOnly label={isTrainer ? 'Name (Trainer)' : 'Name'} value={name} />
+              <ReadOnly label="Email" value={email} />
+            </div>
+            <button type="button" onClick={notMe} className="text-sm text-primary hover:underline">Not you? Change details</button>
+          </div>
+        ) : (
+        <>
         <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-surface-elevated border border-default" role="radiogroup" aria-label="I am checking in as">
           {(['learner', 'trainer'] as Role[]).map(r => (
             <button
@@ -248,10 +271,14 @@ export default function CheckinPage() {
             </p>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3">
-          <ReadOnly label="Session" value={ctx.session.label} />
+        </>
+        )}
+        <ReadOnly label="Course Title" value={ctx.course.title} />
+        <div className="grid grid-cols-[3fr_2fr] gap-3">
+          <ReadOnly label="Course Code" value={ctx.course.code || ''} />
           <ReadOnly label="Course Run ID" value={ctx.course.courseRunId} />
         </div>
+        <ReadOnly label="Session" value={ctx.session.label} />
         <div className="grid grid-cols-2 gap-3">
           <ReadOnly label="Date" value={clock.date} />
           <ReadOnly label="Time" value={clock.time} />
@@ -271,11 +298,6 @@ export default function CheckinPage() {
         <button type="submit" disabled={busy} className="w-full btn btn-primary py-3 text-base font-semibold disabled:opacity-50">
           {busy ? 'Checking in…' : 'Check In'}
         </button>
-        <p className="text-xs text-muted">
-          {isTrainer
-            ? 'Trainer: your signature is saved for this session and prints on the attendance sheet.'
-            : 'First time? You are registered for this class when you check in. This does not replace the SSG e-attendance: scan the SSG QR code too if your trainer shows it.'}
-        </p>
       </form>
     );
   }
@@ -283,15 +305,16 @@ export default function CheckinPage() {
   return (
     <>
       <Head>
-        <title>Class Check-in</title>
+        <title>{heading}</title>
         <meta name="robots" content="noindex" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
       <div className="min-h-screen bg-background py-6 px-4">
         <div className="max-w-md mx-auto bg-surface rounded-xl border border-default shadow p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-bold text-on-surface">Class Check-in</h1>
-            {ctx && (
+            <h1 className="text-2xl font-bold text-on-surface">{heading}</h1>
+            {/* The form shows the course in its own fields; other screens name it here. */}
+            {ctx && (ctx.status !== 'open' || done) && (
               <>
                 <p className="text-base font-semibold text-on-surface mt-1">{ctx.course.title}</p>
                 {ctx.course.code && <p className="text-sm text-muted">Course Code: {ctx.course.code}</p>}
