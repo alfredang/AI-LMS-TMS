@@ -180,6 +180,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/restore-stray-assessment-files',
         },
         {
+            id: 'sync_attendance_sheets',
+            name: 'Save Attendance Sheets to Drive',
+            description: 'Hourly: for every class with Manual Attendance marked today or yesterday, or a check-in, mark or signature in the last 3 hours, saves the signed attendance sheet of each session, the combined sheet (one page per class day) and the Excel workbook to the class\'s Assessment Summary Records folder on Google Drive (<course> / Assessment Records / <class>), updating the same files in place. Unchanged files are skipped.',
+            cron_expression: '40 * * * *', // hourly at :40
+            api_endpoint: '/api/external/sync-attendance-sheets',
+        },
+        {
             id: 'auto_create_learners',
             name: 'Auto Create Learner Accounts',
             description: 'Automatically creates learner accounts and enrolment records for classes starting tomorrow.',
@@ -473,6 +480,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('restore_stray_assessment_files', async () => {
             const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
+            return runAutomation();
+        });
+        directHandlers.set('sync_attendance_sheets', async () => {
+            const { runAutomation } = await import('../../pages/api/external/sync-attendance-sheets');
             return runAutomation();
         });
         directHandlers.set('auto_create_learners', async () => {

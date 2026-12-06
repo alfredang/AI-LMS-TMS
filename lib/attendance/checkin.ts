@@ -3,7 +3,8 @@ import { enrolLearner } from '../learner/selfEnrolment';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
-import { labelSessions, sgtNow, toIsoDate } from './sessionLabel';
+import { labelSessions, pickCheckinSession, sgtNow, toIsoDate } from './sessionLabel';
+import { findRunTrainerByEmail, saveSignature } from './signatures';
 
 // Take Attendance QR (E-Attendance page → session tabs). One QR per session: it encodes
 // /checkin/<token>, where <token> is a random value stored on that course_session row, so the
@@ -44,10 +45,49 @@ export async function getSessionCheckinToken(sessionId: string): Promise<{ token
   return row ? { token: row.checkin_token, courseRunId: row.course_run_id } : null;
 }
 
-export type CheckinStatus = 'open' | 'not_yet' | 'closed';
+// Class-wide Take Attendance QR (E-Attendance page, top card): one QR for the whole class,
+// /checkin/<class token>. The clock picks the session (pickCheckinSession), so the trainer can
+// leave one QR on the screen or print it. A separate table keeps course_run itself untouched.
+let classEnsured: Promise<void> | null = null;
+function ensureClassCheckinTable(): Promise<void> {
+  if (!classEnsured) {
+    classEnsured = pool.query(`
+      CREATE TABLE IF NOT EXISTS course_run_checkin (
+        course_run_id uuid PRIMARY KEY,
+        token         text NOT NULL UNIQUE,
+        created_at    timestamptz NOT NULL DEFAULT now()
+      );
+    `).then(() => undefined).catch((err) => { classEnsured = null; throw err; });
+  }
+  return classEnsured;
+}
+
+/** The class's check-in token (class-wide QR), created on first use. Null when the class does not exist. */
+export async function getClassCheckinToken(courseRunId: string): Promise<string | null> {
+  await ensureClassCheckinTable();
+  const exists = (await pool.query(`SELECT 1 FROM course_run WHERE id = $1`, [courseRunId])).rowCount;
+  if (!exists) return null;
+  const r = await pool.query<{ token: string }>(
+    `INSERT INTO course_run_checkin (course_run_id, token)
+     VALUES ($1, replace(gen_random_uuid()::text, '-', ''))
+     ON CONFLICT (course_run_id) DO UPDATE SET course_run_id = EXCLUDED.course_run_id
+     RETURNING token`,
+    [courseRunId]
+  );
+  return r.rows[0]?.token || null;
+}
+
+/**
+ * 'no_session': the class-wide QR was scanned when no session of the class is open
+ * (outside CHECKIN_HOURS_TEXT, or a day the class does not run).
+ */
+export type CheckinStatus = 'open' | 'not_yet' | 'closed' | 'no_session';
 
 export interface CheckinContext {
+  /** '' when status is 'no_session'. */
   sessionId: string;
+  /** The link is the class-wide QR (session picked by the clock). */
+  classWide: boolean;
   runUuid: string;
   runCode: string;
   courseId: string;
@@ -66,41 +106,52 @@ const addDays = (iso: string, n: number) => {
   return dt.toISOString().slice(0, 10);
 };
 
-/** The session behind a check-in token, or null for an unknown/removed session or class. */
-export async function loadCheckinContext(token: string): Promise<CheckinContext | null> {
+const RUN_SQL = `
+  SELECT cr.id AS course_run_id, cr.course_run_id AS run_code, cr.course_id,
+         cr.start_date::text AS run_start, cr.end_date::text AS run_end,
+         c.title, COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code
+    FROM course_run cr
+    JOIN course c ON c.id = cr.course_id
+   WHERE cr.id = $1
+     AND COALESCE(cr.is_deleted, false) = false
+     AND cr.class_status IS DISTINCT FROM 'Cancelled'`;
+
+/**
+ * The session behind a check-in token, or null for an unknown/removed session or class.
+ * A session token (per-session QR) marks that session; a class token (class-wide QR) marks the
+ * session open right now, or comes back with status 'no_session'.
+ */
+export async function loadCheckinContext(token: string, now: Date = new Date()): Promise<CheckinContext | null> {
   if (!CHECKIN_TOKEN_RE.test(token)) return null;
   await ensureCheckinColumn();
-  const row = (await pool.query(
-    `SELECT s.id AS session_id, s.course_run_id, s.start_date, s.start_time, s.end_time,
-            cr.course_run_id AS run_code, cr.course_id, cr.start_date::text AS run_start, cr.end_date::text AS run_end,
-            c.title, COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code
-       FROM course_session s
-       JOIN course_run cr ON cr.id = s.course_run_id
-       JOIN course c ON c.id = cr.course_id
-      WHERE s.checkin_token = $1
-        AND COALESCE(s.deleted, false) = false
-        AND COALESCE(cr.is_deleted, false) = false
-        AND cr.class_status IS DISTINCT FROM 'Cancelled'`,
+  await ensureClassCheckinTable();
+
+  let runId: string | null = null;
+  let sessionId: string | null = null;
+  const bySession = (await pool.query(
+    `SELECT id, course_run_id FROM course_session WHERE checkin_token = $1 AND COALESCE(deleted, false) = false`,
     [token]
   )).rows[0];
+  if (bySession) {
+    runId = bySession.course_run_id;
+    sessionId = bySession.id;
+  } else {
+    runId = (await pool.query(`SELECT course_run_id FROM course_run_checkin WHERE token = $1`, [token])).rows[0]?.course_run_id || null;
+  }
+  if (!runId) return null;
+  const row = (await pool.query(RUN_SQL, [runId])).rows[0];
   if (!row) return null;
 
   const siblings = (await pool.query(
     `SELECT id, start_date, start_time, end_time FROM course_session
       WHERE course_run_id = $1 AND COALESCE(deleted, false) = false`,
-    [row.course_run_id]
+    [runId]
   )).rows;
-  const me = labelSessions(siblings).find(s => s.id === row.session_id);
+  const labelled = labelSessions(siblings);
+  const me = sessionId ? labelled.find(s => s.id === sessionId) || null : pickCheckinSession(labelled, now);
 
-  const today = sgtNow().date;
-  const sessionDate = toIsoDate(row.start_date);
-  const lastDay = [toIsoDate(row.run_end), sessionDate].filter(Boolean).sort().pop() || '';
-  let status: CheckinStatus = 'open';
-  if (sessionDate && sessionDate > today) status = 'not_yet';
-  else if (lastDay && today > addDays(lastDay, 1)) status = 'closed';
-
-  return {
-    sessionId: row.session_id,
+  const base = {
+    classWide: !bySession,
     runUuid: row.course_run_id,
     runCode: String(row.run_code || '').trim(),
     courseId: row.course_id,
@@ -108,13 +159,20 @@ export async function loadCheckinContext(token: string): Promise<CheckinContext 
     courseCode: row.course_code || null,
     runStart: row.run_start,
     runEnd: row.run_end,
-    sessionLabel: me?.label || '',
-    sessionDate,
-    status,
   };
+  if (!me) return { ...base, sessionId: '', sessionLabel: '', sessionDate: '', status: 'no_session' };
+
+  const today = sgtNow(now).date;
+  const sessionDate = me.isoDate;
+  const lastDay = [toIsoDate(row.run_end), sessionDate].filter(Boolean).sort().pop() || '';
+  let status: CheckinStatus = 'open';
+  if (sessionDate && sessionDate > today) status = 'not_yet';
+  else if (lastDay && today > addDays(lastDay, 1)) status = 'closed';
+
+  return { ...base, sessionId: me.id, sessionLabel: me.label, sessionDate, status };
 }
 
-interface RosterPerson {
+export interface RosterPerson {
   nric: string | null;
   name: string;
   email: string | null;
@@ -126,7 +184,7 @@ const digitsOf = (v: unknown) => String(v ?? '').replace(/\D+/g, '');
 const normName = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Everyone on the class: SSG enrolments, local enrolments and enrolment requests, merged per person. */
-async function loadRoster(runUuid: string, runCode: string): Promise<RosterPerson[]> {
+export async function loadRoster(runUuid: string, runCode: string): Promise<RosterPerson[]> {
   await ensureClassMembershipTables();
   await ensureEnrolmentDetailRequestTable();
   const rows = (await pool.query(
@@ -209,14 +267,49 @@ export interface CheckinResult {
   /** Masked: shown on the success page so the learner knows which email signs them in. */
   email?: string;
   byPhone?: boolean;
+  trainer?: boolean;
+  signed?: boolean;
+}
+
+/**
+ * The class's trainer checks in from the same QR form (Trainer option): their signature is saved
+ * as the trainer signature of the session. They are never registered or marked as a learner.
+ */
+export async function trainerCheckIn(
+  ctx: CheckinContext,
+  input: { name: string; email: string; signature: Buffer }
+): Promise<CheckinResult> {
+  const closed = statusMessage(ctx);
+  if (closed) return { ok: false, message: closed };
+  const trainer = await findRunTrainerByEmail(ctx.runUuid, input.email);
+  if (!trainer) {
+    return { ok: false, message: 'This email is not the trainer of this class. Please use the email of your trainer account, or choose Learner.' };
+  }
+  const name = trainer.name || input.name;
+  await saveSignature({
+    courseRunId: ctx.runUuid, sessionId: ctx.sessionId, role: 'trainer', userId: trainer.userId,
+    name, email: input.email, png: input.signature, via: 'checkin',
+  });
+  return { ok: true, message: 'You are checked in as the trainer. Your signature is saved for this session.', name, trainer: true };
+}
+
+function statusMessage(ctx: CheckinContext): string | null {
+  if (ctx.status === 'no_session') return 'No session is open for check-in right now.';
+  if (ctx.status === 'not_yet') return 'Check-in for this session is not open yet.';
+  if (ctx.status === 'closed') return 'Check-in for this class has closed. Please speak to your trainer.';
+  return null;
 }
 
 export async function publicCheckIn(
   ctx: CheckinContext,
-  input: { name: string; email: string; phone: string }
+  input: { name: string; email: string; phone: string; signature?: Buffer | null }
 ): Promise<CheckinResult> {
-  if (ctx.status === 'not_yet') return { ok: false, message: 'Check-in for this session is not open yet.' };
-  if (ctx.status === 'closed') return { ok: false, message: 'Check-in for this class has closed. Please speak to your trainer.' };
+  const closed = statusMessage(ctx);
+  if (closed) return { ok: false, message: closed };
+  // The class's own trainer signs as the trainer, never as a learner.
+  if (input.email && await findRunTrainerByEmail(ctx.runUuid, input.email)) {
+    return { ok: false, message: 'You are the trainer of this class, so you are not checked in as a learner. Choose Trainer to sign for this session.' };
+  }
 
   const roster = await loadRoster(ctx.runUuid, ctx.runCode);
   const email = input.email.trim().toLowerCase();
@@ -290,10 +383,25 @@ export async function publicCheckIn(
     ).catch((e) => console.warn('[checkin] phone save failed:', e?.message));
   }
 
+  // The finger signature for this session (a later one replaces it); it prints on the attendance sheet.
+  let signed = false;
+  if (input.signature) {
+    const sigEmail = person?.email || email || null;
+    await saveSignature({
+      courseRunId: ctx.runUuid, sessionId: ctx.sessionId, role: 'learner',
+      key: sigEmail || key, attendanceKey: key, userId, name, email: sigEmail,
+      png: input.signature, via: 'checkin',
+    });
+    signed = true;
+  }
+
   const already = prev?.is_present === true;
   return {
     ok: true,
-    message: already ? 'You are already checked in for this session.' : 'You are checked in.',
+    signed,
+    message: already
+      ? (signed ? 'You were already checked in for this session. Your signature is saved.' : 'You are already checked in for this session.')
+      : (signed ? 'You are checked in and your signature is saved. Thank you!' : 'You are checked in.'),
     name,
     registered,
     already,

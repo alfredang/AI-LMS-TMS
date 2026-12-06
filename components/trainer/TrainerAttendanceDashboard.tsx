@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useLms } from '../../contexts/LmsContext';
 import { useTrainerCourses } from '../../hooks/useTrainerCourses';
-import { labelSessions, pickCurrentSession } from '../../lib/attendance/sessionLabel';
+import { labelSessions, pickCurrentSession, CHECKIN_HOURS_TEXT } from '../../lib/attendance/sessionLabel';
+import SignaturePad, { type SignaturePadHandle } from '../attendance/SignaturePad';
 import {
   buildEnrolmentUploadRows, UPLOAD_TEMPLATE_SHEET, UPLOAD_TEMPLATE_URL,
 } from '../../lib/ssg/enrolmentUploadTemplate';
@@ -324,6 +325,19 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinError, setCheckinError]                = useState<string | null>(null);
   const [checkinZoom, setCheckinZoom]                  = useState(false);
   const [checkinCopied, setCheckinCopied]              = useState(false);
+  // 'class': the class-wide Manual Attendance QR (top card; the clock picks the session).
+  // 'session': the QR of the selected session tab.
+  const [checkinMode, setCheckinMode]                  = useState<'class' | 'session'>('session');
+  const [checkinSessionText, setCheckinSessionText]    = useState('');
+  // Manual Attendance signatures of the selected session + sheet downloads
+  const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string } | null>(null);
+  const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string }>>([]);
+  const [signOpen, setSignOpen]                        = useState(false);
+  const [signBusy, setSignBusy]                        = useState(false);
+  const [signError, setSignError]                      = useState<string | null>(null);
+  const signPad                                        = useRef<SignaturePadHandle | null>(null);
+  const [sheetBusy, setSheetBusy]                      = useState<string | null>(null);
+  const [sheetMsg, setSheetMsg]                        = useState<{ type: 'success' | 'error'; text: string; url?: string } | null>(null);
   const [loadingManualSessions, setLoadingManualSessions] = useState(false);
   const [loadingManualAttendance, setLoadingManualAttendance] = useState(false);
   const [savingAttendance, setSavingAttendance]        = useState(false);
@@ -851,9 +865,16 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       if (document.visibilityState !== 'visible' || savingAttendance) return;
       refreshManualQuiet(selectedManualSession);
       refreshSessionCounts(runId);
+      fetchSignatures(selectedManualSession);
     }, checkinOpen ? 8000 : 20000);
     return () => clearInterval(t);
   }, [selectedManualSession, checkinOpen, savingAttendance, selectedCourse?.courseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setTrainerSig(null);
+    setLearnerSigs([]);
+    if (selectedManualSession) fetchSignatures(selectedManualSession);
+  }, [selectedManualSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markDirty = (nrics: string[]) => setDirty(prev => {
     const next = { ...prev };
@@ -1104,8 +1125,123 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     }
   };
 
+  /** Class-wide Manual Attendance QR (top card): one QR for the class, the clock picks the session. */
+  const openClassTakeAttendance = async () => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    setCheckinMode('class');
+    setCheckinSessionText('');
+    setCheckinOpen(true);
+    setCheckinUrl('');
+    setCheckinError(null);
+    setCheckinCopied(false);
+    setCheckinLoading(true);
+    try {
+      const res = await fetch(`/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(runId)}`);
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Could not load the check-in QR');
+      setCheckinUrl(`${window.location.origin}${json.path}`);
+      setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
+    } catch (err) {
+      setCheckinError(err instanceof Error ? err.message : 'Could not load the check-in QR');
+    } finally {
+      setCheckinLoading(false);
+    }
+  };
+
+  /** Signatures of the selected session: the trainer's and each learner's (from check-in). */
+  const fetchSignatures = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/trainer/attendance-signature?sessionId=${encodeURIComponent(sessionId)}`);
+      const json = await res.json();
+      if (!json.success || sessionId !== selectedManualSessionRef.current) return;
+      setTrainerSig(json.trainer || null);
+      setLearnerSigs(json.learners || []);
+    } catch { /* silent */ }
+  };
+
+  const saveTrainerSignature = async () => {
+    const signature = signPad.current?.toDataUrl();
+    if (!signature) { setSignError('Please sign inside the box first.'); return; }
+    setSignBusy(true);
+    setSignError(null);
+    try {
+      const res = await fetch('/api/trainer/attendance-signature', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: selectedManualSession, signature }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Could not save your signature');
+      setSignOpen(false);
+      fetchSignatures(selectedManualSession);
+    } catch (err) {
+      setSignError(err instanceof Error ? err.message : 'Could not save your signature');
+    } finally {
+      setSignBusy(false);
+    }
+  };
+
+  /** Download an attendance sheet: format pdf|xlsx, one session or (null) every session. */
+  const downloadSheet = async (format: 'pdf' | 'xlsx', sessionId: string | null) => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    const busyKey = `${format}:${sessionId ? 'session' : 'all'}`;
+    setSheetBusy(busyKey);
+    setSheetMsg(null);
+    try {
+      const q = new URLSearchParams({ courseRunId: runId, format });
+      if (sessionId) q.set('sessionId', sessionId);
+      const res = await fetch(`/api/trainer/attendance-sheet?${q.toString()}`);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error || 'Could not build the attendance sheet');
+      }
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || `attendance.${format}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setSheetMsg({ type: 'error', text: err instanceof Error ? err.message : 'Could not build the attendance sheet' });
+    } finally {
+      setSheetBusy(null);
+    }
+  };
+
+  /** Save the per-session sheets, the combined sheet and the workbook to the class's Assessment Summary Records folder. */
+  const saveSheetsToDrive = async () => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    setSheetBusy('drive');
+    setSheetMsg(null);
+    try {
+      const res = await fetch('/api/trainer/attendance-sheet', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseRunId: runId }),
+      });
+      const json = await res.json();
+      if (!json.folderUrl) throw new Error(json.error || 'Could not save to Google Drive');
+      const n = (json.uploaded || []).length;
+      const failed = (json.errors || []).length;
+      setSheetMsg({
+        type: failed ? 'error' : 'success',
+        text: failed
+          ? `${failed} file(s) could not be saved: ${json.errors[0]}`
+          : n ? `Saved ${n} attendance sheet file(s) to the Assessment Summary Records folder.` : 'The attendance sheets in the Assessment Summary Records folder are up to date.',
+        url: json.folderUrl,
+      });
+    } catch (err) {
+      setSheetMsg({ type: 'error', text: err instanceof Error ? err.message : 'Could not save to Google Drive' });
+    } finally {
+      setSheetBusy(null);
+    }
+  };
+
   const openTakeAttendance = async () => {
     if (!selectedManualSession) return;
+    setCheckinMode('session');
+    setCheckinSessionText('');
     setCheckinOpen(true);
     setCheckinUrl('');
     setCheckinError(null);
@@ -2033,6 +2169,30 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             )}
           </div>
 
+          {/* Manual Attendance QR — one per class (the clock picks the session), beside the SSG QR */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-on-surface-secondary mb-1">Manual Attendance QR</p>
+              <p className="text-sm text-on-surface-secondary">
+                One QR for the whole class. Learners check in with name, email, contact (optional) and their signature, and are
+                registered on the class at their first check-in. The session is picked by the clock ({CHECKIN_HOURS_TEXT}).
+                The trainer signs with it too (Trainer).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openClassTakeAttendance}
+              disabled={!selectedCourse?.courseRunId}
+              title="Show the class check-in QR code for Manual Attendance"
+              className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4h6v6H4V4zm10 0h6v6h-6V4zM4 14h6v6H4v-6zm10 0h2v2h-2v-2zm4 0h2v2h-2v-2zm-4 4h2v2h-2v-2zm4 0h2v2h-2v-2z" />
+              </svg>
+              Take Attendance
+            </button>
+          </div>
+
           {fetchError && (
             <p className="text-sm text-danger flex items-center gap-1.5">
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2525,6 +2685,66 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             </button>
           </div>
         </div>
+        {/* Trainer signature for this session + attendance sheets (ai-mms format) */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-default pt-4">
+          <span className="text-sm text-on-surface-secondary">Trainer signature:</span>
+          {trainerSig ? (
+            <>
+              <span className="text-sm font-medium text-on-surface">{trainerSig.name}</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={trainerSig.image} alt={`Trainer signature of ${trainerSig.name}`} className="h-10 w-28 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+            </>
+          ) : (
+            <span className="text-sm text-muted italic">{selectedManualSession ? 'Not signed for this session yet' : 'Select a session'}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => { setSignError(null); setSignOpen(true); }}
+            disabled={!selectedManualSession}
+            className="px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {trainerSig ? 'Sign again' : 'Sign as Trainer'}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            ['xlsx:session', 'Download Session (.xlsx)', () => downloadSheet('xlsx', selectedManualSession), !selectedManualSession],
+            ['xlsx:all', 'Download All Sessions (.xlsx)', () => downloadSheet('xlsx', null), false],
+            ['pdf:session', 'Download Session Sheet (PDF)', () => downloadSheet('pdf', selectedManualSession), !selectedManualSession],
+            ['pdf:all', 'Download Signed Sheet (PDF)', () => downloadSheet('pdf', null), false],
+          ] as Array<[string, string, () => void, boolean]>).map(([key, label, onClick, off]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={onClick}
+              disabled={off || !!sheetBusy || !selectedCourse?.courseRunId}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {sheetBusy === key ? (
+                <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary" />
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
+              )}
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={saveSheetsToDrive}
+            disabled={!!sheetBusy || !selectedCourse?.courseRunId}
+            title="Save each session's sheet, the combined sheet and the Excel workbook to the class's Assessment Summary Records folder on Google Drive (also done every hour)"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {sheetBusy === 'drive' && <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary" />}
+            Save to Drive
+          </button>
+        </div>
+        {sheetMsg && (
+          <p className={`text-sm ${sheetMsg.type === 'success' ? 'text-success' : 'text-danger'}`} role="status">
+            {sheetMsg.text}{' '}
+            {sheetMsg.url && <a href={sheetMsg.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">Open the Assessment Summary Records folder</a>}
+          </p>
+        )}
         </div>
 
         {/* Add Learner Modal */}
@@ -2676,17 +2896,18 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary">Learner</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary">Email</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Attendance</th>
+              <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Signature</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Reason of Absence</th>
               <th className="px-3 py-2.5 w-10"></th>
             </tr>
           </thead>
           <tbody>
             {!selectedCourseRunId ? null : !selectedManualSession ? (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-sm text-muted italic">{manualSessions.length === 0 ? 'No sessions found for this class.' : 'Select a session above.'}</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-sm text-muted italic">{manualSessions.length === 0 ? 'No sessions found for this class.' : 'Select a session above.'}</td></tr>
             ) : loadingManualAttendance || isLoadingEnrolments || isLoadingAttendance ? (
               Array.from({ length: 4 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-default">
-                  {Array.from({ length: 7 }).map((__, col) => (
+                  {Array.from({ length: 8 }).map((__, col) => (
                     <td key={col} className="px-3 py-3">
                       <div className="h-3 rounded bg-surface-elevated animate-pulse" style={{ width: col === 2 ? '60%' : '40%' }} />
                     </td>
@@ -2694,7 +2915,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 </tr>
               ))
             ) : manualRows.length === 0 ? (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-sm text-muted italic">No learners yet. Learners appear here when they enrol or check in with the Take Attendance QR, or use &quot;Add Learner&quot;.</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-sm text-muted italic">No learners yet. Learners appear here when they enrol or check in with the Take Attendance QR, or use &quot;Add Learner&quot;.</td></tr>
             ) : (
               pageRows.map((record, idx) => {
                 const globalIdx = (manualPage - 1) * MANUAL_PAGE_SIZE + idx;
@@ -2702,6 +2923,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 const isExtra = !manualAttendance.some(r => r.nric === nric);
                 const isUidKey = nric.startsWith('_uid_');
                 const shownNric = isUidKey ? '' : (showManualNric ? nric : (nric.length >= 5 ? `${nric[0]}XXXX${nric.slice(-4)}` : nric));
+                const rowEmail = (record.email || '').trim().toLowerCase();
+                const sig = learnerSigs.find(x =>
+                  (x.attendanceKey && x.attendanceKey === nric)
+                  || (rowEmail && x.email === rowEmail)
+                  || (isUidKey && x.userId === nric.slice(5)));
                 return (
                   <tr key={nric || globalIdx} className={`border-b border-default hover:bg-surface-elevated transition-colors ${selectedRows[nric] ? 'bg-blue-500/5' : ''}`}>
                     <td className="px-5 py-2">
@@ -2742,6 +2968,14 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                           {record.isPresent ? 'Present' : 'Absent'}
                         </span>
                       </label>
+                    </td>
+                    <td className="px-3 py-2">
+                      {sig ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={sig.image} alt={`Signature of ${record.fullName || 'learner'}`} className="h-9 w-24 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       {!record.isPresent && (
@@ -2851,10 +3085,17 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             onClick={e => e.stopPropagation()}
           >
             <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">Take Attendance</h3>
-            <p className="text-lg font-semibold text-blue-400">{selectedSessionLabel}</p>
+            {checkinMode === 'class' && selectedCourse?.courseRunCode && (
+              <div className="inline-block rounded-xl border-2 border-primary bg-info-bg px-5 py-2">
+                <p className="text-xs font-semibold tracking-widest uppercase text-primary">Course Run ID</p>
+                <p className="text-2xl font-bold text-on-surface">{selectedCourse.courseRunCode}</p>
+              </div>
+            )}
+            <p className="text-lg font-semibold text-blue-400">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
             <p className="text-sm text-on-surface-secondary">
-              Learners scan this to check in for this session — no login. A learner not yet in this class is registered
-              automatically on their first check-in. From the next session their phone number alone fills in their details.
+              {checkinMode === 'class'
+                ? 'One QR for the whole class — no login. Learners enter name, email, contact (optional) and sign; the session is picked by the clock. A learner not yet in this class is registered on their first check-in, and their details are filled in on the next scan. The trainer chooses Trainer and signs.'
+                : 'Learners scan this to check in for this session — no login. They enter name, email, contact (optional) and sign. A learner not yet in this class is registered automatically on their first check-in. The trainer chooses Trainer and signs.'}
             </p>
             <p className="text-xs text-warning">This marks Manual Attendance in the LMS. Learners still take SSG e-attendance with the SSG QR code.</p>
             <div className="flex justify-center">
@@ -2867,7 +3108,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               ) : checkinUrl ? (
                 <button type="button" onClick={() => setCheckinZoom(true)} title="Show full screen" className="bg-white p-4 rounded-xl cursor-zoom-in">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={qrSrc(checkinUrl, 600)} alt={`Check-in QR code for ${selectedSessionLabel}`} width={240} height={240} />
+                  <img src={qrSrc(checkinUrl, 600)} alt={`Check-in QR code for ${checkinMode === 'class' ? 'this class' : selectedSessionLabel}`} width={240} height={240} />
                 </button>
               ) : null}
             </div>
@@ -2926,13 +3167,49 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
           <h2 className="text-2xl md:text-4xl font-bold text-white text-center">Take Attendance</h2>
-          <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{selectedSessionLabel}</p>
+          <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
           <div className="bg-white p-4 md:p-6 rounded-2xl">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrSrc(checkinUrl, 1000)} alt={`Check-in QR code for ${selectedSessionLabel}`} style={{ width: 'min(68vh, 86vw)', height: 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+            <img src={qrSrc(checkinUrl, 1000)} alt={`Check-in QR code for ${checkinMode === 'class' ? 'this class' : selectedSessionLabel}`} style={{ width: 'min(68vh, 86vw)', height: 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
           </div>
           {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
           <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>
+        </div>
+      )}
+
+      {/* Sign as Trainer: the trainer's signature for the selected session (prints on the attendance sheet) */}
+      {signOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4" onClick={() => setSignOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trainer-sign-title"
+            className="relative w-full max-w-lg rounded-2xl border border-default bg-surface shadow-2xl p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div>
+              <h3 id="trainer-sign-title" className="text-lg font-bold text-on-surface">Sign as Trainer</h3>
+              <p className="text-sm text-on-surface-secondary">{selectedSessionLabel}{selectedCourse?.courseRunCode ? ` · Class ${selectedCourse.courseRunCode}` : ''}</p>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span id="trainer-sig-label" className="text-sm font-semibold text-on-surface">Signature</span>
+                <button type="button" onClick={() => signPad.current?.clear()} className="text-sm text-primary hover:underline">Clear</button>
+              </div>
+              <SignaturePad padRef={signPad} id="trainer-sig" className="h-44" invalid={!!signError} onInk={() => setSignError(null)} />
+              <p id="trainer-sig-hint" className={`text-xs mt-1 ${signError ? 'text-danger' : 'text-muted'}`}>
+                {signError || 'Sign with your finger, stylus or mouse. It replaces any earlier trainer signature for this session.'}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setSignOpen(false)} className="px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors">
+                Cancel
+              </button>
+              <button type="button" onClick={saveTrainerSignature} disabled={signBusy} className="btn btn-primary px-4 py-2 text-sm disabled:opacity-50">
+                {signBusy ? 'Saving…' : 'Save Signature'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

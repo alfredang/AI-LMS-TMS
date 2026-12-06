@@ -1,19 +1,26 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { limited } from '../../../lib/android/auth';
-import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn } from '../../../lib/attendance/checkin';
+import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn, trainerCheckIn } from '../../../lib/attendance/checkin';
+import { decodeSignature } from '../../../lib/attendance/signatures';
+import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID = 'This check-in link is not valid.';
 
 /**
  * PUBLIC: the /checkin/[token] page a learner reaches by scanning the trainer's Take Attendance
- * QR code (E-Attendance page → session tabs). The token is a random value stored on one
- * course_session row, so the link marks that session only.
+ * QR code (E-Attendance page). Two kinds of token, both random:
+ *  - a session token (session tabs → Take Attendance): marks that session only;
+ *  - a class token (top card → Manual Attendance QR): marks the session open right now
+ *    (AM 8am–12pm, PM 12pm–6pm on a class day), else the form says no session is open.
  *
  * GET  ?t=                                          → the class and session shown on the form
  * POST { t, action: 'lookup', phone }               → { found, name, email (masked) } — this class only
- * POST { t, action: 'checkin', name, email, phone } → mark the learner present (registering them on
- *                                                     the class on their first check-in)
+ * POST { t, action: 'checkin', role, name, email, phone, signature }
+ *      role 'learner' (default): mark the learner present (registering them on the class on their
+ *                                first check-in) and save their finger signature for the session;
+ *      role 'trainer': the class's assigned trainer (by email) signs the session as trainer.
+ *      signature: PNG data URL from the form's signature pad (required).
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
  * (generous: a class shares the venue Wi-Fi).
@@ -37,6 +44,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         status: ctx.status,
+        classWide: ctx.classWide,
+        hours: CHECKIN_HOURS_TEXT,
         course: { title: ctx.title, code: ctx.courseCode, courseRunId: ctx.runCode },
         session: { label: ctx.sessionLabel, date: ctx.sessionDate },
       });
@@ -52,7 +61,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const phone = String(req.body?.phone || '').trim().slice(0, 40);
 
     if (action === 'lookup') {
-      if (ctx.status === 'closed') return res.status(200).json({ success: true, found: false });
+      if (ctx.status === 'closed' || ctx.status === 'no_session') return res.status(200).json({ success: true, found: false });
       return res.status(200).json({ success: true, ...(await lookupByPhone(ctx, phone)) });
     }
     if (action !== 'checkin') return res.status(400).json({ success: false, error: 'Unknown action' });
@@ -76,8 +85,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ success: false, error: 'Please enter your full name.' });
     }
 
-    const result = await publicCheckIn(ctx, { name, email, phone });
-    console.log(`[checkin] class ${ctx.runCode} ${ctx.sessionLabel}: ${result.ok ? `ok${result.registered ? ' (registered)' : ''}${result.byPhone ? ' (phone)' : ''}` : `FAILED ${result.message}`}`);
+    const signature = decodeSignature(req.body?.signature);
+    if (!signature) {
+      return res.status(400).json({ success: false, error: 'Please sign in the signature box with your finger, then tap Check In.' });
+    }
+    if (ctx.status === 'no_session') {
+      return res.status(409).json({ success: false, error: `No session is open for check-in right now (${CHECKIN_HOURS_TEXT}).` });
+    }
+
+    if (req.body?.role === 'trainer') {
+      if (!EMAIL_RE.test(email)) return res.status(400).json({ success: false, error: 'Please enter the email of your trainer account.' });
+      if (name.length < 2) return res.status(400).json({ success: false, error: 'Please enter your full name.' });
+      const t = await trainerCheckIn(ctx, { name, email, signature });
+      console.log(`[checkin] class ${ctx.runCode} ${ctx.sessionLabel}: trainer ${t.ok ? 'signed' : `REFUSED ${t.message}`}`);
+      if (!t.ok) return res.status(409).json({ success: false, error: t.message });
+      return res.status(200).json({ success: true, trainer: true, message: t.message, name: t.name, session: ctx.sessionLabel });
+    }
+
+    const result = await publicCheckIn(ctx, { name, email, phone, signature });
+    console.log(`[checkin] class ${ctx.runCode} ${ctx.sessionLabel}: ${result.ok ? `ok${result.registered ? ' (registered)' : ''}${result.byPhone ? ' (phone)' : ''}${result.signed ? ' (signed)' : ''}` : `FAILED ${result.message}`}`);
     if (!result.ok) return res.status(409).json({ success: false, error: result.message });
     return res.status(200).json({
       success: true,

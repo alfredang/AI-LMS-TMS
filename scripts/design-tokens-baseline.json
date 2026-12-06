@@ -190,7 +190,6 @@
   "components/UpcomingClassesTable.tsx": 56,
   "layouts/FinanceLayout.tsx": 26,
   "pages/ai-provider.tsx": 9,
-  "pages/checkin/[token].tsx": 24,
   "pages/enrol/[runId].tsx": 26,
   "pages/feedback/[runId].tsx": 1,
   "pages/index.tsx": 2,
