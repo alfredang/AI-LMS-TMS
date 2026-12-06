@@ -67,12 +67,13 @@ test('badges: SSG tags, MySkillsFuture initiative tags, UTAP flag', () => {
     isUtapEligible: true,
     isSkillsFutureEligible: false,
   }).map((b) => b.key);
-  assert.deepEqual(keys, ['SFC', 'SFEC', 'PSEA', 'UTAP', 'MCES', 'CFG', 'ETSS', 'AP', 'FREE_AI']);
+  assert.deepEqual(keys, ['SFC', 'PSEA', 'UTAP', 'SFEC', 'AP', 'MCES', 'FREE_AI']);
 });
 
 test('IBF course badges', () => {
-  const keys = fundingBadges({ supportTags: ['IBF STS', 'SFC', 'IBF STS Course fee grant'], keywordTags: [] }).map((b) => b.key);
-  assert.deepEqual(keys, ['SFC', 'IBF']);
+  const badges = fundingBadges({ supportTags: ['IBF STS', 'SFC', 'IBF STS Course fee grant'], keywordTags: [] });
+  assert.deepEqual(badges.map((b) => b.key), ['SFC', 'IBF']);
+  assert.deepEqual(badges.map((b) => b.css), ['sfc', 'ibf']);
 });
 
 test('each source falls back to the course flags on its own', () => {
@@ -81,6 +82,8 @@ test('each source falls back to the course flags on its own', () => {
   assert.deepEqual(fundingBadges({ supportTags: null, keywordTags: null, ...flags }).map((b) => b.key), ['SFC', 'PSEA']);
   // SSG read (no SFC), MySkillsFuture not read: PSEA still from the flag.
   assert.deepEqual(fundingBadges({ supportTags: ['MCES'], keywordTags: null, ...flags }).map((b) => b.key), ['PSEA', 'MCES']);
+  // Course Fee Grant / ETSS / Workfare are not shown (the storefront does not show them).
+  assert.deepEqual(fundingBadges({ supportTags: ['Course Fee Grant', 'ETSS', 'WSS'], keywordTags: [] }).map((b) => b.key), []);
   // Both read: flags ignored.
   assert.deepEqual(fundingBadges({ supportTags: [], keywordTags: [], ...flags }).map((b) => b.key), []);
 });

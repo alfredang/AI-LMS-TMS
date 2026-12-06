@@ -148,7 +148,7 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
            c.training_hours, c.assessment_hours, c.num_of_days,
            c.tsc_title, c.domain, c.skills_framework, c.course_link, c.image_url,
            c.is_utap_eligible, c.is_skills_future_eligible, c.is_psea_eligible, c.is_mces_eligible,
-           c.is_ibf_funded, c.is_wsq_funded,
+           c.is_ibf_funded,
            c.ssg_wsq_support_from, c.ssg_wsq_support_to, c.funding_validity,
            l.support_tags, l.ssg_checked_at, l.keyword_tags, l.initiative_checked_at,
            ${SGT_TODAY}::text AS today,
@@ -261,7 +261,6 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
         isPseaEligible: c.is_psea_eligible,
         isMcesEligible: c.is_mces_eligible,
         isIbfFunded: c.is_ibf_funded,
-        isWsqFunded: c.is_wsq_funded,
       }),
       fundingValidity: {
         from: supportTo ? ymd(c.ssg_wsq_support_from) : null,

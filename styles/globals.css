@@ -161,6 +161,14 @@
   .status-info { @apply bg-info-bg text-info; }
   .chip-neutral { @apply bg-surface-elevated text-on-surface-secondary; }
 
+  /* Funding / course-type pills: the storefront palette (ai-mms
+     skin/frontend/ultimo/default/css/custom.css .course-badge--*), so a course
+     shows the same badges in the LMS as on the website. Fixed colours with white
+     text in both themes, like the storefront. */
+  .fund-pill { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase leading-normal tracking-wide whitespace-nowrap; color: #fff; background: #64748b; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+  /* Course thumbnail placeholder when a course has no banner image. */
+  .course-thumb-empty { background: linear-gradient(135deg, rgb(var(--c-primary) / 0.85), rgb(var(--c-primary) / 0.45)); }
+
   /* App shell: header and sidebar (all roles) */
   .app-header,
   .header-themed { @apply border-b border-default bg-surface; }
@@ -290,3 +298,18 @@
     opacity: 0;
   }
 }
+
+/* Funding pill colours (storefront palette, see .fund-pill above). Outside
+   @layer on purpose: the modifier is built at runtime (fund-pill--${css}), so
+   Tailwind cannot see the class names and would purge layered rules. */
+.fund-pill--wsq { background: #1d4ed8; }
+.fund-pill--casl { background: #0369a1; }
+.fund-pill--sfc { background: #f97316; }
+.fund-pill--psea { background: #0d9488; }
+.fund-pill--utap { background: #dc2626; }
+.fund-pill--ibf { background: #0f172a; box-shadow: 0 0 0 1px rgba(148,163,184,0.35); }
+.fund-pill--sfec { background: #ca8a04; }
+.fund-pill--ap { background: #475569; }
+.fund-pill--mces { background: #7c3aed; }
+.fund-pill--aitools { background: linear-gradient(135deg, #db2777 0%, #7c3aed 100%); }
+.fund-pill--expired { background: #b91c1c; }
