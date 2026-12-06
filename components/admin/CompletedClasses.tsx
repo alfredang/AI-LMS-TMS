@@ -105,7 +105,9 @@ const CompletedClasses: React.FC = () => {
   const [courseCode, setCourseCode] = useState('');
   const [courseRunId, setCourseRunId] = useState('');
   const [selectedTrainer, setSelectedTrainer] = useState('');
-  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>('all');
+  // Default view: Confirmed classes whose assessments are all done.
+  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>('Confirmed');
+  const [selectedAssessmentFilter, setSelectedAssessmentFilter] = useState<'all' | 'done' | 'notDone'>('done');
   const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
   const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
   const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
@@ -179,6 +181,7 @@ const CompletedClasses: React.FC = () => {
       if (selectedCourseType !== 'all') params.append('courseType', selectedCourseType);
       if (selectedLearnerFilter !== 'all') params.append('learnerFilter', selectedLearnerFilter);
       if (selectedTrainerAssignmentFilter !== 'all') params.append('trainerAssignmentFilter', selectedTrainerAssignmentFilter);
+      if (selectedAssessmentFilter !== 'all') params.append('assessmentFilter', selectedAssessmentFilter);
       if (debouncedStartDate) params.append('startDateFrom', debouncedStartDate);
       if (debouncedEndDate) params.append('endDateUntil', debouncedEndDate);
 
@@ -244,7 +247,7 @@ const CompletedClasses: React.FC = () => {
       return;
     }
     setCurrentPage(0);
-  }, [selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, selectedTrainerAssignmentFilter]);
+  }, [selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, selectedTrainerAssignmentFilter, selectedAssessmentFilter]);
 
   // Mark initial mount as done AFTER all other mount effects have executed
   useEffect(() => {
@@ -255,7 +258,7 @@ const CompletedClasses: React.FC = () => {
   // Fetch data when debounced filters or pagination change
   useEffect(() => {
     fetchCompletedClasses();
-  }, [currentPage, debouncedSearch, debouncedCourseTitle, debouncedCourseCode, debouncedCourseRunId, selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, selectedTrainerAssignmentFilter, debouncedStartDate, debouncedEndDate]);
+  }, [currentPage, debouncedSearch, debouncedCourseTitle, debouncedCourseCode, debouncedCourseRunId, selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, selectedTrainerAssignmentFilter, selectedAssessmentFilter, debouncedStartDate, debouncedEndDate]);
 
   // Date formatting function
   const formatDateInput = (value: string) => {
@@ -285,7 +288,8 @@ const CompletedClasses: React.FC = () => {
     setCourseCode('');
     setCourseRunId('');
     setSelectedTrainer('');
-    setSelectedClassStatus('all');
+    setSelectedClassStatus('Confirmed');
+    setSelectedAssessmentFilter('done');
     setSelectedClassType('all');
     setSelectedCourseType('all');
     setSelectedLearnerFilter('withLearners');
@@ -682,6 +686,19 @@ const CompletedClasses: React.FC = () => {
                 </div>
 
                 <div>
+                  <label className="block text-sm font-medium text-on-surface-secondary mb-1">Assessments</label>
+                  <select
+                    value={selectedAssessmentFilter}
+                    onChange={(e) => setSelectedAssessmentFilter(e.target.value as 'all' | 'done' | 'notDone')}
+                    className="w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-primary text-sm bg-surface text-on-surface"
+                  >
+                    <option value="all">All</option>
+                    <option value="done">Done (every learner graded)</option>
+                    <option value="notDone">Not Done (a learner still pending)</option>
+                  </select>
+                </div>
+
+                <div>
                   <label className="block text-sm font-medium text-on-surface-secondary mb-1">Class Type</label>
                   <select
                     value={selectedClassType}
@@ -773,7 +790,7 @@ const CompletedClasses: React.FC = () => {
             <Icon name={IconName.CheckCircle} className="w-12 h-12 text-muted mx-auto mb-4" />
             <h3 className="text-lg font-medium text-on-surface mb-2">No completed classes found</h3>
             <p className="text-muted mb-6">
-              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== 'all' || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
+              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== 'Confirmed' || selectedAssessmentFilter !== 'done' || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
                 ? "No classes match your current search criteria."
                 : "There are no completed classes in the system yet."}
             </p>

@@ -123,7 +123,7 @@ const StatusChip: React.FC<{ course: BrowseCourse }> = ({ course }) =>
       : null;
 
 // One height and one border for every action button, so they line up.
-const ACTION_BTN = 'btn h-10 border whitespace-nowrap';
+const ACTION_BTN = 'btn h-9 border text-sm whitespace-nowrap';
 
 const BrowseCoursesView: React.FC = () => {
   const { handleNavigation } = useLms();
@@ -440,48 +440,71 @@ const BrowseCoursesView: React.FC = () => {
                         ))}
                       </dl>
 
-                      {/* Upcoming schedules, three at a time */}
+                      {/* Upcoming schedules: date chips, three at a time */}
                       <div>
-                        <p className="text-sm font-bold text-on-surface-secondary mb-2">
+                        <p className="text-sm font-bold text-on-surface mb-2.5">
                           Upcoming Schedules{course.upcomingRuns.length ? ` (${course.upcomingRuns.length})` : ''}
                         </p>
                         {course.upcomingRuns.length === 0 ? (
                           <p className="text-sm text-muted">No upcoming dates yet</p>
                         ) : (
                           <>
-                            <ul className="space-y-1.5">
-                              {course.upcomingRuns.slice(0, runCount).map(run => (
-                                <li
-                                  key={run.runId}
-                                  className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-sm ${run.enrolled ? 'border-success bg-success-bg' : 'border-default bg-surface'}`}
-                                >
-                                  <span className="font-semibold text-on-surface">{fmtSchedule(run.startDate, run.endDate)}</span>
-                                  <span className="text-muted">· {run.classType || 'Physical'} · Run {run.courseRunId}</span>
-                                  {run.registrationClosingDate && !run.enrolled && (
-                                    <span className="text-muted">· Register by {fmtDay(run.registrationClosingDate)}</span>
-                                  )}
-                                  <span className="ml-auto">
-                                    {run.enrolled ? (
-                                      <span className="font-semibold text-success">Enrolled</span>
-                                    ) : run.ssgApplyUrl ? (
-                                      <a href={run.ssgApplyUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary hover:underline" title="Apply for this class on MySkillsFuture">
-                                        Apply ↗
-                                      </a>
-                                    ) : null}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                            {course.upcomingRuns.length > SCHEDULE_STEP && (
-                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                                {runCount < course.upcomingRuns.length && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setShownRuns(p => ({ ...p, [course.id]: runCount + SCHEDULE_STEP }))}
-                                    className="whitespace-nowrap font-semibold text-primary hover:underline"
+                            {/* Date chips, as on the ai-mms Browse Courses page */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {course.upcomingRuns.slice(0, runCount).map(run => {
+                                const label = `${fmtSchedule(run.startDate, run.endDate)}${run.classType && run.classType !== 'Physical' ? ` · ${run.classType}` : ''}`;
+                                const tip = [
+                                  `Run ${run.courseRunId}`,
+                                  run.classType || 'Physical',
+                                  run.enrolled ? 'You are enrolled' : run.registrationClosingDate ? `Register by ${fmtDay(run.registrationClosingDate)}` : '',
+                                  !run.enrolled && run.ssgApplyUrl ? 'Click to apply on MySkillsFuture' : '',
+                                ].filter(Boolean).join(' · ');
+                                const chip = 'inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap';
+                                if (run.enrolled) {
+                                  return (
+                                    <span key={run.runId} title={tip} className={`${chip} border-success bg-success-bg text-success`}>
+                                      <Icon name={IconName.CheckCircle} className="w-3.5 h-3.5" />
+                                      {label} · Enrolled
+                                    </span>
+                                  );
+                                }
+                                return run.ssgApplyUrl ? (
+                                  <a
+                                    key={run.runId}
+                                    href={run.ssgApplyUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={tip}
+                                    className={`${chip} border-primary/30 bg-surface text-on-surface hover:border-primary hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
                                   >
-                                    Show {Math.min(SCHEDULE_STEP, course.upcomingRuns.length - runCount)} more
-                                  </button>
+                                    {label}
+                                  </a>
+                                ) : (
+                                  <span key={run.runId} title={tip} className={`${chip} border-primary/30 bg-surface text-on-surface`}>
+                                    {label}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            {course.upcomingRuns.length > SCHEDULE_STEP && (
+                              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                {runCount < course.upcomingRuns.length && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setShownRuns(p => ({ ...p, [course.id]: runCount + SCHEDULE_STEP }))}
+                                      className="whitespace-nowrap font-semibold text-primary hover:underline"
+                                    >
+                                      Show {Math.min(SCHEDULE_STEP, course.upcomingRuns.length - runCount)} more
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setShownRuns(p => ({ ...p, [course.id]: course.upcomingRuns.length }))}
+                                      className="whitespace-nowrap font-semibold text-primary hover:underline"
+                                    >
+                                      Show all
+                                    </button>
+                                  </>
                                 )}
                                 {runCount > SCHEDULE_STEP && (
                                   <button
@@ -500,17 +523,17 @@ const BrowseCoursesView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Actions: one row, same height, always visible under the details */}
-                    <div className="mt-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 border-t border-default pt-4">
+                    {/* Actions, as on the ai-mms page: one row, same height, under the details */}
+                    <div className="mt-5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
                       {course.websiteUrl && (
                         <a href={course.websiteUrl} target="_blank" rel="noopener noreferrer" className={`${ACTION_BTN} btn-primary border-primary`}>
-                          Register on Website
+                          Register on Course Page
                           <Icon name={IconName.ExternalLink} className="w-4 h-4" />
                         </a>
                       )}
                       {course.ssgUrl && (
                         <a href={course.ssgUrl} target="_blank" rel="noopener noreferrer" className={`${ACTION_BTN} btn-outline`} title="Direct application on the SkillsFuture (MySkillsFuture) portal">
-                          Direct Application (MySkillsFuture)
+                          Direct Application
                           <Icon name={IconName.ExternalLink} className="w-4 h-4" />
                         </a>
                       )}

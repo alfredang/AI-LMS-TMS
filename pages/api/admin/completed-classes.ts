@@ -1,6 +1,11 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classMemberSql } from '@lib/enrolment/classMembership';
+import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
+
+/** A learner's assessment is done once the trainer has recorded a result. */
+const ASSESSED_STATUSES_SQL = `('Competent', 'Not Yet Competent', 'Passed')`;
 
 interface CompletedClass {
   courseRunId: string;
@@ -73,6 +78,7 @@ async function handler(
 
   try {
     await ensureJunctionTable();
+    await ensureClassMembershipTables();
 
     const {
       page = '0',
@@ -84,6 +90,7 @@ async function handler(
       trainer = '',
       learnerFilter = '',
       trainerAssignmentFilter = '',
+      assessmentFilter = '',
       startDateFrom = '',
       endDateUntil = ''
     } = req.query;
@@ -150,6 +157,22 @@ async function handler(
       whereConditions.push(`EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
     } else if (learnerFilter === 'noLearners') {
       whereConditions.push(`NOT EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
+    }
+
+    // Assessments done = the class has learners (classMemberSql: the one rule for who is
+    // in a class) and every one of them has a result; Pending or blank means not done.
+    // The grading roster updates all of a learner's duplicate enrolment rows together.
+    const assessmentPendingSql = `EXISTS (
+      SELECT 1 FROM enrollment ae
+      WHERE ae.course_run_id = cr.id AND ${classMemberSql('ae')}
+        AND COALESCE(ae.assessment_status, '') NOT IN ${ASSESSED_STATUSES_SQL}
+    )`;
+    if (assessmentFilter === 'done') {
+      whereConditions.push(`EXISTS (
+        SELECT 1 FROM enrollment ae WHERE ae.course_run_id = cr.id AND ${classMemberSql('ae')}
+      ) AND NOT ${assessmentPendingSql}`);
+    } else if (assessmentFilter === 'notDone') {
+      whereConditions.push(assessmentPendingSql);
     }
 
     const trainerAssignedSql = `(
