@@ -26,6 +26,8 @@ interface StudentData {
   is_competent: boolean;
   submitted_assessments: string[];
   traqom_completed?: boolean;
+  /** The learner submitted this class's Course Feedback form (ticked automatically). */
+  feedback_submitted?: boolean;
   /** Files the learner uploaded for this run (all methods). */
   submission_count?: number;
   /** True when every uploaded file carries the assessor sign-off stamp. */
@@ -674,6 +676,23 @@ const AssessmentGrading: React.FC = () => {
                   </div>
                 );
               })}
+              {/* Course Feedback count — ticked automatically when the learner submits the form */}
+              {students.length > 0 && (() => {
+                const cfCount = students.filter(s => s.feedback_submitted).length;
+                return (
+                  <div
+                    title={`Course Feedback: ${cfCount} of ${students.length} learners submitted`}
+                    className={`text-xs px-3 py-1 rounded-full border ${
+                      cfCount === students.length
+                        ? 'text-sky-700 bg-sky-50 border-sky-200 dark:text-sky-300 dark:bg-sky-900/20 dark:border-sky-800'
+                        : 'text-sky-700 bg-surface border-default dark:text-sky-300'
+                    }`}
+                  >
+                    <span className="font-semibold">CF</span>{' '}
+                    <span className="font-semibold">{cfCount}/{students.length}</span>
+                  </div>
+                );
+              })()}
               {/* TRAQOM completion count — manually ticked by the trainer */}
               {students.length > 0 && (() => {
                 const traqomCount = students.filter(s => s.traqom_completed).length;
@@ -896,7 +915,7 @@ const AssessmentGrading: React.FC = () => {
                   {assessmentMethods.length > 0 && (
                     <>Submission status: {assessmentMethods.map(m => `${(METHOD_INFO[m] || { abbr: m }).abbr} = ${(METHOD_INFO[m] || { label: m }).label}`).join(' · ')} · </>
                   )}
-                  TQ = TRAQOM Survey (tick manually) · {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
+                  CF = Course Feedback (ticked when the learner submits it) · TQ = TRAQOM Survey (tick manually) · {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
                 </span>
               </div>
 
@@ -953,6 +972,7 @@ const AssessmentGrading: React.FC = () => {
 
                       {/* In this order (user rule, 2026-12-04): the assessment submission status
                           (WA, PP, … ticked when the learner has submitted that method), the
+                          Course Feedback form (CF, ticked when the learner submits it), the
                           trainer-ticked TRAQOM survey box (TQ), the learner's Assessment Summary
                           Record signature (ASR), AS (Assessor Sign), then the Assessor Sign button */}
                       <div className="flex items-center gap-3 pr-3 border-r border-default flex-shrink-0">
@@ -980,6 +1000,24 @@ const AssessmentGrading: React.FC = () => {
                               </label>
                             );
                           })}
+                          {/* Course Feedback — read only, ticked when the learner submits the feedback form */}
+                          <label
+                            title={`Course Feedback: ${student.feedback_submitted ? 'Submitted' : 'Not submitted yet'}`}
+                            className="flex items-center gap-1 w-10 cursor-default select-none"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={!!student.feedback_submitted}
+                              readOnly
+                              tabIndex={-1}
+                              className="w-3.5 h-3.5 rounded border-strong accent-sky-600 pointer-events-none"
+                            />
+                            <span className={`text-[10px] font-semibold ${
+                              student.feedback_submitted ? 'text-sky-700 dark:text-sky-400' : 'text-muted'
+                            }`}>
+                              CF
+                            </span>
+                          </label>
                           {/* TRAQOM survey — manual tick (SSG publishes no per-learner completion) */}
                           <label
                             title={`TRAQOM Survey: ${student.traqom_completed ? 'Completed' : 'Not completed'} — click to toggle`}
