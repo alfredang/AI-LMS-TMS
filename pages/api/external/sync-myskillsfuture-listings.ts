@@ -1,18 +1,21 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { withServiceAuth } from '@lib/auth/withAuth';
-import { refreshMsfListings } from '@lib/ssg/myskillsfutureListing';
+import { runFundingTagSync } from '@lib/ssg/myskillsfutureListing';
 
 /**
  * POST /api/external/sync-myskillsfuture-listings  (x-api-key)
- * Body (all optional): { dryRun?: boolean, courseCodes?: string[], maxAgeHours?: number }
+ * Body (all optional): { dryRun?: boolean, forceInitiatives?: boolean }
  *
- * Refreshes the cached MySkillsFuture listing (funding tags, PSEA / Free AI Sub
- * tags, applicable runs) of every WSQ / CASL / IBF course for Browse Courses.
- * Daily job `sync_myskillsfuture_listings`; reads public pages only.
+ * Course funding tags for Browse Courses: reads SSG funding tags (SFC, SFEC,
+ * MCES ...) from the SSG course API for courses the daily availability sync has
+ * not covered, then refreshes the weekly MySkillsFuture initiative tags (PSEA,
+ * Free AI Sub; through Firecrawl when MySkillsFuture refuses the server).
+ * Daily job `sync_myskillsfuture_listings`.
  */
-export async function runAutomation(options: Parameters<typeof refreshMsfListings>[0] = {}) {
-  const result = await refreshMsfListings({ timeBudgetMs: 8 * 60_000, ...options });
-  return { status: result.remaining === 0 ? 'completed' : 'partial', ...result };
+export async function runAutomation(options: Parameters<typeof runFundingTagSync>[0] = {}) {
+  const result = await runFundingTagSync({ timeBudgetMs: 6 * 60_000, ...options });
+  const failed = 'error' in result.ssg || 'error' in result.initiatives;
+  return { status: failed ? 'partial' : 'completed', ...result };
 }
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -20,17 +23,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
-  const body = (req.body || {}) as { dryRun?: unknown; courseCodes?: unknown; maxAgeHours?: unknown };
-  const courseCodes = Array.isArray(body.courseCodes)
-    ? body.courseCodes.filter((c): c is string => typeof c === 'string' && /^TGS-\d+$/.test(c)).slice(0, 50)
-    : undefined;
-  const maxAgeHours = typeof body.maxAgeHours === 'number' && body.maxAgeHours >= 0 ? body.maxAgeHours : undefined;
+  const body = (req.body || {}) as { dryRun?: unknown; forceInitiatives?: unknown };
   try {
     const result = await runAutomation({
       dryRun: body.dryRun === true,
-      courseCodes,
-      maxAgeHours,
-      // A request waits for its answer: keep it short; the daily job does the rest.
+      forceInitiatives: body.forceInitiatives === true,
+      // A request waits for its answer: keep the SSG part short; repeat to continue.
       timeBudgetMs: 60_000,
     });
     return res.status(200).json({ success: true, ...result });

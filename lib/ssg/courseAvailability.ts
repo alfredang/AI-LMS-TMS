@@ -3,6 +3,7 @@ import { sgtToday } from '../wsqScheduleSync';
 import { createSSGCourseAPI } from './api/course-api';
 import { classifyCourseAvailability, parseSsgDate } from './courseAvailabilityRules';
 import { getSSGCredentialsService } from './services/credentials-service';
+import { saveSsgSupportTags } from './myskillsfutureListing';
 
 export { classifyCourseAvailability, parseSsgDate } from './courseAvailabilityRules';
 
@@ -112,7 +113,7 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
   };
   const errors: RefreshResult['errors'] = [];
 
-  async function fetchFacts(courseCode: string): Promise<{ support: { from: string; to: string } | null; hasFutureRun: boolean }> {
+  async function fetchFacts(courseCode: string): Promise<{ support: { from: string; to: string } | null; hasFutureRun: boolean; supports: any[] }> {
     let lastError: any = null;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       const result = await ssgApi.searchCourseRunsByCode(courseCode, {
@@ -136,8 +137,10 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
       const course = payload?.course ?? payload;
       const runs: any[] = course?.runs ?? payload?.runs ?? [];
       const today = sgtToday();
+      const supports: any[] = course?.supports ?? payload?.supports ?? [];
       return {
-        support: latestSupport(course?.supports ?? payload?.supports ?? []),
+        supports,
+        support: latestSupport(supports),
         hasFutureRun: runs.some((run) => {
           const start = parseSsgDate(run?.courseStartDate ?? run?.courseDates?.start);
           return Boolean(start && start >= today);
@@ -178,6 +181,12 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
             WHERE id = $6`,
           [facts.support?.from ?? null, facts.support?.to ?? null, decision.status, decision.reason, facts.hasFutureRun, course.id],
         );
+        // Same SSG answer: keep the course's funding tags for Browse Courses badges.
+        try {
+          await saveSsgSupportTags(course.id, course.lookup_code || course.course_code, facts.supports);
+        } catch (tagError) {
+          console.error('courseAvailability: saving funding tags failed for', course.course_code, tagError);
+        }
         summary[decision.status] = (summary[decision.status] ?? 0) + 1;
         if (facts.support) summary.updated++;
         else summary.no_wsq_support++;

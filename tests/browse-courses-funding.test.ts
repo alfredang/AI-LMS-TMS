@@ -1,60 +1,66 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { msfApplyUrl, msfCourseUrl, parseMsfCoursePage, providerCoursePage } from '../lib/ssg/myskillsfutureListingParse';
+import {
+  activeSupportTags,
+  msfApplyUrl,
+  msfCourseUrl,
+  msfProviderAlias,
+  msfSearchUrl,
+  parseMsfSearchPage,
+  ymdNumber,
+} from '../lib/ssg/myskillsfutureListingParse';
 import { fundingBadges, fundingValidityState } from '../lib/learner/fundingBadges';
 
-// Trimmed copy of a real MySkillsFuture page: data inside a
-// self.__next_f.push string, quotes escaped as \".
+// Shape of the SSG course API `course.supports` list (/courses/courseRuns/reference).
+const support = (taggingDescription: string, from: number, to: number) => ({
+  category: 'B',
+  period: { from, to, taggingCode: '0', taggingDescription },
+  referenceNumber: 'TGS-2025053210',
+});
+
+test('SSG funding tags in force today', () => {
+  const supports = [
+    support('Absentee Payroll', 20250228, 20270227),
+    support('SFC', 20250228, 20270227),
+    support('SFEC', 20250228, 20270227),
+    support('MCES', 20230101, 20241231), // ended
+    support('ETSS', 20270101, 20281231), // not started
+    support('SFC', 20250228, 20270227), // duplicate
+    { period: { taggingDescription: 'WSS' } }, // no period: in force
+  ];
+  assert.deepEqual(activeSupportTags(supports, 20261206), ['Absentee Payroll', 'SFC', 'SFEC', 'WSS']);
+  assert.deepEqual(activeSupportTags(null, 20261206), []);
+  assert.equal(ymdNumber('2026-12-06'), 20261206);
+});
+
+// Trimmed MySkillsFuture search page: data in a self.__next_f.push string, quotes escaped as \".
 const esc = (json: string) => `<script>self.__next_f.push([1,"${json.replace(/"/g, '\\"')}"])</script>`;
-
-const own = (code: string) => esc(
-  `{"courseKeywordTags":["PSEA","Workfare_Absentee Payroll","Free AI Sub"],"courseReferenceNumber":"${code}",` +
-  `"courseRuns":[{"courseRunStatus":"COURSE_CAN_BE_APPLIED","vacancyLabelKey":"A","isDirectApply":true,` +
-  `"applyButtonLink":"/apply/${code}?courseRunId=1361017","courseApplicationUrl":"https://www.tertiarycourses.com.sg/wsq-lean.html","courseRunId":"1361017"},` +
-  `{"courseRunStatus":"COURSE_FULL","vacancyLabelKey":"F","isDirectApply":false,"courseApplicationUrl":"https://www.tertiarycourses.com.sg/wsq-lean.html","courseRunId":"1361018"}],` +
-  `"courseSupport":[{"courseReferenceNumber":null,"courseTaggingCode":"1","courseTaggingDescription":"SFC","category":"B"},` +
-  `{"courseReferenceNumber":null,"courseTaggingCode":"106","courseTaggingDescription":"SFEC","category":"B"},` +
-  `{"courseReferenceNumber":null,"courseTaggingCode":"103","courseTaggingDescription":"MCES","category":"B"},` +
-  `{"courseReferenceNumber":null,"courseTaggingCode":"101","courseTaggingDescription":"WSS","category":"B"},` +
-  `{"courseReferenceNumber":null,"courseTaggingCode":"101","courseTaggingDescription":"WSS","category":"B"}],"courseTitle":"Lean"}`,
-);
-// Other courses by the same provider carry their own tags and must be ignored.
-const others = esc(
-  `{"coursesBySameProvider":{"matches":270,"courses":[{"courseRefNo":"TGS-1","courseTagging":["1","AI Fluent","Free AI Sub"],` +
-  `"courseSupport":[{"courseTaggingDescription":"IBF STS"}],"courseRunStatus":"COURSE_CAN_BE_APPLIED","courseRunId":"999"}]}}`,
+const searchPage = (matches: number, codes: string[]) => esc(
+  `{"request":{"searchTerm":"","page":0,"pageSize":6},"response":{"matches":${matches},"alternateSearchTerms":[],"courses":[` +
+  codes.map((c) => `{"courseRefNo":"${c}","courseTagging":["PSEA","Free AI Sub"]}`).join(',') + ']}}',
 );
 
-test('parses the course\'s own funding tags, keyword tags and applicable runs', () => {
-  const page = parseMsfCoursePage(own('TGS-2025053210') + others, 'TGS-2025053210');
-  assert.equal(page.found, true);
-  assert.deepEqual(page.supportTags, ['SFC', 'SFEC', 'MCES', 'WSS']);
-  assert.deepEqual(page.keywordTags, ['PSEA', 'Workfare_Absentee Payroll', 'Free AI Sub']);
-  assert.deepEqual(page.applicableRunIds, ['1361017']);
-  assert.deepEqual(page.applicationUrls, ['https://www.tertiarycourses.com.sg/wsq-lean.html']);
+test('parses a MySkillsFuture search page', () => {
+  const page = parseMsfSearchPage(searchPage(9, ['TGS-2024043855', 'TGS-2019503161']));
+  assert.equal(page.matches, 9);
+  assert.deepEqual(page.courseCodes, ['TGS-2024043855', 'TGS-2019503161']);
+  assert.deepEqual(parseMsfSearchPage('<html>403 Forbidden</html>'), { matches: null, courseCodes: [] });
+  assert.equal(parseMsfSearchPage(searchPage(0, [])).matches, 0);
 });
 
-test('a page without this course is not found', () => {
-  const page = parseMsfCoursePage(own('TGS-2025053210'), 'TGS-2099999999');
-  assert.equal(page.found, false);
-  assert.deepEqual(page.supportTags, []);
-  assert.equal(parseMsfCoursePage('<html>Course not found</html>', 'TGS-1').found, false);
-});
-
-test('MySkillsFuture links', () => {
+test('MySkillsFuture provider name and links', () => {
+  assert.equal(msfProviderAlias('Tertiary Infotech Academy Pte Ltd'), 'TERTIARY INFOTECH ACADEMY PTE. LTD.');
+  assert.equal(msfProviderAlias('TERTIARY INFOTECH ACADEMY PTE. LTD.'), 'TERTIARY INFOTECH ACADEMY PTE. LTD.');
+  assert.equal(msfProviderAlias(' Chariot  Pte. Ltd '), 'CHARIOT PTE. LTD.');
+  assert.equal(
+    msfSearchUrl('TERTIARY INFOTECH ACADEMY PTE. LTD.', 'Free AI Sub', 2),
+    'https://courses.myskillsfuture.gov.sg/search?page=2&TP_ALIAS_Suggest=TERTIARY%20INFOTECH%20ACADEMY%20PTE.%20LTD.&Tags_text_SFInitiatives=Free%20AI%20Sub&hasUpcomingCourseRun=false',
+  );
   assert.equal(msfCourseUrl('TGS-2025053210'), 'https://courses.myskillsfuture.gov.sg/courses/TGS-2025053210');
   assert.equal(msfApplyUrl('TGS-2025053210', '1361017'), 'https://courses.myskillsfuture.gov.sg/apply/TGS-2025053210?courseRunId=1361017');
 });
 
-test('provider course page skips the home page and other sites', () => {
-  assert.equal(providerCoursePage(['https://www.tertiarycourses.com.sg/']), null);
-  assert.equal(providerCoursePage(['https://www.eversafe.com.sg']), null);
-  assert.equal(
-    providerCoursePage(['https://www.tertiarycourses.com.sg/', 'https://www.tertiarycourses.com.sg/wsq-lean.html']),
-    'https://www.tertiarycourses.com.sg/wsq-lean.html',
-  );
-});
-
-test('badges come from the MySkillsFuture listing, UTAP from the course flag', () => {
+test('badges: SSG tags, MySkillsFuture initiative tags, UTAP flag', () => {
   const keys = fundingBadges({
     supportTags: ['SFC', 'ETSS', 'WSQ', 'MCES', 'Absentee Payroll', 'Course Fee Grant', 'SFEC', 'LTVP+'],
     keywordTags: ['PSEA', 'Free AI Sub'],
@@ -65,13 +71,17 @@ test('badges come from the MySkillsFuture listing, UTAP from the course flag', (
 });
 
 test('IBF course badges', () => {
-  const keys = fundingBadges({ supportTags: ['IBF STS', 'SFC', 'IBF STS Course fee grant'], keywordTags: ['Finance'] }).map((b) => b.key);
+  const keys = fundingBadges({ supportTags: ['IBF STS', 'SFC', 'IBF STS Course fee grant'], keywordTags: [] }).map((b) => b.key);
   assert.deepEqual(keys, ['SFC', 'IBF']);
 });
 
-test('without a listing the course funding flags are used; a listing overrides them', () => {
+test('each source falls back to the course flags on its own', () => {
   const flags = { isSkillsFutureEligible: true, isPseaEligible: true, isUtapEligible: false };
+  // Nothing read yet: flags only.
   assert.deepEqual(fundingBadges({ supportTags: null, keywordTags: null, ...flags }).map((b) => b.key), ['SFC', 'PSEA']);
+  // SSG read (no SFC), MySkillsFuture not read: PSEA still from the flag.
+  assert.deepEqual(fundingBadges({ supportTags: ['MCES'], keywordTags: null, ...flags }).map((b) => b.key), ['PSEA', 'MCES']);
+  // Both read: flags ignored.
   assert.deepEqual(fundingBadges({ supportTags: [], keywordTags: [], ...flags }).map((b) => b.key), []);
 });
 

@@ -1,7 +1,11 @@
--- Browse Courses: daily cache of each WSQ/CASL/IBF course's public MySkillsFuture
--- listing (SSG funding tags, SkillsFuture initiative tags, applicable runs).
+-- Browse Courses: cached funding facts per WSQ/CASL/IBF course.
+--   support_tags + ssg_checked_at: SSG funding tags in force (SSG course API)
+--   keyword_tags + initiative_checked_at: PSEA / Free AI Sub (MySkillsFuture search)
 -- Twin of ensureMsfListingTable() in lib/ssg/myskillsfutureListing.ts, which
 -- creates it lazily at runtime (migrations do not run on deploy). Idempotent.
+-- found / application_urls / applicable_run_ids / fetched_at are unused since the
+-- per-course MySkillsFuture page read was dropped (MySkillsFuture refuses the
+-- production server's IP).
 CREATE TABLE IF NOT EXISTS course_msf_listing (
   course_id UUID PRIMARY KEY REFERENCES course(id) ON DELETE CASCADE,
   course_code TEXT NOT NULL,
@@ -14,3 +18,5 @@ CREATE TABLE IF NOT EXISTS course_msf_listing (
   checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_error TEXT
 );
+ALTER TABLE course_msf_listing ADD COLUMN IF NOT EXISTS ssg_checked_at TIMESTAMPTZ;
+ALTER TABLE course_msf_listing ADD COLUMN IF NOT EXISTS initiative_checked_at TIMESTAMPTZ;

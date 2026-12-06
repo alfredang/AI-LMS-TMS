@@ -2,7 +2,7 @@ import pool from '../db';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { ensureMsfListingTable } from '../ssg/myskillsfutureListing';
-import { msfApplyUrl, msfCourseUrl, providerCoursePage } from '../ssg/myskillsfutureListingParse';
+import { msfApplyUrl, msfCourseUrl } from '../ssg/myskillsfutureListingParse';
 import { fundingBadges, fundingValidityState, type FundingBadge, type FundingValidityState } from './fundingBadges';
 
 /**
@@ -10,11 +10,13 @@ import { fundingBadges, fundingValidityState, type FundingBadge, type FundingVal
  * upcoming SSG course runs, the learner's favourites and the courses they have
  * started or attended.
  *
- * Active course: a WSQ/CASL/IBF course that has an upcoming course run, or whose
- * approval has not been rejected or expired. The SSG availability status is not
- * used to hide a course otherwise (CLAUDE.md "Never close registration"): IBF
- * courses report `no_support` and a renewal in progress reports
- * `renewal_processing`, and both stay listed.
+ * Active course: a WSQ/CASL/IBF course that has an upcoming course run, or that
+ * the SSG availability sync has classified and whose approval has not been
+ * rejected or expired. The availability status hides nothing else (CLAUDE.md
+ * "Never close registration"): IBF courses report `no_support`, a renewal in
+ * progress `renewal_processing`, a course without a public run `no_public_run`,
+ * and all stay listed. A course SSG never classified and with no upcoming run
+ * (e.g. another provider's code, TGS-2022013000) is left out.
  */
 
 export const BROWSE_COURSE_TYPES = ['WSQ', 'CASL', 'IBF'] as const;
@@ -46,7 +48,7 @@ export interface BrowseCourseRun {
   classStatus: string | null;
   registrationClosingDate: string | null;
   enrolled: boolean;
-  /** Direct application on MySkillsFuture, when SSG lists the run as open. */
+  /** Direct application on MySkillsFuture, when the SSG run is inside its registration window. */
   ssgApplyUrl: string | null;
 }
 
@@ -64,7 +66,7 @@ export interface BrowseCourse {
   domain: string | null;
   skillsFramework: string | null;
   courseLink: string | null;
-  /** Register on our website: the course page (storefront link, else the one SSG lists). */
+  /** Register on our website: the course page (`course.course_link`). */
   websiteUrl: string | null;
   /** The course on MySkillsFuture (SSG), where learners can apply directly. */
   ssgUrl: string | null;
@@ -148,12 +150,11 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
            c.is_utap_eligible, c.is_skills_future_eligible, c.is_psea_eligible, c.is_mces_eligible,
            c.is_ibf_funded, c.is_wsq_funded,
            c.ssg_wsq_support_from, c.ssg_wsq_support_to, c.funding_validity,
-           (l.course_id IS NOT NULL AND l.fetched_at IS NOT NULL AND l.found) AS has_listing,
-           l.support_tags, l.keyword_tags, l.application_urls, l.applicable_run_ids,
+           l.support_tags, l.ssg_checked_at, l.keyword_tags, l.initiative_checked_at,
            ${SGT_TODAY}::text AS today,
            (c.course_type::text = ANY($2::text[]) AND (u.n IS NOT NULL
              OR (COALESCE(c.renewed_status, '') NOT ILIKE 'rejected%'
-                 AND COALESCE(c.course_availability_status, '') NOT IN ('expired', 'rejected')))) AS active,
+                 AND COALESCE(c.course_availability_status, '') NOT IN ('', 'expired', 'rejected')))) AS active,
            (f.course_id IS NOT NULL) AS is_favourite,
            COALESCE(mc.started, false) AS started,
            COALESCE(mc.attended, false) AS attended
@@ -167,7 +168,7 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
              c.course_type::text = ANY($2::text[])
              AND (u.n IS NOT NULL
                   OR (COALESCE(c.renewed_status, '') NOT ILIKE 'rejected%'
-                      AND COALESCE(c.course_availability_status, '') NOT IN ('expired', 'rejected')))
+                      AND COALESCE(c.course_availability_status, '') NOT IN ('', 'expired', 'rejected')))
            )
            -- plus the learner's own favourites and classes (any type), even if no longer offered
            OR f.course_id IS NOT NULL
@@ -182,6 +183,11 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
            cr.mode_of_learning::text AS mode_of_learning,
            cr.class_status::text AS class_status,
            cr.registration_closing_date,
+           -- Open for application on MySkillsFuture: an SSG course run (numeric ID)
+           -- inside its SSG registration window (dates synced from TPGateway).
+           (cr.course_run_id ~ '^[0-9]+$'
+             AND (cr.registration_opening_date IS NULL OR cr.registration_opening_date <= ${SGT_TODAY})
+             AND (cr.registration_closing_date IS NULL OR cr.registration_closing_date >= ${SGT_TODAY})) AS ssg_open,
            EXISTS (SELECT 1 FROM my_class m WHERE m.run_id = cr.id) AS enrolled
       FROM course_run cr
      WHERE cr.course_id = ANY($2::uuid[])
@@ -197,17 +203,15 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
   const courseIds = coursesRes.rows.map((c) => c.id);
   const runsRes = await pool.query(runsSql, [uid, courseIds]);
 
-  // SSG run IDs MySkillsFuture accepts applications for, per course.
-  const applicable = new Map<string, { code: string; runIds: Set<string> }>();
+  // Current TGS code per course, for the MySkillsFuture apply links.
+  const tgsCode = new Map<string, string>();
   for (const c of coursesRes.rows) {
-    if (c.has_listing && c.course_code) {
-      applicable.set(c.id, { code: c.course_code, runIds: new Set<string>(c.applicable_run_ids || []) });
-    }
+    if (/^TGS-\d+$/.test(c.course_code || '') && c.course_type !== 'Non-WSQ') tgsCode.set(c.id, c.course_code);
   }
 
   const runsByCourse = new Map<string, BrowseCourseRun[]>();
   for (const r of runsRes.rows) {
-    const open = applicable.get(r.course_id);
+    const code = tgsCode.get(r.course_id);
     const list = runsByCourse.get(r.course_id) || [];
     list.push({
       runId: r.id,
@@ -219,7 +223,7 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
       classStatus: r.class_status,
       registrationClosingDate: ymd(r.registration_closing_date),
       enrolled: !!r.enrolled,
-      ssgApplyUrl: open && open.runIds.has(String(r.course_run_id)) ? msfApplyUrl(open.code, String(r.course_run_id)) : null,
+      ssgApplyUrl: code && r.ssg_open ? msfApplyUrl(code, String(r.course_run_id)) : null,
     });
     runsByCourse.set(r.course_id, list);
   }
@@ -247,12 +251,11 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
       domain: c.domain || null,
       skillsFramework: c.skills_framework || null,
       courseLink: c.course_link || null,
-      websiteUrl: (c.course_link && /^https?:\/\//i.test(c.course_link) ? c.course_link : null)
-        || (c.has_listing ? providerCoursePage(c.application_urls || []) : null),
+      websiteUrl: c.course_link && /^https?:\/\//i.test(c.course_link) ? c.course_link : null,
       ssgUrl: isTgs && c.course_type !== 'Non-WSQ' ? msfCourseUrl(code) : null,
       fundingBadges: fundingBadges({
-        supportTags: c.has_listing ? (c.support_tags || []) : null,
-        keywordTags: c.has_listing ? (c.keyword_tags || []) : null,
+        supportTags: c.ssg_checked_at ? (c.support_tags || []) : null,
+        keywordTags: c.initiative_checked_at ? (c.keyword_tags || []) : null,
         isUtapEligible: c.is_utap_eligible,
         isSkillsFutureEligible: c.is_skills_future_eligible,
         isPseaEligible: c.is_psea_eligible,

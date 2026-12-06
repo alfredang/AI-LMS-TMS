@@ -61,7 +61,8 @@ type Tab = 'all' | 'favourites' | 'attended';
 type SortKey = 'code' | 'title' | 'nextRun';
 
 const PAGE_SIZE = 20;
-const RUNS_PREVIEW = 4;
+// Columns after the star: Course | Code | Duration | Next class | Classes | chevron
+const ROW_GRID = 'grid-cols-[minmax(0,1fr)_1.25rem] md:grid-cols-[minmax(0,1fr)_9.5rem_8.5rem_7.5rem_4.5rem_1.25rem]';
 const TYPE_ORDER = ['WSQ', 'CASL', 'IBF', 'Non-WSQ'];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -96,6 +97,28 @@ const StarIcon: React.FC<{ filled: boolean; className?: string }> = ({ filled, c
   <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2} aria-hidden="true">
     <path strokeLinecap="round" strokeLinejoin="round" d="M11.48 3.5a.56.56 0 011.04 0l2.13 5.11a.56.56 0 00.47.35l5.52.44c.5.04.7.66.32.99l-4.2 3.6a.56.56 0 00-.18.56l1.28 5.39a.56.56 0 01-.84.61l-4.73-2.89a.56.56 0 00-.59 0l-4.73 2.89a.56.56 0 01-.84-.61l1.28-5.39a.56.56 0 00-.18-.56l-4.2-3.6a.56.56 0 01.32-.99l5.52-.44a.56.56 0 00.47-.35L11.48 3.5z" />
   </svg>
+);
+
+const durationText = (c: { totalHours: number; numOfDays: number | null }): string => {
+  const hours = c.totalHours > 0 ? `${fmtHours(c.totalHours)} hrs` : '–';
+  return c.numOfDays ? `${hours} (${c.numOfDays} day${c.numOfDays === 1 ? '' : 's'})` : hours;
+};
+
+/** The row's star: large, first in the row, one tap to add or remove a favourite. */
+const StarButton: React.FC<{ course: BrowseCourse; saving: boolean; onToggle: (c: BrowseCourse) => void }> = ({ course, saving, onToggle }) => (
+  <button
+    type="button"
+    onClick={() => onToggle(course)}
+    disabled={saving}
+    className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60 ${
+      course.isFavourite ? 'text-warning bg-warning-bg' : 'text-muted hover:text-warning hover:bg-warning-bg'
+    }`}
+    title={course.isFavourite ? 'Starred: click to remove from favourites' : 'Star: add to favourites'}
+    aria-label={course.isFavourite ? `Remove ${course.title} from favourites` : `Add ${course.title} to favourites`}
+    aria-pressed={course.isFavourite}
+  >
+    <StarIcon filled={course.isFavourite} className="w-6 h-6" />
+  </button>
 );
 
 const CourseActions: React.FC<{ course: BrowseCourse; onGrantCalculator: (c: BrowseCourse) => void }> = ({ course, onGrantCalculator }) => (
@@ -278,7 +301,7 @@ const BrowseCoursesView: React.FC = () => {
   const shown = filtered.slice(0, visible);
   const emptyMessage =
     tab === 'favourites' && kpis.favourites === 0
-      ? 'You have no favourite courses yet. Tap the star on a course to add it here.'
+      ? 'You have no favourite courses yet. Tap the ☆ star at the start of a course to add it here.'
       : tab === 'attended' && kpis.attended === 0
         ? 'You have not attended a course yet.'
         : 'No courses match your search.';
@@ -364,14 +387,14 @@ const BrowseCoursesView: React.FC = () => {
             </button>
           );
         })}
-        <div className="flex items-center gap-4 ml-auto">
-          <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 ml-auto">
+          <label className="flex items-center gap-2 text-sm text-on-surface-secondary">
             <input type="checkbox" checked={withRunsOnly} onChange={e => setWithRunsOnly(e.target.checked)} className="rounded border-strong text-primary focus:ring-primary" />
             With upcoming classes only
           </label>
           <label className="flex items-center gap-2 text-sm text-on-surface-secondary">
             Sort
-            <select value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)} className="input py-1.5 text-sm w-auto">
+            <select value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)} className="input py-1.5 text-sm w-auto max-w-[13rem] sm:max-w-none">
               <option value="code">Course code (newest first)</option>
               <option value="title">Title A–Z</option>
               <option value="nextRun">Next class date</option>
@@ -391,130 +414,166 @@ const BrowseCoursesView: React.FC = () => {
       {filtered.length === 0 ? (
         <Card className="p-10 text-center text-on-surface-secondary">{emptyMessage}</Card>
       ) : (
-        <div className="space-y-3">
-          {shown.map(course => {
-            const isExpanded = expanded.has(course.id);
-            const runs = isExpanded ? course.upcomingRuns : course.upcomingRuns.slice(0, RUNS_PREVIEW);
-            const more = course.upcomingRuns.length - RUNS_PREVIEW;
-            return (
-              <Card key={course.id} className="p-5">
-                <div className="flex items-start gap-3">
-                  <button
-                    onClick={() => toggleFavourite(course)}
-                    disabled={savingIds.has(course.id)}
-                    className={`flex h-9 w-9 flex-shrink-0 mt-0.5 items-center justify-center rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60 ${
-                      course.isFavourite ? 'border-warning text-warning bg-warning-bg' : 'border-strong text-muted hover:border-warning hover:text-warning'
-                    }`}
-                    title={course.isFavourite ? 'Remove from favourites' : 'Add to favourites'}
-                    aria-label={course.isFavourite ? `Remove ${course.title} from favourites` : `Add ${course.title} to favourites`}
-                    aria-pressed={course.isFavourite}
-                  >
-                    <StarIcon filled={course.isFavourite} className="w-5 h-5" />
-                  </button>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-lg font-semibold text-on-surface">{course.title}</h3>
-                      <span className={`chip ${typeChip(course.courseType)}`}>{course.courseType}</span>
-                      {course.attended && <span className="chip chip-success">Attended</span>}
-                      {course.started && !course.attended && <span className="chip chip-info">In progress</span>}
-                      {!course.active && <span className="chip chip-neutral">No longer offered</span>}
-                    </div>
-
-                    <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-sm text-on-surface-secondary">
-                      <span><span className="text-muted">Course code:</span> <span className="font-mono">{course.courseCode || '–'}</span></span>
-                      <span>
-                        <span className="text-muted">Duration:</span>{' '}
-                        {course.totalHours > 0 ? `${fmtHours(course.totalHours)} hrs` : '–'}
-                        {course.numOfDays ? ` (${course.numOfDays} day${course.numOfDays === 1 ? '' : 's'})` : ''}
-                        {course.assessmentHours > 0 && (
-                          <span className="text-muted"> · {fmtHours(course.trainingHours)} h training + {fmtHours(course.assessmentHours)} h assessment</span>
-                        )}
-                      </span>
-                    </div>
-
-                    {course.fundingBadges.length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Funding options">
-                        {course.fundingBadges.map(b => (
-                          <span key={b.key} className={`chip ${badgeChip(b.key)}`} title={b.title}>{b.label}</span>
-                        ))}
-                      </div>
-                    )}
-
-                    {course.fundingValidity.to && (
-                      <p className="mt-1.5 text-sm">
-                        <span className="text-muted">Funding validity:</span>{' '}
-                        <span className={
-                          course.fundingValidity.state === 'expired' ? 'text-danger font-medium'
-                            : course.fundingValidity.state === 'expiring' ? 'text-warning font-medium'
-                              : 'text-on-surface-secondary'
-                        }>
-                          {course.fundingValidity.from ? `${fmtDay(course.fundingValidity.from)} – ` : 'until '}
-                          {fmtDay(course.fundingValidity.to)}
-                          {course.fundingValidity.state === 'expired' && ' (expired)'}
-                          {course.fundingValidity.state === 'expiring' && ' (ends soon)'}
+        <Card className="p-0 overflow-hidden">
+          {/* Column headings (wide screens) */}
+          <div className="hidden md:flex items-center gap-3 px-4 py-2 border-b border-default bg-surface-elevated text-xs font-semibold uppercase tracking-wide text-muted">
+            <span className="w-10 flex-shrink-0 text-center" title="Star a course to add it to your favourites">Star</span>
+            <span className={`flex-1 grid ${ROW_GRID} items-center gap-3`}>
+            <span>Course</span>
+            <span>Course code</span>
+            <span>Duration</span>
+            <span>Next class</span>
+            <span className="text-right">Classes</span>
+            <span />
+            </span>
+          </div>
+          <ul className="divide-y divide-default">
+            {shown.map(course => {
+              const isExpanded = expanded.has(course.id);
+              const next = course.upcomingRuns[0];
+              const detailsId = `course-details-${course.id}`;
+              return (
+                <li key={course.id} className={isExpanded ? 'bg-surface-elevated' : ''}>
+                  <div className="flex items-center gap-3 px-4 py-2.5">
+                    <span className="w-10 flex-shrink-0">
+                      <StarButton course={course} saving={savingIds.has(course.id)} onToggle={toggleFavourite} />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(course.id)}
+                      aria-expanded={isExpanded}
+                      aria-controls={detailsId}
+                      title={isExpanded ? 'Hide details' : 'Show details'}
+                      className={`flex-1 min-w-0 grid ${ROW_GRID} items-center gap-3 rounded-lg py-1 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
+                    >
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-on-surface group-hover:text-primary">{course.title}</span>
+                          <span className={`chip ${typeChip(course.courseType)}`}>{course.courseType}</span>
+                          {course.attended && <span className="chip chip-success">Attended</span>}
+                          {course.started && !course.attended && <span className="chip chip-info">In progress</span>}
+                          {course.fundingBadges.some(b => b.key === 'FREE_AI') && <span className="chip chip-success">Free AI Subscription</span>}
+                          {!course.active && <span className="chip chip-neutral">No longer offered</span>}
                         </span>
-                      </p>
-                    )}
+                        {/* Compact details under the title on narrow screens */}
+                        <span className="md:hidden mt-0.5 block text-xs text-muted">
+                          <span className="font-mono">{course.courseCode || '–'}</span>
+                          {' · '}{durationText(course)}
+                          {next ? ` · Next ${fmtDay(next.startDate)}` : ''}
+                        </span>
+                      </span>
+                      <span className="hidden md:block font-mono text-sm text-on-surface-secondary">{course.courseCode || '–'}</span>
+                      <span className="hidden md:block text-sm text-on-surface-secondary">{durationText(course)}</span>
+                      <span className="hidden md:block text-sm text-on-surface-secondary">{next ? fmtDay(next.startDate) : <span className="text-muted">–</span>}</span>
+                      <span className="hidden md:block text-right text-sm text-on-surface-secondary">{course.upcomingRuns.length}</span>
+                      <span className="flex justify-end" aria-hidden="true">
+                        <Icon name={IconName.ChevronDown} className={`w-5 h-5 text-muted transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                      </span>
+                    </button>
+                  </div>
 
-                    <div className="mt-3">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                        Upcoming classes ({course.upcomingRuns.length})
-                      </p>
-                      {course.upcomingRuns.length === 0 ? (
-                        <p className="text-sm text-muted">No upcoming class scheduled yet.</p>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {runs.map(run => (
-                            <div
-                              key={run.runId}
-                              className={`rounded-lg border px-3 py-1.5 text-sm ${run.enrolled ? 'border-success bg-success-bg' : 'border-default bg-surface-elevated'}`}
-                              title={run.registrationClosingDate ? `Registration closes ${fmtDay(run.registrationClosingDate)}` : undefined}
-                            >
-                              <span className="font-medium text-on-surface">{fmtRange(run.startDate, run.endDate)}</span>
-                              <span className="text-muted"> · {run.classType || 'Physical'} · Run {run.courseRunId}</span>
-                              {run.enrolled && <span className="ml-1 font-semibold text-success">· Enrolled</span>}
-                              {!run.enrolled && run.ssgApplyUrl && (
-                                <a
-                                  href={run.ssgApplyUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="ml-2 font-semibold text-primary hover:underline"
-                                  title="Apply for this class on MySkillsFuture"
-                                >
-                                  Apply on SSG ↗
-                                </a>
-                              )}
-                            </div>
-                          ))}
-                          {more > 0 && (
-                            <button onClick={() => toggleExpanded(course.id)} className="rounded-lg px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10">
-                              {isExpanded ? 'Show fewer' : `+${more} more`}
-                            </button>
+                  {isExpanded && (
+                    <div id={detailsId} className="px-4 pb-5 md:pl-[4.25rem] space-y-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleFavourite(course)}
+                          disabled={savingIds.has(course.id)}
+                          aria-pressed={course.isFavourite}
+                          className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                            course.isFavourite ? 'border-warning bg-warning-bg text-warning' : 'border-strong text-on-surface hover:border-warning hover:text-warning'
+                          }`}
+                        >
+                          <StarIcon filled={course.isFavourite} className="w-4 h-4" />
+                          {course.isFavourite ? 'Starred: remove from favourites' : 'Star this course'}
+                        </button>
+                        <span className="text-sm text-on-surface-secondary">
+                          <span className="text-muted">Duration:</span> {durationText(course)}
+                          {course.assessmentHours > 0 && (
+                            <span className="text-muted"> ({fmtHours(course.trainingHours)} h training + {fmtHours(course.assessmentHours)} h assessment)</span>
                           )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                        </span>
+                      </div>
 
-                  <div className="hidden sm:flex flex-col gap-2 flex-shrink-0 w-60">
-                    <CourseActions course={course} onGrantCalculator={openGrantCalculator} />
-                  </div>
-                </div>
-                <div className="sm:hidden mt-3 flex flex-col gap-2">
-                  <CourseActions course={course} onGrantCalculator={openGrantCalculator} />
-                </div>
-              </Card>
-            );
-          })}
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">Funding</p>
+                        {course.fundingBadges.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5" aria-label="Funding options">
+                            {course.fundingBadges.map(b => (
+                              <span key={b.key} className={`chip ${badgeChip(b.key)}`} title={b.title}>{b.label}</span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-muted">No funding listed.</p>
+                        )}
+                        {course.fundingValidity.to && (
+                          <p className="mt-1.5 text-sm">
+                            <span className="text-muted">Funding validity:</span>{' '}
+                            <span className={
+                              course.fundingValidity.state === 'expired' ? 'text-danger font-medium'
+                                : course.fundingValidity.state === 'expiring' ? 'text-warning font-medium'
+                                  : 'text-on-surface-secondary'
+                            }>
+                              {course.fundingValidity.from ? `${fmtDay(course.fundingValidity.from)} – ` : 'until '}
+                              {fmtDay(course.fundingValidity.to)}
+                              {course.fundingValidity.state === 'expired' && ' (expired)'}
+                              {course.fundingValidity.state === 'expiring' && ' (ends soon)'}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
+                          Upcoming classes ({course.upcomingRuns.length})
+                        </p>
+                        {course.upcomingRuns.length === 0 ? (
+                          <p className="text-sm text-muted">No upcoming class scheduled yet.</p>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            {course.upcomingRuns.map(run => (
+                              <div
+                                key={run.runId}
+                                className={`rounded-lg border px-3 py-1.5 text-sm ${run.enrolled ? 'border-success bg-success-bg' : 'border-default bg-surface'}`}
+                                title={run.registrationClosingDate ? `Registration closes ${fmtDay(run.registrationClosingDate)}` : undefined}
+                              >
+                                <span className="font-medium text-on-surface">{fmtRange(run.startDate, run.endDate)}</span>
+                                <span className="text-muted"> · {run.classType || 'Physical'} · Run {run.courseRunId}</span>
+                                {run.enrolled && <span className="ml-1 font-semibold text-success">· Enrolled</span>}
+                                {!run.enrolled && run.ssgApplyUrl && (
+                                  <a
+                                    href={run.ssgApplyUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="ml-2 font-semibold text-primary hover:underline"
+                                    title="Apply for this class on MySkillsFuture"
+                                  >
+                                    Apply on SSG ↗
+                                  </a>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row flex-wrap gap-2">
+                        <CourseActions course={course} onGrantCalculator={openGrantCalculator} />
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
           {visible < filtered.length && (
-            <div className="text-center pt-2">
+            <div className="text-center py-3 border-t border-default">
               <button onClick={() => setVisible(v => v + PAGE_SIZE)} className="btn btn-outline">
                 Show more ({filtered.length - visible} remaining)
               </button>
             </div>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

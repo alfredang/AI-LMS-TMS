@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { Icon, IconName } from '../components/ui/Icon';
@@ -81,6 +81,10 @@ const LearnerLayout: React.FC = () => {
   const { currentView, selectedCourse, handleNavigation } = useLms();
   const appVersion = useAppVersion();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // On a phone the open sidebar covers the page: start with the icon rail.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) setIsSidebarOpen(false);
+  }, []);
   // Which sidebar tools group's card page is shown when currentView === View.Tools
   const [toolsGroup, setToolsGroup] = useState<string | null>(null);
 

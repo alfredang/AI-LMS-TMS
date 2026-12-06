@@ -1,11 +1,14 @@
 /**
  * Funding badges for Browse Courses. DB-free so it can be unit-tested.
  *
- * Source of truth is the course's MySkillsFuture listing (SSG funding tags and
- * SkillsFuture initiative tags, cached by lib/ssg/myskillsfutureListing.ts).
- * UTAP is not on MySkillsFuture: it comes from the course's UTAP flag, which the
- * NTUC e2i UTAP audit maintains. A course with no listing yet falls back to the
- * funding flags staff set on the course.
+ * Two cached sources (lib/ssg/myskillsfutureListing.ts):
+ * - `supportTags`: SSG funding tags in force, from the SSG course API
+ *   (SFC, SFEC, MCES, Course Fee Grant, ETSS, Absentee Payroll, IBF STS, WSS ...);
+ * - `keywordTags`: SkillsFuture initiative tags from MySkillsFuture search
+ *   (PSEA, Free AI Sub).
+ * Each source falls back to the funding flags staff set on the course while it
+ * has not been read yet (null). UTAP is on neither: it comes from the course's
+ * UTAP flag, which the NTUC e2i UTAP audit maintains.
  */
 
 export interface FundingBadge {
@@ -15,8 +18,9 @@ export interface FundingBadge {
 }
 
 export interface FundingBadgeInput {
-  /** courseSupport tag descriptions from MySkillsFuture; null = no listing cached. */
+  /** SSG funding tags in force; null = not read from SSG yet. */
   supportTags: string[] | null;
+  /** MySkillsFuture initiative tags; null = not read yet. */
   keywordTags: string[] | null;
   isUtapEligible?: boolean | null;
   isSkillsFutureEligible?: boolean | null;
@@ -39,12 +43,12 @@ const BADGES: Array<FundingBadge & { support?: string[]; keyword?: string[] }> =
   { key: 'AP', label: 'Absentee Payroll', title: 'Absentee Payroll funding for employers', support: ['Absentee Payroll'] },
   { key: 'WSS', label: 'Workfare', title: 'Workfare Skills Support', support: ['WSS'] },
   { key: 'FREE_AI', label: 'Free AI Subscription', title: 'MySkillsFuture lists this course for the free AI tool subscription (SkillsFuture initiative)', keyword: ['Free AI Sub'] },
+  // Every badge reads exactly one source: `support` (SSG) or `keyword` (MySkillsFuture), except UTAP (course flag).
 ];
 
 const norm = (s: string) => s.trim().toLowerCase();
 
 export function fundingBadges(input: FundingBadgeInput): FundingBadge[] {
-  const hasListing = input.supportTags !== null || input.keywordTags !== null;
   const support = new Set((input.supportTags || []).map(norm));
   const keywords = new Set((input.keywordTags || []).map(norm));
 
@@ -58,8 +62,13 @@ export function fundingBadges(input: FundingBadgeInput): FundingBadge[] {
 
   return BADGES.filter((b) => {
     if (b.key === 'UTAP') return !!input.isUtapEligible;
-    if (!hasListing) return !!fallback[b.key];
-    return (b.support || []).some((t) => support.has(norm(t))) || (b.keyword || []).some((t) => keywords.has(norm(t)));
+    if (b.support) {
+      return input.supportTags === null ? !!fallback[b.key] : b.support.some((t) => support.has(norm(t)));
+    }
+    if (b.keyword) {
+      return input.keywordTags === null ? !!fallback[b.key] : b.keyword.some((t) => keywords.has(norm(t)));
+    }
+    return false;
   }).map(({ key, label, title }) => ({ key, label, title }));
 }
 

@@ -425,8 +425,8 @@ async function seedDefaults() {
         },
         {
             id: 'sync_myskillsfuture_listings',
-            name: 'Sync MySkillsFuture Funding Listings',
-            description: 'Daily: reads the public MySkillsFuture page of every WSQ, CASL and IBF course (current TGS code) and caches its SSG funding tags (SFC, SFEC, MCES, Course Fee Grant, IBF-STS ...), SkillsFuture initiative tags (PSEA, Free AI Sub) and the course runs open for application there. Learner → Browse Courses shows these as funding badges and "Apply on MySkillsFuture" links. A failed page keeps the last good listing. Runs daily at 6:45 AM SGT.',
+            name: 'Sync Course Funding Tags (SSG + MySkillsFuture)',
+            description: 'Daily: funding badges for Learner → Browse Courses. Reads the SSG funding tags in force (SFC, SFEC, MCES, Course Fee Grant, ETSS, IBF STS ...) from the SSG course API for any WSQ, CASL or IBF course the 6:30 AM availability sync has not covered (that sync saves them for every course it reads), then, once a week, the SkillsFuture initiative tags PSEA and Free AI Sub from MySkillsFuture search, through Firecrawl (FIRECRAWL_API_KEY) when MySkillsFuture refuses the server. A failed read keeps the last good tags. Runs daily at 6:45 AM SGT.',
             cron_expression: '45 6 * * *', // 6:45 AM SGT daily
             api_endpoint: '/api/external/sync-myskillsfuture-listings',
         },
