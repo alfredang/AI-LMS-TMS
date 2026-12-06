@@ -1102,6 +1102,19 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEditingCourse(null);
     setCourseEditMode(null);
     setEditingCourseRun(null);
+    // Each role opens on its home page (Trainer → My Classes). Without this the
+    // Trainer layout reopened the last trainerPage (e.g. Assessment Grading's
+    // "Select a Class You Teach") left over from an earlier visit.
+    setAdminPage(AdminPage.Dashboard);
+    setTrainerPage(TrainerPage.MyClasses);
+    setDeveloperPage(DeveloperPage.Dashboard);
+    // Drop the previous role's page/class from the URL so a refresh or the
+    // route-change sync does not restore it into the new role.
+    const roleQuery: Record<string, any> = { ...router.query };
+    for (const key of ['view', 'courseId', 'runId', 'courseRunId', 'adminPage', 'trainerPage', 'developerPage', 'gradingRunId', 'attendanceRunId', 'attendanceSessionId']) {
+      delete roleQuery[key];
+    }
+    pushQueryIfDifferent(roleQuery);
 
     // Trigger profile refresh after role change
     try {
@@ -1116,7 +1129,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (error) {
       console.error('❌ LmsContext: Failed to refresh data after role change:', error);
     }
-  }, [userRoles]);
+  }, [userRoles, router, pushQueryIfDifferent]);
 
   // Legacy handler for setRole (used internally)
   const handleRoleChange = useCallback(async (newRole: UserRole) => {
