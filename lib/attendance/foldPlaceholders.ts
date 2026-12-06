@@ -1,3 +1,4 @@
+import { ensureMarkedViaColumn, manualSql } from './markSource';
 /**
  * One attendance row per learner per session.
  *
@@ -9,18 +10,22 @@
  *
  * This folds each placeholder into the learner's NRIC row:
  *   1. an NRIC row exists for the same learner (same account, or the NRIC on their
- *      profile or on their enrolment in this run) → it takes "present" if either row
- *      has it, and the placeholder is deleted;
+ *      profile or on their enrolment in this run) → a manual mark (QR check-in or trainer,
+ *      `marked_via`, lib/attendance/markSource.ts) on one row wins over the other; otherwise
+ *      it takes "present" if either row has it; the placeholder is deleted;
  *   2. no NRIC row yet but the profile now has an NRIC → the placeholder is re-keyed
  *      to the NRIC (keeps what the trainer marked), so SSG e-attendance lands on it.
  *
  * Idempotent. Pass userId to limit it to one learner.
  */
+const MANUAL = manualSql;
+
 interface Queryable {
   query: (text: string, params?: any[]) => Promise<{ rowCount: number | null }>;
 }
 
 export async function foldUidPlaceholders(db: Queryable, sessionId: string, userId?: string | null): Promise<number> {
+  await ensureMarkedViaColumn();
   const params: any[] = [sessionId];
   let onlyUser = '';
   if (userId) {
@@ -31,7 +36,14 @@ export async function foldUidPlaceholders(db: Queryable, sessionId: string, user
   const merged = await db.query(
     `WITH dup AS (
        SELECT DISTINCT ON (p.id)
-              p.id AS placeholder_id, r.id AS row_id, p.user_id, p.is_present, p.reason_of_absence
+              p.id AS placeholder_id, r.id AS row_id, p.user_id, p.is_present, p.reason_of_absence,
+              -- A manual mark (QR check-in or trainer) wins over the automated SSG tick or a bare
+              -- placeholder; two manual marks or two automated ones: present if either is.
+              CASE WHEN ${MANUAL('p')} AND NOT ${MANUAL('r')} THEN p.is_present
+                   WHEN ${MANUAL('r')} AND NOT ${MANUAL('p')} THEN r.is_present
+                   ELSE r.is_present OR p.is_present END AS new_present,
+              CASE WHEN ${MANUAL('p')} AND NOT ${MANUAL('r')} THEN p.marked_via
+                   ELSE COALESCE(r.marked_via, p.marked_via) END AS new_via
          FROM course_attendance p
          LEFT JOIN learner_profile lp ON lp.user_id = p.user_id
          JOIN course_attendance r
@@ -52,8 +64,9 @@ export async function foldUidPlaceholders(db: Queryable, sessionId: string, user
         ORDER BY p.id, r.is_present DESC
      ), upd AS (
        UPDATE course_attendance r
-          SET is_present = r.is_present OR dup.is_present,
-              reason_of_absence = CASE WHEN r.is_present OR dup.is_present THEN NULL
+          SET is_present = dup.new_present,
+              marked_via = dup.new_via,
+              reason_of_absence = CASE WHEN dup.new_present THEN NULL
                                        ELSE COALESCE(r.reason_of_absence, dup.reason_of_absence) END,
               user_id = COALESCE(r.user_id, dup.user_id),
               updated_at = NOW()

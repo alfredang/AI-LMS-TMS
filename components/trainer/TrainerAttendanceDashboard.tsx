@@ -25,9 +25,14 @@ interface ManualRow {
   phone: string;
   isPresent: boolean;
   reasonOfAbsence: string;
+  /** Who set the saved mark: 'checkin' | 'trainer' (manual) | 'ssg' (automated) | null. */
+  markedVia?: string | null;
 }
 
-type DbAttendance = Record<string, { isPresent: boolean; reasonOfAbsence: string }>;
+// markedVia: who set the saved mark (lib/attendance/markSource.ts). A manual mark (QR check-in or
+// the trainer) always wins; the SSG e-attendance tick only fills in rows nobody marked by hand.
+type DbAttendance = Record<string, { isPresent: boolean; reasonOfAbsence: string; markedVia?: string | null }>;
+const isManualMark = (v: unknown) => v === 'checkin' || v === 'trainer';
 
 const qrSrc = (url: string, size: number) =>
   `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(url)}`;
@@ -330,8 +335,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinMode, setCheckinMode]                  = useState<'class' | 'session'>('session');
   const [checkinSessionText, setCheckinSessionText]    = useState('');
   // Manual Attendance signatures of the selected session + sheet downloads
-  const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string } | null>(null);
-  const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string }>>([]);
+  const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string; source?: string } | null>(null);
+  const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string; source?: string }>>([]);
   const [signOpen, setSignOpen]                        = useState(false);
   const [signBusy, setSignBusy]                        = useState(false);
   const [signError, setSignError]                      = useState<string | null>(null);
@@ -559,9 +564,13 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // ── Manual Attendance handlers ──
 
   // Helper: resolve a single trainee's attendance from SSG + DB sources
-  const resolveAttendance = (nric: string, ssgPresentNrics: Set<string>, dbMap: Record<string, { isPresent: boolean; reasonOfAbsence: string }>) => {
+  const resolveAttendance = (nric: string, ssgPresentNrics: Set<string>, dbMap: DbAttendance) => {
     const ssgPresent = ssgPresentNrics.has(nric);
     const db = dbMap[nric];
+    // Manual attendance (the learner's QR check-in or the trainer's mark) overrides the SSG tick.
+    if (db && isManualMark(db.markedVia)) {
+      return { isPresent: db.isPresent, reasonOfAbsence: db.isPresent ? '' : (db.reasonOfAbsence || '') };
+    }
     if (ssgPresent) {
       // SSG is source of truth — present; preserve DB reason only if manually absent
       return { isPresent: true, reasonOfAbsence: '' };
@@ -582,7 +591,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     return { isPresent: false, reasonOfAbsence: '' };
   };
 
-  // Auto-save SSG-confirmed trainees to DB whenever SSG attendance loads
+  // Auto-save SSG-confirmed trainees to DB whenever SSG attendance loads. This is the automated
+  // Manual Attendance tick, for when the trainer did not take manual attendance: the server leaves
+  // every manual mark (QR check-in or trainer) as it is (source 'ssg').
   useEffect(() => {
     if (!selectedManualSession || attendanceRecords.length === 0) return;
     const records = attendanceRecords
@@ -590,12 +601,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       .filter(r => !/trainer|assessor/i.test(String(r?.trainee?.attendeeType || '')))
       // name + email let the server link a learner who self-registered without an NRIC to this SSG row
       .map(r => ({ nric: r.nric || r.trainee?.id || '', isPresent: isPresentStatus(r.status), reasonOfAbsence: '', fullName: r.trainee?.name || '', email: extractContact(r.trainee).email }))
-      .filter(r => r.nric && r.isPresent);
+      .filter(r => r.nric && r.isPresent && !isManualMark(manualAttendanceDbMap[r.nric]?.markedVia));
     if (records.length === 0) return;
     fetch('/api/trainer/attendance-records', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: selectedManualSession, records }),
+      body: JSON.stringify({ sessionId: selectedManualSession, records, source: 'ssg' }),
     })
       .then(r => r.json())
       .then(json => {
@@ -603,7 +614,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           // Update DB map so display reflects auto-saved values
           setManualAttendanceDbMap(prev => {
             const updated = { ...prev };
-            for (const r of records) updated[r.nric] = { isPresent: true, reasonOfAbsence: '' };
+            for (const r of records) {
+              if (!isManualMark(updated[r.nric]?.markedVia)) updated[r.nric] = { isPresent: true, reasonOfAbsence: '', markedVia: 'ssg' };
+            }
             return updated;
           });
           // A learner's placeholder row was merged into their SSG row: drop it from the list now
@@ -693,7 +706,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     }
     // SSG is the source of truth: a learner on the SSG e-attendance is present
     const ssgPresent = new Set(ssgRecords.filter(r => isTraineeRecord(r) && isPresentStatus(r?.status)).map(r => String(r?.nric || r?.trainee?.id || '').trim()));
-    const fixed = extras.map(e => (ssgPresent.has(e.nric) && !e.isPresent && !dirtyRef.current[e.nric] ? { ...e, isPresent: true, reasonOfAbsence: '' } : e));
+    // ...unless the learner's mark is manual (QR check-in or trainer), which always wins.
+    const fixed = extras.map(e => (ssgPresent.has(e.nric) && !e.isPresent && !dirtyRef.current[e.nric] && !isManualMark(e.markedVia) ? { ...e, isPresent: true, reasonOfAbsence: '' } : e));
     return added.length || fixed.some((e, i) => e !== extras[i]) ? [...fixed, ...added] : extras;
   };
 
@@ -791,7 +805,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       if (!rec.fullName && !rec.isPresent) continue;
       rows.push({
         nric: rec.nric, fullName: fullName || 'Learner (name not on file)', email: rec.email || c?.email || '', phone: c?.phone || '',
-        isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence || '',
+        isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence || '', markedVia: rec.markedVia || null,
       });
     }
     return withSsgAttendees(rows, enrolRecords, ssgRecords);
@@ -800,7 +814,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const dbMapFrom = (dbRecords: any[]): DbAttendance => {
     const dbMap: DbAttendance = {};
     for (const rec of dbRecords) {
-      if (rec.nric) dbMap[rec.nric] = { isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence };
+      if (rec.nric) dbMap[rec.nric] = { isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence, markedVia: rec.markedVia || null };
     }
     return dbMap;
   };
@@ -925,7 +939,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       if (!res.ok) throw new Error(json.error || 'Failed to save');
       setManualAttendanceDbMap(prev => {
         const next = { ...prev };
-        for (const r of records) next[r.nric] = { isPresent: r.isPresent, reasonOfAbsence: r.isPresent ? '' : r.reasonOfAbsence };
+        for (const r of records) next[r.nric] = { isPresent: r.isPresent, reasonOfAbsence: r.isPresent ? '' : r.reasonOfAbsence, markedVia: 'trainer' };
         return next;
       });
       setDirty({});
@@ -2693,6 +2707,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               <span className="text-sm font-medium text-on-surface">{trainerSig.name}</span>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={trainerSig.image} alt={`Trainer signature of ${trainerSig.name}`} className="h-10 w-28 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+              {trainerSig.source === 'asr' && <span className="text-xs text-muted">from the class&apos;s ASR (sign to replace for this session)</span>}
             </>
           ) : (
             <span className="text-sm text-muted italic">{selectedManualSession ? 'Not signed for this session yet' : 'Select a session'}</span>
@@ -2703,7 +2718,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             disabled={!selectedManualSession}
             className="px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {trainerSig ? 'Sign again' : 'Sign as Trainer'}
+            {trainerSig && trainerSig.source !== 'asr' ? 'Sign again' : 'Sign as Trainer'}
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2971,8 +2986,14 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                     </td>
                     <td className="px-3 py-2">
                       {sig ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={sig.image} alt={`Signature of ${record.fullName || 'learner'}`} className="h-9 w-24 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+                        <div className="flex flex-col items-start gap-0.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={sig.image} alt={`Signature of ${record.fullName || 'learner'}`} className="h-9 w-24 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+                          {sig.source === 'asr' && <span className="text-[10px] text-muted" title="No check-in signature: taken from the learner's signed Assessment Summary Record">from ASR</span>}
+                        </div>
+                      ) : record.isPresent && !isManualMark(manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia)
+                          && (manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia) === 'ssg' ? (
+                        <span className="text-xs text-muted" title="Ticked automatically from SSG e-attendance; the learner's ASR signature is added once they sign the ASR">SSG e-Attendance</span>
                       ) : (
                         <span className="text-xs text-muted">—</span>
                       )}

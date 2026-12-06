@@ -8,6 +8,14 @@
  *    signature)" when marked present without one, else "Absent"), then Trainer Name and the
  *    trainer's signature for each session. `sessionIds` limits it to some sessions (the
  *    per-session sheet).
+ *  - Signatures not taken at check-in come from the class's Assessment Summary Records (user
+ *    rule 2026-12-06): a learner marked present without a check-in signature (typically ticked
+ *    automatically from SSG e-attendance because the trainer did not take manual attendance,
+ *    lib/attendance/markSource.ts) gets the signature from their signed ASR for this class, and a
+ *    session the trainer did not sign gets the trainer's signature from this class's ASRs. They
+ *    are read when the sheet is built (not copied), so the hourly Drive sync picks up ASRs signed
+ *    at the end of the class (around 6 PM) by the fingerprint. A present learner with neither
+ *    prints "Present (SSG e-Attendance)" for an SSG tick, else "Present (no signature)".
  *  - Attendance workbook (.xlsx): one session, or every session = a Summary sheet (one column per
  *    session, sessions present, attendance %) followed by one sheet per session.
  *
@@ -23,6 +31,7 @@ import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf
 import pool from '../db';
 import { loadRoster } from './checkin';
 import { listSignatures } from './signatures';
+import { isManualMark } from './markSource';
 import { halfOfDay, labelSessions, sgtNow, toIsoDate } from './sessionLabel';
 
 export interface SheetSession {
@@ -35,7 +44,16 @@ export interface SheetSession {
   startTime: string;
 }
 
-export interface SheetMark { present: boolean; reason: string; updatedAt: string | null }
+export interface SheetMark {
+  present: boolean;
+  reason: string;
+  updatedAt: string | null;
+  /** Who set it: 'checkin' | 'trainer' | 'ssg' | null (lib/attendance/markSource.ts). */
+  via: string | null;
+}
+
+/** Where a printed signature came from: the check-in / E-Attendance pad, or the class's ASR. */
+export type SigSource = 'checkin' | 'asr';
 
 export interface SheetLearner {
   name: string;
@@ -46,6 +64,7 @@ export interface SheetLearner {
   keys: string[];
   att: Record<string, SheetMark>;
   sig: Record<string, Buffer>;
+  sigFrom: Record<string, SigSource>;
 }
 
 export interface SheetData {
@@ -60,12 +79,47 @@ export interface SheetData {
   };
   sessions: SheetSession[];
   learners: SheetLearner[];
-  trainerSig: Record<string, { name: string; png: Buffer }>;
+  trainerSig: Record<string, { name: string; png: Buffer; from: SigSource }>;
   company: { name: string; uen: string; logo: Buffer | null };
   today: string;
 }
 
 const lower = (v: unknown) => String(v ?? '').trim().toLowerCase();
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** A stored `data:image/png;base64,…` signature (ASR) as PNG bytes, or null. */
+function pngFromDataUrl(v: unknown): Buffer | null {
+  const m = String(v ?? '').match(/^data:image\/png;base64,(.+)$/s);
+  if (!m) return null;
+  const b = Buffer.from(m[1].replace(/\s+/g, ''), 'base64');
+  return b.length > 100 && b.subarray(0, 8).equals(PNG_MAGIC) ? b : null;
+}
+
+/** Learner (by user id) and trainer signatures signed on this class's Assessment Summary Records. */
+async function loadAsrSignatures(courseRunId: string): Promise<{ learners: Map<string, Buffer>; trainer: { name: string; png: Buffer } | null }> {
+  const learners = new Map<string, Buffer>();
+  let trainer: { name: string; png: Buffer } | null = null;
+  try {
+    const r = await pool.query(
+      `SELECT learner_user_id, learner_signature_png, learner_signed_at, trainer_name, trainer_signature_png, trainer_signed_at
+         FROM assessment_summary_record
+        WHERE course_run_id = $1
+        ORDER BY trainer_signed_at DESC NULLS LAST`,
+      [courseRunId]
+    );
+    for (const row of r.rows) {
+      const lp = row.learner_signed_at ? pngFromDataUrl(row.learner_signature_png) : null;
+      if (lp && row.learner_user_id) learners.set(row.learner_user_id, lp);
+      if (!trainer && row.trainer_signed_at) {
+        const tp = pngFromDataUrl(row.trainer_signature_png);
+        if (tp) trainer = { name: String(row.trainer_name || '').trim(), png: tp };
+      }
+    }
+  } catch (e: any) {
+    console.warn('[attendance sheet] ASR signatures unavailable:', e?.message);
+  }
+  return { learners, trainer };
+}
 
 async function loadCompany(): Promise<SheetData['company']> {
   const tp = (await pool.query(
@@ -140,6 +194,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     keys: [p.nric, p.userId ? `_uid_${p.userId}` : null].filter((k): k is string => !!k),
     att: {},
     sig: {},
+    sigFrom: {},
   }));
 
   const find = (keyOrNull: { key?: string | null; userId?: string | null; email?: string | null }) => {
@@ -157,7 +212,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
 
   // Attendance rows: marks for the roster, and anyone marked who is not on it (walk-ins, Add Learner).
   const att = (await pool.query(
-    `SELECT ca.session_id, ca.nric, ca.user_id, ca.is_present, ca.reason_of_absence, ca.updated_at,
+    `SELECT ca.session_id, ca.nric, ca.user_id, ca.is_present, ca.reason_of_absence, ca.updated_at, ca.marked_via,
             COALESCE(au.full_name, pau.full_name) AS full_name, LOWER(COALESCE(au.email, pau.email)) AS email,
             COALESCE(lp.tel, plp.tel) AS tel, plp.user_id AS profile_user_id,
             -- Marked by SSG e-attendance without an enrolment on this run: the name SSG has for the NRIC.
@@ -191,6 +246,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
         keys: [r.nric].filter(Boolean),
         att: {},
         sig: {},
+        sigFrom: {},
       };
       learners.push(l);
     } else if (r.nric && !l.keys.includes(r.nric)) {
@@ -201,15 +257,35 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
       present: !!r.is_present || !!prev?.present,
       reason: r.is_present ? '' : String(r.reason_of_absence || prev?.reason || ''),
       updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : prev?.updatedAt || null,
+      // a manual mark (check-in / trainer) describes the learner's session over an SSG tick
+      via: isManualMark(prev?.via) ? prev!.via : (r.marked_via || prev?.via || null),
     };
   }
 
   const trainerSig: SheetData['trainerSig'] = {};
   for (const s of await listSignatures(courseRunId)) {
     if (!sessionIds.has(s.sessionId)) continue;
-    if (s.role === 'trainer') { trainerSig[s.sessionId] = { name: s.name, png: s.png }; continue; }
+    if (s.role === 'trainer') { trainerSig[s.sessionId] = { name: s.name, png: s.png, from: 'checkin' }; continue; }
     const l = find({ key: s.attendanceKey, userId: s.userId, email: s.email || (s.signerKey.includes('@') ? s.signerKey : null) });
-    if (l) l.sig[s.sessionId] = s.png;
+    if (l) { l.sig[s.sessionId] = s.png; l.sigFrom[s.sessionId] = 'checkin'; }
+  }
+
+  // Signatures signed on this class's Assessment Summary Records fill the cells nobody signed at
+  // check-in: a present learner's own ASR signature, and the trainer's ASR signature for a session
+  // already held that the trainer did not sign.
+  const asr = await loadAsrSignatures(courseRunId);
+  const today = sgtNow().date;
+  for (const l of learners) {
+    const png = l.userId ? asr.learners.get(l.userId) : undefined;
+    if (!png) continue;
+    for (const sid of Object.keys(l.att)) {
+      if (l.att[sid]?.present && !l.sig[sid]) { l.sig[sid] = png; l.sigFrom[sid] = 'asr'; }
+    }
+  }
+  if (asr.trainer) {
+    for (const s of sessions) {
+      if (!trainerSig[s.id] && s.isoDate && s.isoDate <= today) trainerSig[s.id] = { ...asr.trainer, from: 'asr' };
+    }
   }
 
   learners.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
@@ -228,7 +304,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     learners,
     trainerSig,
     company: await loadCompany(),
-    today: sgtNow().date,
+    today,
   };
 }
 
@@ -242,8 +318,8 @@ export function sheetFingerprint(d: SheetData, sessionIds?: string[] | null): st
     company: [d.company.name, d.company.uen, d.company.logo ? h(d.company.logo) : ''],
     sessions: ses.map(s => [s.id, s.label]),
     learners: d.learners.map(l => [l.name, l.email, l.phone,
-      ses.map(s => [l.att[s.id]?.present ? 1 : 0, l.att[s.id]?.reason || '', l.sig[s.id] ? h(l.sig[s.id]) : ''])]),
-    trainer: ses.map(s => d.trainerSig[s.id] ? [d.trainerSig[s.id].name, h(d.trainerSig[s.id].png)] : null),
+      ses.map(s => [l.att[s.id]?.present ? 1 : 0, l.att[s.id]?.reason || '', l.att[s.id]?.via || '', l.sig[s.id] ? h(l.sig[s.id]) : '', l.sigFrom[s.id] || ''])]),
+    trainer: ses.map(s => d.trainerSig[s.id] ? [d.trainerSig[s.id].name, h(d.trainerSig[s.id].png), d.trainerSig[s.id].from] : null),
   };
   return crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
 }
@@ -492,7 +568,7 @@ async function drawDay(c: Ctx, day: SheetSession[], dayCount: number) {
       }
       const mark = l.att[s.id];
       const lines: Array<[string, typeof INK]> = mark?.present
-        ? [['Present', MUTED], ['(no signature)', MUTED]]
+        ? [['Present', MUTED], [mark.via === 'ssg' ? '(SSG e-Attendance)' : '(no signature)', MUTED]]
         : s.isoDate && s.isoDate > d.today ? [] : [['Absent', RED]];
       lines.forEach(([t, color], n) => {
         const tw = font.widthOfTextAtSize(t, 7.5);
@@ -563,7 +639,7 @@ export async function buildSignedSheetPdf(d: SheetData, sessionIds?: string[] | 
   for (const day of days) await drawDay(c, day, dayCount);
 
   const pages = doc.getPages();
-  const foot = safeText(font, `${d.company.name ? `${d.company.name} · ` : ''}Signatures captured at check-in (Take Attendance QR) or on the E-Attendance page · Downloaded ${nowSgtText()}`);
+  const foot = safeText(font, `${d.company.name ? `${d.company.name} · ` : ''}Signatures from check-in (Take Attendance QR) or E-Attendance; any not signed there are taken from the class's Assessment Summary Records · Downloaded ${nowSgtText()}`);
   pages.forEach((p, i) => {
     p.drawText(foot, { x: MARGIN, y: MARGIN - 6, size: 7, font, color: MUTED });
     const pn = `Page ${i + 1} of ${pages.length}`;
@@ -601,6 +677,8 @@ export async function buildAttendanceWorkbook(d: SheetData, sessionId?: string |
     [],
   ];
   const isFuture = (s: SheetSession) => !!s.isoDate && s.isoDate > d.today;
+  const markedBy = (a?: SheetMark) => !a ? '' : a.via === 'checkin' ? 'Learner check-in' : a.via === 'trainer' ? 'Trainer'
+    : a.via === 'ssg' ? 'SSG e-Attendance (auto)' : '';
   const mark = (l: SheetLearner, s: SheetSession) => l.att[s.id]?.present ? 'Present' : isFuture(s) ? '' : 'Absent';
 
   if (!sessionId) {
@@ -619,15 +697,15 @@ export async function buildAttendanceWorkbook(d: SheetData, sessionId?: string |
 
   for (const s of sessions) {
     const present = d.learners.filter(l => l.att[s.id]?.present).length;
-    const head = ['#', 'Learner', 'Email', 'Phone', 'Attendance', 'Reason of Absence', 'Signed', 'Last Updated'];
+    const head = ['#', 'Learner', 'Email', 'Phone', 'Attendance', 'Reason of Absence', 'Signed', 'Marked by', 'Last Updated'];
     const rows: any[][] = [...info([['Session', s.label], ['Present', `${present} of ${d.learners.length}`]]), head];
     d.learners.forEach((l, i) => {
       const a = l.att[s.id];
-      rows.push([i + 1, l.name, l.email, l.phone, mark(l, s), a && !a.present ? a.reason : '', l.sig[s.id] ? 'Yes' : '',
+      rows.push([i + 1, l.name, l.email, l.phone, mark(l, s), a && !a.present ? a.reason : '', l.sig[s.id] ? (l.sigFrom[s.id] === 'asr' ? 'Yes (ASR)' : 'Yes') : '', markedBy(a),
         a?.updatedAt ? new Date(a.updatedAt).toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : '']);
     });
     const ws = XLSX.utils.aoa_to_sheet(rows);
-    ws['!cols'] = [5, 28, 34, 16, 12, 34, 9, 22].map(wch => ({ wch }));
+    ws['!cols'] = [5, 28, 34, 16, 12, 34, 10, 22, 22].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, ws, sheetName(s.label.replace(/ · /g, ' ')));
   }
 

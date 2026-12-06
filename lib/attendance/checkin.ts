@@ -5,6 +5,7 @@ import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { labelSessions, pickCheckinSession, sgtNow, toIsoDate } from './sessionLabel';
 import { findRunTrainerByEmail, saveSignature } from './signatures';
+import { ensureMarkedViaColumn } from './markSource';
 
 // Take Attendance QR (E-Attendance page → session tabs). One QR per session: it encodes
 // /checkin/<token>, where <token> is a random value stored on that course_session row, so the
@@ -361,15 +362,16 @@ export async function publicCheckIn(
   const key = nric || (userId ? `_uid_${userId}` : null);
   if (!key) return { ok: false, message: 'Check-in failed. Please ask your trainer.' };
 
+  await ensureMarkedViaColumn(); // the learner's own check-in is a manual mark (lib/attendance/markSource.ts)
   const prev = (await pool.query(
     `SELECT is_present FROM course_attendance WHERE session_id = $1 AND nric = $2`,
     [ctx.sessionId, key]
   )).rows[0];
   await pool.query(
-    `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, updated_at)
-     VALUES ($1, $2, $3, true, NULL, NOW())
+    `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, marked_via, updated_at)
+     VALUES ($1, $2, $3, true, NULL, 'checkin', NOW())
      ON CONFLICT (session_id, nric) DO UPDATE SET
-       is_present = true, reason_of_absence = NULL,
+       is_present = true, reason_of_absence = NULL, marked_via = 'checkin',
        user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id), updated_at = NOW()`,
     [ctx.sessionId, key, userId]
   );
