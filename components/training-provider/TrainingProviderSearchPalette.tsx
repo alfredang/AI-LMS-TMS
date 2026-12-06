@@ -13,7 +13,7 @@ const TP_ITEMS: TpItem[] = [
   { id: 'training-dashboard', label: 'Training Dashboard', section: 'Main', view: View.Dashboard },
   { id: 'course-management', label: 'Course Management', section: 'Main', view: View.Courses, keywords: ['courses'] },
   { id: 'user-management', label: 'User Management', section: 'Main', view: View.UserManagement, keywords: ['users'] },
-  { id: 'role-management', label: 'Role Management', section: 'Main', view: View.AdminManagement, keywords: ['admin', 'roles'] },
+  { id: 'admin-management', label: 'Admin Management', section: 'Main', view: View.AdminManagement, keywords: ['admin', 'roles', 'role management'] },
   { id: 'finance-management', label: 'Finance Management', section: 'Main', view: View.FinanceManagement },
   { id: 'company-setting', label: 'Company Setting', section: 'Main', view: View.Profile, keywords: ['profile', 'settings', 'admin setting', 'gst', 'funding', 'api keys'] },
 
