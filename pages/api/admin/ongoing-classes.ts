@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
 
 interface OngoingClass {
   courseRunId: string;
@@ -61,6 +62,8 @@ async function handler(
         `UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`,
         [class_status, id]
       );
+      // A status set by hand overrides the empty-class job (lib/class/emptyClassRule.ts).
+      await forgetAutoCancel(id);
       return res.status(200).json({ success: true });
     } catch (err) {
       console.error('Error updating ongoing class status:', err);

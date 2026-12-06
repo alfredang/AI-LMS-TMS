@@ -187,6 +187,15 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-attendance-sheets',
         },
         {
+            id: 'auto_cancel_empty_classes',
+            name: 'Cancel Classes With No Learners',
+            description: 'Hourly, 7 AM to 9 PM SGT: a class that starts today with nobody in it (no enrolment, self-registration, attendance or SSG enrolment) is set to Cancelled, so it leaves the trainer\'s dashboard, and its Google Calendar events are removed without emails. If a learner joins a class this job cancelled (a walk-in registers or is marked present), the class goes back to its previous status the next hour. A status set by hand is never changed back. Off by default; enable per tenant.',
+            cron_expression: '5 7-21 * * *', // hourly at :05, 7 AM – 9 PM SGT
+            api_endpoint: '/api/external/auto-cancel-empty-classes',
+            // Tenant opt-in: it changes class status (user rule for Tertiary, 2026-12-07).
+            default_enabled: false,
+        },
+        {
             id: 'auto_create_learners',
             name: 'Auto Create Learner Accounts',
             description: 'Automatically creates learner accounts and enrolment records for classes starting tomorrow.',
@@ -487,6 +496,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('restore_stray_assessment_files', async () => {
             const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
+            return runAutomation();
+        });
+        directHandlers.set('auto_cancel_empty_classes', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
             return runAutomation();
         });
         directHandlers.set('sync_attendance_sheets', async () => {
