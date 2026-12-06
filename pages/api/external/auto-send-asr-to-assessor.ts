@@ -202,8 +202,10 @@ async function runInner(options: RunOptions) {
             trainerSignDate: l.record?.trainer?.signDate || null,
             fileUrl: l.record?.file?.url || null,
           })),
-          // The class's Assessment Summary Records folder: every learner's ASR and the combined PDF.
-          classFolderUrl: saved ? `https://drive.google.com/drive/folders/${saved.folderId}` : null,
+          // The class folder (learners' submitted assessments) and its Assessment Summary
+          // Records folder (every signed ASR and the combined PDF).
+          classFolderUrl: saved?.classFolderId ? `https://drive.google.com/drive/folders/${saved.classFolderId}` : null,
+          summaryFolderUrl: saved ? `https://drive.google.com/drive/folders/${saved.folderId}` : null,
           combinedFileUrl: saved?.fileUrl || null,
           companyName,
           noTrainer: recipients.noTrainer,
