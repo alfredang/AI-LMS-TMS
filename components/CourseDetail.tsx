@@ -2550,7 +2550,8 @@ export const CourseDetail: React.FC = () => {
         writtenAssessmentLink: effectiveDetail?.writtenAssessmentLink,
         practicalPerformanceAssessmentLink: effectiveDetail?.practicalPerformanceAssessmentLink,
         classType: (effectiveDetail as any)?.classType || selectedCourse.classType || 'Physical',
-        venue: (effectiveDetail as any)?.venue || null,
+        // The course-level detail (staff roles) has no run, so fall back to the run detail's venue.
+        venue: (effectiveDetail as any)?.venue || (contextDetail as any)?.venue || null,
         virtualMeetingLink: manualMeetingLink !== undefined
             ? manualMeetingLink
             : ((effectiveDetail as any)?.virtualMeetingLink || selectedCourse.virtualMeetingLink || null),

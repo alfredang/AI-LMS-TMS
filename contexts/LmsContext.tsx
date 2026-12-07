@@ -1278,6 +1278,8 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           fundingValidity: trainerData.data.courseDetail.fundingValidity || null,
           skillsfutureLink: trainerData.data.courseDetail.skillsfutureLink || null,
           classType: trainerData.data.courseDetail.classType || 'Physical',
+          // Physical class address (the run's venue, else the tenant's default; lib/class/classVenue.ts)
+          venue: trainerData.data.courseDetail.venue || null,
           virtualMeetingLink: trainerData.data.courseDetail.virtualMeetingLink || null,
           certificate: ''
         } as any);
