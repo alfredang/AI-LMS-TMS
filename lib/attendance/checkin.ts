@@ -100,6 +100,8 @@ export interface CheckinContext {
   sessionDate: string; // YYYY-MM-DD or ''
   /** The class's first session: the QR page reads "Register on TMS and Take Attendance". */
   firstSession: boolean;
+  /** The session is on the class's first day (Day 1, AM or PM). */
+  firstDay: boolean;
   status: CheckinStatus;
 }
 
@@ -163,7 +165,7 @@ export async function loadCheckinContext(token: string, now: Date = new Date()):
     runStart: row.run_start,
     runEnd: row.run_end,
   };
-  if (!me) return { ...base, sessionId: '', sessionLabel: '', sessionDate: '', firstSession: false, status: 'no_session' };
+  if (!me) return { ...base, sessionId: '', sessionLabel: '', sessionDate: '', firstSession: false, firstDay: false, status: 'no_session' };
 
   const today = sgtNow(now).date;
   const sessionDate = me.isoDate;
@@ -172,7 +174,7 @@ export async function loadCheckinContext(token: string, now: Date = new Date()):
   if (sessionDate && sessionDate > today) status = 'not_yet';
   else if (lastDay && today > addDays(lastDay, 1)) status = 'closed';
 
-  return { ...base, sessionId: me.id, sessionLabel: me.label, sessionDate, firstSession: labelled[0]?.id === me.id, status };
+  return { ...base, sessionId: me.id, sessionLabel: me.label, sessionDate, firstSession: labelled[0]?.id === me.id, firstDay: me.dayNumber === 1, status };
 }
 
 export interface RosterPerson {
@@ -272,6 +274,8 @@ export interface CheckinResult {
   byPhone?: boolean;
   trainer?: boolean;
   signed?: boolean;
+  /** The learner's first QR check-in on this class (no earlier check-in in any of its sessions). */
+  firstCheckin?: boolean;
 }
 
 /**
@@ -365,6 +369,15 @@ export async function publicCheckIn(
   if (!key) return { ok: false, message: 'Check-in failed. Please ask your trainer.' };
 
   await ensureMarkedViaColumn(); // the learner's own check-in is a manual mark (lib/attendance/markSource.ts)
+  // Their first QR check-in on this class? (The class WhatsApp group is offered only then, on Day 1.)
+  const checkedInBefore = (await pool.query(
+    `SELECT 1 FROM course_attendance a
+       JOIN course_session s ON s.id = a.session_id
+      WHERE s.course_run_id = $1 AND a.marked_via = 'checkin'
+        AND (a.nric = $2 OR ($3::uuid IS NOT NULL AND a.user_id = $3::uuid))
+      LIMIT 1`,
+    [ctx.runUuid, key, userId]
+  )).rowCount;
   const prev = (await pool.query(
     `SELECT is_present FROM course_attendance WHERE session_id = $1 AND nric = $2`,
     [ctx.sessionId, key]
@@ -411,5 +424,6 @@ export async function publicCheckIn(
     already,
     email: maskEmail(person?.email || email || null),
     byPhone,
+    firstCheckin: !checkedInBefore,
   };
 }

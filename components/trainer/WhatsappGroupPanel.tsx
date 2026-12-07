@@ -7,8 +7,8 @@ const qrSrc = (url: string, size: number) =>
 /**
  * Class page → WhatsApp Group (trainer and staff). The trainer pastes the group's invite link
  * (WhatsApp → group → Invite via link → Copy link); the panel shows it with its QR code. Learners
- * see the same link and QR on the check-in form right after they check in
- * (lib/class/whatsappGroup.ts, pages/checkin/[token].tsx).
+ * see the same link and QR on their class page (LearnerWhatsappGroup below) and on the check-in
+ * form after their first check-in on Day 1 (lib/class/whatsappGroup.ts, pages/checkin/[token].tsx).
  */
 export function WhatsappGroupPanel({ courseRunUuid }: { courseRunUuid: string }) {
   const [link, setLink] = useState<string | null>(null);
@@ -75,7 +75,7 @@ export function WhatsappGroupPanel({ courseRunUuid }: { courseRunUuid: string })
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted">
-        Learners see this group&apos;s link and QR code on the Manual Attendance check-in form right after they check in.
+        Learners see this group&apos;s link and QR code on their class page, and on the Manual Attendance check-in form after their first check-in on Day 1.
       </p>
 
       {link && !editing && (
@@ -158,5 +158,44 @@ export function WhatsappGroupPanel({ courseRunUuid }: { courseRunUuid: string })
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Learner's class page → WhatsApp Group: the class's group (set by the trainer) with a Join button,
+ * its QR code and the link. Renders nothing while loading or when the class has no group, so the
+ * class page shows no empty section. `wrap` puts the content in the page's own section frame.
+ */
+export function LearnerWhatsappGroup({ courseRunUuid, wrap }: {
+  courseRunUuid: string;
+  wrap: (content: React.ReactNode) => React.ReactNode;
+}) {
+  const [link, setLink] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!courseRunUuid) return;
+    let cancelled = false;
+    fetch(`/api/trainer/class-whatsapp-group?courseRunId=${encodeURIComponent(courseRunUuid)}`)
+      .then(r => r.json())
+      .then(j => { if (!cancelled) setLink(j?.success && j.link ? j.link : null); })
+      .catch(() => { if (!cancelled) setLink(null); });
+    return () => { cancelled = true; };
+  }, [courseRunUuid]);
+
+  if (!link) return null;
+  return (
+    <>
+      {wrap(
+        <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start p-3 bg-surface-elevated rounded-md border border-default">
+          <img src={qrSrc(link, 320)} alt="QR code of the class WhatsApp group" width={140} height={140} className="rounded border border-default flex-shrink-0" />
+          <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+            <p className="font-semibold text-on-surface">Class WhatsApp Group</p>
+            <p className="text-sm text-on-surface-secondary">Your trainer shares class updates and materials in this group.</p>
+            <a href={link} target="_blank" rel="noopener noreferrer" className="btn btn-primary text-sm inline-flex">Join WhatsApp Group</a>
+            <a href={link} target="_blank" rel="noopener noreferrer" className="block text-sm text-primary underline break-all">{link}</a>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

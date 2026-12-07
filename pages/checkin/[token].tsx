@@ -22,8 +22,9 @@ import SignaturePad, { type SignaturePadHandle } from '../../components/attendan
 // "Register on TMS and Take Attendance" (learners are registered as they check in); later ones
 // "Take Attendance". The signature prints on the signed attendance sheet. This marks the class's
 // attendance in the LMS only; SSG e-attendance is still taken with the SSG QR.
-// After a learner checks in, the page shows the class WhatsApp group (link + QR code) when the
-// trainer has set one on the class page (lib/class/whatsappGroup.ts), so they can join it.
+// After a learner's first check-in on the class, on Day 1, the page shows the class WhatsApp group
+// (link + QR code) when the trainer has set one on the class page (lib/class/whatsappGroup.ts), so
+// they can join it; later check-ins do not show it (the learner's class page always does).
 
 type Status = 'open' | 'not_yet' | 'closed' | 'no_session';
 type Role = 'learner' | 'trainer';

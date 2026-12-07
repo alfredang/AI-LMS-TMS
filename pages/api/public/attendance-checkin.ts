@@ -28,8 +28,9 @@ const INVALID = 'This check-in link is not valid.';
  *                                first check-in) and save their finger signature for the session;
  *      role 'trainer': the class's assigned trainer (by email) signs the session as trainer.
  *      signature: PNG data URL from the form's signature pad (required).
- *      A learner's successful check-in also returns `whatsappGroupLink`: the class WhatsApp group
- *      the trainer set on the class page (lib/class/whatsappGroup.ts), shown with its QR code.
+ *      A learner's successful check-in also returns `whatsappGroupLink` (the class WhatsApp group
+ *      the trainer set on the class page, lib/class/whatsappGroup.ts, shown with its QR code), but
+ *      only on their first check-in on the class and only on Day 1; later check-ins do not show it.
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
  * (generous: a class shares the venue Wi-Fi).
@@ -155,7 +156,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       email: result.email,
       byPhone: result.byPhone,
       session: ctx.sessionLabel,
-      whatsappGroupLink: await getWhatsappGroupLink(ctx.runUuid).catch(() => null),
+      whatsappGroupLink: result.firstCheckin && ctx.firstDay
+        ? await getWhatsappGroupLink(ctx.runUuid).catch(() => null)
+        : null,
     });
   } catch (err: any) {
     console.error('[public attendance-checkin] failed:', err?.message);
