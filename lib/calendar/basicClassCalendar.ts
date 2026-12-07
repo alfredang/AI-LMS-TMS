@@ -41,7 +41,8 @@ const scheduleHash = (session: BasicSession) => basicHash([session.date,session.
 const protectedEvent = (event: calendar_v3.Schema$Event, owner: string) => (event.description || '').includes('<!-- TMS CLASS')
   || !!event.extendedProperties?.private?.lmsClassOwner && event.extendedProperties.private.lmsClassOwner !== owner;
 function desiredSnapshot(input: BasicCalendarClass, session: BasicSession, index: number): BasicSnapshot {
-  const prefix = session.mode === 'Virtual' ? '[VIRTUAL] ' : session.mode === 'Hybrid' ? '[HYBRID] ' : '';
+  // Only Virtual has a delivery label; Physical and Hybrid keep the course/day wording.
+  const prefix = session.mode === 'Virtual' ? '[VIRTUAL] ' : '';
   return { start: startOf(session), end: endOf(session),
     summary: `${input.sessions.length > 1 ? `Day ${index + 1} - ` : ''}${prefix}${input.courseCode.startsWith('TGS-') ? 'WSQ - ' : ''}${input.title}`,
     location: session.mode === 'Virtual' ? 'Virtual Classroom' : session.venue, colorId: session.mode === 'Virtual' ? '5' : /\bexternal\b/i.test(input.title) ? '8' : '9' };

@@ -48,6 +48,28 @@ test('identical retry creates no event, attendee or notification',async()=>{
   const f=fixture();await ensureBasicClassCalendar(base,f.deps,{notify:true});const count=f.writes.length;
   const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});assert.equal(f.writes.length,count);assert.equal(out.created,0);assert.equal(out.attendeesAdded,0);
 });
+
+test('new events label only Virtual and retain WSQ and Day N wording without changing session modes',async()=>{
+  const cases: { mode: 'Physical'|'Hybrid'|'Virtual';courseCode:string;single:string;days:string[] }[]=[
+    {mode:'Physical',courseCode:'C1097',single:'Power Query',days:['Day 1 - Power Query','Day 2 - Power Query']},
+    {mode:'Hybrid',courseCode:'C1097',single:'Power Query',days:['Day 1 - Power Query','Day 2 - Power Query']},
+    {mode:'Virtual',courseCode:'C1097',single:'[VIRTUAL] Power Query',days:['Day 1 - [VIRTUAL] Power Query','Day 2 - [VIRTUAL] Power Query']},
+    {mode:'Physical',courseCode:'TGS-2025052468',single:'WSQ - Power Query',days:['Day 1 - WSQ - Power Query','Day 2 - WSQ - Power Query']},
+    {mode:'Hybrid',courseCode:'TGS-2025052468',single:'WSQ - Power Query',days:['Day 1 - WSQ - Power Query','Day 2 - WSQ - Power Query']},
+    {mode:'Virtual',courseCode:'TGS-2025052468',single:'[VIRTUAL] WSQ - Power Query',days:['Day 1 - [VIRTUAL] WSQ - Power Query','Day 2 - [VIRTUAL] WSQ - Power Query']},
+  ];
+  for (const {mode,courseCode,single,days} of cases) for (const titles of [[single],days]) {
+    const f=fixture();
+    const sessions=[{...base.sessions[0],mode},{...base.sessions[0],mode,key:'2026-12-11',date:'2026-12-11'}].slice(0,titles.length);
+    const out=await ensureBasicClassCalendar({...base,courseCode,sessions},f.deps);
+    assert.equal(out.errors,0);assert.equal(out.created,titles.length);
+    assert.deepEqual([...f.remote.values()].map(event=>event.summary),titles);
+    for (const event of f.remote.values()) {
+      assert.equal(event.location,mode==='Virtual'?'Virtual Classroom':'Fixture Room');
+    }
+    assert.deepEqual(sessions.map(s=>s.mode),titles.map(()=>mode));
+  }
+});
 test('lost insert response reconciles deterministic ID and never inserts another event',async()=>{
   const f=fixture();f.lostInsert();const first=await ensureBasicClassCalendar(base,f.deps);assert.equal(first.created,1);
   await ensureBasicClassCalendar(base,f.deps);assert.equal(f.remote.size,1);assert.equal(f.writes.filter(w=>w.op==='insert').length,1);

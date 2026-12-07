@@ -21,6 +21,12 @@ DA/CA entry points retain their public function signatures, application checks
 and cancellation options, and delegate Calendar work to shared helpers. The
 three-hour SSG attendee path also uses the shared engine instead of fuzzy titles.
 
+Generated titles use `[VIRTUAL]` only for Virtual sessions. Physical and Hybrid
+sessions have no delivery label; their stored modes remain Physical and Hybrid.
+The existing `WSQ -` prefix for TGS courses and `Day N -` numbering for multi-day
+classes remain. For example, a Hybrid funded class uses `Day 1 - WSQ - Power Query`,
+while a Virtual one uses `Day 1 - [VIRTUAL] WSQ - Power Query`.
+
 The source feed uses no Gmail search or email parsing. An MMS receipt does not
 create a learner account, formal enrolment, invoice or payment record.
 
