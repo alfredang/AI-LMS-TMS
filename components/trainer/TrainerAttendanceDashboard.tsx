@@ -3332,7 +3332,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               ? <p className="text-2xl md:text-3xl font-bold text-on-surface">2. Manual Attendance</p>
               : <p className="text-base md:text-xl font-semibold text-primary">{checkinTitle}</p>}
             {checkinSplit
-              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners sign and check in</p>
+              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners Sign and Register to TMS</p>
               : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
             {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
             <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
