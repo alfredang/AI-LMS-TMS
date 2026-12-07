@@ -7,6 +7,18 @@ import { useLms } from '@contexts/LmsContext';
 import { authService } from '@lib/services/authService';
 import { AdminPage } from '@app-types';
 import { ClassSessionsCard } from './ClassSessionsCard';
+import ClassRecordsPanel from './ClassRecordsPanel';
+
+/** In the expanded row, the class's records open in two steps (Singapore time):
+ *  the enrolled learners at 1 PM on the first day, and the signed attendance sheet,
+ *  signed ASRs and ASR folder at 7 PM on the last day, after the 6 PM ASR signing. */
+const ROSTER_OPEN_HOUR_SGT = 13;
+const DOWNLOADS_OPEN_HOUR_SGT = 19;
+const sgtTimeOn = (dateText: string | undefined, hour: number): Date | null =>
+  dateText && /^\d{4}-\d{2}-\d{2}$/.test(dateText)
+    ? new Date(`${dateText}T${String(hour).padStart(2, '0')}:00:00+08:00`)
+    : null;
+const sgtDay = (d: Date) => d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Asia/Singapore' });
 
 interface OngoingClass {
   id: string;
@@ -18,6 +30,8 @@ interface OngoingClass {
   digitalAttendanceId: string;
   startDate: string;
   endDate: string;
+  startDateText?: string; // YYYY-MM-DD, the class's first day
+  endDateText?: string; // YYYY-MM-DD, the class's last day
   trainerName: string;
   numOfTrainee: string;
   assignedTrainerTpg?: string;
@@ -97,6 +111,13 @@ const OngoingClasses: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(() => classListCurrentPage);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+
+  // Clock for the 1 PM / 7 PM records cut-overs: an open page shows them without a reload.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   // Expandable per-class session breakdown (lazy-loaded, cached by run UUID).
   const [expandedSessionsId, setExpandedSessionsId] = useState<Set<string>>(new Set());
@@ -724,6 +745,26 @@ const OngoingClasses: React.FC = () => {
                     {expandedSessionsId.has(classItem.id) && (
                     <tr className="bg-surface-elevated border-b dark:border-gray-700">
                       <td colSpan={11} className="px-6 py-3">
+                        {(() => {
+                          const rosterAt = sgtTimeOn(classItem.startDateText, ROSTER_OPEN_HOUR_SGT);
+                          const downloadsAt = sgtTimeOn(classItem.endDateText, DOWNLOADS_OPEN_HOUR_SGT);
+                          const showRoster = !!rosterAt && nowMs >= rosterAt.getTime();
+                          const showDownloads = !!downloadsAt && nowMs >= downloadsAt.getTime();
+                          const pending = [
+                            rosterAt && !showRoster ? `Enrolled learners show from 1 PM on the first day (${sgtDay(rosterAt)}).` : '',
+                            downloadsAt && !showDownloads ? `Signed Attendance Sheet, Signed ASR and ASR Folder Link open at 7 PM on the last day (${sgtDay(downloadsAt)}).` : '',
+                          ].filter(Boolean);
+                          return (
+                            <>
+                              {pending.length > 0 && <p className="mb-2 text-xs text-muted">{pending.join(' ')}</p>}
+                              {(showRoster || showDownloads) && (
+                                <div className="mb-4">
+                                  <ClassRecordsPanel courseRunUuid={classItem.id} compact showRoster={showRoster} showDownloads={showDownloads} />
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                         {loadingSessions.has(classItem.id) ? (
                           <div className="text-sm text-muted">Loading sessions…</div>
                         ) : (

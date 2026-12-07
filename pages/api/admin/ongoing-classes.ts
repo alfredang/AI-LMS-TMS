@@ -300,6 +300,8 @@ async function handler(
         cr.digital_attendance_id as "digitalAttendanceId",
         cr.start_date as "startDate",
         cr.end_date as "endDate",
+        cr.start_date::text as "startDateText",
+        cr.end_date::text as "endDateText",
         COALESCE(cr.assigned_trainer_name, 'Unassigned') as "trainerName",
         cr.tpg_assigned_trainer_name as "assignedTrainerTpg",
         cr.tpg_assigned_trainer_email as "assignedTrainerTpgEmail",

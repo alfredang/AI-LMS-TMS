@@ -3,7 +3,8 @@ import { Icon, IconName } from '../ui/Icon';
 
 /**
  * A class's records for back-office staff, shown in the Completed Classes expanded
- * row and in Class Detail → Class Records:
+ * row, in Class Detail → Class Records, and in the Ongoing Classes expanded row
+ * (the learners from 1 PM on the first day, the downloads from 7 PM on the last):
  *   - Signed Attendance Sheet (PDF)       /api/trainer/attendance-sheet?format=pdf
  *   - Signed ASRs of the class (one PDF)  /api/assessments/summary-record-download
  *   - ASR Folder Link (each learner's signed ASR on Google Drive)
@@ -59,7 +60,14 @@ const assessmentChip = (status: string | null) => {
 
 const btnBase = 'inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
-const ClassRecordsPanel: React.FC<{ courseRunUuid: string; compact?: boolean }> = ({ courseRunUuid, compact = false }) => {
+const ClassRecordsPanel: React.FC<{
+  courseRunUuid: string;
+  compact?: boolean;
+  /** The Signed Attendance Sheet / Signed ASR / ASR Folder Link buttons. */
+  showDownloads?: boolean;
+  /** The trainers, the summary and the learner table. */
+  showRoster?: boolean;
+}> = ({ courseRunUuid, compact = false, showDownloads = true, showRoster = true }) => {
   const [data, setData] = useState<ClassRecords | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +106,7 @@ const ClassRecordsPanel: React.FC<{ courseRunUuid: string; compact?: boolean }> 
     }
   }, [courseRunUuid]);
 
-  useEffect(() => { load(); loadFolder(); }, [load, loadFolder]);
+  useEffect(() => { load(); if (showDownloads) loadFolder(); }, [load, loadFolder, showDownloads]);
 
   const downloadAttendance = async () => {
     setBusy('attendance');
@@ -148,6 +156,7 @@ const ClassRecordsPanel: React.FC<{ courseRunUuid: string; compact?: boolean }> 
 
   return (
     <div className={compact ? 'space-y-3' : 'space-y-5'}>
+      {showDownloads && (<>
       {/* Downloads */}
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -201,6 +210,9 @@ const ClassRecordsPanel: React.FC<{ courseRunUuid: string; compact?: boolean }> 
       {message && (
         <p className={`text-xs ${message.type === 'error' ? 'text-danger' : 'text-success'}`}>{message.text}</p>
       )}
+      </>)}
+
+      {showRoster && (<>
 
       {/* Trainers + summary */}
       <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -269,6 +281,7 @@ const ClassRecordsPanel: React.FC<{ courseRunUuid: string; compact?: boolean }> 
           </table>
         </div>
       )}
+      </>)}
     </div>
   );
 };
