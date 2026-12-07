@@ -32,6 +32,7 @@ interface CalendarEvent {
   nextAvailableTrainer: string;
   nextAvailableTrainerEmail: string;
   latestInvitationStatus: string;
+  trainerAccepted?: boolean; // a trainer has accepted or is assigned: no next trainer, no invite
   approvedTrainers: string[]; // options for the Next Trainer dropdown
   trainerInvitations?: Record<string, Array<{ status: string; sent_at: string; responded_at: string | null }>>;
 }
@@ -467,7 +468,17 @@ const EventRow: React.FC<EventRowProps> = ({
             <DetailCell
               label="Next Trainer"
               value={
-                event.approvedTrainers.length > 0 ? (
+                event.trainerAccepted ? (
+                  // A trainer has accepted (or is assigned): nobody is next.
+                  <select
+                    value=""
+                    disabled
+                    title="A trainer has already accepted this class"
+                    className="w-full text-sm bg-surface-elevated border border-default rounded px-2 py-1 text-muted cursor-not-allowed opacity-60"
+                  >
+                    <option value=""></option>
+                  </select>
+                ) : event.approvedTrainers.length > 0 ? (
                   <select
                     value={effectiveNextTrainer}
                     onChange={(e) => onChangeNextTrainer(e.target.value)}
@@ -558,6 +569,7 @@ const EventRow: React.FC<EventRowProps> = ({
               >
                 {event.invitationRepliesBlocked ? 'Unblock Reply' : 'Block Reply'}
               </button>
+              {!event.trainerAccepted && (
               <button
                 onClick={onInviteNext}
                 disabled={!canInvite || inviting || event.invitationPaused}
@@ -570,6 +582,7 @@ const EventRow: React.FC<EventRowProps> = ({
               >
                 {inviting ? 'Sending…' : `Invite${effectiveNextTrainer ? ` ${effectiveNextTrainer}` : ' Next Trainer'}`}
               </button>
+              )}
             </div>
           </div>
 
