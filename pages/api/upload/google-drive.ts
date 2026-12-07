@@ -6,6 +6,7 @@ import { drive_v3 } from 'googleapis';
 import { cors } from '../../../lib/cors';
 import pool from '../../../lib/db';
 import { getGoogleDriveFolderId } from '../../../lib/googleDriveFolder';
+import { createClassFolder } from '../../../lib/google-drive/assessmentRecordFolder';
 import {
     getDriveClient,
     findSubfolder,
@@ -48,7 +49,7 @@ async function getOrCreateStudentFolder(
 async function getCourseRunDetails(courseRunId: string) {
     const result = await pool.query(
         `SELECT cr.start_date, cr.end_date, cr.assigned_trainer_name,
-                c.course_code, c.title as course_title,
+                COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title as course_title,
                 tp.common_name as trainer_common_name
          FROM course_run cr
          JOIN course c ON cr.course_id = c.id
@@ -124,7 +125,7 @@ async function ensureStudentUploadPath(
         if (sessionFolderId) {
             console.log(`📁 Found existing session folder matching start date "${startDatePrefix}"${trainerCommonName ? ` + trainer "${trainerCommonName}"` : ''}: ${sessionFolderId}`);
         } else {
-            sessionFolderId = await createSubfolder(drive, assessmentRecordsId, sessionFolderName);
+            sessionFolderId = await createClassFolder(drive, assessmentRecordsId, sessionFolderName);
             console.log(`📁 Created new session folder: ${sessionFolderName}`);
         }
         targetParentId = sessionFolderId;
@@ -211,8 +212,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 startDatePrefix = buildStartDatePrefix(startDate);
                 console.log(`📋 Course Run ${courseRunId}: new session folder = "${sessionFolderName}", start date search = "${startDatePrefix}", common_name = "${trainerCommonName}"`);
 
-                // Use DB values for course code/name if not provided
-                if (!effectiveCourseCode && runDetails.course_code) {
+                // The class's course folder is named by the course's CURRENT code
+                // (classFolderRule.ts), whatever code the page sent.
+                if (runDetails.course_code) {
                     effectiveCourseCode = runDetails.course_code;
                 }
                 if (!effectiveCourseName && runDetails.course_title) {

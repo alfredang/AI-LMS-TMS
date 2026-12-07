@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
 import { cancelEnrolmentForLearnerOnRun } from '@lib/ssg/mutateEnrolmentForLearner';
+import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
 
 interface UpcomingClass {
   id: string;
@@ -169,6 +170,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // events (Cancelled -> remove; Confirmed/Pending/Unconfirmed -> ensure if it
       // still has confirmed learners). Fire-and-forget; never blocks the response.
       if (class_status) triggerClassCalendarSync(id);
+      // A status set by hand overrides the empty-class job (lib/class/emptyClassRule.ts).
+      if (class_status) await forgetAutoCancel(id);
 
       // TPGateway enrolments — OPT-IN ONLY (UI sends cancelEnrolmentsOnTpg:true after a
       // confirm step). Never automatic: cancelling a class can cancel every active learner's

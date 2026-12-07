@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicCalendarDependencies } from '../lib/calendar/basicClassCalendar';
-import { validateMmsFeedPage, readMmsFeed, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
+import { validateMmsFeedPage, readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
 import { mmsBookingClass } from '../lib/calendar/mmsCalendarResolution';
+import { ssgCalendarSessions } from '../lib/calendar/ssgCalendarSchedule';
 
 const base: BasicCalendarClass = { key: 'mms:fixture', courseCode: 'C1097', title: 'Power Query', mmsClassId: 'C004124',
   sessions: [{ key: '2026-12-09', date: '2026-12-09', startTime: '10:00', endTime: '16:30', mode: 'Physical', venue: 'Fixture Room' }], attendees: ['learner@example.test'] };
@@ -27,6 +28,14 @@ function fixture() {
 function existing(id='manual') { return { id, etag:'manual-v1', summary:'Operator title', description:'C1097\nBring laptop', status:'confirmed',
   start:{dateTime:'2026-12-09T10:00:00+08:00'},end:{dateTime:'2026-12-09T16:30:00+08:00'},
   attendees:[{email:'trainer@example.test',responseStatus:'accepted'},{email:'external@example.test',responseStatus:'declined'}] }; }
+test('catch-up excludes expired history but includes current classes and source changes since cutover',()=>{
+  const scope=(dates:Partial<MmsCalendarReceipt>)=>mmsCalendarSnapshotInScope({modifiedAt:'2015-01-01 00:00:00',startDate:'2015-01-24',endDate:'2015-01-24',...dates} as MmsCalendarReceipt,'2026-12-01 16:00:00','2026-12-04');
+  assert.equal(scope({}),false);
+  assert.equal(scope({startDate:null,endDate:null}),false);
+  assert.equal(scope({startDate:'2026-12-03',endDate:'2026-12-04'}),true);
+  assert.equal(scope({startDate:'2099-01-01',endDate:null}),true);
+  assert.equal(scope({modifiedAt:'2026-12-01 16:00:00'}),true);
+});
 test('MMS event uses actual session times; basic stage does not generate Meet or enrichment footer', async()=>{
   const f=fixture(); const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});
   assert.equal(out.created,1); assert.equal(out.attendeesAdded,1); assert.equal(out.notificationRequests,1);
@@ -145,13 +154,132 @@ test('HTTP redirect and credentials remain in transport headers; errors do not e
 test('individual MMS booking resolves without creating a formal enrolment',()=>{
   const resolved=mmsBookingClass(receipt,'fixture','Room');assert.deepEqual(resolved.attendees,['learner@example.test']);assert.equal(resolved.courseRunId,undefined);assert.equal(resolved.sessions[0].startTime,'10:00');
 });
-test('group booking is held for individual identity',()=>{assert.throws(()=>mmsBookingClass({...receipt,facts:{quantity:'3'}},'fixture','Room'),/individual_learner/);});
+test('group booking invites the supplied address and records a warning',()=>{
+  const resolved=mmsBookingClass({...receipt,facts:{quantity:'3'}},'fixture','Room');assert.deepEqual(resolved.attendees,['learner@example.test']);
+  assert.ok(resolved.warnings?.includes('group_booking_address_used'));
+  assert.throws(()=>mmsBookingClass({...receipt,person:{email:null,name:'Missing'}},'fixture','Room'),/valid_booking_email_required/);
+});
 test('single-day numeric labels use the feed verified date rather than a second date parser',()=>{
   const resolved=mmsBookingClass({...receipt,facts:{...receipt.facts,courseDateLabel:'09/12/2026'}},'fixture','Room');assert.equal(resolved.sessions[0].date,'2026-12-09');
 });
-test('range does not invent teaching days',()=>{assert.throws(()=>mmsBookingClass({...receipt,endDate:'2026-12-11',sessions:[],facts:{quantity:'1',courseDateLabel:'9-11 Dec 2026'}},'fixture','Room'),/exact_teaching_dates/);});
+test('an uncertain range creates one provisional span rather than invented teaching days',()=>{
+  const resolved=mmsBookingClass({...receipt,endDate:'2026-12-11',sessions:[],facts:{quantity:'1',courseDateLabel:'9-11 Dec 2026',courseStartTime:'09:30',courseEndTime:'18:30'}},'fixture','Room');
+  assert.equal(resolved.sessions.length,1);assert.equal(resolved.sessions[0].endDate,'2026-12-11');assert.ok(resolved.warnings?.includes('booking_date_range_for_human_review'));
+});
 test('explicit nonconsecutive day list resolves exactly',()=>{
   const resolved=mmsBookingClass({...receipt,endDate:'2026-12-11',sessions:[],facts:{quantity:'1',courseDateLabel:'9/11 Dec 2026',courseStartTime:'10:00:00',courseEndTime:'16:30:00',deliveryLabels:{'Mode of Training':'Physical'}}},'fixture','Room');
   assert.deepEqual(resolved.sessions.map(s=>s.date),['2026-12-09','2026-12-11']);
 });
-test('unsupported old code remains explicit review evidence',()=>{assert.throws(()=>mmsBookingClass({...receipt,courseCode:'P123'},'fixture','Room'),/unsupported_course_code/);});
+test('legacy P/TPG/K codes can create class events from booking details',()=>{
+  for(const courseCode of ['P123','TPG-123','K456'])assert.equal(mmsBookingClass({...receipt,courseCode},'fixture','Room').courseCode,courseCode);
+});
+
+const funded: BasicCalendarClass = { ...base, key:'lms:funded',courseCode:'TGS-2025052468',courseRunId:'1464483',mmsClassId:undefined,
+  title:'Example Course',canUpdateBasicFields:true,usesSsgSchedule:true,
+  sessions:[{...base.sessions[0],startTime:'09:15',endTime:'18:00'}] };
+const fundedLegacy = (id='legacy') => ({...existing(id),summary:'*Example Course',description:'TGS-2025052468\nBring laptop',
+  start:{dateTime:'2026-12-09T09:30:00+08:00'},end:{dateTime:'2026-12-09T18:30:00+08:00'},
+  conferenceData:{conferenceId:'existing-meet'},location:'Existing venue'});
+test('same code/title/start date adopts the legacy event and uses SSG hours, preserving other fields',async()=>{
+  const f=fixture();const before=fundedLegacy();f.remote.set('legacy',structuredClone(before));
+  const out=await ensureBasicClassCalendar(funded,f.deps,{notify:true});
+  assert.equal(out.adopted,1);assert.equal(out.created,0);assert.equal(out.updated,1);assert.equal(out.reviews,0);
+  const event=f.remote.get('legacy');assert.equal(event.start.dateTime,'2026-12-09T09:15:00+08:00');assert.equal(event.end.dateTime,'2026-12-09T18:00:00+08:00');
+  for(const field of ['summary','description','conferenceData','location'] as const)assert.deepEqual(event[field],before[field]);
+  assert.deepEqual(event.attendees.slice(0,2),before.attendees);assert.equal(f.writes.filter(w=>w.op==='insert').length,0);
+  const writes=f.writes.length;await ensureBasicClassCalendar(funded,f.deps,{notify:true});assert.equal(f.writes.length,writes);
+});
+test('SSG time preview reports correction without Calendar or binding mutation',async()=>{
+  const f=fixture();f.remote.set('legacy',fundedLegacy());const before=structuredClone(f.remote.get('legacy'));
+  const out=await ensureBasicClassCalendar(funded,f.deps,{dryRun:true});assert.equal(out.updated,1);assert.equal(out.created,0);
+  assert.equal(f.writes.length,0);assert.equal(f.bindings.size,0);assert.deepEqual(f.remote.get('legacy'),before);
+});
+test('different title, explicit different run or duplicate class events are held without rescheduling or inserting',async()=>{
+  for(const kind of ['title','run','duplicate']){
+    const f=fixture();const event=fundedLegacy();if(kind==='title')event.summary='Other Course';
+    if(kind==='run')event.description+='\nCourse Run ID: 999999';f.remote.set('legacy',event);
+    if(kind==='duplicate')f.remote.set('second',{...fundedLegacy('second'),start:{dateTime:'2026-12-09T09:15:00+08:00'},end:{dateTime:'2026-12-09T18:00:00+08:00'}});
+    const out=await ensureBasicClassCalendar(funded,f.deps);assert.equal(out.reviews,1,kind);assert.equal(out.created,0,kind);assert.equal(f.writes.length,0,kind);
+  }
+});
+test('SSG correction retains independent venue/title edits on a bound event',async()=>{
+  const f=fixture();await ensureBasicClassCalendar(funded,f.deps);
+  const event=[...f.remote.values()][0];event.location='Operator venue';event.description+='\nOperator notes';
+  event.start.dateTime='2026-12-09T09:30:00+08:00';event.end.dateTime='2026-12-09T18:30:00+08:00';
+  const out=await ensureBasicClassCalendar(funded,f.deps);assert.equal(out.updated,1);assert.equal(out.reviews,0);
+  assert.equal(event.location,'Operator venue');assert.match(event.description,/Operator notes/);assert.match(event.start.dateTime,/09:15/);
+});
+test('recurring legacy class uses the real series start date and corrects each teaching day',async()=>{
+  const f=fixture();const first=fundedLegacy();const second={...fundedLegacy('second'),summary:'*Day 2 - Example Course',
+    start:{dateTime:'2026-12-11T09:30:00+08:00'},end:{dateTime:'2026-12-11T18:30:00+08:00'}};
+  f.remote.set('series',{...first,id:'series'});f.remote.set('legacy',{...first,recurringEventId:'series'});f.remote.set('second',{...second,recurringEventId:'series'});
+  // Calendar list(singleEvents=true) returns occurrences, not their parent.
+  const list=f.deps.events.list;f.deps.events.list=(async(...args:any[])=>{const page=await (list as any)(...args);page.data.items=page.data.items.filter((e:any)=>e.id!=='series');return page;}) as any;
+  const input={...funded,sessions:[...funded.sessions,{...funded.sessions[0],key:'2026-12-11',date:'2026-12-11'}]};
+  const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.updated,2);assert.equal(out.created,0);assert.equal(out.reviews,0);
+  assert.match(f.remote.get('second').start.dateTime,/09:15/);
+  const g=fixture();g.remote.set('series',{...first,id:'series',start:{dateTime:'2026-12-08T09:30:00+08:00'}});
+  g.remote.set('legacy',{...first,recurringEventId:'series'});g.deps.events.list=(async()=>({data:{items:[g.remote.get('legacy')]}})) as any;
+  const held=await ensureBasicClassCalendar(funded,g.deps);assert.equal(held.reviews,1);assert.equal(g.writes.length,0);
+});
+test('SSG unavailable/invalid session facts never produce guessed hours or invented teaching days',()=>{
+  const rows=[{startDate:'20261209',endDate:'20261209',startTime:'09:15',endTime:'13:15'},
+    {startDate:'20261209',endDate:'20261209',startTime:'14:00',endTime:'18:00'},
+    {startDate:'20261211',endDate:'20261211',startTime:'10:00',endTime:'17:00'},
+    {startDate:'20261210',startTime:'09:00',endTime:'18:00',deleted:true}];
+  const sessions=ssgCalendarSessions(rows,'Physical','Room');assert.deepEqual(sessions.map(s=>[s.date,s.startTime,s.endTime]),[['2026-12-09','09:15','18:00'],['2026-12-11','10:00','17:00']]);
+  for(const raw of [[],null,[{...rows[0],startDate:'20260230'}],[{...rows[0],endTime:'08:00'}],[{...rows[0],endDate:'20261210'}]])
+    assert.throws(()=>ssgCalendarSessions(raw,'Physical','Room'),/ssg_session_schedule_requires_review/);
+});
+
+test('Physical and Virtual applicants join the same event without changing its existing delivery or venue',async()=>{
+  const f=fixture();const first=mmsBookingClass(receipt,'fixture','Room');await ensureBasicClassCalendar(first,f.deps);
+  const second=mmsBookingClass({...receipt,person:{email:'virtual@example.test',name:'Virtual'},sessions:receipt.sessions.map(s=>({...s,deliveryMode:'Virtual'}))},'fixture','Room');
+  assert.equal(second.key,first.key);const event=[...f.remote.values()][0],title=event.summary,venue=event.location;
+  const out=await ensureBasicClassCalendar(second,f.deps);assert.equal(out.attendeesAdded,1);assert.equal(out.reviews,0);assert.equal(f.remote.size,1);
+  assert.equal(event.summary,title);assert.equal(event.location,venue);assert.ok(event.attendees.some((a:any)=>a.email==='virtual@example.test'));
+  assert.ok(out.warnings.includes('event_delivery_or_venue_for_human_review'));
+});
+test('missing SSG and hours can create an all-day provisional span, with blank Class ID and supplied email',async()=>{
+  const f=fixture();const input=mmsBookingClass({...receipt,courseCode:'TGS-2025052468',endDate:'2026-12-11',sessions:[],facts:{quantity:'2',courseDateLabel:'9-11 Dec 2026'}},'fixture','Room');
+  const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.created,1);assert.equal(out.attendeesAdded,1);assert.equal(out.errors,0);
+  const event=[...f.remote.values()][0];assert.equal(event.start.date,'2026-12-09');assert.equal(event.end.date,'2026-12-12');
+  assert.match(event.description,/Class ID: \n/);assert.match(event.description,/Booking schedule: 9-11 Dec/);assert.equal(event.attendees[0].email,'learner@example.test');
+  const verified={...input,usesSsgSchedule:true,canUpdateBasicFields:true,courseRunId:'1464483',sessions:[{...base.sessions[0],startTime:'09:15',endTime:'18:00'}]};
+  const correction=await ensureBasicClassCalendar(verified,f.deps);assert.equal(correction.created,0);assert.equal(correction.updated,1);assert.equal(f.remote.size,1);assert.match(event.start.dateTime,/09:15/);assert.equal(event.start.date,null);
+});
+test('duplicate matching events select one stable canonical event and continue invitations',async()=>{
+  const f=fixture();const input=mmsBookingClass(receipt,'fixture','Room');
+  const event={...existing('z'),summary:'Power Query'};f.remote.set('z',event);f.remote.set('a',{...event,id:'a'});
+  const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.adopted,1);assert.equal(out.attendeesAdded,1);assert.equal(out.reviews,0);assert.equal(out.created,0);
+  assert.ok(out.warnings.includes('duplicate_events_for_human_review'));assert.ok(f.remote.get('a').attendees.some((a:any)=>a.email==='learner@example.test'));
+  assert.equal(f.remote.get('z').attendees.length,2);const count=f.writes.length;await ensureBasicClassCalendar(input,f.deps);assert.equal(f.writes.length,count);
+});
+test('conflicting run labels, conferences and external ownership do not prevent adding a booking email',async()=>{
+  const f=fixture();const input={...funded,registrationFirst:true,classStartDate:'2026-12-09'};
+  const event={...fundedLegacy(),description:'Course Code: TGS-2025052468\nCourse Run ID: 999999\nhttps://meet.google.com/abc-defg-hij\nhttps://meet.google.com/klm-nopq-rst',
+    extendedProperties:{private:{lmsClassOwner:'external-owner'}},conferenceData:{conferenceId:'keep-this'}};
+  f.remote.set('legacy',structuredClone(event));const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.created,0);assert.equal(out.attendeesAdded,1);assert.equal(out.reviews,0);
+  assert.deepEqual(f.remote.get('legacy').conferenceData,event.conferenceData);assert.equal(f.remote.get('legacy').description,event.description);assert.equal(f.remote.get('legacy').start.dateTime,event.start.dateTime);
+});
+test('a current transfer assignment receives the invitation without silently moving other guests',()=>{
+  const input=mmsBookingClass({...receipt,facts:{...receipt.facts,currentAssignment:{schedule:{startDate:'2026-12-12',endDate:'2026-12-13',startTime:'11:00',endTime:'17:00',mode:'Virtual'}}}},'fixture','Room');
+  assert.equal(input.classStartDate,'2026-12-12');assert.equal(input.sessions[0].date,'2026-12-12');assert.deepEqual(input.attendees,['learner@example.test']);assert.ok(input.warnings?.includes('current_transfer_assignment_used'));
+  const venue='V'.repeat(1500);
+  const detailed=mmsBookingClass({...receipt,facts:{...receipt.facts,currentAssignment:{schedule:{startDate:'2026-12-12',endDate:'2026-12-15',startTime:'11:00',endTime:'17:00',deliveryMode:'Virtual',meetingUrl:'https://meet.google.com/abc-defg-hij',
+    sessions:[{startAt:'2026-12-12T03:00:00Z',endAt:'2026-12-12T09:00:00Z',deliveryMode:'Virtual',venue},
+      {startAt:'2026-12-15T11:00:00+08:00',endAt:'2026-12-15T17:00:00+08:00',deliveryMode:'Virtual',venue}]}}}},'fixture','Room');
+  assert.deepEqual(detailed.sessions.map(s=>s.date),['2026-12-12','2026-12-15']);assert.equal(detailed.sessions[0].venue,venue);assert.match(detailed.bookingDetails!,/https:\/\/meet.google.com\/abc-defg-hij/);
+});
+test('missing usable start date or booking email remains a visible correctable technical failure',()=>{
+  assert.throws(()=>mmsBookingClass({...receipt,startDate:null},'fixture','Room'),/booking_start_date_required/);
+  assert.throws(()=>mmsBookingClass({...receipt,person:{email:'not-an-email',name:'Invalid'}},'fixture','Room'),/valid_booking_email_required/);
+});
+
+test('a repurposed mapped event cannot trap a booking in repeated insert conflicts',async()=>{
+  const f=fixture(),input=mmsBookingClass(receipt,'fixture','Room');await ensureBasicClassCalendar(input,f.deps);
+  const old=[...f.remote.values()][0];old.description='Course Code: C9999';old.summary='Different course';
+  const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.created,1);assert.equal(out.attendeesAdded,1);assert.equal(out.errors,0);assert.equal(f.remote.size,2);
+  assert.equal(old.summary,'Different course');assert.ok(out.warnings.includes('mapped_identity_for_human_review'));
+  const again=await ensureBasicClassCalendar(input,f.deps);assert.equal(again.created,0);assert.equal(again.attendeesAdded,0);assert.equal(f.remote.size,2);
+});

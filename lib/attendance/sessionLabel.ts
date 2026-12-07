@@ -87,6 +87,39 @@ export function sgtNow(now: Date = new Date()): { date: string; time: string } {
   return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
 }
 
+/** Hours of the class-wide check-in QR, shown when no session is open (same rule as ai-mms). */
+export const CHECKIN_HOURS_TEXT = 'AM 8am to 12pm, PM 12pm to 6pm';
+
+/**
+ * The session the class-wide Take Attendance QR checks a learner into right now, or null.
+ * Only a session TODAY (Singapore): the one running now (from 30 minutes before it starts),
+ * else the one in the current part of the day (AM 08:00–11:59, PM 12:00–17:59, evening
+ * 18:00–22:59), so a learner back late from lunch still lands on the PM session. Outside those
+ * hours, or on a day the class does not run, null: the scan is refused rather than marking a
+ * wrong session.
+ */
+export function pickCheckinSession<T extends SessionTimes>(labelled: LabelledSession<T>[], now: Date = new Date()): LabelledSession<T> | null {
+  const { date, time } = sgtNow(now);
+  const m = minutes(time) ?? 0;
+  const today = labelled.filter(s => s.isoDate === date);
+  if (today.length === 0) return null;
+  const running = today.filter(s => {
+    const st = minutes(s.start_time);
+    const en = minutes(s.end_time);
+    return st !== null && en !== null && m >= st - 30 && m <= en;
+  });
+  if (running.length > 0) return running[running.length - 1];
+  const part = m >= 8 * 60 && m < 12 * 60 ? 'AM' : m >= 12 * 60 && m < 18 * 60 ? 'PM' : m >= 18 * 60 && m < 23 * 60 ? 'Eve' : '';
+  if (!part) return null;
+  const inPart = today.filter(s => halfOfDay(s.start_time) === part);
+  if (inPart.length > 0) {
+    // Several sessions in this half: the last one that has started, else the first.
+    return [...inPart].reverse().find(s => (minutes(s.start_time) ?? 0) <= m) || inPart[0];
+  }
+  const untimed = today.filter(s => halfOfDay(s.start_time) === '');
+  return untimed.length === 1 ? untimed[0] : null;
+}
+
 /**
  * The session to open by default: the one running now (or the next one today), else the next
  * future session, else the last one (a past class).

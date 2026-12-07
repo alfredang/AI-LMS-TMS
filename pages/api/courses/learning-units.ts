@@ -1,6 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classMemberSql } from '../../../lib/enrolment/classMembership';
+import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 
 interface LearningUnitRow {
   learning_unit_id: string;
@@ -36,7 +38,12 @@ async function handler(
       return res.status(400).json({ message: 'User ID and Course Run ID are required' });
     }
 
-    // SQL query to get learning units and subtopics for a specific user and course run
+    // Learning units and subtopics for a learner in a class. Membership is the shared
+    // class rule (classMemberSql), keyed on the enrollment's user — never on
+    // learner_profile: trainers attending a class as learners have no learner_profile
+    // row, and the old INNER JOIN gave them an empty Lesson (run 1522083, 2026-12-05:
+    // 8 of 12 learners saw no lessons or quizzes).
+    await ensureClassMembershipTables();
     const learningUnitsQuery = `
       SELECT
         lu.id          AS learning_unit_id,
@@ -45,19 +52,20 @@ async function handler(
         st.id          AS subtopic_id,
         st.title       AS subtopic_title,
         st.position    AS subtopic_position
-      FROM enrollment e
-      JOIN course_run cr 
-        ON e.course_run_id = cr.id
-      JOIN course c 
+      FROM course_run cr
+      JOIN course c
         ON cr.course_id = c.id
       JOIN learning_unit lu
         ON c.id = lu.course_id
       LEFT JOIN subtopic st
         ON lu.id = st.learning_unit_id
-      JOIN learner_profile l
-        ON e.user_id = l.user_id
-      WHERE l.user_id = $1
-        AND cr.id = $2
+      WHERE cr.id = $2
+        AND EXISTS (
+          SELECT 1 FROM enrollment e
+          WHERE e.course_run_id = cr.id
+            AND e.user_id = $1
+            AND ${classMemberSql('e')}
+        )
       ORDER BY lu.position, st.position
     `;
 

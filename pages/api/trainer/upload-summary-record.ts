@@ -8,7 +8,7 @@ import { cors } from '../../../lib/cors';
 import pool from '../../../lib/db';
 import { getGoogleDriveFolderId } from '../../../lib/googleDriveFolder';
 import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
-import { ensureLearnerAssessmentFolder } from '../../../lib/google-drive/assessmentRecordFolder';
+import { ensureClassSummaryRecordsFolder } from '../../../lib/google-drive/assessmentRecordFolder';
 import { assessmentHomeProperties } from '../../../lib/google-drive/assessmentFileHomeRule';
 
 export const config = {
@@ -82,7 +82,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         // Fetch course run details
         const runResult = await pool.query(
             `SELECT cr.start_date, cr.end_date, cr.assigned_trainer_name,
-                    c.course_code, c.title as course_title,
+                    COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title as course_title,
                     tp.common_name as trainer_common_name
              FROM course_run cr
              JOIN course c ON cr.course_id = c.id
@@ -97,23 +97,28 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
         const run = runResult.rows[0];
         const drive = await getDriveClient();
-        const studentFolderId = await ensureLearnerAssessmentFolder(drive, parentFolderId, {
+        // Every learner's ASR lives in the class's Assessment Summary Records folder (classFolderRule.ts).
+        const { summaryFolderId } = await ensureClassSummaryRecordsFolder(drive, parentFolderId, {
             courseCode: run.course_code,
             courseTitle: run.course_title,
             startDate: run.start_date,
             endDate: run.end_date,
             trainerName: run.trainer_common_name || run.assigned_trainer_name || 'Unknown Trainer',
             trainerCommonName: run.trainer_common_name,
-        }, studentName);
+        });
 
-        const originalName = uploadedFile.originalFilename || 'Assessment_Summary_Record.pdf';
+        // The folder holds every learner's record, so the name carries the learner.
+        const uploadedName = uploadedFile.originalFilename || 'Assessment_Summary_Record.pdf';
+        const originalName = uploadedName.toLowerCase().includes(studentName.toLowerCase())
+            ? uploadedName
+            : uploadedName.replace(/(\.[^.]+)?$/, (ext: string) => ` - ${studentName}${ext}`).slice(0, 255);
         const mimeType = uploadedFile.mimetype || 'application/pdf';
 
         const driveResponse = await drive.files.create({
             requestBody: {
                 name: originalName,
-                parents: [studentFolderId],
-                properties: assessmentHomeProperties({ folderId: studentFolderId, courseRunId, learnerName: studentName }),
+                parents: [summaryFolderId],
+                properties: assessmentHomeProperties({ folderId: summaryFolderId, courseRunId, learnerName: studentName }),
             },
             media: {
                 mimeType,

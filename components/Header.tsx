@@ -319,7 +319,7 @@ const Header: React.FC = () => {
             <img
               src={trainingProviderProfile?.companyLogoUrl ? (trainingProviderProfile.companyLogoUrl.startsWith('http') ? trainingProviderProfile.companyLogoUrl : getFileUrl(trainingProviderProfile.companyLogoUrl)) : '/images/default-company-logo.png'}
               alt="Company Logo"
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover ring-2 ring-primary ring-offset-1 ring-offset-surface flex-shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover flex-shrink-0"
             />
             <span className="text-base sm:text-lg lg:text-xl font-bold text-on-surface hidden sm:block">
               {trainingProviderProfile?.companyShortname || trainingProviderProfile?.companyName || 'Training Provider'}

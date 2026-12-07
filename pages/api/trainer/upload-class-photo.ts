@@ -14,6 +14,7 @@ import {
     buildSessionFolderName,
     buildStartDatePrefix,
 } from '../../../lib/google-drive/drive-helpers';
+import { createClassFolder } from '../../../lib/google-drive/assessmentRecordFolder';
 
 export const config = {
     api: {
@@ -66,7 +67,7 @@ async function ensureSessionUploadPath(
 
     let sessionFolderId = await findSessionFolderByStartDate(drive, assessmentRecordsId, startDatePrefix, trainerCommonName);
     if (!sessionFolderId) {
-        sessionFolderId = await createSubfolder(drive, assessmentRecordsId, sessionFolderName);
+        sessionFolderId = await createClassFolder(drive, assessmentRecordsId, sessionFolderName);
     }
 
     return sessionFolderId;
@@ -111,7 +112,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
         const runResult = await pool.query(
             `SELECT cr.start_date, cr.end_date, cr.assigned_trainer_name,
-                    c.course_code, c.title as course_title,
+                    COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title as course_title,
                     tp.common_name as trainer_common_name
              FROM course_run cr
              JOIN course c ON cr.course_id = c.id

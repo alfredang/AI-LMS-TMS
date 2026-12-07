@@ -180,6 +180,22 @@ async function seedDefaults() {
             api_endpoint: '/api/external/restore-stray-assessment-files',
         },
         {
+            id: 'sync_attendance_sheets',
+            name: 'Save Attendance Sheets to Drive',
+            description: 'Hourly: for every class with Manual Attendance marked today or yesterday, or a check-in, mark or signature in the last 3 hours, saves the signed attendance sheet of each session, the combined sheet (one page per class day) and the Excel workbook to the class\'s Assessment Summary Records folder on Google Drive (<course> / Assessment Records / <class>), updating the same files in place. Unchanged files are skipped.',
+            cron_expression: '40 * * * *', // hourly at :40
+            api_endpoint: '/api/external/sync-attendance-sheets',
+        },
+        {
+            id: 'auto_cancel_empty_classes',
+            name: 'Cancel Classes With No Learners',
+            description: 'Hourly, 7 AM to 9 PM SGT: a class that starts today with nobody in it (no enrolment, self-registration, attendance or SSG enrolment) is set to Cancelled, so it leaves the trainer\'s dashboard, and its Google Calendar events are removed without emails. If a learner joins a class this job cancelled (a walk-in registers or is marked present), the class goes back to its previous status the next hour. A status set by hand is never changed back. Off by default; enable per tenant.',
+            cron_expression: '5 7-21 * * *', // hourly at :05, 7 AM – 9 PM SGT
+            api_endpoint: '/api/external/auto-cancel-empty-classes',
+            // Tenant opt-in: it changes class status (user rule for Tertiary, 2026-12-07).
+            default_enabled: false,
+        },
+        {
             id: 'auto_create_learners',
             name: 'Auto Create Learner Accounts',
             description: 'Automatically creates learner accounts and enrolment records for classes starting tomorrow.',
@@ -417,6 +433,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-course-availability',
         },
         {
+            id: 'sync_myskillsfuture_listings',
+            name: 'Sync Course Funding Tags (SSG + MySkillsFuture)',
+            description: 'Daily: funding badges for Learner → Browse Courses. Reads the SSG funding tags in force (SFC, SFEC, MCES, Course Fee Grant, ETSS, IBF STS ...) from the SSG course API for any WSQ, CASL or IBF course the 6:30 AM availability sync has not covered (that sync saves them for every course it reads), then, once a week, the SkillsFuture initiative tags PSEA and Free AI Sub from MySkillsFuture search, through Firecrawl (FIRECRAWL_API_KEY) when MySkillsFuture refuses the server. A failed read keeps the last good tags. Runs daily at 6:45 AM SGT.',
+            cron_expression: '45 6 * * *', // 6:45 AM SGT daily
+            api_endpoint: '/api/external/sync-myskillsfuture-listings',
+        },
+        {
             id: 'funding_renewal_reminder',
             name: 'Funding Renewal Reminder Email',
             description: 'Daily email listing funded courses whose funding validity has expired or expires within 1 month and are not yet marked as renewed on the Course Funding Validity page. Recipients come from the FUNDING_REMINDER_RECIPIENTS env var (comma-separated); tenants without it log a skipped run. No email is sent when nothing is pending. Runs daily at 8:00 AM SGT.',
@@ -473,6 +496,14 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('restore_stray_assessment_files', async () => {
             const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
+            return runAutomation();
+        });
+        directHandlers.set('auto_cancel_empty_classes', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
+            return runAutomation();
+        });
+        directHandlers.set('sync_attendance_sheets', async () => {
+            const { runAutomation } = await import('../../pages/api/external/sync-attendance-sheets');
             return runAutomation();
         });
         directHandlers.set('auto_create_learners', async () => {
@@ -591,6 +622,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('funding_renewal_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/funding-renewal-reminder');
+            return runAutomation();
+        });
+        directHandlers.set('sync_myskillsfuture_listings', async () => {
+            const { runAutomation } = await import('../../pages/api/external/sync-myskillsfuture-listings');
             return runAutomation();
         });
         directHandlers.set('sync_course_availability', async () => {

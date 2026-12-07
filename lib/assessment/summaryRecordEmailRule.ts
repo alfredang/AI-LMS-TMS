@@ -6,10 +6,21 @@
  * company's own mailbox (training_provider.email_user, e.g. sales@) unless the
  * task's CC list in the Task Scheduler names other people. The email carries
  * the class details (course title, course code, course run ID, assessment
- * date), one line per learner, the Drive folder, and every signed record
- * combined into one PDF. The same combined PDF is saved in the class's
- * Assessment Records folder; each learner's own signed copy stays in their
- * learner folder.
+ * date), one line per learner, and every signed record combined into one PDF
+ * (attached), and links two Drive folders of the class (user rule,
+ * 2026-12-06): its Assessment Records folder, to check every assessment the
+ * learners submitted, and its Assessment Summary Records folder, to check the
+ * ASRs signed by the learners and the assessor. The same combined PDF is saved in the class's
+ * Assessment Summary Records folder (<course> / Assessment Records / <class> /
+ * Assessment Summary Records), beside each learner's own signed copy (user
+ * rule 2026-12-05, lib/google-drive/classFolderRule.ts).
+ *
+ * Every link in the email opens for whoever received it (user rule,
+ * 2026-12-04): each learner's signed PDF and the combined PDF can be viewed by
+ * anyone with the link, and the class's Assessment Records folder is shared
+ * read-only with every recipient (To and Cc). Trainers often use a personal
+ * Gmail address, which the company's domain-only sharing does not let in.
+ * 2026-12-04: trainer Ken Hiong (run 1426482) was asked to request access.
  *
  * This file holds the rule only (no DB, Drive or mail access) so it can be
  * tested. `summaryRecordBundle.ts` applies it.
@@ -47,6 +58,11 @@ export function resolveAssessorRecipients(
   return null;
 }
 
+/** Everyone the email goes to gets read access to the class folder. */
+export function asrFolderViewers(recipients: { to: string[]; cc: string[] }): string[] {
+  return splitEmails([...recipients.to, ...recipients.cc].join(','));
+}
+
 /** dd/mm/yyyy from yyyy-mm-dd (anything else is returned as is). */
 export function ddmmyyyy(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -69,7 +85,10 @@ export interface AssessorEmailInput {
   assessmentDate: string;    // yyyy-mm-dd, the class's last day
   startDate: string | null;  // yyyy-mm-dd
   learners: EmailLearnerLine[];
+  /** <course> / Assessment Records / <class>: the learners' submitted assessments. */
   classFolderUrl: string | null;
+  /** <class> / Assessment Summary Records: every signed ASR and the combined PDF. */
+  summaryFolderUrl: string | null;
   combinedFileUrl: string | null;
   companyName: string;
   noTrainer: boolean;
@@ -91,6 +110,15 @@ function counts(learners: EmailLearnerLine[]) {
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+const CLASS_FOLDER_LABEL = 'Assessment Records folder of the class (check all the assessments submitted by the learners)';
+const SUMMARY_FOLDER_LABEL = 'Assessment Summary Records folder of the class (check the ASRs signed by the learners and the assessor)';
+
+function greeting(input: AssessorEmailInput): string {
+  return `Dear ${input.noTrainer ? 'Team' : input.trainerNames.join(', ')},`;
+}
+
+const INTRO = 'Thank you for conducting and assessing this class. The signed Assessment Summary Records (ASR) of your learners are attached as one PDF.';
+
 export function assessorEmailText(input: AssessorEmailInput): string {
   const c = counts(input.learners);
   const lines: string[] = [];
@@ -98,9 +126,9 @@ export function assessorEmailText(input: AssessorEmailInput): string {
     lines.push('No trainer is recorded for this class in the LMS, so these records were not sent to a trainer. Assign the trainer on the class and forward this email to them.');
     lines.push('');
   }
-  lines.push(`Hello ${input.noTrainer ? 'Team' : input.trainerNames.join(', ')},`);
+  lines.push(greeting(input));
   lines.push('');
-  lines.push('The signed Assessment Summary Records for your class are attached as one PDF and saved in Google Drive.');
+  lines.push(INTRO);
   lines.push('');
   lines.push(`Course Title: ${input.courseTitle}`);
   lines.push(`Course Code: ${input.courseCode}`);
@@ -108,6 +136,12 @@ export function assessorEmailText(input: AssessorEmailInput): string {
   lines.push(`Assessment Date: ${ddmmyyyy(input.assessmentDate)}`);
   if (input.startDate && input.startDate !== input.assessmentDate) {
     lines.push(`Class Dates: ${ddmmyyyy(input.startDate)} - ${ddmmyyyy(input.assessmentDate)}`);
+  }
+  if (input.classFolderUrl || input.summaryFolderUrl) {
+    lines.push('');
+    lines.push('Google Drive:');
+    if (input.classFolderUrl) lines.push(`- ${CLASS_FOLDER_LABEL}: ${input.classFolderUrl}`);
+    if (input.summaryFolderUrl) lines.push(`- ${SUMMARY_FOLDER_LABEL}: ${input.summaryFolderUrl}`);
   }
   lines.push('');
   lines.push(`Signed by the learner: ${c.learner}/${c.total} · by the assessor: ${c.trainer}/${c.total} · by both: ${c.both}/${c.total}`);
@@ -117,9 +151,9 @@ export function assessorEmailText(input: AssessorEmailInput): string {
     const trainer = l.trainerSignDate ? `assessor signed ${ddmmyyyy(l.trainerSignDate)}` : 'assessor NOT signed';
     lines.push(`${i + 1}. ${l.name}: ${learner}, ${trainer}${l.fileUrl ? ` - ${l.fileUrl}` : ''}`);
   });
-  if (input.classFolderUrl) {
+  if (input.combinedFileUrl) {
     lines.push('');
-    lines.push(`Class folder in Google Drive: ${input.classFolderUrl}`);
+    lines.push(`All records in one PDF: ${input.combinedFileUrl}`);
   }
   lines.push('');
   lines.push('Best regards,');
@@ -143,8 +177,8 @@ export function assessorEmailHtml(input: AssessorEmailInput): string {
     </tr>`).join('');
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111">
 ${input.noTrainer ? '<p style="color:#b45309"><b>No trainer is recorded for this class in the LMS, so these records were not sent to a trainer. Assign the trainer on the class and forward this email to them.</b></p>' : ''}
-<p>Hello ${escapeHtml(input.noTrainer ? 'Team' : input.trainerNames.join(', '))},</p>
-<p>The signed Assessment Summary Records for your class are attached as one PDF and saved in Google Drive.</p>
+<p>${escapeHtml(greeting(input))}</p>
+<p>${escapeHtml(INTRO)}</p>
 <table style="border-collapse:collapse;margin:8px 0 16px">
 ${row('Course Title', input.courseTitle)}
 ${row('Course Code', input.courseCode)}
@@ -153,11 +187,16 @@ ${row('Assessment Date', ddmmyyyy(input.assessmentDate))}
 ${input.startDate && input.startDate !== input.assessmentDate ? row('Class Dates', `${ddmmyyyy(input.startDate)} - ${ddmmyyyy(input.assessmentDate)}`) : ''}
 ${row('Signed', `learner ${c.learner}/${c.total} · assessor ${c.trainer}/${c.total} · both ${c.both}/${c.total}`)}
 </table>
+${input.classFolderUrl || input.summaryFolderUrl ? `<p style="margin:0 0 4px"><b>Google Drive</b></p>
+<ul style="margin:0 0 16px;padding-left:20px">
+${input.classFolderUrl ? `<li style="margin:4px 0"><a href="${escapeHtml(input.classFolderUrl)}">Assessment Records folder of the class</a>: check all the assessments submitted by the learners</li>` : ''}
+${input.summaryFolderUrl ? `<li style="margin:4px 0"><a href="${escapeHtml(input.summaryFolderUrl)}">Assessment Summary Records folder of the class</a>: check the ASRs signed by the learners and the assessor</li>` : ''}
+</ul>` : ''}
 <table style="border-collapse:collapse;font-size:13px">
 <tr style="background:#f3f4f6"><th style="padding:6px 8px;text-align:left">#</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Learner</th><th style="padding:6px 8px;text-align:left">Assessor</th><th style="padding:6px 8px;text-align:left">Record</th></tr>
 ${learnerRows}
 </table>
-${input.classFolderUrl ? `<p><a href="${escapeHtml(input.classFolderUrl)}">Open the class's Assessment Records folder in Google Drive</a></p>` : ''}
+${input.combinedFileUrl ? `<p><a href="${escapeHtml(input.combinedFileUrl)}">Open all records in one PDF</a></p>` : ''}
 <p>Best regards,<br>${escapeHtml(input.companyName)}</p>
 </div>`;
 }

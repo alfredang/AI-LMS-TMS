@@ -4,8 +4,9 @@ import { ensureMmsCalendarSchema, loadBasicLmsClass } from './basicCalendarRunti
 import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
 import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { basicHash, type BasicCalendarClass } from './basicClassCalendar';
-import { mmsBookingClass } from './mmsCalendarResolution';
-import { readMmsFeed, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
+import { mmsBookingClass, currentMmsBooking } from './mmsCalendarResolution';
+import { calendarCourseTitle } from './ssgCalendarSchedule';
+import { readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
 import { mmsCalendarConfig } from './mmsCalendarConfig';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -21,31 +22,46 @@ export interface MmsCalendarReport {
   auxiliaryOutput?: unknown; reviewDetails?: { itemId: number; reason: string }[];
   alert?: unknown;
 }
-export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string): Promise<BasicCalendarClass> {
-  const booking = mmsBookingClass(receipt, scope, venue);
-  if (receipt.courseCode.startsWith('C')) {
-    const linked = (await pool.query("SELECT to_regclass('public.mms_sync_source') AS present")).rows[0]?.present;
-    const matches = linked && booking.mmsClassId ? (await pool.query(`SELECT DISTINCT tms_run_uuid FROM mms_sync_source
-      WHERE course_code=$1 AND target_result->>'class_id'=$2 AND tms_run_uuid IS NOT NULL`, [booking.courseCode,booking.mmsClassId])).rows : [];
-    if (matches.length>1) throw new Error('multiple_lms_class_matches');
-    if (!matches.length) return booking;
-    const native = await loadBasicLmsClass(matches[0].tms_run_uuid);
-    if (!native || basicHash(native.sessions.map(s=>[s.date,s.startTime,s.endTime])) !== basicHash(booking.sessions.map(s=>[s.date,s.startTime,s.endTime]))) throw new Error('booking_and_lms_schedule_conflict');
-    if (native.sessions.some((s,i)=>s.mode!==booking.sessions[i].mode && s.mode!=='Hybrid')) throw new Error('booking_and_lms_delivery_conflict');
-    return { ...native, attendees:booking.attendees, existingEventId:booking.existingEventId };
+export interface MmsCalendarResolutionContext { classes:Map<string,Promise<BasicCalendarClass | null>>;ssgUnavailable?:boolean }
+export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string, context?:MmsCalendarResolutionContext): Promise<BasicCalendarClass> {
+  receipt=currentMmsBooking(receipt);
+  const booking=mmsBookingClass(receipt,scope,venue);
+  const warn=(reason:string)=>{booking.warnings=[...new Set([...(booking.warnings || []),reason])];return booking;};
+  try {
+    if (!receipt.courseCode.startsWith('TGS-')) {
+      if (booking.mmsClassId) {
+        const linked=(await pool.query("SELECT to_regclass('public.mms_sync_source') AS present")).rows[0]?.present;
+        const matches=linked?(await pool.query(`SELECT DISTINCT tms_run_uuid FROM mms_sync_source
+          WHERE course_code=$1 AND target_result->>'class_id'=$2 AND tms_run_uuid IS NOT NULL`,[booking.courseCode,booking.mmsClassId])).rows:[];
+        if (matches.length===1) booking.lmsRunId=matches[0].tms_run_uuid;
+        else if(matches.length>1)warn('multiple_lms_class_matches');
+      }
+      return booking;
+    }
+    if(context?.ssgUnavailable)return warn('ssg_sessions_unavailable');
+    const courseId=await resolveCourseIdByCode(receipt.courseCode);
+    if (!courseId) return warn('lms_course_mapping_for_human_review');
+    const candidates=(await pool.query(`SELECT cr.id,c.title,cr.course_run_id FROM course_run cr JOIN course c ON c.id=cr.course_id
+      WHERE cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text,'')<>'Cancelled'
+        AND c.id=$1 AND cr.start_date::date=$2::date ORDER BY cr.created_at,cr.id`,[courseId,receipt.startDate])).rows
+      .filter(row=>calendarCourseTitle(row.title)===calendarCourseTitle(receipt.courseTitle));
+    if (!candidates.length) return warn('lms_class_mapping_for_human_review');
+    if (candidates.length>1)warn('multiple_lms_class_matches');
+    const chosen=candidates.find(row=>row.course_run_id===receipt.externalRunId) || candidates[0];
+    if(receipt.externalRunId && chosen.course_run_id!==receipt.externalRunId)warn('booking_run_label_for_human_review');
+    let load=context?.classes.get(chosen.id);
+    if(!load){load=loadBasicLmsClass(chosen.id);context?.classes.set(chosen.id,load);}
+    const native=await load;
+    if (!native || native.courseCode!==receipt.courseCode || calendarCourseTitle(native.title)!==calendarCourseTitle(receipt.courseTitle)
+      || native.sessions[0]?.date!==receipt.startDate) return warn('lms_identity_for_human_review');
+    if(native.sessions.some(s=>s.mode!==booking.sessions[0].mode))warn('delivery_mode_for_human_review');
+    return {...native,key:booking.key,classStartDate:booking.classStartDate,registrationFirst:true,
+      attendees:booking.attendees,bookingDetails:booking.bookingDetails,warnings:booking.warnings};
+  } catch(error) {
+    // No SSG schedule/mapping is permission to discard a received booking.
+    if(context && error instanceof Error && error.message==='ssg_sessions_unavailable')context.ssgUnavailable=true;
+    return warn(error instanceof Error && /^(ssg_|session_schedule)/.test(error.message)?error.message:'class_enrichment_unavailable');
   }
-  const courseId = await resolveCourseIdByCode(receipt.courseCode);
-  if (!courseId) throw new Error('lms_course_mapping_required');
-  const candidates = (await pool.query(`SELECT cr.id FROM course_run cr JOIN course c ON c.id=cr.course_id
-    WHERE cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text,'')<>'Cancelled'
-      AND c.id=$1
-      AND cr.start_date::date=$2::date AND COALESCE(cr.end_date,cr.start_date)::date=$3::date
-      AND ($4::text IS NULL OR cr.course_run_id=$4)`, [courseId, receipt.startDate, receipt.endDate, receipt.externalRunId])).rows;
-  if (candidates.length !== 1) throw new Error(candidates.length ? 'multiple_lms_class_matches' : 'lms_class_mapping_required');
-  const native = await loadBasicLmsClass(candidates[0].id);
-  if (!native || native.courseCode !== receipt.courseCode || basicHash(native.sessions.map(s=>[s.date,s.startTime,s.endTime])) !== basicHash(booking.sessions.map(s=>[s.date,s.startTime,s.endTime]))) throw new Error('booking_and_lms_schedule_conflict');
-  if (native.sessions.some((s,i)=>s.mode!==booking.sessions[i].mode && s.mode!=='Hybrid')) throw new Error('booking_and_lms_delivery_conflict');
-  return { ...native, attendees: booking.attendees };
 }
 
 async function persistPage(scope: string, page: FeedPage, cursorScope = scope) {
@@ -107,17 +123,22 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
       if (!sweep || sweep.completedDay !== singaporeDay()) {
         const snapshot = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion:1,mode:'feed',purpose:'calendar',target:config.target,limit:100,
           scan:'snapshot',after:{modifiedAt:'1970-01-01 00:00:00',itemId:0},...sweep });
-        await persistPage(scope,snapshot,snapshotScope);
+        // Advance across the complete validated page while persisting only the cutover/current scope.
+        // Current assignments can move an old booking into a future class without changing sales timestamps.
+        await persistPage(scope,{...snapshot,receipts:snapshot.receipts.filter(receipt=>
+          mmsCalendarSnapshotInScope(currentMmsBooking(receipt),config.since,singaporeDay()))},snapshotScope);
         report.read += snapshot.receipts.length;
       }
     }
     const queued = dryRun ? preview.slice(0,100).map(receipt=>({ receipt, source_hash: basicHash(receipt), result: null }))
       : (await pool.query(`SELECT receipt,source_hash,result FROM mms_calendar_receipt WHERE scope=$1 AND state IN ('pending','error','review')
-        ORDER BY CASE WHEN receipt->>'sourceStatus'='Cancelled' THEN 1 ELSE 0 END,updated_at,item_id LIMIT 100`, [scope])).rows;
+        ORDER BY CASE WHEN state='pending' THEN 0 ELSE 1 END,
+          CASE WHEN COALESCE(receipt->>'endDate',receipt->>'startDate','') >= $2 THEN 0 ELSE 1 END,
+          CASE WHEN state='pending' THEN source_modified_at END DESC,updated_at,item_id LIMIT 100`, [scope,singaporeDay()])).rows;
+    const resolutionContext:MmsCalendarResolutionContext={classes:new Map()};
     for (const item of queued) {
       const receipt = item.receipt as MmsCalendarReceipt;
       try {
-        if (receipt.endDate && receipt.endDate < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' })) throw new Error('historical_registration_requires_review');
         const previous = item.result as { class?: BasicCalendarClass; managedEmails?: string[] } | null;
         let resolved: BasicCalendarClass;
         if (receipt.sourceStatus === 'Cancelled') {
@@ -136,25 +157,32 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
           }
           resolved = { ...previous.class, attendees: [], removeAttendees: [address] };
         } else {
-          resolved = await resolveMmsCalendarClass(receipt, scope, config.venueOverrides?.[receipt.courseCode] || config.physicalVenue);
-          if (previous?.class && previous.class.key !== resolved.key) throw new Error('registration_class_change_requires_review');
+          resolved = await resolveMmsCalendarClass(receipt, scope, config.venueOverrides?.[receipt.courseCode] || config.physicalVenue,resolutionContext);
+          if (previous?.class && previous.class.key !== resolved.key) {
+            const sameClass=previous.class.courseCode===resolved.courseCode && calendarCourseTitle(previous.class.title)===calendarCourseTitle(resolved.title)
+              && (previous.class.classStartDate || previous.class.sessions[0]?.date)===resolved.classStartDate;
+            resolved.warnings=[...(resolved.warnings || []),sameClass?'class_key_upgraded':'registration_moved_old_event_for_human_review'];
+          }
         }
         const result = await ensureClassCalendarEvent(resolved, { dryRun, notify: config.notify });
-        const resultData = result as typeof result & { addedEmails?: string[] };
+        const resultData = result as typeof result & { addedEmails?: string[];warnings?:string[] };
         const managedEmails = [...new Set([...(previous?.managedEmails || []), ...(resultData.addedEmails || [])])];
         report.processed++; report.created += result.created; report.adopted += result.adopted;
         report.updated += result.updated || 0; report.unchanged += result.unchanged || 0; report.attendeesAdded += result.attendeesAdded || 0;
         report.errors += result.errors; report.reviews += (result.reviews || 0) + (result.status === 'skipped' ? 1 : 0);
+        const warnings=[...new Set([...(resolved.warnings || []),...(resultData.warnings || [])])];
+        report.reviews+=warnings.length;
+        for(const reason of warnings)if((report.reviewDetails ||= []).length<100)report.reviewDetails.push({itemId:receipt.orderItemId,reason});
         if ((result.errors || result.reviews || result.status==='skipped') && (report.reviewDetails ||= []).length<100) {
           report.reviewDetails.push({itemId:receipt.orderItemId,reason:result.reason || result.reasons?.[0] || 'calendar_requires_review'});
         }
-        const outcome = { ...result, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails };
+        const outcome = { ...result, warnings, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails };
         if (!dryRun) {
           const state = result.errors ? 'error' : result.status === 'skipped' || result.reviews ? 'review' : receipt.sourceStatus === 'Cancelled' ? 'cancelled' : 'applied';
           await pool.query(`UPDATE mms_calendar_receipt SET state=$1,result=$2::jsonb,updated_at=now()
             WHERE scope=$3 AND item_id=$4 AND source_hash=$5`, [state,JSON.stringify(outcome),scope,receipt.orderItemId,item.source_hash]);
-          if (state==='applied' && receipt.person.email) await pool.query(`INSERT INTO mms_calendar_email_output(scope,email,source_item_id)
-            VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [scope,receipt.person.email.toLowerCase(),receipt.orderItemId]);
+          if (state==='applied' && resolved.attendees?.[0]) await pool.query(`INSERT INTO mms_calendar_email_output(scope,email,source_item_id)
+            VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [scope,resolved.attendees[0],receipt.orderItemId]);
         }
       } catch (error) {
         report.reviews++;
@@ -165,12 +193,14 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
       }
     }
     // Existing enrichment remains independent of basic-event success, and runs in THIS invocation.
-    const enrichment = await syncExistingCalendarCourseInfo({ dryRun });
-    report.enrichment = enrichment;
-    report.errors += enrichment.errors || 0; report.reviews += enrichment.conflicts || 0;
+    try {
+      const enrichment = await syncExistingCalendarCourseInfo({ dryRun });
+      report.enrichment = enrichment;
+      report.reviews += (enrichment.errors || 0)+(enrichment.conflicts || 0);
+    } catch { report.enrichment={status:'review',reason:'enrichment_for_human_review'};report.reviews++; }
     if (!dryRun) {
       try { report.auxiliaryOutput = await deliverMmsCalendarEmailOutput(scope,config.mailerSpreadsheetId,config.mailerSheetName); }
-      catch { report.errors++; report.auxiliaryOutput={status:'pending',reason:'sheet_delivery_requires_reconciliation'}; }
+      catch { report.reviews++; report.auxiliaryOutput={status:'pending',reason:'sheet_delivery_requires_reconciliation'}; }
     }
     if (report.errors) report.status = 'error'; else if (report.reviews) report.status = 'review';
   } catch {
@@ -192,8 +222,8 @@ export async function mmsCalendarStatus() {
   if (!present) return {configured:false,runs:[],reviews:[]};
   const runs=(await pool.query('SELECT id,started_at,completed_at,status,report FROM mms_calendar_run ORDER BY started_at DESC LIMIT 10')).rows;
   const reviews=(await pool.query(`SELECT item_id,receipt->>'registrationNumber' AS registration_number,receipt->>'courseCode' AS course_code,
-    state,COALESCE(result->>'review',result->>'reason',result#>>'{reasons,0}') AS reason FROM mms_calendar_receipt
-    WHERE state IN ('review','error') ORDER BY updated_at DESC LIMIT 100`)).rows;
+    state,COALESCE(result->>'review',result->>'reason',result#>>'{reasons,0}',result#>>'{warnings,0}') AS reason,result->'warnings' AS warnings FROM mms_calendar_receipt
+    WHERE state IN ('review','error') OR jsonb_array_length(COALESCE(result->'warnings','[]'::jsonb))>0 ORDER BY updated_at DESC LIMIT 100`)).rows;
   const queue=(await pool.query('SELECT state,count(*)::int count,min(updated_at) oldest FROM mms_calendar_receipt GROUP BY state')).rows;
   const auxiliary=(await pool.query('SELECT state,count(*)::int count FROM mms_calendar_email_output GROUP BY state')).rows;
   return {configured:true,runs,reviews,queue,auxiliary};

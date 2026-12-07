@@ -1,22 +1,42 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
+import SignaturePad, { type SignaturePadHandle } from '../../components/attendance/SignaturePad';
 
-// PUBLIC page behind the trainer's Take Attendance QR (E-Attendance page, one QR per session).
-// No login. A returning learner enters their phone number alone; anyone else enters name + email
-// (+ phone). A learner not yet on the class is registered on their first check-in and can then
-// sign in to the portal with an email code. This marks the class's attendance in the LMS only;
-// SSG e-attendance is still taken with the SSG QR.
-// The phone's browser remembers the details it checked in with (localStorage, never sent
-// anywhere else) to pre-fill the next session.
+// PUBLIC page behind the trainer's Take Attendance QR codes (E-Attendance page): the class-wide
+// Manual Attendance QR in the top card (the clock picks the session: AM 8am–12pm, PM 12pm–6pm)
+// and the per-session QR on each session tab. No login.
+//  - Learner: Name, Email, Contact (optional) and a finger signature. A learner not yet on the
+//    class is registered on their first check-in and can then sign in to the portal with an
+//    email code. A returning learner's phone number alone finds them.
+//  - Trainer: the class's trainer signs the session (same record as "Sign as Trainer" on the
+//    E-Attendance page); they are never added as a learner. The page then reads "Trainer Check In".
+//    The Trainer Check In button beside Take Attendance (trainer view of E-Attendance) opens this
+//    page with ?as=trainer, Trainer chosen and filled in from the trainer's TMS sign-in.
+// Course Title, Course Code, Course Run ID, session, date and time are filled in from the QR.
+// The phone's browser remembers the name and email it checked in with (localStorage, never sent
+// anywhere else): from the next scan the page shows them filled in, so the learner only signs and
+// taps Check In ("Not you?" opens the full form); a learner found by phone alone is remembered by
+// that number. A browser signed in to the TMS is filled in from that account (the API returns `me`,
+// the viewer's own details only). The class's first session is titled
+// "Register on TMS and Take Attendance" (learners are registered as they check in); later ones
+// "Take Attendance". The signature prints on the signed attendance sheet. This marks the class's
+// attendance in the LMS only; SSG e-attendance is still taken with the SSG QR.
 
+type Status = 'open' | 'not_yet' | 'closed' | 'no_session';
+type Role = 'learner' | 'trainer';
 interface Ctx {
-  status: 'open' | 'not_yet' | 'closed';
+  status: Status;
+  classWide: boolean;
+  firstSession?: boolean;
+  hours: string;
   course: { title: string; code: string | null; courseRunId: string };
   session: { label: string; date: string };
+  /** The signed-in TMS account viewing the page (their own details), if any. */
+  me?: { role: Role; name: string; email: string; phone?: string } | null;
 }
-interface Done { name: string; message: string; registered: boolean; already: boolean; email: string; session: string; at: string }
-interface Profile { name: string; email: string; phone: string }
+interface Done { name: string; message: string; registered: boolean; trainer: boolean; email: string; session: string; at: string }
+interface Profile { name: string; email: string; phone: string; role?: Role }
 
 const STORE = 'lmsCheckinProfiles';
 const loadProfiles = (): Profile[] => {
@@ -29,9 +49,10 @@ const saveProfile = (p: Profile) => {
   } catch { /* private mode */ }
 };
 
-const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-slate-400 text-base bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
+const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-strong text-base bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-primary';
 // Read-only boxes are divs, not inputs, so a long session name wraps instead of being cut off.
-const roCls = 'w-full min-h-[2.875rem] px-3 py-2.5 rounded-lg border border-slate-300 text-base bg-slate-100 text-slate-700 break-words';
+const roCls = 'w-full min-h-[2.875rem] px-3 py-2.5 rounded-lg border border-default text-base bg-surface-elevated text-on-surface-secondary break-words';
+const labelCls = 'block text-sm font-semibold text-on-surface mb-1.5';
 const nowSgt = () => new Date().toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 const sgtDate = () => new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
 const sgtTime = () => new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit', hour12: true });
@@ -39,7 +60,7 @@ const sgtTime = () => new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/S
 /** A pre-filled, read-only field (class info the QR code already knows). */
 const ReadOnly: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="min-w-0">
-    <p className="block text-sm font-semibold text-gray-900 mb-1.5">{label}</p>
+    <p className={labelCls}>{label}</p>
     <div className={roCls} aria-label={label}>{value || '—'}</div>
   </div>
 );
@@ -49,25 +70,31 @@ export default function CheckinPage() {
   const token = typeof router.query.token === 'string' ? router.query.token : '';
   const [ctx, setCtx] = useState<Ctx | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [role, setRole] = useState<Role>('learner');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [known, setKnown] = useState<{ name: string; email: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sigError, setSigError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  // Details remembered on this phone: show them filled in, so the learner only signs.
+  const [remembered, setRemembered] = useState(false);
   const [clock, setClock] = useState<{ date: string; time: string }>({ date: '', time: '' });
   const honeypot = useRef<HTMLInputElement>(null);
   const lastLookup = useRef('');
+  const pad = useRef<SignaturePadHandle | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!token) return;
     fetch(`/api/public/attendance-checkin?t=${encodeURIComponent(token)}`)
       .then(r => r.json())
       .then(j => { if (!j.success) setLoadError(j.error || 'This check-in link is not valid.'); else setCtx(j); })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
   }, [token]);
+  useEffect(load, [load]);
 
   useEffect(() => {
     const tick = () => setClock({ date: sgtDate(), time: sgtTime() });
@@ -76,12 +103,29 @@ export default function CheckinPage() {
     return () => clearInterval(t);
   }, []);
 
-  const fill = (p: Profile) => { setName(p.name); setEmail(p.email); setPhone(p.phone || ''); };
+  const fill = (p: Profile) => { setName(p.name); setEmail(p.email); setPhone(p.phone || ''); if (p.role) setRole(p.role); };
+  // ?as=trainer: opened from Trainer Check In on E-Attendance.
+  const asTrainer = router.query.as === 'trainer';
   useEffect(() => {
+    if (!router.isReady) return;
     const p = loadProfiles();
     setProfiles(p);
-    if (!router.query.new && p.length) fill(p[0]);
-  }, [router.query.new]);
+    if (asTrainer) { setRole('trainer'); return; }
+    if (!router.query.new && p.length) {
+      fill(p[0]);
+      // A learner found by phone alone has no email stored: the phone finds them again.
+      setRemembered(!!(p[0].name && (p[0].email || p[0].phone)));
+    }
+  }, [router.isReady, router.query.new, asTrainer]);
+
+  // A browser signed in to the TMS fills in from that account: the class's trainer on Trainer
+  // Check In, a learner account on the learners' form.
+  useEffect(() => {
+    if (!ctx?.me || router.query.new) return;
+    if (ctx.me.role !== (asTrainer ? 'trainer' : 'learner')) return;
+    fill({ name: ctx.me.name, email: ctx.me.email, phone: ctx.me.phone || '', role: ctx.me.role });
+    setRemembered(true);
+  }, [ctx, router.query.new, asTrainer]);
 
   // Returning learner: the phone number finds them on this class. The email comes back masked.
   const lookup = useCallback(async (value: string) => {
@@ -96,14 +140,16 @@ export default function CheckinPage() {
       });
       const j = await res.json();
       setKnown(j.found ? { name: j.name, email: j.email } : null);
+      // Remembered by phone alone but not found on this class: open the form to type the details.
+      if (!j.found && !email.trim()) setRemembered(false);
     } catch { setKnown(null); }
-  }, [token]);
+  }, [token, email]);
 
   useEffect(() => {
-    if (!ctx || !phone) return;
+    if (!ctx || !phone || role !== 'learner') return;
     const t = setTimeout(() => lookup(phone), 600);
     return () => clearTimeout(t);
-  }, [phone, ctx, lookup]);
+  }, [phone, ctx, role, lookup]);
 
   const onNameInput = (v: string) => {
     setName(v);
@@ -113,22 +159,34 @@ export default function CheckinPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true); setError(null);
+    setError(null);
+    const signature = pad.current?.toDataUrl() || null;
+    if (!signature) {
+      setSigError(true);
+      document.getElementById('ci-sig')?.focus();
+      return;
+    }
+    setBusy(true);
     try {
-      const usePhoneOnly = !!known && !email.trim();
+      const usePhoneOnly = role === 'learner' && !!known && !email.trim();
       const res = await fetch('/api/public/attendance-checkin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          t: token, action: 'checkin', phone,
+          t: token, action: 'checkin', role,
+          phone: role === 'learner' ? phone : '',
           name: usePhoneOnly ? '' : name, email: usePhoneOnly ? '' : email,
+          signature,
           website: honeypot.current?.value || '',
         }),
       });
       const j = await res.json();
       if (!res.ok || !j.success) { setError(j.error || 'Check-in failed. Please try again.'); return; }
       // Found by phone alone: the email was never typed here, so it is not stored on the phone.
-      saveProfile({ name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone });
-      setDone({ name: j.name || name, message: j.message, registered: !!j.registered, already: !!j.already, email: j.email || '', session: j.session || ctx?.session.label || '', at: nowSgt() });
+      saveProfile({ name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone: role === 'learner' ? phone : '', role });
+      setDone({
+        name: j.name || name, message: j.message, registered: !!j.registered, trainer: !!j.trainer,
+        email: j.email || '', session: j.session || ctx?.session.label || '', at: nowSgt(),
+      });
     } catch {
       setError('Check-in failed. Please check your connection and try again.');
     } finally {
@@ -137,82 +195,135 @@ export default function CheckinPage() {
   };
 
   const again = () => {
-    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); lastLookup.current = '';
+    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); setRemembered(false); lastLookup.current = '';
   };
+  const notMe = () => {
+    setRemembered(false); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); lastLookup.current = '';
+  };
+  // Trainer: "Trainer Check In". Learner: "Register on TMS and Take Attendance" on the class's first
+  // session, then "Take Attendance".
+  const heading = (done ? done.trainer : role === 'trainer')
+    ? 'Trainer Check In'
+    : ctx?.firstSession ? 'Register on TMS and Take Attendance' : 'Take Attendance';
 
   let body: React.ReactNode;
   if (loadError) {
-    body = <p className="text-red-600 text-sm">{loadError}</p>;
+    body = <p className="rounded-lg bg-danger-bg text-danger p-4 text-sm" role="alert">{loadError}</p>;
   } else if (!ctx) {
-    body = <p className="text-gray-500 text-sm">Loading…</p>;
+    body = <p className="text-muted text-sm">Loading…</p>;
   } else if (done) {
     body = (
       <div className="space-y-4">
-        <div className="rounded-lg border border-green-300 bg-green-50 p-4">
-          <p className="font-semibold text-green-800">{done.message}</p>
+        <div className="rounded-lg bg-success-bg p-4">
+          <p className="font-semibold text-success">{done.message}</p>
         </div>
         <dl className="grid grid-cols-[6rem_1fr] gap-y-2 text-sm">
-          <dt className="text-gray-500">Name</dt><dd className="font-medium text-gray-900">{done.name}</dd>
-          <dt className="text-gray-500">Session</dt><dd className="text-gray-900">{done.session}</dd>
-          <dt className="text-gray-500">Time</dt><dd className="text-gray-900">{done.at}</dd>
+          <dt className="text-muted">Name</dt><dd className="font-medium text-on-surface">{done.name}</dd>
+          <dt className="text-muted">Session</dt><dd className="text-on-surface">{done.session}</dd>
+          <dt className="text-muted">Time</dt><dd className="text-on-surface">{done.at}</dd>
         </dl>
         {done.registered && (
-          <div className="rounded-lg border border-blue-300 bg-blue-50 p-4 space-y-2">
-            <p className="text-sm text-blue-800">
+          <div className="rounded-lg bg-info-bg p-4 space-y-2">
+            <p className="text-sm text-info">
               You are now registered for this class. To get the course material, sign in to the learning portal with
               {done.email ? <> <strong>{done.email}</strong></> : ' your email'} and the one-time code we email you.
             </p>
-            <a href="/" className="inline-block text-sm font-medium text-blue-700 underline">Open the learning portal</a>
+            <a href="/" className="inline-block text-sm font-medium text-primary underline">Open the learning portal</a>
           </div>
         )}
-        <button type="button" onClick={again} className="text-sm text-blue-600 hover:underline">Check in someone else on this phone</button>
+        <button type="button" onClick={again} className="text-sm text-primary hover:underline">Check in someone else on this phone</button>
       </div>
     );
   } else if (ctx.status !== 'open') {
+    const msg = ctx.status === 'no_session'
+      ? `No session open now (${ctx.hours}). Please scan again when your session starts, or speak to your trainer.`
+      : ctx.status === 'not_yet' ? 'Check-in for this session is not open yet. Please speak to your trainer.'
+        : 'Check-in for this class has closed. Please speak to your trainer.';
     body = (
-      <p className="text-gray-700 text-sm">
-        {ctx.status === 'not_yet' ? 'Check-in for this session is not open yet.' : 'Check-in for this class has closed.'} Please speak to your trainer.
-      </p>
+      <div className="space-y-3">
+        <p className="rounded-lg bg-danger-bg text-danger p-4 text-sm" role="alert">{msg}</p>
+        {ctx.status === 'no_session' && (
+          <button type="button" onClick={load} className="text-sm text-primary hover:underline">Try again</button>
+        )}
+      </div>
     );
   } else {
+    const isTrainer = role === 'trainer';
     body = (
       <form onSubmit={submit} className="space-y-4" autoComplete="on">
-        <div>
-          <label htmlFor="ci-phone" className="block text-sm font-semibold text-gray-900 mb-1.5">Phone</label>
-          <input id="ci-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={40} className={inputCls}
-            value={phone} onChange={e => setPhone(e.target.value)} onBlur={() => lookup(phone)} />
-          <p className="text-xs text-gray-500 mt-1" role="status">
-            {known ? `Welcome back, ${known.name}. Tap Check In.` : 'Checked in before? Enter your phone number and we fill in the rest.'}
-          </p>
+        {remembered ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3">
+              <ReadOnly label={isTrainer ? 'Name (Trainer)' : 'Name'} value={name} />
+              <ReadOnly label="Email" value={email || known?.email || (phone ? `Found by your phone number (${phone})` : '')} />
+            </div>
+            <button type="button" onClick={notMe} className="text-sm text-primary hover:underline">Not you? Change details</button>
+          </div>
+        ) : (
+        <>
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-surface-elevated border border-default" role="radiogroup" aria-label="I am checking in as">
+          {(['learner', 'trainer'] as Role[]).map(r => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={role === r}
+              onClick={() => { setRole(r); setError(null); }}
+              className={`py-2 rounded-md text-sm font-semibold transition-colors ${role === r ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-secondary hover:bg-surface-hover'}`}
+            >
+              {r === 'learner' ? 'Learner' : 'Trainer'}
+            </button>
+          ))}
         </div>
         <div>
-          <label htmlFor="ci-name" className="block text-sm font-semibold text-gray-900 mb-1.5">Name</label>
+          <label htmlFor="ci-name" className={labelCls}>Name</label>
           <input id="ci-name" type="text" autoComplete="name" maxLength={200} list="ci-saved" className={inputCls}
-            required={!known} placeholder={known?.name || ''} value={name} onChange={e => onNameInput(e.target.value)} />
+            required={isTrainer || !known} placeholder={(!isTrainer && known?.name) || ''} value={name} onChange={e => onNameInput(e.target.value)} />
           <datalist id="ci-saved">{profiles.map(p => <option key={`${p.name}|${p.email}`} value={p.name} />)}</datalist>
         </div>
         <div>
-          <label htmlFor="ci-email" className="block text-sm font-semibold text-gray-900 mb-1.5">Email</label>
+          <label htmlFor="ci-email" className={labelCls}>Email</label>
           <input id="ci-email" type="email" autoComplete="email" maxLength={255} className={inputCls}
-            required={!known} placeholder={known?.email || ''} value={email} onChange={e => setEmail(e.target.value)} />
+            required={isTrainer || !known} placeholder={(!isTrainer && known?.email) || ''} value={email} onChange={e => setEmail(e.target.value)} />
+          {isTrainer && <p className="text-xs text-muted mt-1">Use the email of your trainer account for this class.</p>}
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <ReadOnly label="Class Code" value={ctx.course.courseRunId} />
-          <ReadOnly label="Session" value={ctx.session.label} />
+        {!isTrainer && (
+          <div>
+            <label htmlFor="ci-phone" className={labelCls}>Contact <span className="font-normal text-muted">(optional)</span></label>
+            <input id="ci-phone" type="tel" inputMode="tel" autoComplete="tel" maxLength={40} className={inputCls}
+              value={phone} onChange={e => setPhone(e.target.value)} onBlur={() => lookup(phone)} />
+            <p className="text-xs text-muted mt-1" role="status">
+              {known ? `Welcome back, ${known.name}. Sign below, then tap Check In.` : 'Checked in before? Your phone number is enough to fill in the rest.'}
+            </p>
+          </div>
+        )}
+        </>
+        )}
+        <ReadOnly label="Course Title" value={ctx.course.title} />
+        <div className="grid grid-cols-[3fr_2fr] gap-3">
+          <ReadOnly label="Course Code" value={ctx.course.code || ''} />
+          <ReadOnly label="Course Run ID" value={ctx.course.courseRunId} />
         </div>
+        <ReadOnly label="Session" value={ctx.session.label} />
         <div className="grid grid-cols-2 gap-3">
           <ReadOnly label="Date" value={clock.date} />
           <ReadOnly label="Time" value={clock.time} />
         </div>
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <span id="ci-sig-label" className="text-sm font-semibold text-on-surface">Signature</span>
+            <button type="button" onClick={() => pad.current?.clear()} className="text-sm text-primary hover:underline">Clear</button>
+          </div>
+          <SignaturePad padRef={pad} invalid={sigError} onInk={() => setSigError(false)} />
+          <p id="ci-sig-hint" className={`text-xs mt-1 ${sigError ? 'text-danger' : 'text-muted'}`}>
+            {sigError ? 'Please sign inside the box with your finger.' : 'Sign inside the box with your finger.'}
+          </p>
+        </div>
         <input ref={honeypot} name="website" type="text" tabIndex={-1} autoComplete="off" aria-hidden="true" style={{ position: 'absolute', left: '-9999px' }} />
-        {error && <p className="text-sm text-red-500" role="alert">{error}</p>}
-        <button type="submit" disabled={busy} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50">
+        {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+        <button type="submit" disabled={busy} className="w-full btn btn-primary py-3 text-base font-semibold disabled:opacity-50">
           {busy ? 'Checking in…' : 'Check In'}
         </button>
-        <p className="text-xs text-gray-500">
-          First time? You are registered for this class when you check in. Next session, your phone number is enough.
-          This does not replace the SSG e-attendance: scan the SSG QR code too if your trainer shows it.
-        </p>
       </form>
     );
   }
@@ -220,20 +331,28 @@ export default function CheckinPage() {
   return (
     <>
       <Head>
-        <title>Class Check-in</title>
+        <title>{heading}</title>
         <meta name="robots" content="noindex" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
-      <div className="min-h-screen bg-gray-50 py-6 px-4">
-        <div className="max-w-md mx-auto bg-white rounded-xl shadow p-6 space-y-5">
+      <div className="min-h-screen bg-background py-6 px-4">
+        <div className="max-w-md mx-auto bg-surface rounded-xl border border-default shadow p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Class Check-in</h1>
-            {ctx && (
-              <p className="text-sm text-gray-500 mt-1">
-                {ctx.course.title}
-                {ctx.course.code && <><br />Course Code {ctx.course.code}</>}
-              </p>
+            <h1 className="text-2xl font-bold text-on-surface">{heading}</h1>
+            {/* The form shows the course in its own fields; other screens name it here. */}
+            {ctx && (ctx.status !== 'open' || done) && (
+              <>
+                <p className="text-base font-semibold text-on-surface mt-1">{ctx.course.title}</p>
+                {ctx.course.code && <p className="text-sm text-muted">Course Code: {ctx.course.code}</p>}
+              </>
             )}
           </div>
+          {ctx?.course.courseRunId && (
+            <div className="rounded-xl border-2 border-primary bg-info-bg px-4 py-3 text-center">
+              <p className="text-xs font-semibold tracking-widest uppercase text-primary">Course Run ID</p>
+              <p className="text-3xl font-bold text-on-surface tracking-wide">{ctx.course.courseRunId}</p>
+            </div>
+          )}
           {body}
         </div>
       </div>

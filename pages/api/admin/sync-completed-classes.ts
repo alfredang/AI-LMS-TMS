@@ -8,6 +8,7 @@ import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../lib/courseCode';
+import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../../lib/attendance/markSource';
 
 /**
  * POST /api/admin/sync-completed-classes
@@ -537,15 +538,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                   );
                   const userId = userByNric.rows[0]?.id || null;
 
-                  await pool.query(
-                    `INSERT INTO course_attendance (session_id, user_id, nric, is_present)
-                     VALUES ($1, $2, $3, $4)
-                     ON CONFLICT (session_id, nric) DO UPDATE SET
-                       is_present = EXCLUDED.is_present,
-                       user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id),
-                       updated_at = NOW()`,
-                    [localSession.rows[0].id, userId, traineeId, isPresent]
-                  );
+                  // Automated tick: never changes a manual mark (lib/attendance/markSource.ts)
+                  await ensureMarkedViaColumn();
+                  await pool.query(SSG_MARK_UPSERT_SQL, [localSession.rows[0].id, userId, traineeId, isPresent]);
                 }
               }
             }

@@ -11,6 +11,7 @@ import {
   signOnPhoneLink,
 } from '../lib/assessment/signOnPhoneRule';
 import {
+  asrFolderViewers,
   assessorEmailHtml,
   assessorEmailSubject,
   assessorEmailText,
@@ -105,7 +106,8 @@ const emailInput = {
     { name: 'Dina Dayal S/O Rajendran', learnerSignDate: '2026-12-02', trainerSignDate: '2026-12-02', fileUrl: 'https://drive.google.com/file/d/1/view' },
     { name: 'Tan Jun Han', learnerSignDate: null, trainerSignDate: '2026-12-02', fileUrl: null },
   ],
-  classFolderUrl: 'https://drive.google.com/drive/folders/F',
+  classFolderUrl: 'https://drive.google.com/drive/folders/C',
+  summaryFolderUrl: 'https://drive.google.com/drive/folders/F',
   combinedFileUrl: null,
   companyName: 'Training Co',
   noTrainer: false,
@@ -113,7 +115,8 @@ const emailInput = {
 
 test('the email names the course title, code, run ID and assessment date', () => {
   const text = assessorEmailText(emailInput);
-  assert.match(text, /Hello Jane Tan,/);
+  assert.match(text, /^Dear Jane Tan,/);
+  assert.match(text, /attached as one PDF/);
   assert.match(text, /Course Title: Develop AI Agents with OpenAI Agent Development Kit/);
   assert.match(text, /Course Code: TGS-2025012345/);
   assert.match(text, /Course Run ID: 1513627/);
@@ -121,7 +124,8 @@ test('the email names the course title, code, run ID and assessment date', () =>
   assert.match(text, /Class Dates: 01\/12\/2026 - 02\/12\/2026/);
   assert.match(text, /Signed by the learner: 1\/2 · by the assessor: 2\/2 · by both: 1\/2/);
   assert.match(text, /2\. Tan Jun Han: learner NOT signed, assessor signed 02\/12\/2026/);
-  assert.match(text, /Class folder in Google Drive: https:\/\/drive.google.com\/drive\/folders\/F/);
+  assert.match(text, /Assessment Records folder of the class \(check all the assessments submitted by the learners\): https:\/\/drive.google.com\/drive\/folders\/C/);
+  assert.match(text, /Assessment Summary Records folder of the class \(check the ASRs signed by the learners and the assessor\): https:\/\/drive.google.com\/drive\/folders\/F/);
   assert.equal(
     assessorEmailSubject('TIA', emailInput),
     '[TIA] Assessment Summary Records - Develop AI Agents with OpenAI Agent Development Kit (1513627)',
@@ -133,13 +137,15 @@ test('the HTML email escapes learner names', () => {
   assert.ok(!html.includes('<script>x</script>'));
   assert.ok(html.includes('&lt;script&gt;'));
   assert.ok(html.includes('02/12/2026'));
+  assert.ok(html.includes('href="https://drive.google.com/drive/folders/C"'));
+  assert.ok(html.includes('href="https://drive.google.com/drive/folders/F"'));
 });
 
 test('no trainer on record: flagged in the subject and the body', () => {
   const input = { ...emailInput, noTrainer: true };
   assert.match(assessorEmailSubject('TIA', input), /no trainer on record$/);
   assert.match(assessorEmailText(input), /^No trainer is recorded/);
-  assert.match(assessorEmailText(input), /Hello Team,/);
+  assert.match(assessorEmailText(input), /Dear Team,/);
 });
 
 test('combined file name is Drive and attachment safe', () => {
@@ -147,4 +153,18 @@ test('combined file name is Drive and attachment safe', () => {
   assert.equal(combinedFileName(null, null), 'Assessment Summary Records.pdf');
   assert.equal(combinedFileName('A/B:C', '1'), 'Assessment Summary Records - A B C - 1.pdf');
   assert.equal(ddmmyyyy('2026-12-02'), '02/12/2026');
+});
+
+test('every email recipient, To and Cc, can open the class folder', () => {
+  assert.deepEqual(
+    asrFolderViewers({ to: ['hiongken@gmail.com'], cc: ['sales@x.com', 'HiongKen@gmail.com'] }),
+    ['hiongken@gmail.com', 'sales@x.com'],
+  );
+});
+
+test('the email links the combined PDF when it was saved to Drive', () => {
+  const input = { ...emailInput, combinedFileUrl: 'https://drive.google.com/file/d/C/view' };
+  assert.match(assessorEmailText(input), /All records in one PDF: https:\/\/drive.google.com\/file\/d\/C\/view/);
+  assert.match(assessorEmailHtml(input), /<a href="https:\/\/drive.google.com\/file\/d\/C\/view">Open all records in one PDF<\/a>/);
+  assert.doesNotMatch(assessorEmailText(emailInput), /All records in one PDF/);
 });

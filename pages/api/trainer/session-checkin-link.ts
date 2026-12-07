@@ -1,7 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { getSessionCheckinToken } from '../../../lib/attendance/checkin';
+import { getSessionCheckinToken, loadCheckinContext } from '../../../lib/attendance/checkin';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,7 +19,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const t = await getSessionCheckinToken(sessionId);
     if (!t) return res.status(404).json({ success: false, error: 'Session not found' });
     if (!(await requireCourseRunTrainer((req as AuthedApiRequest).authUser!, res, t.courseRunId))) return;
-    return res.status(200).json({ success: true, path: `/checkin/${t.token}` });
+    // firstSession: the class's first session is titled "Register on TMS and Take Attendance"
+    const ctx = await loadCheckinContext(t.token).catch(() => null);
+    return res.status(200).json({ success: true, path: `/checkin/${t.token}`, firstSession: !!ctx?.firstSession });
   } catch (err: any) {
     console.error('[session-checkin-link] failed:', err?.message);
     return res.status(500).json({ success: false, error: 'Could not create the check-in link' });

@@ -5,7 +5,7 @@ function run(name,args,env={}){
  const result=cp.spawnSync(process.execPath,args,{cwd:root,env:{...process.env,ENABLE_APP_SCHEDULER:'false',ENABLE_CALENDAR_WRITES:'false',...env},encoding:'utf8',maxBuffer:20*1024*1024});
  fs.writeFileSync(path.join(output,name+'.log'),(result.stdout||'')+(result.stderr||''));results.push({name,exitCode:result.status,error:result.error?.message});
 }
-run('focused-tests',['--import','tsx','--test','tests/mms-registration-calendar.test.ts','tests/mms-calendar-email-output.test.ts','tests/calendar-course-info.test.ts',
+run('focused-tests',['--import','tsx','--test','tests/calendar-ssg-runtime.test.ts','tests/mms-registration-calendar.test.ts','tests/mms-calendar-email-output.test.ts','tests/calendar-course-info.test.ts',
  'tests/calendar-course-info-runtime.test.ts','tests/calendar-event-meet.test.ts','tests/calendar-class-meet.test.ts','tests/trainer-calendar-meet-runtime.test.ts']);
 if(process.env.MMS_CALENDAR_DB_TEST==='1')run('database-http-integration',['--import','tsx','--test','tests/mms-registration-calendar-runtime.test.ts']);
 run('api-auth',['scripts/check-api-auth.js']);

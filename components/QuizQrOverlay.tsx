@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, IconName } from './ui/Icon';
 
@@ -33,6 +33,8 @@ const QuizQrOverlay: React.FC<{
   const link = quizLink(courseId, quizId, courseRunId);
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&data=${encodeURIComponent(link)}`;
   const [tally, setTally] = useState<Tally | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -45,19 +47,28 @@ const QuizQrOverlay: React.FC<{
     };
   }, [onClose]);
 
-  useEffect(() => {
-    let stop = false;
-    const load = () => {
-      const run = courseRunId ? `&courseRunId=${encodeURIComponent(courseRunId)}` : '';
-      fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}&tally=1${run}`)
-        .then(r => (r.ok ? r.json() : null))
-        .then(j => { if (!stop && j?.success && j.tally) setTally(j.tally); })
-        .catch(() => { /* the counter is optional */ });
-    };
-    load();
-    const timer = setInterval(load, 10000);
-    return () => { stop = true; clearInterval(timer); };
+  // The class's tally: read on open, every 10 s, and on the Refresh button.
+  const loadTally = useCallback(async () => {
+    const run = courseRunId ? `&courseRunId=${encodeURIComponent(courseRunId)}` : '';
+    try {
+      const r = await fetch(`/api/courses/quiz?courseId=${encodeURIComponent(courseId)}&quizId=${encodeURIComponent(quizId)}&tally=1${run}&_t=${Date.now()}`);
+      const j = r.ok ? await r.json() : null;
+      if (j?.success && j.tally) { setTally(j.tally); setUpdatedAt(new Date()); }
+    } catch { /* the counter is optional */ }
   }, [courseId, quizId, courseRunId]);
+
+  useEffect(() => {
+    loadTally();
+    const timer = setInterval(loadTally, 10000);
+    return () => clearInterval(timer);
+  }, [loadTally]);
+
+  const refreshNow = async (e: React.MouseEvent) => {
+    e.stopPropagation(); // a click on the backdrop closes the overlay
+    setRefreshing(true);
+    await loadTally();
+    setRefreshing(false);
+  };
 
   if (typeof document === 'undefined') return null;
   const qrSize = 'min(64vh, 86vw)';
@@ -91,10 +102,27 @@ const QuizQrOverlay: React.FC<{
             style={{ width: qrSize, height: qrSize, imageRendering: 'pixelated' }}
           />
         </div>
-        {tally && (
-          <p className="mt-4 text-base md:text-2xl text-white font-medium">{/* design-tokens-allow */}
-            {tally.learners} learner{tally.learners === 1 ? '' : 's'} completed
-            {tally.average !== null ? ` · average ${tally.average}%` : ''}
+        <div className="mt-4 flex items-center gap-3">
+          <p className="text-base md:text-2xl text-white font-medium" aria-live="polite">{/* design-tokens-allow */}
+            {tally
+              ? <>{tally.learners} learner{tally.learners === 1 ? '' : 's'} attempted{tally.average !== null ? ` · average ${tally.average}%` : ''}</>
+              : 'Counting attempts…'}
+          </p>
+          <button
+            type="button"
+            onClick={refreshNow}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm md:text-base text-white bg-white/10 hover:bg-white/25 disabled:opacity-60 transition-colors cursor-pointer" // design-tokens-allow
+            title="Refresh the number of learners who have attempted this quiz"
+            aria-label="Refresh the number of learners who have attempted this quiz"
+          >
+            <Icon name={IconName.Sync} className={`w-4 h-4 md:w-5 md:h-5 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+        {updatedAt && (
+          <p className="mt-1 text-xs md:text-sm text-white/60">{/* design-tokens-allow */}
+            Updated {updatedAt.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' })} · refreshes every 10 s
           </p>
         )}
         <p className="mt-1 text-xs md:text-sm text-muted break-all text-center" style={{ maxWidth: qrSize }}>{link}</p>

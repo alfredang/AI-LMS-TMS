@@ -1,6 +1,7 @@
 import pool from '../../db';
 import { normalizeAttendanceRecord } from './attendance-decrypt';
 import { foldUidPlaceholders } from '../../attendance/foldPlaceholders';
+import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../attendance/markSource';
 
 /**
  * Upsert one SSG attendance record into course_attendance for a local session.
@@ -11,7 +12,11 @@ import { foldUidPlaceholders } from '../../attendance/foldPlaceholders';
  * placeholders are keyed `_uid_<userId>` (lib/learner/selfEnrolment.ts) and an
  * NRIC-only row would never link to them — the certificate job then scores them
  * 0% and skips them. On an email match the NRIC is backfilled onto the profile
- * and enrolment, and the placeholder row is replaced by the SSG row.
+ * and enrolment, and the placeholder row is folded into the SSG row.
+ *
+ * This is the automated Manual Attendance tick (lib/attendance/markSource.ts): it fills in rows
+ * the trainer did not mark, and never changes a manual mark (QR check-in or trainer), present
+ * or absent.
  *
  * Returns false when the record carries no NRIC.
  */
@@ -23,6 +28,7 @@ export async function upsertSsgAttendanceRecord(
   const normalized = normalizeAttendanceRecord(att);
   if (!normalized) return false;
   const { nric, isPresent } = normalized;
+  await ensureMarkedViaColumn();
 
   const userByNric = await pool.query(
     `SELECT au.id FROM app_user au
@@ -56,25 +62,13 @@ export async function upsertSsgAttendanceRecord(
          WHERE course_run_id = $1 AND user_id = $2 AND COALESCE(nric, '') = ''`,
         [courseRunUuid, userId, nric]
       );
-      await pool.query(
-        `DELETE FROM course_attendance WHERE session_id = $1 AND nric = $2`,
-        [sessionUuid, `_uid_${userId}`]
-      );
     }
   }
 
-  await pool.query(
-    `INSERT INTO course_attendance (session_id, user_id, nric, is_present)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT (session_id, nric) DO UPDATE SET
-       is_present = EXCLUDED.is_present,
-       user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id),
-       updated_at = NOW()`,
-    [sessionUuid, userId, nric, isPresent]
-  );
+  await pool.query(SSG_MARK_UPSERT_SQL, [sessionUuid, userId, nric, isPresent]);
 
-  // Learner found by NRIC (profile gained it after they self-enrolled): their
-  // `_uid_` placeholder for this session is the same person, not a second learner.
+  // The learner's `_uid_` placeholder for this session is the same person, not a second
+  // learner: fold it into this row (a manual mark on either row wins over the SSG tick).
   if (userId) {
     try {
       await foldUidPlaceholders(pool, sessionUuid, userId);

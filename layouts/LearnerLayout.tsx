@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { Icon, IconName } from '../components/ui/Icon';
@@ -13,6 +13,7 @@ import HelpAndSupportView from '../components/HelpAndSupportView';
 import BillingHistoryView from '../components/BillingHistoryView';
 import CertificateHistoryView from '../components/CertificateHistoryView';
 import LearnerGrantCalculatorView from '../components/LearnerGrantCalculatorView';
+import BrowseCoursesView from '../components/learner/BrowseCoursesView';
 import ToolsMenu from '../components/ToolsMenu';
 // Tools card pages shared with the trainer role (all static card grids).
 import EdToolsPage from '../components/trainer/EdToolsPage';
@@ -69,7 +70,8 @@ interface NavItem {
 const sidebarItems: NavItem[] = [
   { view: View.Courses, label: 'My Classes', icon: IconName.Courses },
   { view: View.Calendar, label: 'My Calendar', icon: IconName.Calendar },
-  { view: View.Profile, label: 'My Profile', icon: IconName.MyAccount },
+  // My Profile stays in the header's profile menu.
+  { view: View.BrowseCourses, label: 'Browse Courses', icon: IconName.Search },
   { view: View.GrantCalculator, label: 'Grant Calculator', icon: IconName.Calculator },
   { view: View.BillingHistory, label: 'Billing History', icon: IconName.DollarSign },
   { view: View.CertificateHistory, label: 'Certificate History', icon: IconName.Award },
@@ -79,6 +81,10 @@ const LearnerLayout: React.FC = () => {
   const { currentView, selectedCourse, handleNavigation } = useLms();
   const appVersion = useAppVersion();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // On a phone the open sidebar covers the page: start with the icon rail.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) setIsSidebarOpen(false);
+  }, []);
   // Which sidebar tools group's card page is shown when currentView === View.Tools
   const [toolsGroup, setToolsGroup] = useState<string | null>(null);
 
@@ -103,6 +109,8 @@ const LearnerLayout: React.FC = () => {
         return <ProfilePage />;
       case View.HelpAndSupport:
         return <HelpAndSupportView />;
+      case View.BrowseCourses:
+        return <BrowseCoursesView />;
       case View.GrantCalculator:
         return <LearnerGrantCalculatorView />;
       case View.BillingHistory:

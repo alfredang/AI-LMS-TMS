@@ -3,6 +3,7 @@ import { requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import { resolveSubmissionFolders, driveFolderUrl } from '@lib/google-drive/submissionFolder';
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
+import { feedbackSubmittedKeys } from '@lib/feedback/feedbackMatch';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { Pool } from 'pg';
 
@@ -27,6 +28,8 @@ interface RosterRow {
     competent_status: string | null;
     certificate: string | null;
     traqom_completed: boolean;
+    /** The learner has submitted this class's Course Feedback form (web QR or phone app). */
+    feedback_submitted: boolean;
     source: 'manual' | 'ssg';
     is_competent: boolean;
     submitted_assessments: string[];
@@ -98,6 +101,7 @@ function mergeDuplicateLearners(rows: RosterRow[]): RosterLearner[] {
                 ? (ordered.find(r => r.is_competent)?.competent_status ?? primary.competent_status)
                 : primary.competent_status,
             traqom_completed: ordered.some(r => r.traqom_completed),
+            feedback_submitted: ordered.some(r => r.feedback_submitted),
             submitted_assessments: METHOD_ORDER.filter(m => ordered.some(r => r.submitted_assessments.includes(m))),
             submission_count: Math.max(...ordered.map(r => r.submission_count)),
             // Signed only when every account that uploaded files has them all stamped.
@@ -141,6 +145,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 e.assessment_status as competent_status,
                 e.certificate,
                 COALESCE(e.traqom_completed, false) as traqom_completed,
+                e.email as enrolment_email,
+                u.full_name as account_name,
                 CASE WHEN e.enrolment_id IS NOT NULL THEN 'ssg' ELSE 'manual' END as source
             FROM enrollment e
             LEFT JOIN app_user u ON e.user_id = u.id
@@ -153,7 +159,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     OR e.assessment_status IN ('Competent', 'Passed')
               )
         `;
-        const [resData, subsData, methodsData, asrData] = await Promise.all([
+        const [resData, subsData, methodsData, asrData, feedbackData] = await Promise.all([
             pool.query(query, [courseRunId]),
             pool.query(
                 `SELECT user_id,
@@ -184,12 +190,29 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                  WHERE course_run_id = $1`,
                 [courseRunId]
             ).catch(() => ({ rows: [] as { learner_user_id: string; learner_signed: boolean; trainer_signed: boolean }[] })),
+            // Course Feedback form responses for the class (web QR form and phone app)
+            pool.query(
+                `SELECT user_id, learner_email, learner_name
+                 FROM feedback_form_response
+                 WHERE course_run_id = $1`,
+                [courseRunId]
+            ).catch(() => ({ rows: [] as { user_id: string | null; learner_email: string | null; learner_name: string | null }[] })),
         ]);
         const asrByUser: Record<string, { learner: boolean; trainer: boolean }> = {};
         asrData.rows.forEach(row => {
             asrByUser[row.learner_user_id] = { learner: row.learner_signed === true, trainer: row.trainer_signed === true };
         });
         const students = resData.rows;
+        // CF: ticked once the learner submits the class's Course Feedback form.
+        const feedbackDone = feedbackSubmittedKeys(
+            students.map(s => ({
+                key: s.enrolment_id,
+                user_id: s.user_id,
+                emails: [s.email, s.enrolment_email],
+                name: s.account_name,
+            })),
+            feedbackData.rows,
+        );
 
         // Per-user set of submitted assessment methods (normalized to canonical keys),
         // plus the file count and whether the assessor stamp is on every file.
@@ -225,10 +248,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }
 
         // Standardize competent_status flags
-        const normalized = students.map(s => ({
+        const normalized = students.map(({ enrolment_email: _ee, account_name: _an, ...s }) => ({
             ...s,
             is_competent: s.competent_status === 'Competent' || s.competent_status === 'Passed',
             traqom_completed: s.traqom_completed === true,
+            feedback_submitted: feedbackDone.has(s.enrolment_id),
             submitted_assessments: (s.user_id && submittedByUser[s.user_id]) || [],
             submission_count: (s.user_id && submissionMetaByUser[s.user_id]?.count) || 0,
             assessor_signed: !!(s.user_id && submissionMetaByUser[s.user_id]?.signed),

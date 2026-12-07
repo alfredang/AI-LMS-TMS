@@ -1,6 +1,7 @@
 import pool from '../db';
 import { isAssignedTrainer } from '../auth/courseRunAccess';
 import { labelSessions, toIsoDate } from '../attendance/sessionLabel';
+import { ensureMarkedViaColumn } from '../attendance/markSource';
 import { ensureMobileSchema } from './schema';
 import { venueAddress } from './venue';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
@@ -399,6 +400,7 @@ export async function markAttendance(
   records: { enrolmentId?: unknown; isPresent?: unknown; reason?: unknown }[]
 ): Promise<number> {
   const roster = await attendanceRoster(runId, trainerId);
+  await ensureMarkedViaColumn(); // a trainer's mark is manual and wins over the SSG tick
   const client = await pool.connect();
   let saved = 0;
   try {
@@ -408,9 +410,9 @@ export async function markAttendance(
       if (!person?.key || typeof rec.isPresent !== 'boolean') continue; // not on this class: ignored
       const reason = rec.isPresent ? null : (typeof rec.reason === 'string' ? rec.reason.trim().slice(0, 300) || null : null);
       await client.query(
-        `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, updated_at)
-         VALUES ($1,$2,$3,$4,$5,now())
-         ON CONFLICT (session_id, nric) DO UPDATE SET is_present=EXCLUDED.is_present,
+        `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, marked_via, updated_at)
+         VALUES ($1,$2,$3,$4,$5,'trainer',now())
+         ON CONFLICT (session_id, nric) DO UPDATE SET is_present=EXCLUDED.is_present, marked_via='trainer',
            reason_of_absence=EXCLUDED.reason_of_absence,
            user_id=coalesce(EXCLUDED.user_id, course_attendance.user_id), updated_at=now()`,
         [sessionId, person.key, person.userId, rec.isPresent, reason]

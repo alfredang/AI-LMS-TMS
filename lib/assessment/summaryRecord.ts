@@ -6,8 +6,10 @@
  * the trainer). Each signing snapshots the party's name / NRIC / date /
  * signature onto the row, then the PDF is regenerated from the course's ASR
  * template (course.assessment_summary_record_url) with every block signed so
- * far and uploaded to the learner's Assessment Records folder on Drive, so the
- * file always reflects the current state and the final copy carries both.
+ * far and saved in the class's Assessment Summary Records folder on Drive
+ * (<course> / Assessment Records / <class> / Assessment Summary Records, rule:
+ * lib/google-drive/classFolderRule.ts), so the file always reflects the current
+ * state and the final copy carries both.
  *
  * Only the LMS app touches Drive and the DB — callers are the course-page UI
  * via /api/assessments/summary-record and /api/learner/signature.
@@ -19,10 +21,12 @@ import { ensureClassMembershipTables } from '../enrolment/classMembershipTables'
 import type { drive_v3 } from 'googleapis';
 import pool from '../db';
 import { getDriveClient, extractGoogleFileId } from '../google-drive/drive-helpers';
-import { ensureLearnerAssessmentFolder } from '../google-drive/assessmentRecordFolder';
+import { ensureClassSummaryRecordsFolder, moveFileIntoFolder } from '../google-drive/assessmentRecordFolder';
+import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { assessmentHomeProperties } from '../google-drive/assessmentFileHomeRule';
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { formatSignDate, signatureDataUrlToPng } from './assessorStamp';
+import { ensureAnyoneCanView } from './summaryRecordSharing';
 import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails, type SummaryOutcome } from './summaryRecordStamp';
 
 /**
@@ -224,6 +228,8 @@ export async function isLearnerEnrolled(userId: string, courseRunId: string): Pr
 export interface SummaryRunInfo {
   courseRunId: string;
   courseCode: string | null;
+  /** The course's current code (renewed code first): names the course folder on Drive. */
+  folderCourseCode: string | null;
   courseTitle: string | null;
   startDate: string | null;
   endDate: string | null;
@@ -235,7 +241,8 @@ export interface SummaryRunInfo {
 export async function getSummaryRunInfo(courseRunId: string): Promise<SummaryRunInfo | null> {
   const r = await pool.query(
     `SELECT cr.id, to_char(cr.start_date, 'YYYY-MM-DD') AS start_date, to_char(cr.end_date, 'YYYY-MM-DD') AS end_date,
-            cr.assigned_trainer_name, c.course_code, c.title, c.assessment_summary_record_url,
+            cr.assigned_trainer_name, c.course_code, ${currentCourseCodeSql('c')} AS folder_course_code,
+            c.title, c.assessment_summary_record_url,
             tp.common_name AS trainer_common_name
        FROM course_run cr
        JOIN course c ON c.id = cr.course_id
@@ -248,6 +255,7 @@ export async function getSummaryRunInfo(courseRunId: string): Promise<SummaryRun
   return {
     courseRunId: row.id,
     courseCode: row.course_code,
+    folderCourseCode: row.folder_course_code || row.course_code,
     courseTitle: row.title,
     startDate: row.start_date,
     endDate: row.end_date,
@@ -343,8 +351,8 @@ export interface GenerationResult {
 
 /**
  * Rebuild the signed PDF from the template with every signed block and put it
- * in the learner's Assessment Records folder (replacing the previous copy so
- * the link stays stable).
+ * in the class's Assessment Summary Records folder (replacing the previous copy
+ * so the link stays stable, and moving a copy saved elsewhere before).
  */
 export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUserId: string): Promise<GenerationResult> {
   const row = await getRow(courseRunId, learnerUserId);
@@ -373,6 +381,15 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
   const learnerName: string = learner.rows[0]?.full_name || row.learner_name || 'Learner';
   const fileName = `${template.name} - ${learnerName} (signed).pdf`.slice(0, 255);
 
+  const { summaryFolderId: folderId } = await ensureClassSummaryRecordsFolder(drive, rootFolderId, {
+    courseCode: run.folderCourseCode,
+    courseTitle: run.courseTitle,
+    startDate: run.startDate,
+    endDate: run.endDate,
+    trainerName: run.trainerName || 'Unknown Trainer',
+    trainerCommonName: run.trainerCommonName,
+  });
+
   let fileId = row.file_id;
   let fileUrl = row.file_url;
   let uploaded = false;
@@ -380,7 +397,7 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
     try {
       const upd = await drive.files.update({
         fileId,
-        requestBody: { name: fileName },
+        requestBody: { name: fileName, properties: assessmentHomeProperties({ folderId, courseRunId, learnerName }) },
         media: { mimeType: PDF_MIME, body: Readable.from(stamped.buffer) },
         fields: 'id, webViewLink',
       });
@@ -390,16 +407,16 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
     } catch (e) {
       console.warn(`ASR: could not update ${fileId}, creating a new copy:`, (e as Error).message);
     }
+    if (uploaded) {
+      // A copy made before 2026-12-05 sits in the learner folder (or under the old course code's folder).
+      try {
+        await moveFileIntoFolder(drive, fileId!, folderId);
+      } catch (e) {
+        console.warn(`ASR: could not move ${fileId} into the Assessment Summary Records folder:`, (e as Error).message);
+      }
+    }
   }
   if (!uploaded) {
-    const folderId = await ensureLearnerAssessmentFolder(drive, rootFolderId, {
-      courseCode: run.courseCode,
-      courseTitle: run.courseTitle,
-      startDate: run.startDate,
-      endDate: run.endDate,
-      trainerName: run.trainerName || 'Unknown Trainer',
-      trainerCommonName: run.trainerCommonName,
-    }, learnerName);
     const created = await drive.files.create({
       requestBody: {
         name: fileName,
@@ -411,8 +428,9 @@ export async function regenerateSummaryRecordPdf(courseRunId: string, learnerUse
     });
     fileId = created.data.id!;
     fileUrl = created.data.webViewLink || `https://drive.google.com/file/d/${fileId}/view`;
-    await drive.permissions.create({ fileId, requestBody: { role: 'reader', type: 'anyone' } });
   }
+  // Viewable by link, also for a copy made before this was enforced (summaryRecordEmailRule.ts).
+  await ensureAnyoneCanView(drive, fileId!);
 
   await pool.query(
     `UPDATE assessment_summary_record

@@ -1,8 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { useLms } from '@contexts/LmsContext';
 
+/**
+ * Browse Courses → "Grant Calculator" hands the course over through this
+ * sessionStorage key ({ courseCode, courseTitle }); it is read once on open.
+ */
+export const GRANT_CALCULATOR_PREFILL_KEY = 'lms.grantCalculatorPrefill';
+
 export default function LearnerGrantCalculatorView() {
   const { currentUser, currentUserProfile } = useLms();
+  const [courseTitle, setCourseTitle] = useState('');
+  const [dobFromProfile, setDobFromProfile] = useState(false);
+  const [profileChecked, setProfileChecked] = useState(false);
   const [uen, setUen] = useState('');
   const [courseRef, setCourseRef] = useState('');
   const [nric, setNric] = useState('');
@@ -16,6 +25,20 @@ export default function LearnerGrantCalculatorView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showJson, setShowJson] = useState(false);
+
+  // Course handed over from Browse Courses.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(GRANT_CALCULATOR_PREFILL_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(GRANT_CALCULATOR_PREFILL_KEY);
+      const prefill = JSON.parse(raw) as { courseCode?: string; courseTitle?: string };
+      if (prefill.courseCode) setCourseRef(prefill.courseCode);
+      if (prefill.courseTitle) setCourseTitle(prefill.courseTitle);
+    } catch {
+      // ignore a malformed handoff
+    }
+  }, []);
 
   // Auto-populate UEN from company settings
   useEffect(() => {
@@ -35,10 +58,14 @@ export default function LearnerGrantCalculatorView() {
         if (profile?.nric) setNric(profile.nric);
         if (profile?.dob) {
           const d = new Date(profile.dob);
-          if (!isNaN(d.getTime())) setDob(d.toISOString().split('T')[0]);
+          if (!isNaN(d.getTime())) {
+            setDob(d.toISOString().split('T')[0]);
+            setDobFromProfile(true);
+          }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setProfileChecked(true));
   }, [currentUser?.id]);
 
   const formatCurrency = (amount: number | string | null | undefined) => {
@@ -61,7 +88,7 @@ export default function LearnerGrantCalculatorView() {
       for (const g of grants) totalGrant += parseFloat(g.amount || '0');
       const nettFee = funding.nettFee?.amount ?? (approvedFee != null ? approvedFee - totalGrant : null);
       rows.push({
-        courseName: courseRef || '—',
+        courseName: courseTitle || courseRef || '—',
         courseRef: courseRef,
         tpName: uen || '—',
         tpUen: uen,
@@ -123,6 +150,14 @@ export default function LearnerGrantCalculatorView() {
 
       <p className="text-xs text-warning">Using App 1 (Skilleto) certificate for Personalised Grant Calculator.</p>
 
+      {courseTitle && (
+        <div className="max-w-3xl rounded-lg border border-default bg-surface-elevated px-4 py-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Course</p>
+          <p className="text-on-surface font-medium">{courseTitle}</p>
+          <p className="text-sm text-muted font-mono">{courseRef}</p>
+        </div>
+      )}
+
       {/* Main Fields */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
         <div>
@@ -132,7 +167,7 @@ export default function LearnerGrantCalculatorView() {
         </div>
         <div>
           <label className="block text-sm font-medium text-on-surface-secondary mb-1">Course Ref Code *</label>
-          <input value={courseRef} onChange={e => setCourseRef(e.target.value)} placeholder="TGS-2024043419"
+          <input value={courseRef} onChange={e => { setCourseRef(e.target.value); setCourseTitle(''); }} placeholder="TGS-2024043419"
             className="w-full rounded-lg border border-strong bg-surface text-on-surface px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-primary" />
         </div>
       </div>
@@ -155,7 +190,12 @@ export default function LearnerGrantCalculatorView() {
         <div>
           <label className="block text-sm font-medium text-on-surface-secondary mb-1">Date of Birth</label>
           <input type="date" value={dob} onChange={e => setDob(e.target.value)}
-            className="w-full rounded-lg border border-strong bg-surface text-on-surface px-3 py-2 text-sm focus:ring-2 focus:ring-primary" />
+            className={`w-full rounded-lg border ${profileChecked && !dobFromProfile && !dob ? 'border-warning' : 'border-strong'} bg-surface text-on-surface px-3 py-2 text-sm focus:ring-2 focus:ring-primary`} />
+          {profileChecked && !dobFromProfile && (
+            <p className="mt-1 text-xs text-warning">
+              Your date of birth is not in your profile. Enter it here: subsidies such as MCES depend on age.
+            </p>
+          )}
         </div>
         <div>
           <label className="block text-sm font-medium text-on-surface-secondary mb-1">SME?</label>

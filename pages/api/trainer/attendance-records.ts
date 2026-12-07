@@ -3,8 +3,11 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { foldUidPlaceholders } from '../../../lib/attendance/foldPlaceholders';
 import { resolveSsgAttendee } from '../../../lib/attendance/linkSsgAttendee';
+import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../../lib/attendance/markSource';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
+  // Who set each mark (manual check-in / trainer vs the automated SSG tick): lib/attendance/markSource.ts
+  await ensureMarkedViaColumn();
   const client = await pool.connect();
   try {
     if (req.method === 'GET') {
@@ -23,7 +26,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
       // Return attendance records — join app_user to get name/email for manually added learners
       const result = await client.query(
-        `SELECT ca.nric, ca.user_id, ca.is_present, ca.reason_of_absence,
+        `SELECT ca.nric, ca.user_id, ca.is_present, ca.reason_of_absence, ca.marked_via,
                 au.full_name, au.email
          FROM course_attendance ca
          LEFT JOIN app_user au ON au.id = ca.user_id
@@ -36,6 +39,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         userId: row.user_id,
         isPresent: row.is_present,
         reasonOfAbsence: row.reason_of_absence || '',
+        markedVia: row.marked_via || null,
         fullName: row.full_name || '',
         email: row.email || '',
       }));
@@ -44,8 +48,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     if (req.method === 'POST') {
-      const { sessionId, records } = req.body as {
+      const { sessionId, records, source } = req.body as {
         sessionId: string;
+        // 'ssg': the page's automatic copy of the session's SSG e-attendance. It fills in only rows
+        // nobody marked by hand; anything else is the trainer's manual mark and always wins.
+        source?: 'ssg';
         // email + fullName come with SSG e-attendance records only (to find the learner's account)
         records: { nric: string; isPresent: boolean; reasonOfAbsence?: string; email?: string; fullName?: string }[];
       };
@@ -81,16 +88,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           }
         }
 
-        await client.query(
-          `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, updated_at)
-           VALUES ($1, $2, $3, $4, $5, NOW())
-           ON CONFLICT (session_id, nric)
-           DO UPDATE SET is_present = EXCLUDED.is_present,
-                         reason_of_absence = EXCLUDED.reason_of_absence,
-                         user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id),
-                         updated_at = NOW()`,
-          [sessionId, r.nric, userId, r.isPresent, r.isPresent ? null : (r.reasonOfAbsence || null)]
-        );
+        if (source === 'ssg') {
+          await client.query(SSG_MARK_UPSERT_SQL, [sessionId, userId, r.nric, !!r.isPresent]);
+        } else {
+          await client.query(
+            `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, marked_via, updated_at)
+             VALUES ($1, $2, $3, $4, $5, 'trainer', NOW())
+             ON CONFLICT (session_id, nric)
+             DO UPDATE SET is_present = EXCLUDED.is_present,
+                           reason_of_absence = EXCLUDED.reason_of_absence,
+                           marked_via = 'trainer',
+                           user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id),
+                           updated_at = NOW()`,
+            [sessionId, r.nric, userId, r.isPresent, r.isPresent ? null : (r.reasonOfAbsence || null)]
+          );
+        }
         saved++;
       }
 

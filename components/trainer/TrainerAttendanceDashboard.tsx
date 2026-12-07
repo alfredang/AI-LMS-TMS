@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useLms } from '../../contexts/LmsContext';
 import { useTrainerCourses } from '../../hooks/useTrainerCourses';
-import { labelSessions, pickCurrentSession } from '../../lib/attendance/sessionLabel';
+import { labelSessions, pickCurrentSession, CHECKIN_HOURS_TEXT } from '../../lib/attendance/sessionLabel';
+import SignaturePad, { type SignaturePadHandle } from '../attendance/SignaturePad';
 import {
   buildEnrolmentUploadRows, UPLOAD_TEMPLATE_SHEET, UPLOAD_TEMPLATE_URL,
 } from '../../lib/ssg/enrolmentUploadTemplate';
@@ -24,9 +25,14 @@ interface ManualRow {
   phone: string;
   isPresent: boolean;
   reasonOfAbsence: string;
+  /** Who set the saved mark: 'checkin' | 'trainer' (manual) | 'ssg' (automated) | null. */
+  markedVia?: string | null;
 }
 
-type DbAttendance = Record<string, { isPresent: boolean; reasonOfAbsence: string }>;
+// markedVia: who set the saved mark (lib/attendance/markSource.ts). A manual mark (QR check-in or
+// the trainer) always wins; the SSG e-attendance tick only fills in rows nobody marked by hand.
+type DbAttendance = Record<string, { isPresent: boolean; reasonOfAbsence: string; markedVia?: string | null }>;
+const isManualMark = (v: unknown) => v === 'checkin' || v === 'trainer';
 
 const qrSrc = (url: string, size: number) =>
   `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(url)}`;
@@ -152,15 +158,17 @@ interface SessionKpiData {
   manual: number;
   missingEAttendance: string[];
   missingManual: string[];
+  /** Trainers/assessors who signed in on SSG: listed in the E-Attendance table, never counted. */
+  staffSignIns: string[];
   loading: boolean;
 }
 
 /** Three per-session numbers a trainer reconciles: they should all be equal. */
 const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
-  const { eAttendance, enrolments, manual, missingEAttendance, missingManual, loading } = kpis;
+  const { eAttendance, enrolments, manual, missingEAttendance, missingManual, staffSignIns, loading } = kpis;
   const allMatch = !loading && enrolments > 0 && eAttendance === enrolments && manual === enrolments;
   const tiles: Array<{ label: string; value: number; hint: string }> = [
-    { label: 'E-Attendance Taken', value: eAttendance, hint: 'Trainees signed in on SSG for this session' },
+    { label: 'E-Attendance Taken', value: eAttendance, hint: "Trainees signed in on SSG for this session (the trainer's own sign-in is not counted)" },
     { label: 'Confirmed Enrolments', value: enrolments, hint: 'Confirmed SSG enrolments for this class (pending enrolment-form submissions are not counted)' },
     { label: 'Manual Attendance', value: manual, hint: 'Marked present in Manual Attendance Taking' },
   ];
@@ -208,11 +216,21 @@ const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
           </div>
         )
       )}
+      {!loading && staffSignIns.length > 0 && (
+        <p className="text-xs text-muted">
+          The E-Attendance list also shows the trainer&apos;s own sign-in ({staffSignIns.join(', ')}), which is not counted as a learner.
+        </p>
+      )}
     </div>
   );
 };
 
-const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdminMode = false }) => {
+/** URL query param holding the class open on E-Attendance (trainer mode), so a refresh keeps it. */
+const ATTENDANCE_RUN_PARAM = 'attendanceRunId';
+/** URL query param holding the open session tab (SSG session id), so a refresh reopens it. */
+const ATTENDANCE_SESSION_PARAM = 'attendanceSessionId';
+
+const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdminMode = false }) => {
   const router = useRouter();
   const { currentUser, pendingAttendanceCourseRunId, setPendingAttendanceCourseRunId, loadCourseData } = useLms();
   const [sourceCourse, setSourceCourse] = useState<any | null>(null);
@@ -311,7 +329,27 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const [checkinLoading, setCheckinLoading]            = useState(false);
   const [checkinError, setCheckinError]                = useState<string | null>(null);
   const [checkinZoom, setCheckinZoom]                  = useState(false);
+  // Side by side: SSG's own e-attendance page (its QR changes every 15 s) in a window on the left
+  // half of the screen, the Manual Attendance QR on the right half of this one.
+  const [checkinSplit, setCheckinSplit]                = useState(false);
+  const [ssgWindowBlocked, setSsgWindowBlocked]        = useState(false);
   const [checkinCopied, setCheckinCopied]              = useState(false);
+  // 'class': the class-wide Manual Attendance QR (top card; the clock picks the session).
+  // 'session': the QR of the selected session tab.
+  const [checkinMode, setCheckinMode]                  = useState<'class' | 'session'>('session');
+  const [checkinSessionText, setCheckinSessionText]    = useState('');
+  // The class's first session: learners register on the TMS as they check in.
+  const [checkinFirst, setCheckinFirst]                = useState(false);
+  const checkinTitle = checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
+  // Manual Attendance signatures of the selected session + sheet downloads
+  const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string; source?: string } | null>(null);
+  const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string; source?: string }>>([]);
+  const [signOpen, setSignOpen]                        = useState(false);
+  const [signBusy, setSignBusy]                        = useState(false);
+  const [signError, setSignError]                      = useState<string | null>(null);
+  const signPad                                        = useRef<SignaturePadHandle | null>(null);
+  const [sheetBusy, setSheetBusy]                      = useState<string | null>(null);
+  const [sheetMsg, setSheetMsg]                        = useState<{ type: 'success' | 'error'; text: string; url?: string } | null>(null);
   const [loadingManualSessions, setLoadingManualSessions] = useState(false);
   const [loadingManualAttendance, setLoadingManualAttendance] = useState(false);
   const [savingAttendance, setSavingAttendance]        = useState(false);
@@ -350,6 +388,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const selectedCourse = isAdminMode
     ? adminCourse
     : (courses.find(c => c.courseRunId === selectedCourseRunId) ?? null);
+  // The class on screen now, for async results that may land after the trainer switched class
+  const selectedRunCodeRef = useRef<string | undefined>(undefined);
+  selectedRunCodeRef.current = selectedCourse?.courseRunCode;
 
   useEffect(() => {
     fetch('/api/training-provider/uen')
@@ -461,7 +502,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     if (!checkinZoom && !checkinOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (checkinZoom) setCheckinZoom(false); else setCheckinOpen(false);
+      if (checkinZoom) { setCheckinZoom(false); setCheckinSplit(false); } else setCheckinOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -530,9 +571,13 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   // ── Manual Attendance handlers ──
 
   // Helper: resolve a single trainee's attendance from SSG + DB sources
-  const resolveAttendance = (nric: string, ssgPresentNrics: Set<string>, dbMap: Record<string, { isPresent: boolean; reasonOfAbsence: string }>) => {
+  const resolveAttendance = (nric: string, ssgPresentNrics: Set<string>, dbMap: DbAttendance) => {
     const ssgPresent = ssgPresentNrics.has(nric);
     const db = dbMap[nric];
+    // Manual attendance (the learner's QR check-in or the trainer's mark) overrides the SSG tick.
+    if (db && isManualMark(db.markedVia)) {
+      return { isPresent: db.isPresent, reasonOfAbsence: db.isPresent ? '' : (db.reasonOfAbsence || '') };
+    }
     if (ssgPresent) {
       // SSG is source of truth — present; preserve DB reason only if manually absent
       return { isPresent: true, reasonOfAbsence: '' };
@@ -553,7 +598,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     return { isPresent: false, reasonOfAbsence: '' };
   };
 
-  // Auto-save SSG-confirmed trainees to DB whenever SSG attendance loads
+  // Auto-save SSG-confirmed trainees to DB whenever SSG attendance loads. This is the automated
+  // Manual Attendance tick, for when the trainer did not take manual attendance: the server leaves
+  // every manual mark (QR check-in or trainer) as it is (source 'ssg').
   useEffect(() => {
     if (!selectedManualSession || attendanceRecords.length === 0) return;
     const records = attendanceRecords
@@ -561,12 +608,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       .filter(r => !/trainer|assessor/i.test(String(r?.trainee?.attendeeType || '')))
       // name + email let the server link a learner who self-registered without an NRIC to this SSG row
       .map(r => ({ nric: r.nric || r.trainee?.id || '', isPresent: isPresentStatus(r.status), reasonOfAbsence: '', fullName: r.trainee?.name || '', email: extractContact(r.trainee).email }))
-      .filter(r => r.nric && r.isPresent);
+      .filter(r => r.nric && r.isPresent && !isManualMark(manualAttendanceDbMap[r.nric]?.markedVia));
     if (records.length === 0) return;
     fetch('/api/trainer/attendance-records', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: selectedManualSession, records }),
+      body: JSON.stringify({ sessionId: selectedManualSession, records, source: 'ssg' }),
     })
       .then(r => r.json())
       .then(json => {
@@ -574,7 +621,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
           // Update DB map so display reflects auto-saved values
           setManualAttendanceDbMap(prev => {
             const updated = { ...prev };
-            for (const r of records) updated[r.nric] = { isPresent: true, reasonOfAbsence: '' };
+            for (const r of records) {
+              if (!isManualMark(updated[r.nric]?.markedVia)) updated[r.nric] = { isPresent: true, reasonOfAbsence: '', markedVia: 'ssg' };
+            }
             return updated;
           });
           // A learner's placeholder row was merged into their SSG row: drop it from the list now
@@ -664,7 +713,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     }
     // SSG is the source of truth: a learner on the SSG e-attendance is present
     const ssgPresent = new Set(ssgRecords.filter(r => isTraineeRecord(r) && isPresentStatus(r?.status)).map(r => String(r?.nric || r?.trainee?.id || '').trim()));
-    const fixed = extras.map(e => (ssgPresent.has(e.nric) && !e.isPresent && !dirtyRef.current[e.nric] ? { ...e, isPresent: true, reasonOfAbsence: '' } : e));
+    // ...unless the learner's mark is manual (QR check-in or trainer), which always wins.
+    const fixed = extras.map(e => (ssgPresent.has(e.nric) && !e.isPresent && !dirtyRef.current[e.nric] && !isManualMark(e.markedVia) ? { ...e, isPresent: true, reasonOfAbsence: '' } : e));
     return added.length || fixed.some((e, i) => e !== extras[i]) ? [...fixed, ...added] : extras;
   };
 
@@ -700,7 +750,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   // No SSG sessions (e.g. the SSG call failed): open the current session from the local list.
   useEffect(() => {
     if (selectedManualSession || isFetchingSessions || sessions.length > 0 || manualSessions.length === 0) return;
-    const current = pickCurrentSession(labelSessions(manualSessions.filter(s => !s.deleted)));
+    const live = manualSessions.filter(s => !s.deleted);
+    const fromUrl = router.query[ATTENDANCE_SESSION_PARAM];
+    const urlSession = typeof fromUrl === 'string' ? live.find(s => s.ssg_session_id === fromUrl) : undefined;
+    const current = urlSession ?? pickCurrentSession(labelSessions(live));
     if (current) selectSessionTab(current);
   }, [manualSessions, sessions.length, isFetchingSessions, selectedManualSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -759,7 +812,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       if (!rec.fullName && !rec.isPresent) continue;
       rows.push({
         nric: rec.nric, fullName: fullName || 'Learner (name not on file)', email: rec.email || c?.email || '', phone: c?.phone || '',
-        isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence || '',
+        isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence || '', markedVia: rec.markedVia || null,
       });
     }
     return withSsgAttendees(rows, enrolRecords, ssgRecords);
@@ -768,7 +821,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const dbMapFrom = (dbRecords: any[]): DbAttendance => {
     const dbMap: DbAttendance = {};
     for (const rec of dbRecords) {
-      if (rec.nric) dbMap[rec.nric] = { isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence };
+      if (rec.nric) dbMap[rec.nric] = { isPresent: rec.isPresent, reasonOfAbsence: rec.reasonOfAbsence, markedVia: rec.markedVia || null };
     }
     return dbMap;
   };
@@ -833,9 +886,16 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       if (document.visibilityState !== 'visible' || savingAttendance) return;
       refreshManualQuiet(selectedManualSession);
       refreshSessionCounts(runId);
+      fetchSignatures(selectedManualSession);
     }, checkinOpen ? 8000 : 20000);
     return () => clearInterval(t);
   }, [selectedManualSession, checkinOpen, savingAttendance, selectedCourse?.courseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setTrainerSig(null);
+    setLearnerSigs([]);
+    if (selectedManualSession) fetchSignatures(selectedManualSession);
+  }, [selectedManualSession]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markDirty = (nrics: string[]) => setDirty(prev => {
     const next = { ...prev };
@@ -886,7 +946,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       if (!res.ok) throw new Error(json.error || 'Failed to save');
       setManualAttendanceDbMap(prev => {
         const next = { ...prev };
-        for (const r of records) next[r.nric] = { isPresent: r.isPresent, reasonOfAbsence: r.isPresent ? '' : r.reasonOfAbsence };
+        for (const r of records) next[r.nric] = { isPresent: r.isPresent, reasonOfAbsence: r.isPresent ? '' : r.reasonOfAbsence, markedVia: 'trainer' };
         return next;
       });
       setDirty({});
@@ -1031,8 +1091,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
         setFetchError('No sessions found for this course run.');
       } else {
         setSessions(fetched);
-        // Open the session running now (else the next one; the last one for a past class)
-        const current = pickCurrentSession(labelSessions(fetched.map(f => ({
+        // Reopen the session the URL names (a refresh keeps the tab), else the session running
+        // now (else the next one; the last one for a past class)
+        const fromUrl = router.query[ATTENDANCE_SESSION_PARAM];
+        const urlSession = typeof fromUrl === 'string' ? fetched.find(f => f.id === fromUrl) : undefined;
+        const current = urlSession ? { id: urlSession.id } : pickCurrentSession(labelSessions(fetched.map(f => ({
           id: f.id, start_date: f.startDate, start_time: f.startTime, end_time: f.endTime,
         })))) ?? { id: fetched[0].id };
         setSelectedSession(current.id);
@@ -1083,8 +1146,125 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     }
   };
 
+  /** Class-wide Manual Attendance QR (top card): one QR for the class, the clock picks the session. */
+  const openClassTakeAttendance = async () => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    setCheckinMode('class');
+    setCheckinSessionText('');
+    setCheckinOpen(true);
+    setCheckinUrl('');
+    setCheckinError(null);
+    setCheckinCopied(false);
+    setCheckinLoading(true);
+    try {
+      const res = await fetch(`/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(runId)}`);
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Could not load the check-in QR');
+      setCheckinUrl(`${window.location.origin}${json.path}`);
+      setCheckinFirst(!!json.firstSession);
+      setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
+    } catch (err) {
+      setCheckinError(err instanceof Error ? err.message : 'Could not load the check-in QR');
+    } finally {
+      setCheckinLoading(false);
+    }
+  };
+
+  /** Signatures of the selected session: the trainer's and each learner's (from check-in). */
+  const fetchSignatures = async (sessionId: string) => {
+    try {
+      const res = await fetch(`/api/trainer/attendance-signature?sessionId=${encodeURIComponent(sessionId)}`);
+      const json = await res.json();
+      if (!json.success || sessionId !== selectedManualSessionRef.current) return;
+      setTrainerSig(json.trainer || null);
+      setLearnerSigs(json.learners || []);
+    } catch { /* silent */ }
+  };
+
+  const saveTrainerSignature = async () => {
+    const signature = signPad.current?.toDataUrl();
+    if (!signature) { setSignError('Please sign inside the box first.'); return; }
+    setSignBusy(true);
+    setSignError(null);
+    try {
+      const res = await fetch('/api/trainer/attendance-signature', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: selectedManualSession, signature }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Could not save your signature');
+      setSignOpen(false);
+      fetchSignatures(selectedManualSession);
+    } catch (err) {
+      setSignError(err instanceof Error ? err.message : 'Could not save your signature');
+    } finally {
+      setSignBusy(false);
+    }
+  };
+
+  /** Download an attendance sheet: format pdf|xlsx, one session or (null) every session. */
+  const downloadSheet = async (format: 'pdf' | 'xlsx', sessionId: string | null) => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    const busyKey = `${format}:${sessionId ? 'session' : 'all'}`;
+    setSheetBusy(busyKey);
+    setSheetMsg(null);
+    try {
+      const q = new URLSearchParams({ courseRunId: runId, format });
+      if (sessionId) q.set('sessionId', sessionId);
+      const res = await fetch(`/api/trainer/attendance-sheet?${q.toString()}`);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error || 'Could not build the attendance sheet');
+      }
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || `attendance.${format}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setSheetMsg({ type: 'error', text: err instanceof Error ? err.message : 'Could not build the attendance sheet' });
+    } finally {
+      setSheetBusy(null);
+    }
+  };
+
+  /** Save the per-session sheets, the combined sheet and the workbook to the class's Assessment Summary Records folder. */
+  const saveSheetsToDrive = async () => {
+    const runId = selectedCourse?.courseRunId;
+    if (!runId) return;
+    setSheetBusy('drive');
+    setSheetMsg(null);
+    try {
+      const res = await fetch('/api/trainer/attendance-sheet', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseRunId: runId }),
+      });
+      const json = await res.json();
+      if (!json.folderUrl) throw new Error(json.error || 'Could not save to Google Drive');
+      const n = (json.uploaded || []).length;
+      const failed = (json.errors || []).length;
+      setSheetMsg({
+        type: failed ? 'error' : 'success',
+        text: failed
+          ? `${failed} file(s) could not be saved: ${json.errors[0]}`
+          : n ? `Saved ${n} attendance sheet file(s) to the Assessment Summary Records folder.` : 'The attendance sheets in the Assessment Summary Records folder are up to date.',
+        url: json.folderUrl,
+      });
+    } catch (err) {
+      setSheetMsg({ type: 'error', text: err instanceof Error ? err.message : 'Could not save to Google Drive' });
+    } finally {
+      setSheetBusy(null);
+    }
+  };
+
   const openTakeAttendance = async () => {
     if (!selectedManualSession) return;
+    setCheckinMode('session');
+    setCheckinSessionText('');
+    setCheckinFirst(false);
     setCheckinOpen(true);
     setCheckinUrl('');
     setCheckinError(null);
@@ -1095,10 +1275,34 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Could not load the check-in QR');
       setCheckinUrl(`${window.location.origin}${json.path}`);
+      setCheckinFirst(!!json.firstSession);
     } catch (err) {
       setCheckinError(err instanceof Error ? err.message : 'Could not load the check-in QR');
     } finally {
       setCheckinLoading(false);
+    }
+  };
+
+  /**
+   * Trainer Check In (trainer view only): the trainer signs the session on the check-in form as
+   * Trainer, filled in from their TMS sign-in. The QR codes are for learners. The tab is opened at
+   * once (so the browser does not block it) and sent to the class's or the session's form.
+   */
+  const openTrainerCheckin = async (scope: 'class' | 'session') => {
+    const url = scope === 'class'
+      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}` : '')
+      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}` : '');
+    if (!url) return;
+    const win = window.open('about:blank', '_blank');
+    try {
+      const res = await fetch(url);
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not open Trainer Check In');
+      const target = `${window.location.origin}${json.path}?as=trainer`;
+      if (win) win.location.href = target; else window.location.href = target;
+    } catch (err) {
+      win?.close();
+      alert(err instanceof Error ? err.message : 'Could not open Trainer Check In');
     }
   };
 
@@ -1165,25 +1369,44 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     return () => clearInterval(t);
   }, [selectedCourseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fetchEnrolments = async (courseRunCode: string, courseOverride?: typeof selectedCourse) => {
+  /**
+   * Load the class's SSG enrolments. `quiet` (used with every e-attendance refresh) keeps the
+   * current list on screen until SSG answers and keeps it when SSG fails: learners are often
+   * enrolled on TPGateway after the class page was opened, and the E-Attendance Check must not
+   * compare fresh e-attendance with an enrolment list from hours ago (run 1522083, 2026-12-05:
+   * 10 e-attendance vs 8 "Confirmed Enrolments" after two same-morning enrolments).
+   */
+  const enrolmentsInFlightRef = useRef(false);
+  const fetchEnrolments = async (courseRunCode: string, courseOverride?: typeof selectedCourse, opts?: { quiet?: boolean }) => {
+    const quiet = !!opts?.quiet;
+    if (quiet && enrolmentsInFlightRef.current) return; // a load is already on its way
+    enrolmentsInFlightRef.current = true;
     fetchEnrolmentRequests((courseOverride ?? selectedCourse)?.courseRunId);
-    setIsLoadingEnrolments(true);
-    setEnrolmentError(null);
-    setEnrolmentRecords([]);
+    if (!quiet) {
+      setIsLoadingEnrolments(true);
+      setEnrolmentError(null);
+      setEnrolmentRecords([]);
+    }
     try {
-      const res = await fetch(`/api/enrolments/by-run?courseRunId=${encodeURIComponent(courseRunCode)}`);
+      const res = await fetch(
+        `/api/enrolments/by-run?courseRunId=${encodeURIComponent(courseRunCode)}&_ts=${Date.now()}`,
+        { cache: 'no-store' }
+      );
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error || `Request failed with status ${res.status}`);
       }
       const json = await res.json();
       const records: any[] = Array.isArray(json.data) ? json.data : [];
+      if (quiet && selectedRunCodeRef.current !== courseRunCode) return; // trainer moved to another class
       setEnrolmentRecords(records);
+      if (quiet) setEnrolmentError(null);
       if (records.length > 0) checkLearnerAccounts(records, courseOverride ?? selectedCourse);
     } catch (err) {
-      setEnrolmentError(err instanceof Error ? err.message : 'Failed to fetch enrolments.');
+      if (!quiet) setEnrolmentError(err instanceof Error ? err.message : 'Failed to fetch enrolments.');
     } finally {
-      setIsLoadingEnrolments(false);
+      enrolmentsInFlightRef.current = false;
+      if (!quiet) setIsLoadingEnrolments(false);
     }
   };
 
@@ -1334,6 +1557,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const handleFetchAttendance = async (sessionId: string, courseOverride?: typeof selectedCourse) => {
     const course = courseOverride ?? selectedCourse;
     if (!course || !sessionId) return;
+    // Re-read the enrolments with the e-attendance, so the E-Attendance Check compares like with like
+    if (course.courseRunCode) fetchEnrolments(course.courseRunCode, course, { quiet: true });
     setIsLoadingAttendance(true);
     setAttendanceError(null);
     setAttendanceSuccess(null);
@@ -1379,6 +1604,30 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
     type === 'qr'
       ? `https://www.myskillsfuture.gov.sg/spface/splogin/select-session?course-run-code=${digitalAttendanceId}`
       : `https://www.myskillsfuture.gov.sg/api/take-attendance/${digitalAttendanceId}`;
+
+  // Take Attendance side by side. SSG's e-attendance QR cannot be copied or embedded: it changes
+  // every 15 seconds and SSG's page refuses to load in a frame (X-Frame-Options: DENY). So SSG's own
+  // page opens in a browser window on the left half of the screen (the trainer chooses Trainer there
+  // to show the live QR) and this page shows the Manual Attendance QR on the right half.
+  const ssgPageUrl = digitalAttendanceId ? attendanceLinkUrl('qr') : '';
+  const openSsgSideBySide = () => {
+    if (!ssgPageUrl) return;
+    const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
+    const left = scr.availLeft ?? 0;
+    const top = scr.availTop ?? 0;
+    const width = Math.floor(scr.availWidth / 2);
+    const height = scr.availHeight;
+    // Opened blank first so the SSG page gets no handle on this one (opener cleared), then sent to SSG.
+    const win = window.open('about:blank', 'ssg-e-attendance', `popup=yes,left=${left},top=${top},width=${width},height=${height}`);
+    if (win) {
+      try { win.opener = null; } catch { /* already cross-origin */ }
+      win.location.href = ssgPageUrl;
+      win.focus();
+    }
+    setSsgWindowBlocked(!win);
+    setCheckinSplit(true);
+    setCheckinZoom(true);
+  };
 
   // Auto-select course run when navigating from CourseDetail E-Attendance link
   useEffect(() => {
@@ -1427,6 +1676,36 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       setPendingAttendanceCourseRunId(null);
     }
   }, [pendingAttendanceCourseRunId, courses, coursesLoading]);
+
+  // Refresh keeps the class: the selected class lives in the URL (`attendanceRunId`,
+  // same pattern as Assessment Grading's `gradingRunId`). Once the class list has
+  // loaded, reselect the class the URL names; until then the param is left alone.
+  const [urlRunRestored, setUrlRunRestored] = useState(false);
+  useEffect(() => {
+    if (isAdminMode || urlRunRestored || !router.isReady || coursesLoading || courses.length === 0) return;
+    setUrlRunRestored(true);
+    if (pendingAttendanceCourseRunId || selectedCourseRunId) return;
+    const fromUrl = router.query[ATTENDANCE_RUN_PARAM];
+    if (typeof fromUrl !== 'string' || !fromUrl) return;
+    const match = courses.find(c => c.courseRunId === fromUrl || c.courseRunCode === fromUrl);
+    if (match?.courseRunId) selectTrainerClass(match.courseRunId);
+  }, [isAdminMode, urlRunRestored, router.isReady, coursesLoading, courses, pendingAttendanceCourseRunId, selectedCourseRunId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the URL in step with the selected class and session tab (replace, so switching
+  // does not pile up browser history entries). While a class's sessions are still loading
+  // (no session yet) the session param is left alone, so a refresh can reopen it.
+  useEffect(() => {
+    if (isAdminMode || !router.isReady || !urlRunRestored) return;
+    const q = (k: string) => (typeof router.query[k] === 'string' ? router.query[k] as string : '');
+    const wantSession = selectedCourseRunId ? (selectedSession || q(ATTENDANCE_SESSION_PARAM)) : '';
+    if (q(ATTENDANCE_RUN_PARAM) === selectedCourseRunId && q(ATTENDANCE_SESSION_PARAM) === wantSession) return;
+    const query: Record<string, any> = { ...router.query };
+    if (selectedCourseRunId) query[ATTENDANCE_RUN_PARAM] = selectedCourseRunId;
+    else delete query[ATTENDANCE_RUN_PARAM];
+    if (wantSession) query[ATTENDANCE_SESSION_PARAM] = wantSession;
+    else delete query[ATTENDANCE_SESSION_PARAM];
+    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+  }, [isAdminMode, selectedCourseRunId, selectedSession, router.isReady, urlRunRestored]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const assignedLearners = React.useMemo(() => {
     const list: Array<{ nric: string, fullName: string, email: string, source: string }> = [];
@@ -1483,10 +1762,15 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       if (nric && !enrolled.has(nric)) enrolled.set(nric, trainee?.fullName || trainee?.name || nric);
     }
 
-    // SSG e-attendance for the selected session (trainees only)
+    // SSG e-attendance for the selected session (trainees only; the trainer's sign-in is listed apart)
     const eAttendance = new Set<string>();
+    const staffSignIns = new Set<string>();
     for (const r of attendanceRecords) {
-      if (/trainer|assessor/i.test(String(r?.trainee?.attendeeType || ''))) continue;
+      if (!isTraineeRecord(r)) {
+        const name = String(r?.trainee?.name || '').trim();
+        if (name) staffSignIns.add(name);
+        continue;
+      }
       if (!isPresentStatus(r?.status)) continue;
       const nric = norm(r?.nric || r?.trainee?.id);
       if (nric) eAttendance.add(nric);
@@ -1504,6 +1788,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
       manual: manualPresent.size,
       missingEAttendance,
       missingManual,
+      staffSignIns: [...staffSignIns].sort(),
       loading: isLoadingAttendance || isLoadingEnrolments || loadingManualAttendance,
     };
   }, [enrolmentRecords, attendanceRecords, manualAttendance, extraAttendees, isLoadingAttendance, isLoadingEnrolments, loadingManualAttendance]);
@@ -1661,6 +1946,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
   const dirtyCount = Object.keys(dirty).length;
   const manualBusy = !selectedManualSession || loadingManualAttendance || isLoadingEnrolments || isLoadingAttendance;
   const selectedSessionLabel = labelledSessions.find(s => s.id === selectedManualSession)?.label || '';
+  // E-Attendance table: learners first (numbered, and the header count), then the trainer's own
+  // sign-in, which SSG lists too but which is not a learner's attendance (2026-12-05: "11" in the
+  // header beside "E-Attendance Taken 10" read as an 11th learner).
+  const eAttTrainees = attendanceRecords.filter(isTraineeRecord);
+  const eAttStaff = attendanceRecords.filter(r => !isTraineeRecord(r));
+  const eAttRows = [...eAttTrainees, ...eAttStaff];
 
   return (
     <div className="space-y-5">
@@ -1949,6 +2240,46 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
             )}
           </div>
 
+          {/* Manual Attendance QR — one per class (the clock picks the session), beside the SSG QR */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-on-surface-secondary mb-1">Manual Attendance QR</p>
+              <p className="text-sm text-on-surface-secondary">
+                One QR for the whole class. Learners check in with name, email, contact (optional) and their signature, and are
+                registered on the class at their first check-in. The session is picked by the clock ({CHECKIN_HOURS_TEXT}).
+                The trainer signs with Trainer Check In.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={openClassTakeAttendance}
+              disabled={!selectedCourse?.courseRunId}
+              title="Show the class check-in QR code for Manual Attendance"
+              className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4h6v6H4V4zm10 0h6v6h-6V4zM4 14h6v6H4v-6zm10 0h2v2h-2v-2zm4 0h2v2h-2v-2zm-4 4h2v2h-2v-2zm4 0h2v2h-2v-2z" />
+              </svg>
+              Take Attendance
+            </button>
+              {!isAdminMode && (
+                <button
+                  type="button"
+                  onClick={() => openTrainerCheckin('class')}
+                  disabled={!selectedCourse?.courseRunId}
+                  title="Sign this session as the trainer"
+                  className="btn btn-outline flex items-center gap-2 px-4 py-2.5 text-sm font-semibold flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z" />
+                  </svg>
+                  Trainer Check In
+                </button>
+              )}
+            </div>
+          </div>
+
           {fetchError && (
             <p className="text-sm text-danger flex items-center gap-1.5">
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2034,7 +2365,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
         <SectionHeader
           title="E-Attendance"
           subtitle={`SSG e-attendance taken${selectedSessionLabel ? ` · ${selectedSessionLabel}` : ''}`}
-          count={attendanceRecords.length > 0 ? attendanceRecords.length : undefined}
+          count={attendanceRecords.length > 0 ? eAttTrainees.length : undefined}
+          badges={eAttStaff.length > 0 ? (
+            <span className="text-xs text-muted" title="The trainer's own SSG sign-in: listed below the learners, not counted">
+              learner{eAttTrainees.length === 1 ? '' : 's'} + {eAttStaff.length} trainer
+            </span>
+          ) : undefined}
           loading={isLoadingAttendance}
           right={
             <>
@@ -2089,7 +2425,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 </tr>
               ))
             ) : attendanceRecords.length > 0 ? (
-              attendanceRecords.map((record: any, idx: number) => {
+              eAttRows.map((record: any, idx: number) => {
+                const isStaff = idx >= eAttTrainees.length;
                 const nric: string = record.nric || record.trainee?.id || '';
                 const enrolMatch = enrolmentRecords.find((item: any) => {
                   const t = (item?.enrolment ?? item)?.trainee ?? {};
@@ -2101,8 +2438,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 const email = inline.email || looked.email || '—';
                 const phone = inline.phone || looked.phone || '—';
                 return (
-                  <tr key={idx} className="border-b border-default hover:bg-surface-elevated transition-colors">
-                    <td className="px-3 py-3 text-center text-on-surface-secondary">{idx + 1}</td>
+                  <tr key={idx} className={`border-b border-default hover:bg-surface-elevated transition-colors ${isStaff ? 'bg-surface-elevated/60' : ''}`}>
+                    <td className="px-3 py-3 text-center text-on-surface-secondary">{isStaff ? '–' : idx + 1}</td>
                     <td className="px-3 py-3 font-medium text-on-surface whitespace-nowrap">{record.trainee?.name || '—'}</td>
                     <td className="px-3 py-3 text-on-surface-secondary font-mono whitespace-nowrap">
                       {nric
@@ -2365,6 +2702,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
             <h2 className="text-sm font-semibold text-on-surface">Manual Attendance{selectedSessionLabel && <span className="font-normal text-on-surface-secondary"> · {selectedSessionLabel}</span>}</h2>
             <p className="text-xs text-muted mt-0.5">Attendance marked in the LMS for this session: Take Attendance QR check-ins, SSG e-attendance and learners marked by hand.</p>
           </div>
+          <div className="flex flex-wrap gap-2 flex-shrink-0">
           <button
             type="button"
             onClick={openTakeAttendance}
@@ -2377,6 +2715,21 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
             </svg>
             Take Attendance
           </button>
+            {!isAdminMode && (
+              <button
+                type="button"
+                onClick={() => openTrainerCheckin('session')}
+                disabled={!selectedManualSession}
+                title="Sign this session as the trainer"
+                className="btn btn-outline flex items-center gap-2 px-4 py-2.5 text-sm font-semibold flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z" />
+                </svg>
+                Trainer Check In
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm">
@@ -2435,6 +2788,68 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
             </button>
           </div>
         </div>
+        {/* Trainer signature for this session + attendance sheets (ai-mms format) */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-default pt-4">
+          <span className="text-sm text-on-surface-secondary">Trainer signature:</span>
+          {trainerSig ? (
+            <>
+              <span className="text-sm font-medium text-on-surface">{trainerSig.name}</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={trainerSig.image} alt={`Trainer signature of ${trainerSig.name}`} className="h-10 w-28 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+              {trainerSig.source === 'asr' && <span className="text-xs text-muted">from the class&apos;s ASR (sign to replace for this session)</span>}
+              {trainerSig.source === 'grading' && <span className="text-xs text-muted">from Assessment Grading (sign to replace for this session)</span>}
+            </>
+          ) : (
+            <span className="text-sm text-muted italic">{selectedManualSession ? 'Not signed for this session yet' : 'Select a session'}</span>
+          )}
+          <button
+            type="button"
+            onClick={() => { setSignError(null); setSignOpen(true); }}
+            disabled={!selectedManualSession}
+            className="px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {trainerSig && trainerSig.source === 'checkin' ? 'Sign again' : 'Sign as Trainer'}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {([
+            ['xlsx:session', 'Download Session (.xlsx)', () => downloadSheet('xlsx', selectedManualSession), !selectedManualSession],
+            ['xlsx:all', 'Download All Sessions (.xlsx)', () => downloadSheet('xlsx', null), false],
+            ['pdf:session', 'Download Session Sheet (PDF)', () => downloadSheet('pdf', selectedManualSession), !selectedManualSession],
+            ['pdf:all', 'Download Signed Sheet (PDF)', () => downloadSheet('pdf', null), false],
+          ] as Array<[string, string, () => void, boolean]>).map(([key, label, onClick, off]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={onClick}
+              disabled={off || !!sheetBusy || !selectedCourse?.courseRunId}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {sheetBusy === key ? (
+                <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary" />
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
+              )}
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={saveSheetsToDrive}
+            disabled={!!sheetBusy || !selectedCourse?.courseRunId}
+            title="Save each session's sheet, the combined sheet and the Excel workbook to the class's Assessment Summary Records folder on Google Drive (also done every hour)"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {sheetBusy === 'drive' && <span className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary" />}
+            Save to Drive
+          </button>
+        </div>
+        {sheetMsg && (
+          <p className={`text-sm ${sheetMsg.type === 'success' ? 'text-success' : 'text-danger'}`} role="status">
+            {sheetMsg.text}{' '}
+            {sheetMsg.url && <a href={sheetMsg.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">Open the Assessment Summary Records folder</a>}
+          </p>
+        )}
         </div>
 
         {/* Add Learner Modal */}
@@ -2586,17 +3001,18 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary">Learner</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary">Email</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Attendance</th>
+              <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Signature</th>
               <th className="px-3 py-2.5 text-left font-semibold text-on-surface-secondary whitespace-nowrap">Reason of Absence</th>
               <th className="px-3 py-2.5 w-10"></th>
             </tr>
           </thead>
           <tbody>
             {!selectedCourseRunId ? null : !selectedManualSession ? (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-sm text-muted italic">{manualSessions.length === 0 ? 'No sessions found for this class.' : 'Select a session above.'}</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-sm text-muted italic">{manualSessions.length === 0 ? 'No sessions found for this class.' : 'Select a session above.'}</td></tr>
             ) : loadingManualAttendance || isLoadingEnrolments || isLoadingAttendance ? (
               Array.from({ length: 4 }).map((_, idx) => (
                 <tr key={idx} className="border-b border-default">
-                  {Array.from({ length: 7 }).map((__, col) => (
+                  {Array.from({ length: 8 }).map((__, col) => (
                     <td key={col} className="px-3 py-3">
                       <div className="h-3 rounded bg-surface-elevated animate-pulse" style={{ width: col === 2 ? '60%' : '40%' }} />
                     </td>
@@ -2604,7 +3020,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 </tr>
               ))
             ) : manualRows.length === 0 ? (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-sm text-muted italic">No learners yet. Learners appear here when they enrol or check in with the Take Attendance QR, or use &quot;Add Learner&quot;.</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-sm text-muted italic">No learners yet. Learners appear here when they enrol or check in with the Take Attendance QR, or use &quot;Add Learner&quot;.</td></tr>
             ) : (
               pageRows.map((record, idx) => {
                 const globalIdx = (manualPage - 1) * MANUAL_PAGE_SIZE + idx;
@@ -2612,6 +3028,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                 const isExtra = !manualAttendance.some(r => r.nric === nric);
                 const isUidKey = nric.startsWith('_uid_');
                 const shownNric = isUidKey ? '' : (showManualNric ? nric : (nric.length >= 5 ? `${nric[0]}XXXX${nric.slice(-4)}` : nric));
+                const rowEmail = (record.email || '').trim().toLowerCase();
+                const sig = learnerSigs.find(x =>
+                  (x.attendanceKey && x.attendanceKey === nric)
+                  || (rowEmail && x.email === rowEmail)
+                  || (isUidKey && x.userId === nric.slice(5)));
                 return (
                   <tr key={nric || globalIdx} className={`border-b border-default hover:bg-surface-elevated transition-colors ${selectedRows[nric] ? 'bg-blue-500/5' : ''}`}>
                     <td className="px-5 py-2">
@@ -2652,6 +3073,21 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
                           {record.isPresent ? 'Present' : 'Absent'}
                         </span>
                       </label>
+                    </td>
+                    <td className="px-3 py-2">
+                      {sig ? (
+                        <div className="flex flex-col items-start gap-0.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={sig.image} alt={`Signature of ${record.fullName || 'learner'}`} className="h-9 w-24 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
+                          {sig.source === 'asr' && <span className="text-[10px] text-muted" title="No check-in signature: taken from the learner's signed Assessment Summary Record">from ASR</span>}
+                          {sig.source === 'grading' && <span className="text-[10px] text-muted" title="No check-in or ASR signature: taken from the learner's saved signature in assessment grading">from Assessment</span>}
+                        </div>
+                      ) : record.isPresent && !isManualMark(manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia)
+                          && (manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia) === 'ssg' ? (
+                        <span className="text-xs text-muted" title="Ticked automatically from SSG e-attendance; the learner's ASR signature is added once they sign the ASR">SSG e-Attendance</span>
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       {!record.isPresent && (
@@ -2757,30 +3193,52 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
             role="dialog"
             aria-modal="true"
             aria-labelledby="take-attendance-title"
-            className="relative w-full max-w-md rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4"
+            className={`relative w-full max-w-md max-h-[95vh] overflow-y-auto rounded-2xl border border-default bg-surface shadow-2xl p-6 text-center space-y-4`}
             onClick={e => e.stopPropagation()}
           >
-            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface">Take Attendance</h3>
-            <p className="text-lg font-semibold text-blue-400">{selectedSessionLabel}</p>
-            <p className="text-sm text-on-surface-secondary">
-              Learners scan this to check in for this session — no login. A learner not yet in this class is registered
-              automatically on their first check-in. From the next session their phone number alone fills in their details.
-            </p>
-            <p className="text-xs text-warning">This marks Manual Attendance in the LMS. Learners still take SSG e-attendance with the SSG QR code.</p>
-            <div className="flex justify-center">
-              {checkinLoading ? (
-                <div className="w-64 h-64 rounded-xl bg-white flex items-center justify-center">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-                </div>
-              ) : checkinError ? (
-                <p className="text-sm text-danger py-10">{checkinError}</p>
-              ) : checkinUrl ? (
-                <button type="button" onClick={() => setCheckinZoom(true)} title="Show full screen" className="bg-white p-4 rounded-xl cursor-zoom-in">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={qrSrc(checkinUrl, 600)} alt={`Check-in QR code for ${selectedSessionLabel}`} width={240} height={240} />
+            <button
+              type="button"
+              disabled={!checkinUrl}
+              onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }}
+              title="Show full screen"
+              aria-label="Show the Manual Attendance QR full screen"
+              className="absolute top-3 right-3 p-2 rounded-xl border-2 border-primary text-primary hover:bg-info-bg transition-colors disabled:opacity-50"
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M11 8v6M8 11h6M19 11a8 8 0 11-16 0 8 8 0 0116 0z" /></svg>
+            </button>
+            <h3 id="take-attendance-title" className="text-2xl font-bold text-on-surface px-10">{checkinTitle}</h3>
+            {checkinMode === 'class' && selectedCourse?.courseRunCode && (
+              <div className="inline-block rounded-xl border-2 border-primary bg-info-bg px-5 py-2">
+                <p className="text-xs font-semibold tracking-widest uppercase text-primary">Course Run ID</p>
+                <p className="text-2xl font-bold text-on-surface">{selectedCourse.courseRunCode}</p>
+              </div>
+            )}
+            <p className="text-lg font-semibold text-blue-400">{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
+            {checkinLoading ? (
+              <div className="w-64 h-64 mx-auto rounded-xl flex items-center justify-center" style={{ background: '#ffffff' }}>
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+              </div>
+            ) : checkinError ? (
+              <p className="text-sm text-danger py-10">{checkinError}</p>
+            ) : checkinUrl ? (
+              <button type="button" onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={qrSrc(checkinUrl, 600)} alt="Manual Attendance QR code" width={240} height={240} />
+              </button>
+            ) : null}
+            {ssgPageUrl && (
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  disabled={!checkinUrl}
+                  onClick={openSsgSideBySide}
+                  className="btn btn-primary w-full disabled:opacity-50"
+                >
+                  Show SSG QR side by side
                 </button>
-              ) : null}
-            </div>
+                <p className="text-xs text-muted">Learners do both: 1. SSG e-attendance (Singpass sign-in) on the left, 2. Manual attendance (signature and check-in) on the right. Choose Trainer on SSG&apos;s page for its live QR.</p>
+              </div>
+            )}
             {checkinUrl && (
               <input
                 type="text"
@@ -2802,14 +3260,6 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
               </button>
               <button
                 type="button"
-                disabled={!checkinUrl}
-                onClick={() => setCheckinZoom(true)}
-                className="px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors disabled:opacity-50"
-              >
-                Full screen
-              </button>
-              <button
-                type="button"
                 onClick={() => setCheckinOpen(false)}
                 className="px-4 py-2 rounded-lg border border-blue-500 text-sm font-medium text-blue-400 hover:bg-blue-500/10 transition-colors"
               >
@@ -2823,26 +3273,88 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> = ({ isAdm
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Check-in QR code full screen"
-          onClick={() => setCheckinZoom(false)}
-          className="fixed inset-0 z-[60] bg-black/90 flex flex-col items-center justify-center gap-4 p-6 cursor-zoom-out"
+          aria-label="Manual Attendance QR code full screen"
+          onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+          className="fixed inset-0 z-[60] bg-background/90 backdrop-blur-sm flex cursor-zoom-out"
         >
           <button
             type="button"
-            onClick={() => setCheckinZoom(false)}
-            className="absolute top-4 right-4 p-2 rounded-full text-white bg-white/10 hover:bg-white/25 transition-colors"
+            onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+            className="absolute top-4 right-4 z-10 p-2 rounded-full border-2 border-strong bg-surface text-on-surface hover:bg-surface-hover transition-colors"
             aria-label="Close full screen QR code"
           >
             <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
-          <h2 className="text-2xl md:text-4xl font-bold text-white text-center">Take Attendance</h2>
-          <p className="text-lg md:text-2xl font-semibold text-blue-300 text-center">{selectedSessionLabel}</p>
-          <div className="bg-white p-4 md:p-6 rounded-2xl">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrSrc(checkinUrl, 1000)} alt={`Check-in QR code for ${selectedSessionLabel}`} style={{ width: 'min(68vh, 86vw)', height: 'min(68vh, 86vw)', imageRendering: 'pixelated' }} />
+          {/* Side by side: SSG's own window covers the left half; this half says what belongs there. */}
+          {checkinSplit && (
+            <div className="w-1/2 flex flex-col items-center justify-center gap-4 p-8 border-r border-strong text-center cursor-default" onClick={e => e.stopPropagation()}>
+              <p className="text-2xl md:text-3xl font-bold text-on-surface">1. SSG E-Attendance</p>
+              <p className="text-lg md:text-xl font-semibold text-primary">Learners sign in with Singpass</p>
+              <p className="text-base md:text-lg text-on-surface-secondary max-w-md">
+                {ssgWindowBlocked
+                  ? 'The browser blocked the SSG window. Allow pop-ups for this site, then open it again.'
+                  : 'SSG\u2019s page opens in its own window on this side. Choose Trainer there to show its live QR, which changes every 15 seconds.'}
+              </p>
+              <button type="button" onClick={openSsgSideBySide} className="btn btn-primary">Open SSG window again</button>
+            </div>
+          )}
+          <div className={`${checkinSplit ? 'w-1/2' : 'w-full'} flex flex-col items-center justify-center gap-2 md:gap-3 p-6 text-center overflow-y-auto`}>
+            {checkinSplit
+              ? <p className="text-2xl md:text-3xl font-bold text-on-surface">2. Manual Attendance</p>
+              : <p className="text-base md:text-xl font-semibold text-primary">{checkinTitle}</p>}
+            {checkinSplit
+              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners sign and check in</p>
+              : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
+            {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
+            <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
+            <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', height: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', imageRendering: 'pixelated' }} />
+            </div>
+            {selectedCourse?.courseRunCode && (
+              <div className="rounded-2xl border-4 border-primary bg-surface px-8 py-2">
+                <p className="text-sm md:text-xl font-semibold tracking-widest uppercase text-on-surface">Course Run ID</p>
+                <p className="text-3xl md:text-5xl font-bold text-on-surface">{selectedCourse.courseRunCode}</p>
+              </div>
+            )}
+            <p className="text-xs md:text-base text-on-surface-secondary break-all max-w-3xl">{checkinUrl}</p>
           </div>
-          {selectedCourse?.courseRunCode && <p className="text-base md:text-xl text-white font-medium">Class {selectedCourse.courseRunCode}</p>}
-          <p className="text-xs md:text-sm text-muted break-all text-center">{checkinUrl}</p>
+        </div>
+      )}
+
+      {/* Sign as Trainer: the trainer's signature for the selected session (prints on the attendance sheet) */}
+      {signOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4" onClick={() => setSignOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trainer-sign-title"
+            className="relative w-full max-w-lg rounded-2xl border border-default bg-surface shadow-2xl p-6 space-y-4"
+            onClick={e => e.stopPropagation()}
+          >
+            <div>
+              <h3 id="trainer-sign-title" className="text-lg font-bold text-on-surface">Sign as Trainer</h3>
+              <p className="text-sm text-on-surface-secondary">{selectedSessionLabel}{selectedCourse?.courseRunCode ? ` · Class ${selectedCourse.courseRunCode}` : ''}</p>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span id="trainer-sig-label" className="text-sm font-semibold text-on-surface">Signature</span>
+                <button type="button" onClick={() => signPad.current?.clear()} className="text-sm text-primary hover:underline">Clear</button>
+              </div>
+              <SignaturePad padRef={signPad} id="trainer-sig" className="h-44" invalid={!!signError} onInk={() => setSignError(null)} />
+              <p id="trainer-sig-hint" className={`text-xs mt-1 ${signError ? 'text-danger' : 'text-muted'}`}>
+                {signError || 'Sign with your finger, stylus or mouse. It replaces any earlier trainer signature for this session.'}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setSignOpen(false)} className="px-4 py-2 rounded-lg border border-default text-sm font-medium text-on-surface hover:bg-surface-elevated transition-colors">
+                Cancel
+              </button>
+              <button type="button" onClick={saveTrainerSignature} disabled={signBusy} className="btn btn-primary px-4 py-2 text-sm disabled:opacity-50">
+                {signBusy ? 'Saving…' : 'Save Signature'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

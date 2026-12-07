@@ -1,7 +1,8 @@
 # MMS registration Calendar consolidation
 
-Implementation prepared locally on 2 December 2026. No production deployment,
-Google trigger change, live Calendar mutation or real-recipient message was made.
+Initial implementation deployed on 2 December 2026. The replacement task remains
+disabled and the legacy writer retained pending acceptance. The 3 December
+applicant-invitation update below is prepared locally and has not been deployed.
 
 ## Behaviour
 
@@ -25,35 +26,54 @@ create a learner account, formal enrolment, invoice or payment record.
 
 ## Safety and identity
 
-- Funded bookings require one verified LMS run, compatible date-specific course
-  code, and exact agreement with its teaching-day schedule. Code renewals use the
-  existing course-code resolver.
-- C bookings use exact product/date/time identity and a verified MMS class/event
-  reference where available. Existing MMS-to-LMS links resolve to the same LMS
-  class key. Native C callers without a verified MMS class link are held.
-- LMS sessions on the same teaching date retain the existing one-event-per-day
-  contract, spanning the earliest start and latest finish. No dates are invented
-  from a range. Ambiguous or incomplete schedules remain review items.
-- Group quantities, missing individual emails, unsupported P/TPG/K codes,
-  conflicting identities and transferred bookings remain explicit review items.
-  The Calendar feed purpose includes these legacy code patterns so they are not
-  silently dropped. This does not implement their automatic class mapping.
-- Bound events are reused. Adoption requires an unambiguous verified reference or
-  course-code/time match. Existing RSVP, manual guests, notes and conferences are
-  preserved. Operational managed blocks and another class writer's ownership
-  are protected.
+- The priority is to create/reuse the course-run event and add the supplied
+  application email. Schedule, mode, mapping and enrichment issues are warnings
+  for human follow-up; they do not reject a received booking.
+- Code, normalised course title and start date determine the durable class key,
+  independently of hours, booking end date, delivery mode and enrichment IDs.
+  Native and booking paths use the same key; old mappings/ownership are retained.
+- Funded timing prefers live SSG sessions, spanning the first to last session per
+  teaching day. When SSG is missing/unavailable or the run is not mapped, use
+  booking details and leave Class ID blank. Do not upsert SSG or TMS source data.
+  Exact booking day lists create one event per day; an uncertain range creates
+  one provisional span. Missing hours create an all-day event. Details and review
+  warnings remain recorded for staff. A usable start date and email are required.
+- Physical/Virtual/Hybrid arrangements belong to TIA and need not tally with SSG.
+  Preserve existing event delivery/venue settings. New events use available TIA
+  class/booking details; an unknown mode is left unspecified, not invented.
+- Group quantities invite the supplied booking address. The MMS Calendar feed
+  exposes that address, while other consumers retain the old individual-only
+  contract. P/TPG/K and other supported legacy feed codes can create provisional
+  events. A transfer uses its current assignment; old-event removal is left for
+  human rectification instead of blocking the new invitation.
+- Reuse a valid durable mapping first. Otherwise choose the oldest-created
+  matching code/title/class-start event, with event ID as a stable tie-breaker.
+  Flag duplicate events without deleting them or withholding the invitation.
+  Recurring matches read the actual parent start date. A mismatching mapping is
+  flagged and the correct class event sought/created; run-label discrepancies on
+  an otherwise matching event do not block adding a guest.
+- Guest-only updates may attach an applicant to an existing matching event owned
+  by another writer. They preserve its basic fields, notes and conferences. The
+  paused operational-reconciliation project is not resumed.
 - Inserts reserve deterministic IDs before Google writes. Failed inventories,
   unknown outcomes and conditional conflicts do not trigger blind duplicate
   inserts or invitation resends.
-- Owned basic fields can follow an authoritative change only when the remote
-  fields still match their saved prior snapshot. Individual booking choices
-  cannot change shared class delivery/venue settings. Independent edits are held.
-  Native source fingerprints are checked under the class lock and after writes.
+- SSG time corrections can update existing matching events; guest additions do
+  not depend on reconciling independent class details. Native-only operations
+  retain their source-fingerprint checks. Invitation processing uses the observed
+  source snapshot without making another SSG outage a barrier to adding a guest.
+  Conditional Google versions, complete guest inventory and readback remain required.
 - Explicit cancellation removes only a recorded integration-added guest, after
   checking other MMS bookings and canonical native class membership. A missing
   source record, refund or unpaid balance is not an automatic withdrawal.
-- Historical receipts are visible review items. A booking that changes class
-  identity is held for review instead of rescheduling a shared class.
+- Completed invitations with warnings are stored as applied and exposed in the
+  status review list; they are not endlessly retried. New pending applications
+  are selected before old errors/reviews, with current/future dates and recent
+  source changes prioritised. Old correctable failures rotate by last attempt.
+- Enrichment errors (including C1407) and conference conflicts are recorded in
+  the run report as human-review outcomes, not basic invitation errors. Even a
+  thrown enrichment failure cannot roll back applied invitations. Auxiliary
+  spreadsheet failures remain separately pending.
 
 ## Private configuration
 
@@ -90,6 +110,12 @@ Illustrative structure only; do not commit a filled copy:
 the reviewed cutover/backfill scope. The incremental scan has fixed page bounds;
 an independent, bounded daily item sweep catches changes to old/native facts.
 Receipts are committed before their cursor advances.
+
+The daily item sweep advances through historical rows without newly inviting
+expired bookings outside `since`. It includes source changes since the cutover
+and current/future course runs, including an old booking's current transfer
+assignment. Historical rows outside that scope do not enter the invitation or
+auxiliary-email queues.
 
 `legacyWritersRetired=false` permits preview but blocks execution. Change it only
 after recording the actual old-writer cutover for the exact Calendar scope.
@@ -147,8 +173,9 @@ Required MMS configuration:
   direct/manual calls as well as cron. A different Calendar keeps its owner;
   an activated fence with no Calendar ID is held.
 
-The feed tolerates absent optional transfer/registration tables. It uses those
-facts when present, and holds transferred/conflicting registrations for review.
+The feed tolerates absent optional transfer/registration tables. Current transfer
+assignments supply retained session metadata when present; source warnings remain
+visible without withholding a usable booking invitation.
 
 ## Cutover and rollback checklist
 
@@ -169,8 +196,10 @@ facts when present, and holds transferred/conflicting registrations for review.
    venues through explicit overrides where the source has no selected venue.
    Confirm the owner of virtual C-course rooms: the unchanged enrichment process
    creates Meet only for verified numeric Course Run IDs.
-5. Preview against real source/event data. Resolve duplicate/conflicting event
-   matches and document review dispositions. Compare actual session times.
+5. Preview against real source/event data. Verify that each usable application
+   gets a canonical event/guest operation even when enrichment needs review.
+   Record duplicate/conflicting event details for human rectification, confirm
+   fallback schedules and ensure existing guests, notes and Meet are preserved.
 6. Record and disable the old `detectNewOrders` and historical sweep writers for
    the pilot scope, and activate the matching MMS writer fence. Do not remove
    source or archive the project yet. Trigger changes require their own access.
@@ -186,4 +215,5 @@ uncertain Google/mail/sheet effects, retain all mappings/receipts and existing
 events, then restore only the recorded previous writer configuration for that
 scope. Do not blindly replay invitations or turn on every old writer.
 
-Production publication, deployment and trigger operations have not been done.
+The 3 December identity/timing update still requires release and production preview.
+The previous decision to keep old writers active until acceptance remains in force.

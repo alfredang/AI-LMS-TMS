@@ -718,8 +718,10 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Function to update URL when state changes
   const updateURL = useCallback((view?: View, courseId?: string, runId?: string) => {
     const newQuery: any = { ...router.query };
-    // Leaving Assessment Grading for a page/class: drop its selected class
+    // Leaving Assessment Grading / E-Attendance for a page/class: drop their selected class
     delete newQuery.gradingRunId;
+    delete newQuery.attendanceRunId;
+    delete newQuery.attendanceSessionId;
 
     // Update view in URL
     if (view) {
@@ -869,8 +871,10 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newQuery: any = { ...router.query, trainerPage: page };
     delete newQuery.courseId;
     delete newQuery.runId;
-    // The grading page's selected class belongs to that page only
+    // The grading and E-Attendance pages' selected class belongs to that page only
     delete newQuery.gradingRunId;
+    delete newQuery.attendanceRunId;
+    delete newQuery.attendanceSessionId;
     // Clear stale view param so profile view doesn't persist
     delete newQuery.view;
     pushQueryIfDifferent(newQuery);
@@ -1098,6 +1102,19 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEditingCourse(null);
     setCourseEditMode(null);
     setEditingCourseRun(null);
+    // Each role opens on its home page (Trainer → My Classes). Without this the
+    // Trainer layout reopened the last trainerPage (e.g. Assessment Grading's
+    // "Select a Class You Teach") left over from an earlier visit.
+    setAdminPage(AdminPage.Dashboard);
+    setTrainerPage(TrainerPage.MyClasses);
+    setDeveloperPage(DeveloperPage.Dashboard);
+    // Drop the previous role's page/class from the URL so a refresh or the
+    // route-change sync does not restore it into the new role.
+    const roleQuery: Record<string, any> = { ...router.query };
+    for (const key of ['view', 'courseId', 'runId', 'courseRunId', 'adminPage', 'trainerPage', 'developerPage', 'gradingRunId', 'attendanceRunId', 'attendanceSessionId']) {
+      delete roleQuery[key];
+    }
+    pushQueryIfDifferent(roleQuery);
 
     // Trigger profile refresh after role change
     try {
@@ -1112,7 +1129,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (error) {
       console.error('❌ LmsContext: Failed to refresh data after role change:', error);
     }
-  }, [userRoles]);
+  }, [userRoles, router, pushQueryIfDifferent]);
 
   // Legacy handler for setRole (used internally)
   const handleRoleChange = useCallback(async (newRole: UserRole) => {
