@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { maskNricFirstDigits } from '@utils/index';
@@ -29,7 +30,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const runRes = await pool.query(
       `SELECT cr.id, cr.course_run_id, cr.start_date, cr.end_date, cr.class_type,
               cr.assigned_trainer_name, cr.assigned_trainer_email, cr.tpg_assigned_trainer_name,
-              c.title AS course_title, c.course_code
+              c.title AS course_title, c.course_code,
+              ${RUN_COURSE_CODE_SQL} AS ssg_course_code
        FROM course_run cr
        LEFT JOIN course c ON c.id = cr.course_id
        WHERE cr.id = $1`,
@@ -141,6 +143,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           courseRunId: run.course_run_id,
           courseTitle: run.course_title,
           courseCode: run.course_code,
+          // The code the run is published under on SSG (what the SSG attendance API takes)
+          ssgCourseCode: run.ssg_course_code || run.course_code,
           startDate: run.start_date,
           endDate: run.end_date,
           classType: run.class_type,

@@ -26,6 +26,7 @@ import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
 import QuizQrOverlay, { MyQuizQrOverlay } from './QuizQrOverlay';
 import { AssessmentUploadZone, AssessmentUploadState, UploadSuccessAlert, runAssessmentUpload } from './learner/AssessmentUploadZone';
+import { TRAQOM_SURVEY_URL, traqomScanPath } from '../lib/traqom/scanLink';
 
 // --- Types (assuming these exist in your project) ---
 interface Topic {
@@ -2661,8 +2662,6 @@ export const CourseDetail: React.FC = () => {
     const completedSubtopicsSet = new Set(completedSubtopics);
     const completedTopicsSet = new Set(completedTopics);
 
-    const traqomSurveyLink = 'https://ssgtraqom.qualtrics.com/jfe/form/SV_3K9i7rTJ9OLsauW?Q_CHL=qr';
-    const traqomQrCodeUrl = '/qr_codes/traqom_survey_qr_code.png';
     // Certificate Delivery card now points to the customizable feedback form.
     // Admin can override the URL via training_provider.feedback_form_external_link.
     // The QR must point at the SAME class whose title/code/dates are shown on this page.
@@ -2681,6 +2680,15 @@ export const CourseDetail: React.FC = () => {
         || trainingProviderProfile?.certificateDeliveryLink
         || 'https://goo.gl/R2eumq';
     const certDeliveryQrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(certDeliveryLink)}`;
+    // TRAQOM: the QR and Open Link go through /traqom/<class UUID>, which ticks TQ on the
+    // trainer's grading roster for the learner who scanned it and then redirects to the SSG
+    // survey (lib/traqom/scan.ts). Without the class UUID, link straight to the survey.
+    const traqomRunUuid = effectiveDetail?.courseRunUuid
+        || (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedCourse?.courseRunId || '') ? selectedCourse!.courseRunId : '');
+    const traqomSurveyLink = traqomRunUuid ? `${origin}${traqomScanPath(traqomRunUuid)}` : TRAQOM_SURVEY_URL;
+    const traqomQrCodeUrl = traqomRunUuid
+        ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(traqomSurveyLink)}`
+        : '/qr_codes/traqom_survey_qr_code.png';
 
     const attendanceLink = convertedCourse.daId ? `https://www.myskillsfuture.gov.sg/api/take-attendance/${convertedCourse.daId}` : null;
     // const attendanceQrCodeUrl = attendanceLink ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(attendanceLink)}` : null;
@@ -3599,7 +3607,7 @@ export const CourseDetail: React.FC = () => {
                                             {
                                                 title: 'TRAQOM Survey',
                                                 titleClass: 'text-teal-300',
-                                                src: traqomQrCodeUrl,
+                                                src: traqomQrCodeUrl.replace('size=200x200', 'size=1000x1000'),
                                                 link: traqomSurveyLink,
                                                 ref: convertedCourse.courseRunId ? `Course Run ID: ${convertedCourse.courseRunId}` : '',
                                             },

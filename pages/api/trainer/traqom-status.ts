@@ -5,7 +5,8 @@ import pool from '../../../lib/db';
 
 // Manual TRAQOM tick from the trainer's Student Grading Roster.
 // SSG exposes only "survey sent" on the attendance feed, never per-learner
-// completion, so the trainer confirms it here.
+// completion. TQ is ticked automatically when the learner scans the class's
+// TRAQOM QR (lib/traqom/scan.ts); the trainer confirms or corrects it here.
 async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method !== 'POST') {
         return res.status(405).json({ message: 'Method Not Allowed' });

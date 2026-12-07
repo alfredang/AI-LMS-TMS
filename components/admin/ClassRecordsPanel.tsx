@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon, IconName } from '../ui/Icon';
+import ClassSessionCheck from './ClassSessionCheck';
 
 /**
  * A class's records for back-office staff, shown in the Completed Classes expanded
  * row, in Class Detail → Class Records, and in the Ongoing Classes expanded row
- * (the learners from 1 PM on the first day, the downloads from 7 PM on the last):
+ * (the downloads from 7 PM on the last day):
  *   - Signed Attendance Sheet (PDF)       /api/trainer/attendance-sheet?format=pdf
  *   - Signed ASRs of the class (one PDF)  /api/assessments/summary-record-download
  *   - ASR Folder Link (each learner's signed ASR on Google Drive)
- *   - the trainers and every learner in the class (/api/admin/class-records)
+ *   - the trainers, then the class's sessions as tabs with each session's SSG
+ *     E-Attendance Check (ClassSessionCheck), then every learner in the class
+ *     (/api/admin/class-records)
  */
 
 interface ClassRecordsLearner {
@@ -25,6 +28,7 @@ interface ClassRecordsLearner {
 }
 
 interface ClassRecords {
+  courseRun: { courseRunId: string | null; courseCode: string | null; ssgCourseCode?: string | null };
   trainers: { name: string; email: string | null; source: 'Local' | 'TPG' }[];
   sessions: { total: number; withAttendance: number };
   learners: ClassRecordsLearner[];
@@ -238,6 +242,13 @@ const ClassRecordsPanel: React.FC<{
           learner {data.asr.learnerSigned}/{data.asr.total} · trainer {data.asr.trainerSigned}/{data.asr.total}
         </div>
       </div>
+
+      {/* Sessions: tabs + the open session's three numbers */}
+      <ClassSessionCheck
+        courseRunUuid={courseRunUuid}
+        courseRunCode={data.courseRun?.courseRunId || null}
+        courseCode={data.courseRun?.ssgCourseCode || data.courseRun?.courseCode || null}
+      />
 
       {/* Learners */}
       {data.learners.length === 0 ? (

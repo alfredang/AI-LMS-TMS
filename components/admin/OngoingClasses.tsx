@@ -710,7 +710,7 @@ const OngoingClasses: React.FC = () => {
                     {expandedSessionsId.has(classItem.id) && (
                     <tr className="bg-surface-elevated border-b dark:border-gray-700">
                       <td colSpan={11} className="px-6 py-4">
-                        <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
+                        <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} showRefresh />
                       </td>
                     </tr>
                     )}
