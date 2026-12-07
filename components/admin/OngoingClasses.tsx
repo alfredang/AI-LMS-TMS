@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { ONGOING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -77,13 +78,12 @@ const OngoingClasses: React.FC = () => {
   const [courseCode, setCourseCode] = useState('');
   const [courseRunId, setCourseRunId] = useState('');
   const [selectedTrainer, setSelectedTrainer] = useState('');
-  // Default to 'ActiveOnly' (Pending + Confirmed) so the Ongoing Classes
-  // list doesn't clutter with cancelled runs. Admins can switch to 'all'
-  // from the Advanced Filters dropdown to include cancelled classes.
-  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>('ActiveOnly');
+  // Default view (lib/class/classListDefaults.ts): Confirmed classes with learners, the
+  // number the Class Management card shows. Advanced Filters widen it.
+  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(ONGOING_LIST_DEFAULTS.classStatus);
   const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
   const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(ONGOING_LIST_DEFAULTS.learnerFilter);
   const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
   const [startDateFrom, setStartDateFrom] = useState('');
   const [endDateUntil, setEndDateUntil] = useState('');
@@ -277,10 +277,10 @@ const OngoingClasses: React.FC = () => {
     setSelectedTrainer('');
     // Reset to the default view (Pending + Confirmed), not 'all' — 'all'
     // would surface cancelled runs which admins usually don't want to see.
-    setSelectedClassStatus('ActiveOnly');
+    setSelectedClassStatus(ONGOING_LIST_DEFAULTS.classStatus);
     setSelectedClassType('all');
     setSelectedCourseType('all');
-    setSelectedLearnerFilter('withLearners');
+    setSelectedLearnerFilter(ONGOING_LIST_DEFAULTS.learnerFilter);
     setSelectedTrainerAssignmentFilter('all');
     setStartDateFrom('');
     setEndDateUntil('');
@@ -552,7 +552,7 @@ const OngoingClasses: React.FC = () => {
             <Icon name={IconName.BookOpen} className="w-12 h-12 text-muted mx-auto mb-4" />
             <h3 className="text-lg font-medium text-on-surface mb-2">No ongoing classes found</h3>
             <p className="text-muted mb-6">
-              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || (selectedClassStatus !== 'all' && selectedClassStatus !== 'ActiveOnly') || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
+              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== ONGOING_LIST_DEFAULTS.classStatus || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
                 ? "No classes match your current search criteria."
                 : "There are no ongoing classes in the system yet."}
             </p>
@@ -710,7 +710,7 @@ const OngoingClasses: React.FC = () => {
                     {expandedSessionsId.has(classItem.id) && (
                     <tr className="bg-surface-elevated border-b dark:border-gray-700">
                       <td colSpan={11} className="px-6 py-4">
-                        <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDateText} endDateText={classItem.endDateText} rosterFromFirstDayAfternoon />
+                        <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                       </td>
                     </tr>
                     )}

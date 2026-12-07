@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classHasLearnersSql } from '@lib/class/classListDefaults';
 import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
@@ -157,9 +158,9 @@ async function handler(
     }
 
     if (learnerFilter === 'withLearners') {
-      whereConditions.push(`EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
+      whereConditions.push(classHasLearnersSql('cr'));
     } else if (learnerFilter === 'noLearners') {
-      whereConditions.push(`NOT EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
+      whereConditions.push(`NOT ${classHasLearnersSql('cr')}`);
     }
 
     // Assessments done = the class has learners (classMemberSql: the one rule for who is
@@ -337,7 +338,7 @@ async function handler(
         GROUP BY course_run_id
       ) trainee_count ON cr.id = trainee_count.course_run_id
       WHERE ${whereClause}
-      ORDER BY cr.start_date DESC NULLS LAST, cr.end_date DESC NULLS LAST
+      ORDER BY cr.end_date DESC NULLS LAST, cr.start_date DESC NULLS LAST, cr.course_run_id DESC
       LIMIT $${paramCounter} OFFSET $${paramCounter + 1}
     `;
 

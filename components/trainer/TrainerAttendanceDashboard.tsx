@@ -342,6 +342,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinFirst, setCheckinFirst]                = useState(false);
   // 'trainer': the Trainer Check In QR, which the trainer scans with their own phone to sign.
   const [checkinAs, setCheckinAs]                      = useState<'learner' | 'trainer'>('learner');
+  // The class WhatsApp group (class page → WhatsApp Group, lib/class/whatsappGroup.ts): its QR shows
+  // beside the learners' Manual Attendance QR in the full-screen view.
+  const [waGroupLink, setWaGroupLink]                  = useState<string | null>(null);
   const checkinTitle = checkinAs === 'trainer' ? 'Trainer Check In'
     : checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
   // Manual Attendance signatures of the selected session + sheet downloads
@@ -510,6 +513,19 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [checkinZoom, checkinOpen]);
+
+  // Re-read the class's WhatsApp group link each time a check-in QR opens (the trainer may have
+  // just set it on the class page).
+  useEffect(() => {
+    const runId = selectedCourse?.courseRunId;
+    if (!checkinOpen || !runId) return;
+    let cancelled = false;
+    fetch(`/api/trainer/class-whatsapp-group?courseRunId=${encodeURIComponent(runId)}`)
+      .then(r => r.json())
+      .then(j => { if (!cancelled) setWaGroupLink(j?.success && j.link ? j.link : null); })
+      .catch(() => { if (!cancelled) setWaGroupLink(null); });
+    return () => { cancelled = true; };
+  }, [checkinOpen, selectedCourse?.courseRunId]);
 
   // Admin: fetch ongoing classes once for the dropdown
   useEffect(() => {
@@ -3336,10 +3352,34 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
             {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
             <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-            <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', height: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', imageRendering: 'pixelated' }} />
-            </div>
+            {(() => {
+              // With a class WhatsApp group, its QR stands beside the attendance QR (learners' QR only).
+              const wa = checkinAs === 'learner' ? waGroupLink : null;
+              const qrSize = wa
+                ? (checkinSplit ? 'min(44vh, 23vw)' : 'min(46vh, 40vw)')
+                : (checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)');
+              const waSize = checkinSplit ? 'min(32vh, 16vw)' : 'min(36vh, 28vw)';
+              return (
+                <div className={`flex items-center justify-center ${checkinSplit ? 'gap-4' : 'gap-6 md:gap-10'}`}>
+                  <div className="flex flex-col items-center gap-2">
+                    {wa && <p className={`${checkinSplit ? 'text-base md:text-lg' : 'text-lg md:text-2xl'} font-bold text-on-surface`}>Scan to Check In</p>}
+                    <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: qrSize, height: qrSize, imageRendering: 'pixelated' }} />
+                    </div>
+                  </div>
+                  {wa && (
+                    <div className="flex flex-col items-center gap-2">
+                      <p className={`${checkinSplit ? 'text-base md:text-lg' : 'text-lg md:text-2xl'} font-bold text-success`}>Join Class WhatsApp Group</p>
+                      <div className="p-3 md:p-4 rounded-3xl border-4 border-success shadow-xl" style={{ background: '#ffffff' }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={qrSrc(wa, 800)} alt="Class WhatsApp group QR code" style={{ width: waSize, height: waSize, imageRendering: 'pixelated' }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {selectedCourse?.courseRunCode && (
               <div className="rounded-2xl border-4 border-primary bg-surface px-8 py-2">
                 <p className="text-sm md:text-xl font-semibold tracking-widest uppercase text-on-surface">Course Run ID</p>

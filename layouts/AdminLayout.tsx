@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/urlHelpers';
+import { COMPLETED_LIST_DEFAULTS, ONGOING_LIST_DEFAULTS, UPCOMING_LIST_DEFAULTS, defaultListQuery } from '@lib/class/classListDefaults';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { useAppVersion } from '@hooks/useAppVersion';
@@ -91,28 +92,33 @@ interface ManagementDashboardProps {
 const ManagementDashboard: React.FC<ManagementDashboardProps> = ({ type }) => {
   const { setAdminPage } = useLms();
 
-  // Class Management (top nav): the three class lists, each with its class count
-  // (/api/admin/statistics: ongoing and upcoming exclude Cancelled; past counts only Confirmed completed classes).
-  const [classCounts, setClassCounts] = useState<{ ongoing: number; upcoming: number; completed: number } | null>(null);
+  // Class Management (top nav): the three class lists, each with the number its list
+  // shows when it opens: the list's own API with its default filters
+  // (lib/class/classListDefaults.ts), read from the same headline figure.
+  const [classCounts, setClassCounts] = useState<{ ongoing?: number; upcoming?: number; completed?: number }>({});
   useEffect(() => {
     if (type !== 'class') return;
     let cancelled = false;
-    fetch(getApiUrl('/api/admin/statistics'))
-      .then(r => r.json())
-      .then(json => {
-        if (cancelled || !json?.success) return;
-        setClassCounts({ ongoing: json.data.ongoingClasses, upcoming: json.data.upcomingClasses, completed: json.data.completedConfirmedClasses });
-      })
-      .catch(() => {});
+    const count = (path: string, defaults: Record<string, string>, pick: (data: any) => unknown, key: 'ongoing' | 'upcoming' | 'completed') =>
+      fetch(getApiUrl(`${path}?${defaultListQuery(defaults)}`))
+        .then(r => r.json())
+        .then(json => {
+          const n = Number(json?.success ? pick(json.data) : NaN);
+          if (!cancelled && Number.isFinite(n)) setClassCounts(prev => ({ ...prev, [key]: n }));
+        })
+        .catch(() => {});
+    count('/api/admin/ongoing-classes', ONGOING_LIST_DEFAULTS, d => d?.statistics?.ongoingClassesFound, 'ongoing');
+    count('/api/admin/upcoming-classes', UPCOMING_LIST_DEFAULTS, d => d?.stats?.totalClasses, 'upcoming');
+    count('/api/admin/completed-classes', COMPLETED_LIST_DEFAULTS, d => d?.statistics?.completedClassesFound, 'completed');
     return () => { cancelled = true; };
   }, [type]);
   const countText = (n: number | undefined, one: string, many: string) =>
     n === undefined ? 'Loading…' : `${n.toLocaleString('en-SG')} ${n === 1 ? one : many}`;
 
   const classManagementLinks: NavBoxProps[] = [
-    { title: "Ongoing Classes", description: countText(classCounts?.ongoing, 'ongoing class today', 'ongoing classes today'), icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
-    { title: "Upcoming Classes", description: countText(classCounts?.upcoming, 'upcoming class', 'upcoming classes'), icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
-    { title: "Completed Classes", description: countText(classCounts?.completed, 'confirmed past class', 'confirmed past classes'), icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
+    { title: "Ongoing Classes", description: countText(classCounts.ongoing, 'confirmed ongoing class', 'confirmed ongoing classes'), icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
+    { title: "Upcoming Classes", description: countText(classCounts.upcoming, 'upcoming class in the next 30 days', 'upcoming classes in the next 30 days'), icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
+    { title: "Completed Classes", description: countText(classCounts.completed, 'completed class', 'completed classes'), icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
   ];
 
   const tpgManagementLinks: NavBoxProps[] = [

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import ReactDOM from 'react-dom';
 import { useLms } from '@contexts/LmsContext';
 import { Card } from './ui/Card';
@@ -342,12 +343,12 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     // Default to 'ActiveOnly' (Pending + Confirmed) so the Upcoming Classes
     // list doesn't clutter with cancelled runs. Admins can switch to 'all' or
     // 'Cancelled' from the Advanced Filters dropdown to see cancelled classes.
-    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>('ActiveOnly');
+    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(UPCOMING_LIST_DEFAULTS.classStatus);
     const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
     const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(UPCOMING_LIST_DEFAULTS.learnerFilter);
     const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
-    const [selectedUpcomingWindow, setSelectedUpcomingWindow] = useState<'30' | '60' | '90' | 'custom'>('30');
+    const [selectedUpcomingWindow, setSelectedUpcomingWindow] = useState<'30' | '60' | '90' | 'custom'>(UPCOMING_LIST_DEFAULTS.thresholdDays);
     const [customUpcomingWindowDays, setCustomUpcomingWindowDays] = useState('');
     const [debouncedCustomUpcomingWindowDays, setDebouncedCustomUpcomingWindowDays] = useState('');
     const [startDateFrom, setStartDateFrom] = useState('');
@@ -633,14 +634,14 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setSelectedTrainer('');
         // Reset to the default view (Pending + Confirmed), not 'all' —
         // 'all' would surface cancelled runs which admins usually don't want.
-        setSelectedClassStatus('ActiveOnly');
+        setSelectedClassStatus(UPCOMING_LIST_DEFAULTS.classStatus);
         setSelectedClassType('all');
         setSelectedCourseType('all');
-        setSelectedLearnerFilter('withLearners');
+        setSelectedLearnerFilter(UPCOMING_LIST_DEFAULTS.learnerFilter);
         setSelectedTrainerAssignmentFilter('all');
         setAttentionOnly(false);
         setAttentionType('all');
-        setSelectedUpcomingWindow('30');
+        setSelectedUpcomingWindow(UPCOMING_LIST_DEFAULTS.thresholdDays);
         setCustomUpcomingWindowDays('');
         setDebouncedCustomUpcomingWindowDays('');
         setStartDateFrom('');
@@ -1493,7 +1494,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             {expandedSessionsId.has(classItem.id) && (
                                             <tr className="bg-surface-elevated border-b dark:border-gray-700">
                                                 <td colSpan={13} className="px-6 py-4">
-                                                    <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDateText} endDateText={classItem.endDateText} />
+                                                    <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                                 </td>
                                             </tr>
                                             )}
@@ -1707,7 +1708,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         {expandedSessionsId.has(classItem.id) && (
                                         <tr className="bg-surface-elevated border-b dark:border-gray-700">
                                             <td colSpan={14} className="px-6 py-4">
-                                                <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDateText} endDateText={classItem.endDateText} />
+                                                <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                             </td>
                                         </tr>
                                         )}

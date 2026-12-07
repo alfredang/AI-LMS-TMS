@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { COMPLETED_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -93,12 +94,12 @@ const CompletedClasses: React.FC = () => {
   const [courseCode, setCourseCode] = useState('');
   const [courseRunId, setCourseRunId] = useState('');
   const [selectedTrainer, setSelectedTrainer] = useState('');
-  // Default view: Confirmed classes whose assessments are all done.
-  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>('Confirmed');
-  const [selectedAssessmentFilter, setSelectedAssessmentFilter] = useState<'all' | 'done' | 'notDone'>('done');
+  // Default view: every Confirmed class with learners that has ended (COMPLETED_LIST_DEFAULTS).
+  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>(COMPLETED_LIST_DEFAULTS.classStatus);
+  const [selectedAssessmentFilter, setSelectedAssessmentFilter] = useState<'all' | 'done' | 'notDone'>(COMPLETED_LIST_DEFAULTS.assessmentFilter);
   const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
   const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(COMPLETED_LIST_DEFAULTS.learnerFilter);
   const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
   const [startDateFrom, setStartDateFrom] = useState('');
   const [endDateUntil, setEndDateUntil] = useState('');
@@ -276,11 +277,11 @@ const CompletedClasses: React.FC = () => {
     setCourseCode('');
     setCourseRunId('');
     setSelectedTrainer('');
-    setSelectedClassStatus('Confirmed');
-    setSelectedAssessmentFilter('done');
+    setSelectedClassStatus(COMPLETED_LIST_DEFAULTS.classStatus);
+    setSelectedAssessmentFilter(COMPLETED_LIST_DEFAULTS.assessmentFilter);
     setSelectedClassType('all');
     setSelectedCourseType('all');
-    setSelectedLearnerFilter('withLearners');
+    setSelectedLearnerFilter(COMPLETED_LIST_DEFAULTS.learnerFilter);
     setSelectedTrainerAssignmentFilter('all');
     setStartDateFrom('');
     setEndDateUntil('');
@@ -778,7 +779,7 @@ const CompletedClasses: React.FC = () => {
             <Icon name={IconName.CheckCircle} className="w-12 h-12 text-muted mx-auto mb-4" />
             <h3 className="text-lg font-medium text-on-surface mb-2">No completed classes found</h3>
             <p className="text-muted mb-6">
-              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== 'Confirmed' || selectedAssessmentFilter !== 'done' || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
+              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== COMPLETED_LIST_DEFAULTS.classStatus || selectedAssessmentFilter !== COMPLETED_LIST_DEFAULTS.assessmentFilter || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== COMPLETED_LIST_DEFAULTS.learnerFilter || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
                 ? "No classes match your current search criteria."
                 : "There are no completed classes in the system yet."}
             </p>
@@ -875,7 +876,7 @@ const CompletedClasses: React.FC = () => {
                     {expandedIds.has(classItem.id) && (
                       <tr className="bg-surface-elevated border-b border-default">
                         <td colSpan={11} className="px-6 py-4">
-                          <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDate} endDateText={classItem.endDate} />
+                          <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDate} />
                         </td>
                       </tr>
                     )}
