@@ -6,7 +6,7 @@ import { Icon, IconName } from '../ui/Icon';
 import { useLms } from '@contexts/LmsContext';
 import { authService } from '@lib/services/authService';
 import { AdminPage } from '@app-types';
-import ClassRecordsPanel from './ClassRecordsPanel';
+import ClassExpandedRecords from './ClassExpandedRecords';
 
 interface CompletedClass {
   id: string;
@@ -76,18 +76,6 @@ const CompletedClasses: React.FC = () => {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  // The table is wider than the screen; size an expanded panel to the visible part of it.
-  const tableWrapRef = useRef<HTMLDivElement>(null);
-  const [wrapWidth, setWrapWidth] = useState(0);
-  useEffect(() => {
-    const el = tableWrapRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setWrapWidth(el.clientWidth));
-    ro.observe(el);
-    setWrapWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, [loading, completedClasses.length]);
-
   // Sync from SSG modal state
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [syncInput, setSyncInput] = useState('');
@@ -797,7 +785,7 @@ const CompletedClasses: React.FC = () => {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto" ref={tableWrapRef}>
+            <div className="overflow-x-auto">
               <table className="divide-y divide-default" style={{ tableLayout: 'fixed', width: '1890px' }}>
                 <colgroup>
                   <col style={{ width: '130px' }} />
@@ -886,11 +874,8 @@ const CompletedClasses: React.FC = () => {
                     </tr>
                     {expandedIds.has(classItem.id) && (
                       <tr className="bg-surface-elevated border-b border-default">
-                        {/* sticky-left so the panel stays in view on the wide, scrolling table */}
                         <td colSpan={11} className="px-6 py-4">
-                          <div className="sticky left-6" style={{ maxWidth: wrapWidth ? `${wrapWidth - 48}px` : undefined }}>
-                            <ClassRecordsPanel courseRunUuid={classItem.id} compact />
-                          </div>
+                          <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDate} endDateText={classItem.endDate} />
                         </td>
                       </tr>
                     )}

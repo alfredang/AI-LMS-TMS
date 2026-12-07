@@ -190,7 +190,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
     };
 
     // "Class Management" and its "Classes" group open the same hub as the top bar:
-    // the Current, Upcoming and Completed Classes cards.
+    // the Ongoing, Upcoming and Completed Classes cards.
     const openClassManagementHub = () => {
         setSelectedCourse(null);
         setEditingCourse(null);
@@ -277,15 +277,13 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
 
             <NavItem page={AdminPage.Calendar} label="View Calendar" icon={IconName.Calendar} />
 
-            <NavItem page={AdminPage.RescheduleCancel} label="Reschedule & Cancel" icon={IconName.Calendar} />
-
             <NavSection title="Class Management" icon={IconName.Briefcase} collapsed={collapsed} isOpen={openSections.classManagement} onToggle={() => toggleSection('classManagement')} onSelect={openClassManagementHub} active={isClassManagementHub}>
-                <NavItem page={AdminPage.MasterList} label="Master List" isSubItem />
                 <SubSection title="Classes" isOpen={openSections.cmClasses} onToggle={() => toggleSection('cmClasses')} onSelect={openClassManagementHub} active={isClassManagementHub}>
                     <NavItem page={AdminPage.OngoingClasses} label="Ongoing Classes" isSubItem />
                     <NavItem page={AdminPage.UpcomingClasses} label="Upcoming Classes" isSubItem />
                     <NavItem page={AdminPage.CompletedClasses} label="Completed Classes" isSubItem />
                 </SubSection>
+                <NavItem page={AdminPage.MasterList} label="Master List" isSubItem />
                 <SubSection title="Learners / Trainers" isOpen={openSections.cmLearnersTrainers} onToggle={() => toggleSection('cmLearnersTrainers')}>
                     <NavItem page={AdminPage.AssignTrainer} label="Assign Trainer" isSubItem />
                     <NavItem page={AdminPage.ViewLearners} label="View Learners" isSubItem />
@@ -294,6 +292,8 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                     <NavItem page={AdminPage.SearchTrainers} label="Search Trainers" isSubItem />
                 </SubSection>
             </NavSection>
+
+            <NavItem page={AdminPage.RescheduleCancel} label="Reschedule & Cancel" icon={IconName.Calendar} />
 
             <NavSection title="Direct Application" icon={IconName.FileText} collapsed={collapsed} isOpen={openSections.directApplication} onToggle={() => toggleSection('directApplication')}>
                 <NavItem page={AdminPage.RetrieveDirectApplication} label="Retrieve Direct Application" isSubItem />

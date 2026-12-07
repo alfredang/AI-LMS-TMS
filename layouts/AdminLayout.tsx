@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getApiUrl } from '@/lib/urlHelpers';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { useAppVersion } from '@hooks/useAppVersion';
@@ -90,11 +91,28 @@ interface ManagementDashboardProps {
 const ManagementDashboard: React.FC<ManagementDashboardProps> = ({ type }) => {
   const { setAdminPage } = useLms();
 
-  // Class Management (top nav): the three class lists.
+  // Class Management (top nav): the three class lists, each with its class count
+  // (/api/admin/statistics: ongoing and upcoming exclude Cancelled; past counts only Confirmed completed classes).
+  const [classCounts, setClassCounts] = useState<{ ongoing: number; upcoming: number; completed: number } | null>(null);
+  useEffect(() => {
+    if (type !== 'class') return;
+    let cancelled = false;
+    fetch(getApiUrl('/api/admin/statistics'))
+      .then(r => r.json())
+      .then(json => {
+        if (cancelled || !json?.success) return;
+        setClassCounts({ ongoing: json.data.ongoingClasses, upcoming: json.data.upcomingClasses, completed: json.data.completedConfirmedClasses });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [type]);
+  const countText = (n: number | undefined, one: string, many: string) =>
+    n === undefined ? 'Loading…' : `${n.toLocaleString('en-SG')} ${n === 1 ? one : many}`;
+
   const classManagementLinks: NavBoxProps[] = [
-    { title: "Current Classes", description: "Classes in session today.", icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
-    { title: "Upcoming Classes", description: "Classes scheduled to start.", icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
-    { title: "Completed Classes", description: "Past classes and their records.", icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
+    { title: "Ongoing Classes", description: countText(classCounts?.ongoing, 'ongoing class today', 'ongoing classes today'), icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
+    { title: "Upcoming Classes", description: countText(classCounts?.upcoming, 'upcoming class', 'upcoming classes'), icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
+    { title: "Completed Classes", description: countText(classCounts?.completed, 'confirmed past class', 'confirmed past classes'), icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
   ];
 
   const tpgManagementLinks: NavBoxProps[] = [

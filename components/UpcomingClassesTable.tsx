@@ -7,7 +7,7 @@ import { Icon, IconName } from './ui/Icon';
 import { AdminPage } from '@app-types';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
-import { ClassSessionsCard } from './admin/ClassSessionsCard';
+import ClassExpandedRecords from './admin/ClassExpandedRecords';
 
 /**
  * Fixed horizontal scrollbar pinned to the bottom of the viewport.
@@ -244,6 +244,8 @@ interface UpcomingClass {
     digitalAttendanceId: string;
     startDate: string;
     endDate: string;
+    startDateText?: string; // YYYY-MM-DD, the class's first day
+    endDateText?: string; // YYYY-MM-DD, the class's last day
     assignedTrainerTpg: string;
     assignedTrainerTpgEmail: string;
     tpgSyncStatus: string | null;
@@ -422,10 +424,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     // Per-row next trainer overrides (courseRun UUID → selected trainer name)
     const [nextTrainerOverrides, setNextTrainerOverrides] = useState<Record<string, string>>({});
-    // Expandable per-class session card (courseRun UUID keyed)
+    // Rows opened to show the class's records and sessions (courseRun UUID keyed)
     const [expandedSessionsId, setExpandedSessionsId] = useState<Set<string>>(new Set());
-    const [sessionsCache, setSessionsCache] = useState<Record<string, any>>({});
-    const [loadingSessions, setLoadingSessions] = useState<Set<string>>(new Set());
 
     const ITEMS_PER_PAGE = 20;
     const totalUnassignedTrainers = Math.max(stats.totalClasses - stats.totalAssignedLocalClasses, 0);
@@ -528,27 +528,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         }
     };
 
-    // Lazy-load a class's sessions for the expandable session card.
-    const fetchClassSessions = async (courseRunUuid: string) => {
-        setLoadingSessions(prev => new Set(prev).add(courseRunUuid));
-        try {
-            const response = await fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(courseRunUuid)}`));
-            const result = await response.json();
-            if (result.success) setSessionsCache(prev => ({ ...prev, [courseRunUuid]: result }));
-            else console.error('❌ Error fetching sessions:', result.error);
-        } catch (error) {
-            console.error('❌ Error fetching sessions:', error);
-        } finally {
-            setLoadingSessions(prev => { const c = new Set(prev); c.delete(courseRunUuid); return c; });
-        }
-    };
-
     const toggleSessionExpand = (courseRunUuid: string) => {
         setExpandedSessionsId(prev => {
             const next = new Set(prev);
             if (next.has(courseRunUuid)) { next.delete(courseRunUuid); return next; }
             next.add(courseRunUuid);
-            if (!sessionsCache[courseRunUuid]) void fetchClassSessions(courseRunUuid);
             return next;
         });
     };
@@ -1508,12 +1492,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </tr>
                                             {expandedSessionsId.has(classItem.id) && (
                                             <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                                <td colSpan={13} className="px-6 py-3">
-                                                    {loadingSessions.has(classItem.id) ? (
-                                                        <div className="text-sm text-muted">Loading sessions…</div>
-                                                    ) : (
-                                                        <ClassSessionsCard sessions={sessionsCache[classItem.id]?.sessions || []} calendarChecked={sessionsCache[classItem.id]?.calendarChecked} ssgError={sessionsCache[classItem.id]?.ssgError} />
-                                                    )}
+                                                <td colSpan={13} className="px-6 py-4">
+                                                    <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDateText} endDateText={classItem.endDateText} />
                                                 </td>
                                             </tr>
                                             )}
@@ -1726,12 +1706,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         </tr>
                                         {expandedSessionsId.has(classItem.id) && (
                                         <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                            <td colSpan={14} className="px-6 py-3">
-                                                {loadingSessions.has(classItem.id) ? (
-                                                    <div className="text-sm text-muted">Loading sessions…</div>
-                                                ) : (
-                                                    <ClassSessionsCard sessions={sessionsCache[classItem.id]?.sessions || []} calendarChecked={sessionsCache[classItem.id]?.calendarChecked} ssgError={sessionsCache[classItem.id]?.ssgError} />
-                                                )}
+                                            <td colSpan={14} className="px-6 py-4">
+                                                <ClassExpandedRecords courseRunUuid={classItem.id} startDateText={classItem.startDateText} endDateText={classItem.endDateText} />
                                             </td>
                                         </tr>
                                         )}

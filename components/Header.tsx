@@ -271,6 +271,10 @@ const Header: React.FC = () => {
     AdminPage.ApplyNewClaim,
   ];
 
+  // Finance: the TPG Management hub and every TPG page under it.
+  const isFinanceTpgActive = currentView === View.Dashboard && typeof financePage === 'string' && financePage.startsWith('tpg');
+  const centerHubActive = isFinance ? isFinanceTpgActive : isClassManagementActive;
+
   const isAdminPageActive = (item: any) => {
     if (currentView !== View.Admin || !('page' in item)) return false;
     if (item.label === 'Admin Dashboard') return adminPage === AdminPage.Dashboard;
@@ -297,9 +301,9 @@ const Header: React.FC = () => {
       { view: View.Admin, label: 'TPG Management', icon: IconName.DollarSign, page: AdminPage.TpgManagement },
     ],
     [UserRole.Finance]: [
-      { view: View.Finance, label: 'Financial Dashboard', icon: IconName.DollarSign, financePage: 'dashboard' },
-      { view: View.Finance, label: 'TPG Management', icon: IconName.Settings, financePage: 'tpgManagement' },
-      { view: View.Finance, label: 'Claim Management', icon: IconName.ClipboardCheck, financePage: 'claimManagement' },
+      { view: View.Dashboard, label: 'Financial Dashboard', icon: IconName.DollarSign, financePage: 'dashboard' },
+      { view: View.Dashboard, label: 'TPG Management', icon: IconName.Settings, financePage: 'tpgManagement' },
+      { view: View.Dashboard, label: 'Claim Management', icon: IconName.ClipboardCheck, financePage: 'claimManagement' },
     ],
     [UserRole.Payroll]: [],
     [UserRole.TrainingProvider]: [
@@ -328,29 +332,34 @@ const Header: React.FC = () => {
             </span>
           </div>
 
-          {/* Center Section: Admin & Finance get a wide search bar; other roles keep their nav. */}
-          {isAdmin ? (
-            /* Admin: Class Management, then the tenant's mobile app store badges in place of the search bar; the function search stays on ⌘K. */
+          {/* Center Section: Admin and Finance get their hub link and the app store badges (function search on ⌘K); Training Provider a search bar; other roles keep their nav. */}
+          {isAdmin || isFinance ? (
+            /* Admin: Class Management; Finance: TPG Management. Then the tenant's mobile app store badges in place of the search bar; the function search stays on ⌘K. */
             <div className="flex items-center justify-center gap-1.5 px-2">
               <a
                 href="#"
                 onClick={(e) => {
                   e.preventDefault();
+                  if (isFinance) {
+                    setFinancePage('tpgManagement');
+                    handleNavigation(View.Dashboard);
+                    return;
+                  }
                   setSelectedCourse(null);
                   setEditingCourse(null);
                   setCourseEditMode(null);
                   setAdminPage(AdminPage.ClassManagement);
                   handleNavigation(View.Admin);
                 }}
-                title="Class Management"
-                aria-current={isClassManagementActive ? 'page' : undefined}
-                className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${isClassManagementActive
+                title={isFinance ? 'TPG Management' : 'Class Management'}
+                aria-current={centerHubActive ? 'page' : undefined}
+                className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${centerHubActive
                   ? 'text-primary bg-surface-elevated'
                   : 'text-on-surface hover:bg-surface-elevated hover:text-primary'
                   }`}
               >
-                <Icon name={IconName.Briefcase} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
-                <span className="hidden lg:inline">Class Management</span>
+                <Icon name={isFinance ? IconName.Globe : IconName.Briefcase} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+                <span className="hidden lg:inline">{isFinance ? 'TPG Management' : 'Class Management'}</span>
               </a>
               <AppStoreBadges
                 iosUrl={trainingProviderProfile?.mobileAppIosUrl}

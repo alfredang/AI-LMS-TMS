@@ -572,28 +572,62 @@ const FinanceLayout: React.FC = () => {
     </a>
   );
 
-  const NavSection = ({ title, sectionKey, children }: { title: string; sectionKey: string; children: React.ReactNode }) => (
+  const NavSection = ({ title, sectionKey, children, landingPage }: {
+    title: string;
+    sectionKey: string;
+    children: React.ReactNode;
+    /** When set, the title opens this page (and the section); the chevron only opens/closes the list. */
+    landingPage?: FinancePage;
+  }) => {
+    const chevron = (
+      <svg
+        className={`w-3.5 h-3.5 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${openSections[sectionKey] ? 'rotate-180' : ''}`}
+        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+      </svg>
+    );
+    const active = !!landingPage && page === landingPage;
+    return (
     <div>
+      {landingPage ? (
+        <div className="w-full flex items-center gap-2 px-3 py-1">
+          <button
+            type="button"
+            onClick={() => { navigateTo(landingPage); if (!openSections[sectionKey]) toggleSection(sectionKey); }}
+            aria-current={active ? 'page' : undefined}
+            title={`Open ${title}`}
+            className="flex-1 min-w-0 text-left cursor-pointer group"
+          >
+            <h3 className={`text-xs font-semibold uppercase tracking-wider truncate ${active ? 'text-primary' : 'text-muted group-hover:text-primary'}`}>{title}</h3>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleSection(sectionKey)}
+            aria-label={`${openSections[sectionKey] ? 'Collapse' : 'Expand'} ${title}`}
+            className="p-1 -m-1 rounded group cursor-pointer"
+          >
+            {chevron}
+          </button>
+        </div>
+      ) : (
       <button
         type="button"
         onClick={() => toggleSection(sectionKey)}
         className="w-full flex items-center justify-between px-3 py-1 group cursor-pointer"
       >
         <h3 className="text-xs font-semibold uppercase text-muted tracking-wider">{title}</h3>
-        <svg
-          className={`w-3.5 h-3.5 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${openSections[sectionKey] ? 'rotate-180' : ''}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
+        {chevron}
       </button>
+      )}
       {openSections[sectionKey] && (
         <div className="mt-2 space-y-1">
           {children}
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   const SubSection = ({ title, sectionKey, children }: { title: string; sectionKey: string; children: React.ReactNode }) => (
     <div>
@@ -674,7 +708,7 @@ const FinanceLayout: React.FC = () => {
         <NavItem target="autoUpdateClaimIdAllCourseRun" label="Update Claim ID In All Course Run" isSubItem />
       </NavSection>
 
-      <NavSection title="TPG Management" sectionKey="tpgManagement">
+      <NavSection title="TPG Management" sectionKey="tpgManagement" landingPage="tpgManagement">
         <SubSection title="Course Run" sectionKey="tpgCourseRun">
           <NavItem target="tpgCreateClass" label="Create New Class" isSubItem />
           <NavItem target="tpgSearchCourseRuns" label="Search Course Runs" isSubItem />
