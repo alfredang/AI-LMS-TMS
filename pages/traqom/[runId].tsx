@@ -5,8 +5,9 @@ import { TRAQOM_SURVEY_URL } from '../../lib/traqom/scanLink';
 
 // PUBLIC page behind the class's TRAQOM Survey QR code (lib/traqom/scan.ts). It ticks TQ on the
 // trainer's grading roster for the learner who scanned it, then redirects to the SSG TRAQOM survey.
-// A learner signed in to the LMS on this phone is recognised by their session; anyone else enters
-// the email they registered with once (remembered on the phone for the next class).
+// A learner who opens it from the phone app is recognised by the signed ticket (?k=) in the app's
+// link, and one signed in to the LMS on this phone by their session; anyone else enters the email
+// they registered with once (remembered on the phone for the next class).
 
 const FALLBACK_SURVEY_URL = TRAQOM_SURVEY_URL;
 const EMAIL_KEY = 'traqom_scan_email';
@@ -16,6 +17,7 @@ interface CourseInfo { title: string; courseRunId: string }
 export default function TraqomScanPage() {
   const router = useRouter();
   const runId = typeof router.query.runId === 'string' ? router.query.runId : '';
+  const ticket = typeof router.query.k === 'string' ? router.query.k : '';
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [surveyUrl, setSurveyUrl] = useState(FALLBACK_SURVEY_URL);
   const [checking, setChecking] = useState(true);
@@ -35,7 +37,7 @@ export default function TraqomScanPage() {
     const res = await fetch('/api/public/traqom-scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ run: runId, email: emailToTry || undefined }),
+      body: JSON.stringify({ run: runId, k: ticket || undefined, email: emailToTry || undefined }),
     });
     const j = await res.json().catch(() => ({}));
     if (j.surveyUrl) setSurveyUrl(j.surveyUrl);
@@ -56,7 +58,7 @@ export default function TraqomScanPage() {
         try { saved = window.localStorage.getItem(EMAIL_KEY) || ''; } catch { /* private mode */ }
         setEmail(saved);
         const hasSession = (() => { try { return !!window.localStorage.getItem('auth_token'); } catch { return false; } })();
-        if (hasSession || saved) {
+        if (ticket || hasSession || saved) {
           const j = await record(saved);
           if (j.recorded) { goToSurvey(j.surveyUrl || info.surveyUrl); return; }
         }

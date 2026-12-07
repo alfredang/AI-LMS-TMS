@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { limited } from '../../../lib/android/auth';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { getTraqomRun, recordTraqomScan, TRAQOM_SURVEY_URL } from '../../../lib/traqom/scan';
+import { readTraqomTicket } from '../../../lib/traqom/scanTicket';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -11,9 +12,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * The link carries the class's unguessable UUID.
  *
  * GET  ?run=            → the class shown on the page and the survey URL
- * POST { run, email? }  → tick TQ for the learner, then the page redirects to the survey.
- *                         A learner signed in to the LMS on the phone is found by their
- *                         session (Bearer token, sent by lib/clientAuthFetch); otherwise by email.
+ * POST { run, k?, email? } → tick TQ for the learner, then the page redirects to the survey.
+ *                         The learner is found by the signed ticket `k` in the link the phone
+ *                         app opens (lib/traqom/scanTicket.ts), else by their LMS session on the
+ *                         phone (Bearer token, sent by lib/clientAuthFetch), else by email.
  *
  * Only ever sets TQ on (never off), never returns anything about other learners, and is rate
  * limited per IP (generous: the class shares the venue Wi-Fi) and per email.
@@ -54,8 +56,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(429).json({ success: false, error: 'Too many attempts. Please wait a few minutes.', surveyUrl: TRAQOM_SURVEY_URL });
     }
 
+    const ticketUser = readTraqomTicket(req.body?.k, runUuid);
     let matched = 0;
-    if (userId) matched = await recordTraqomScan(runUuid, { userId });
+    if (ticketUser) matched = await recordTraqomScan(runUuid, { userId: ticketUser });
+    if (!matched && userId) matched = await recordTraqomScan(runUuid, { userId });
     if (!matched && email) matched = await recordTraqomScan(runUuid, { email });
 
     return res.status(200).json({ success: true, recorded: matched > 0, surveyUrl: TRAQOM_SURVEY_URL });
