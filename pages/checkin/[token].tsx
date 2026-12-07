@@ -10,11 +10,14 @@ import SignaturePad, { type SignaturePadHandle } from '../../components/attendan
 //    class is registered on their first check-in and can then sign in to the portal with an
 //    email code. A returning learner's phone number alone finds them.
 //  - Trainer: the class's trainer signs the session (same record as "Sign as Trainer" on the
-//    E-Attendance page); they are never added as a learner.
+//    E-Attendance page); they are never added as a learner. The page then reads "Trainer Check In"
+//    and the trainer only picks their name (one trainer: already picked): name and email come from
+//    the class, nothing is typed.
 // Course Title, Course Code, Course Run ID, session, date and time are filled in from the QR.
 // The phone's browser remembers the name and email it checked in with (localStorage, never sent
-// anywhere else): from the next scan the page shows them filled in, so the learner only signs and
-// taps Check In ("Not you?" opens the full form). The class's first session is titled
+// anywhere else): from the next scan (the PM session, the next day) the page shows them filled in,
+// so the learner only signs and taps Check In ("Not you?" opens the full form). A browser signed
+// in to the LMS is filled in from that account (the server returns `me`, the viewer's own details). The class's first session is titled
 // "Register on TMS and Take Attendance" (learners are registered as they check in); later ones
 // "Take Attendance". The signature prints on the signed attendance sheet. This marks the class's
 // attendance in the LMS only; SSG e-attendance is still taken with the SSG QR.
@@ -28,9 +31,13 @@ interface Ctx {
   hours: string;
   course: { title: string; code: string | null; courseRunId: string };
   session: { label: string; date: string };
+  /** The class's trainers: name, masked email and the key that signs as them. */
+  trainers?: Array<{ key: string; name: string; email: string }>;
+  /** The signed-in LMS account viewing the page (their own details), if any. */
+  me?: { role: Role; name: string; email: string; phone?: string; trainerKey?: string } | null;
 }
 interface Done { name: string; message: string; registered: boolean; trainer: boolean; email: string; session: string; at: string }
-interface Profile { name: string; email: string; phone: string; role?: Role }
+interface Profile { name: string; email: string; phone: string; role?: Role; trainerKey?: string }
 
 const STORE = 'lmsCheckinProfiles';
 const loadProfiles = (): Profile[] => {
@@ -76,6 +83,8 @@ export default function CheckinPage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   // Details remembered on this phone: show them filled in, so the learner only signs.
   const [remembered, setRemembered] = useState(false);
+  // Trainer option: the trainer picked from the class's trainer list (signs by key, nothing typed).
+  const [trainerKey, setTrainerKey] = useState('');
   const [clock, setClock] = useState<{ date: string; time: string }>({ date: '', time: '' });
   const honeypot = useRef<HTMLInputElement>(null);
   const lastLookup = useRef('');
@@ -97,15 +106,42 @@ export default function CheckinPage() {
     return () => clearInterval(t);
   }, []);
 
-  const fill = (p: Profile) => { setName(p.name); setEmail(p.email); setPhone(p.phone || ''); if (p.role) setRole(p.role); };
+  const fill = (p: Profile) => {
+    setName(p.name); setEmail(p.email); setPhone(p.phone || ''); setTrainerKey(p.trainerKey || '');
+    if (p.role) setRole(p.role);
+  };
   useEffect(() => {
     const p = loadProfiles();
     setProfiles(p);
     if (!router.query.new && p.length) {
       fill(p[0]);
-      setRemembered(!!(p[0].name && p[0].email));
+      // A learner found by phone alone has no email stored: the phone finds them again.
+      setRemembered(!!(p[0].name && (p[0].email || p[0].phone || p[0].trainerKey)));
     }
   }, [router.query.new]);
+
+  // Once the class is known: a browser signed in to the LMS fills in from that account; a remembered
+  // trainer is matched to this class's trainers (and dropped if they are not on it).
+  useEffect(() => {
+    if (!ctx || router.query.new) return;
+    const trainers = ctx.trainers || [];
+    if (ctx.me) {
+      fill({ name: ctx.me.name, email: ctx.me.email, phone: ctx.me.phone || '', role: ctx.me.role, trainerKey: ctx.me.trainerKey });
+      setRemembered(true);
+      return;
+    }
+    const p = loadProfiles()[0];
+    if (p?.role === 'trainer' && p.trainerKey && !p.email && !trainers.some(t => t.key === p.trainerKey)) {
+      setRemembered(false); setName(''); setTrainerKey(''); setRole('learner');
+    }
+  }, [ctx, router.query.new]);
+
+  // Trainer chosen: a class with one trainer has them picked already.
+  useEffect(() => {
+    if (!ctx || role !== 'trainer' || remembered || email) return;
+    const trainers = ctx.trainers || [];
+    if (trainers.length === 1 && !trainerKey) setTrainerKey(trainers[0].key);
+  }, [ctx, role, remembered, email, trainerKey]);
 
   // Returning learner: the phone number finds them on this class. The email comes back masked.
   const lookup = useCallback(async (value: string) => {
@@ -120,8 +156,10 @@ export default function CheckinPage() {
       });
       const j = await res.json();
       setKnown(j.found ? { name: j.name, email: j.email } : null);
+      // Remembered by phone alone but not on this class: open the form to type the details.
+      if (!j.found) setRemembered(r => (r && !email.trim() ? false : r));
     } catch { setKnown(null); }
-  }, [token]);
+  }, [token, email]);
 
   useEffect(() => {
     if (!ctx || !phone || role !== 'learner') return;
@@ -144,15 +182,21 @@ export default function CheckinPage() {
       document.getElementById('ci-sig')?.focus();
       return;
     }
+    if (role === 'trainer' && !remembered && trainers.length > 1 && !trainerKey && !email.trim()) {
+      setError('Please choose your name.');
+      return;
+    }
     setBusy(true);
     try {
       const usePhoneOnly = role === 'learner' && !!known && !email.trim();
+      const byKey = role === 'trainer' && !!trainerKey && !email.trim();
       const res = await fetch('/api/public/attendance-checkin', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           t: token, action: 'checkin', role,
           phone: role === 'learner' ? phone : '',
-          name: usePhoneOnly ? '' : name, email: usePhoneOnly ? '' : email,
+          name: usePhoneOnly ? '' : name, email: usePhoneOnly || byKey ? '' : email,
+          trainerKey: byKey ? trainerKey : '',
           signature,
           website: honeypot.current?.value || '',
         }),
@@ -160,7 +204,10 @@ export default function CheckinPage() {
       const j = await res.json();
       if (!res.ok || !j.success) { setError(j.error || 'Check-in failed. Please try again.'); return; }
       // Found by phone alone: the email was never typed here, so it is not stored on the phone.
-      saveProfile({ name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone: role === 'learner' ? phone : '', role });
+      saveProfile({
+        name: j.name || name, email: j.byPhone || byKey ? '' : email.trim().toLowerCase(),
+        phone: role === 'learner' ? phone : '', role, trainerKey: byKey ? (j.trainerKey || trainerKey) : undefined,
+      });
       setDone({
         name: j.name || name, message: j.message, registered: !!j.registered, trainer: !!j.trainer,
         email: j.email || '', session: j.session || ctx?.session.label || '', at: nowSgt(),
@@ -173,12 +220,17 @@ export default function CheckinPage() {
   };
 
   const again = () => {
-    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); setRemembered(false); lastLookup.current = '';
+    setDone(null); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); setRemembered(false); setTrainerKey(''); lastLookup.current = '';
   };
   const notMe = () => {
-    setRemembered(false); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); lastLookup.current = '';
+    setRemembered(false); setName(''); setEmail(''); setPhone(''); setKnown(null); setError(null); setRole('learner'); setTrainerKey(''); lastLookup.current = '';
   };
-  const heading = ctx?.firstSession ? 'Register on TMS and Take Attendance' : 'Take Attendance';
+  const trainers = ctx?.trainers || [];
+  const picked = trainers.find(t => t.key === trainerKey) || null;
+  // Learner: "Register on TMS and Take Attendance" on the class's first session, then "Take Attendance".
+  const heading = (done ? done.trainer : role === 'trainer')
+    ? 'Trainer Check In'
+    : ctx?.firstSession ? 'Register on TMS and Take Attendance' : 'Take Attendance';
 
   let body: React.ReactNode;
   if (loadError) {
@@ -228,8 +280,8 @@ export default function CheckinPage() {
         {remembered ? (
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3">
-              <ReadOnly label={isTrainer ? 'Name (Trainer)' : 'Name'} value={name} />
-              <ReadOnly label="Email" value={email} />
+              <ReadOnly label={isTrainer ? 'Name (Trainer)' : 'Name'} value={(isTrainer && picked?.name) || name} />
+              <ReadOnly label="Email" value={email || (isTrainer ? picked?.email : known?.email) || (phone ? `Found by your phone number (${phone})` : '')} />
             </div>
             <button type="button" onClick={notMe} className="text-sm text-primary hover:underline">Not you? Change details</button>
           </div>
@@ -242,13 +294,36 @@ export default function CheckinPage() {
               type="button"
               role="radio"
               aria-checked={role === r}
-              onClick={() => { setRole(r); setError(null); }}
+              onClick={() => { setRole(r); setError(null); if (r === 'learner') setTrainerKey(''); }}
               className={`py-2 rounded-md text-sm font-semibold transition-colors ${role === r ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-secondary hover:bg-surface-hover'}`}
             >
               {r === 'learner' ? 'Learner' : 'Trainer'}
             </button>
           ))}
         </div>
+        {isTrainer && trainers.length > 0 ? (
+          <>
+            {trainers.length > 1 && (
+              <div role="radiogroup" aria-label="Which trainer are you?" className="space-y-2">
+                <p className={labelCls}>Which trainer are you?</p>
+                {trainers.map(t => (
+                  <button key={t.key} type="button" role="radio" aria-checked={trainerKey === t.key}
+                    onClick={() => { setTrainerKey(t.key); setError(null); }}
+                    className={`w-full text-left px-3 py-2.5 rounded-lg border text-base ${trainerKey === t.key ? 'border-primary bg-info-bg text-on-surface font-semibold' : 'border-strong bg-surface text-on-surface hover:bg-surface-hover'}`}>
+                    {t.name || t.email}
+                  </button>
+                ))}
+              </div>
+            )}
+            {picked && (
+              <div className="grid grid-cols-1 gap-3">
+                <ReadOnly label="Name (Trainer)" value={picked.name} />
+                <ReadOnly label="Email" value={picked.email} />
+              </div>
+            )}
+          </>
+        ) : (
+        <>
         <div>
           <label htmlFor="ci-name" className={labelCls}>Name</label>
           <input id="ci-name" type="text" autoComplete="name" maxLength={200} list="ci-saved" className={inputCls}
@@ -261,6 +336,8 @@ export default function CheckinPage() {
             required={isTrainer || !known} placeholder={(!isTrainer && known?.email) || ''} value={email} onChange={e => setEmail(e.target.value)} />
           {isTrainer && <p className="text-xs text-muted mt-1">Use the email of your trainer account for this class.</p>}
         </div>
+        </>
+        )}
         {!isTrainer && (
           <div>
             <label htmlFor="ci-phone" className={labelCls}>Contact <span className="font-normal text-muted">(optional)</span></label>

@@ -156,3 +156,54 @@ export async function findRunTrainerByEmail(courseRunId: string, email: string):
   if (!row) return null;
   return { userId: row.user_id || null, name: String(row.full_name || row.run_name || '').trim() };
 }
+
+export interface RunTrainer {
+  /** Opaque, stable per class and trainer email: the check-in form sends it back to sign as them. */
+  key: string;
+  userId: string | null;
+  name: string;
+  email: string;
+}
+
+/**
+ * The class's trainers (junction rows, assigned and TPG-assigned trainer), one per email, for the
+ * public check-in form's Trainer option: the form shows the names and masked emails and signs the
+ * chosen trainer by `key`, so a trainer never has to type their details.
+ */
+export async function listRunTrainers(courseRunId: string): Promise<RunTrainer[]> {
+  const { createHash } = await import('crypto');
+  const r = await pool.query(
+    `SELECT au.id AS user_id, COALESCE(NULLIF(TRIM(au.full_name), ''), crt.trainer_name) AS name,
+            LOWER(TRIM(COALESCE(NULLIF(TRIM(au.email), ''), crt.trainer_email))) AS email, 1 AS pri
+       FROM course_run_trainer crt LEFT JOIN app_user au ON au.id = crt.trainer_id
+      WHERE crt.course_run_id = $1
+     UNION ALL
+     SELECT au.id, COALESCE(NULLIF(TRIM(au.full_name), ''), cr.assigned_trainer_name),
+            LOWER(TRIM(COALESCE(NULLIF(TRIM(au.email), ''), cr.assigned_trainer_email))), 2
+       FROM course_run cr LEFT JOIN app_user au ON au.id = cr.assigned_trainer_id
+      WHERE cr.id = $1
+     UNION ALL
+     SELECT au.id, COALESCE(NULLIF(TRIM(au.full_name), ''), cr.tpg_assigned_trainer_name),
+            LOWER(TRIM(COALESCE(NULLIF(TRIM(au.email), ''), cr.tpg_assigned_trainer_email))), 3
+       FROM course_run cr LEFT JOIN app_user au ON au.id = cr.tpg_assigned_trainer_id
+      WHERE cr.id = $1
+      ORDER BY 4`,
+    [courseRunId]
+  ).catch(async (err) => {
+    console.warn('[attendance signatures] trainer list fallback:', err?.message);
+    return pool.query(
+      `SELECT au.id AS user_id, au.full_name AS name, LOWER(TRIM(au.email)) AS email
+         FROM course_run_trainer crt JOIN app_user au ON au.id = crt.trainer_id
+        WHERE crt.course_run_id = $1`,
+      [courseRunId]
+    );
+  });
+  const out: RunTrainer[] = [];
+  for (const row of r.rows as Array<{ user_id: string | null; name: string | null; email: string | null }>) {
+    const email = String(row.email || '').trim();
+    if (!email || out.some(t => t.email === email)) continue;
+    const key = createHash('sha256').update(`${courseRunId}|${email}`).digest('hex').slice(0, 16);
+    out.push({ key, userId: row.user_id || null, name: String(row.name || '').trim(), email });
+  }
+  return out;
+}
