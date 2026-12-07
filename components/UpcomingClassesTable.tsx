@@ -1654,7 +1654,18 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 )}
                                             </td>
                                             <td className="px-4 py-2 text-sm text-on-surface-secondary">
-                                                {classItem.nextAvailableTrainer ? (() => {
+                                                {classItem.invitationOutcome?.state === 'accepted' ? (
+                                                    // A trainer has accepted (or is assigned): nobody is next, so the
+                                                    // picker is greyed out and empty, and Send Invite is off.
+                                                    <select
+                                                        value=""
+                                                        disabled
+                                                        title="A trainer has already accepted this class"
+                                                        className="w-full min-w-[160px] border border-default rounded-md px-2 py-1 text-xs bg-surface-elevated text-muted cursor-not-allowed opacity-60"
+                                                    >
+                                                        <option value=""></option>
+                                                    </select>
+                                                ) : classItem.nextAvailableTrainer ? (() => {
                                                     const courseTrainers = splitTrainerList(classItem.trainersList);
                                                     return (
                                                         <select
@@ -1674,6 +1685,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </td>
                                             <td className="px-4 py-2 align-top text-sm text-on-surface-secondary">
                                                 <div className="flex flex-col gap-1.5">
+                                                    {/* A confirmed/accepted class has its trainer: no invite to send. */}
+                                                    {classItem.invitationOutcome?.state !== 'accepted' && (
                                                     <Button
                                                         variant="secondary"
                                                         size="sm"
@@ -1691,6 +1704,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                             </>
                                                         )}
                                                     </Button>
+                                                    )}
                                                     {renderInvitationOutcome(classItem)}
                                                 </div>
                                             </td>
