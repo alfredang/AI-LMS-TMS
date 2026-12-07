@@ -10,15 +10,18 @@ interface NavSectionProps {
     onToggle: () => void;
     icon?: IconName;
     collapsed?: boolean;
+    /** When set, the title opens this section's hub page (and expands it); the chevron alone toggles. */
+    onSelect?: () => void;
+    active?: boolean;
 }
 
-const NavSection: React.FC<NavSectionProps> = ({ title, children, isOpen, onToggle, icon, collapsed = false }) => {
+const NavSection: React.FC<NavSectionProps> = ({ title, children, isOpen, onToggle, icon, collapsed = false, onSelect, active = false }) => {
     if (collapsed) {
         return (
             <div className="flex justify-center" title={title}>
                 <button
                     type="button"
-                    onClick={onToggle}
+                    onClick={onSelect ?? onToggle}
                     className="p-2 rounded-md hover:bg-surface-hover transition-colors"
                     title={title}
                 >
@@ -28,24 +31,48 @@ const NavSection: React.FC<NavSectionProps> = ({ title, children, isOpen, onTogg
         );
     }
 
+    const chevron = (
+        <svg
+            className={`w-3.5 h-3.5 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+            fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+        >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+    );
+
     return (
         <div>
-            <button
-                type="button"
-                onClick={onToggle}
-                className="w-full flex items-center gap-2 px-3 py-1 group cursor-pointer"
-            >
-                {icon && <Icon name={icon} className="w-4 h-4 flex-shrink-0 text-muted" />}
-                <h3 className="text-xs font-semibold uppercase text-muted tracking-wider truncate flex-1 text-left">
-                    {title}
-                </h3>
-                <svg
-                    className={`w-3.5 h-3.5 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-                    fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+            {onSelect ? (
+                <div className="w-full flex items-center gap-2 px-3 py-1">
+                    <button
+                        type="button"
+                        onClick={() => { onSelect(); if (!isOpen) onToggle(); }}
+                        aria-current={active ? 'page' : undefined}
+                        className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer group"
+                        title={`Open ${title}`}
+                    >
+                        {icon && <Icon name={icon} className={`w-4 h-4 flex-shrink-0 ${active ? 'text-primary' : 'text-muted group-hover:text-primary'}`} />}
+                        <h3 className={`text-xs font-semibold uppercase tracking-wider truncate flex-1 text-left ${active ? 'text-primary' : 'text-muted group-hover:text-primary'}`}>
+                            {title}
+                        </h3>
+                    </button>
+                    <button type="button" onClick={onToggle} className="p-0.5 group cursor-pointer" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`}>
+                        {chevron}
+                    </button>
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    onClick={onToggle}
+                    className="w-full flex items-center gap-2 px-3 py-1 group cursor-pointer"
                 >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-            </button>
+                    {icon && <Icon name={icon} className="w-4 h-4 flex-shrink-0 text-muted" />}
+                    <h3 className="text-xs font-semibold uppercase text-muted tracking-wider truncate flex-1 text-left">
+                        {title}
+                    </h3>
+                    {chevron}
+                </button>
+            )}
             {isOpen && (
                 <div className="mt-2 space-y-1" role="group" aria-labelledby={`${title}-heading`}>
                     {children}
@@ -55,32 +82,56 @@ const NavSection: React.FC<NavSectionProps> = ({ title, children, isOpen, onTogg
     );
 };
 
-const SubSection: React.FC<{ title: string; isOpen: boolean; onToggle: () => void; children: React.ReactNode }> = ({ title, isOpen, onToggle, children }) => (
-    <div>
-        <button
-            type="button"
-            onClick={onToggle}
-            className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md"
+const SubSection: React.FC<{ title: string; isOpen: boolean; onToggle: () => void; children: React.ReactNode; onSelect?: () => void; active?: boolean }> = ({ title, isOpen, onToggle, children, onSelect, active = false }) => {
+    const chevron = (
+        <svg
+            className={`w-3 h-3 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+            fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
         >
-            <span className="text-xs font-semibold uppercase text-muted tracking-wider">{title}</span>
-            <svg
-                className={`w-3 h-3 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-                fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-            >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-        </button>
-        {isOpen && (
-            <div className="space-y-1">
-                {React.Children.map(children, child =>
-                    React.isValidElement(child)
-                        ? React.cloneElement(child as React.ReactElement<any>, { nested: true })
-                        : child
-                )}
-            </div>
-        )}
-    </div>
-);
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+    );
+
+    return (
+        <div>
+            {onSelect ? (
+                /* The title opens the group's hub page (and expands it); the chevron alone toggles. */
+                <div className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 rounded-md hover:bg-surface-hover">
+                    <button
+                        type="button"
+                        onClick={() => { onSelect(); if (!isOpen) onToggle(); }}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex-1 text-left text-xs font-semibold uppercase tracking-wider cursor-pointer ${active ? 'text-primary' : 'text-muted hover:text-primary'}`}
+                        title={`Open ${title}`}
+                    >
+                        {title}
+                    </button>
+                    <button type="button" onClick={onToggle} className="p-0.5 group cursor-pointer" aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${title}`}>
+                        {chevron}
+                    </button>
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    onClick={onToggle}
+                    className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md"
+                >
+                    <span className="text-xs font-semibold uppercase text-muted tracking-wider">{title}</span>
+                    {chevron}
+                </button>
+            )}
+            {isOpen && (
+                <div className="space-y-1">
+                    {React.Children.map(children, child =>
+                        React.isValidElement(child)
+                            ? React.cloneElement(child as React.ReactElement<any>, { nested: true })
+                            : child
+                    )}
+                </div>
+            )}
+        </div>
+    );
+};
 
 interface AdminSidebarProps {
     onNavigate?: () => void;
@@ -137,6 +188,17 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
     const toggleSection = (key: string) => {
         setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
     };
+
+    // "Class Management" and its "Classes" group open the same hub as the top bar:
+    // the Current, Upcoming and Completed Classes cards.
+    const openClassManagementHub = () => {
+        setSelectedCourse(null);
+        setEditingCourse(null);
+        setCourseEditMode(null);
+        setAdminPage(AdminPage.ClassManagement);
+        if (onNavigate) onNavigate();
+    };
+    const isClassManagementHub = adminPage === AdminPage.ClassManagement;
 
     const NavItem: React.FC<{ page: AdminPage; isSubItem?: boolean; nested?: boolean; label?: string; icon?: IconName; badge?: number }> = ({ page, isSubItem = false, nested = false, label, icon, badge }) => {
         if (collapsed && !isSubItem) {
@@ -217,9 +279,9 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
 
             <NavItem page={AdminPage.RescheduleCancel} label="Reschedule & Cancel" icon={IconName.Calendar} />
 
-            <NavSection title="Class Management" icon={IconName.Briefcase} collapsed={collapsed} isOpen={openSections.classManagement} onToggle={() => toggleSection('classManagement')}>
+            <NavSection title="Class Management" icon={IconName.Briefcase} collapsed={collapsed} isOpen={openSections.classManagement} onToggle={() => toggleSection('classManagement')} onSelect={openClassManagementHub} active={isClassManagementHub}>
                 <NavItem page={AdminPage.MasterList} label="Master List" isSubItem />
-                <SubSection title="Classes" isOpen={openSections.cmClasses} onToggle={() => toggleSection('cmClasses')}>
+                <SubSection title="Classes" isOpen={openSections.cmClasses} onToggle={() => toggleSection('cmClasses')} onSelect={openClassManagementHub} active={isClassManagementHub}>
                     <NavItem page={AdminPage.OngoingClasses} label="Ongoing Classes" isSubItem />
                     <NavItem page={AdminPage.UpcomingClasses} label="Upcoming Classes" isSubItem />
                     <NavItem page={AdminPage.CompletedClasses} label="Completed Classes" isSubItem />
