@@ -17,6 +17,7 @@ import { AssessmentSummarySection } from './trainer/AssessmentSummarySection';
 import { ClassPhotoUpload } from './trainer/ClassPhotoUpload';
 import { VirtualMeetingLinkEditor } from './trainer/VirtualMeetingLinkEditor';
 import { PracticeExamPanel } from './trainer/PracticeExamPanel';
+import { WhatsappGroupPanel } from './trainer/WhatsappGroupPanel';
 import { ClassFeedbackSection } from './trainer/ClassFeedbackSection';
 import { ClassQuizResultsSection } from './trainer/ClassQuizResultsSection';
 import { QuizScoresButton, QuizScoresPanel, useClassQuizResults } from './trainer/QuizRowScores';
@@ -3039,6 +3040,16 @@ export const CourseDetail: React.FC = () => {
                             </div>
                                 );
                             })()}
+
+                            {/* WhatsApp Group: the trainer sets the class's group invite link; learners get its
+                                link and QR on the check-in form after they check in (lib/class/whatsappGroup.ts). */}
+                            {(userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider) && (
+                                <div id={toId("WhatsApp Group")}>
+                                    <ContentSection title="WhatsApp Group" collapsible defaultOpen={false}>
+                                        <WhatsappGroupPanel courseRunUuid={effectiveDetail?.courseRunUuid || selectedCourse?.courseRunId || ''} />
+                                    </ContentSection>
+                                </div>
+                            )}
 
                             {/* Courseware - grouped container for Trainer/Developer/Admin/TrainingProvider */}
                             {(userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider) && (

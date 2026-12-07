@@ -6,6 +6,7 @@ import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn, tra
 import { decodeSignature, listRunTrainers } from '../../../lib/attendance/signatures';
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
 import { readTrainerTicket } from '../../../lib/attendance/trainerTicket';
+import { getWhatsappGroupLink } from '../../../lib/class/whatsappGroup';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID = 'This check-in link is not valid.';
@@ -27,6 +28,8 @@ const INVALID = 'This check-in link is not valid.';
  *                                first check-in) and save their finger signature for the session;
  *      role 'trainer': the class's assigned trainer (by email) signs the session as trainer.
  *      signature: PNG data URL from the form's signature pad (required).
+ *      A learner's successful check-in also returns `whatsappGroupLink`: the class WhatsApp group
+ *      the trainer set on the class page (lib/class/whatsappGroup.ts), shown with its QR code.
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
  * (generous: a class shares the venue Wi-Fi).
@@ -152,6 +155,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       email: result.email,
       byPhone: result.byPhone,
       session: ctx.sessionLabel,
+      whatsappGroupLink: await getWhatsappGroupLink(ctx.runUuid).catch(() => null),
     });
   } catch (err: any) {
     console.error('[public attendance-checkin] failed:', err?.message);
