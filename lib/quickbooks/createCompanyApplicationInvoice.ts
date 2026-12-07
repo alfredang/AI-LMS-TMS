@@ -1375,6 +1375,33 @@ export async function generateInvoicesForApplications(
     `${CA_INVOICE_ROW_SELECT}
      WHERE ca.id = ANY($1::uuid[])
        AND ca.ca_cancelled_at IS NULL
+       -- A failed row superseded by a corrected re-entry of the same learner
+       -- (same employer + run, already SSG-enrolled) is not a learner still
+       -- waiting to be enrolled. Left in, it held the whole employer's invoice
+       -- as "not yet SSG-enrolled" forever, because the sweep pulls in every
+       -- unbilled classmate (ITE run 1494051, Dec 2026: Terrez's NRIC-typo row
+       -- blocked the invoice after his corrected row enrolled and was granted).
+       AND NOT (
+         COALESCE(ca.enrolment_id, '') !~* '^ENR-'
+         AND EXISTS (
+           SELECT 1
+             FROM public.company_application n
+            WHERE n.id <> ca.id
+              AND n.ca_cancelled_at IS NULL
+              AND COALESCE(n.enrolment_id, '') ~* '^ENR-'
+              AND TRIM(COALESCE(n.course_run_id, '')) = TRIM(COALESCE(ca.course_run_id, ''))
+              AND LOWER(TRIM(COALESCE(n.employer_uen, ''))) = LOWER(TRIM(COALESCE(ca.employer_uen, '')))
+              AND (
+                (COALESCE(TRIM(n.trainee_email), '') <> ''
+                  AND LOWER(TRIM(n.trainee_email)) = LOWER(TRIM(ca.trainee_email)))
+                OR (COALESCE(TRIM(n.trainee_nric), '') <> ''
+                  AND UPPER(TRIM(n.trainee_nric)) = UPPER(TRIM(ca.trainee_nric)))
+                OR (COALESCE(TRIM(n.trainee_full_name), '') <> ''
+                  AND LOWER(TRIM(n.trainee_full_name)) = LOWER(TRIM(ca.trainee_full_name))
+                  AND TRIM(COALESCE(n.date_of_birth::text, '')) = TRIM(COALESCE(ca.date_of_birth::text, '')))
+              )
+         )
+       )
      ORDER BY ca.created_at, ca.id`,
     [applicationIds]
   );
