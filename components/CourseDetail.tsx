@@ -3042,9 +3042,10 @@ export const CourseDetail: React.FC = () => {
                                 );
                             })()}
 
-                            {/* WhatsApp Group: the trainer sets the class's group invite link; learners see it here
-                                (only when the class has one) and on the check-in form after their first check-in
-                                on Day 1 (lib/class/whatsappGroup.ts). */}
+                            {/* WhatsApp Group: the trainer sets the class's group invite link; learners always see this
+                                section on their class page (with a "not added yet" note when there is no link), and
+                                the check-in form offers the group after their first check-in on Day 1
+                                (lib/class/whatsappGroup.ts). */}
                             {(userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider) && (
                                 <div id={toId("WhatsApp Group")}>
                                     <ContentSection title="WhatsApp Group" collapsible defaultOpen={false}>

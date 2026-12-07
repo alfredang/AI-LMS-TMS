@@ -163,26 +163,43 @@ export function WhatsappGroupPanel({ courseRunUuid }: { courseRunUuid: string })
 
 /**
  * Learner's class page → WhatsApp Group: the class's group (set by the trainer) with a Join button,
- * its QR code and the link. Renders nothing while loading or when the class has no group, so the
- * class page shows no empty section. `wrap` puts the content in the page's own section frame.
+ * its QR code and the link. The section always shows on the learner's class page, past classes
+ * included; when the trainer has not added a group yet it says so. `wrap` puts the content in the
+ * page's own section frame.
  */
 export function LearnerWhatsappGroup({ courseRunUuid, wrap }: {
   courseRunUuid: string;
   wrap: (content: React.ReactNode) => React.ReactNode;
 }) {
   const [link, setLink] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    setLink(null);
+    setLoaded(false);
     if (!courseRunUuid) return;
     let cancelled = false;
     fetch(`/api/trainer/class-whatsapp-group?courseRunId=${encodeURIComponent(courseRunUuid)}`)
       .then(r => r.json())
       .then(j => { if (!cancelled) setLink(j?.success && j.link ? j.link : null); })
-      .catch(() => { if (!cancelled) setLink(null); });
+      .catch(() => { if (!cancelled) setLink(null); })
+      .finally(() => { if (!cancelled) setLoaded(true); });
     return () => { cancelled = true; };
   }, [courseRunUuid]);
 
-  if (!link) return null;
+  if (!link) {
+    return (
+      <>
+        {wrap(
+          <p className="text-sm text-muted">
+            {loaded || !courseRunUuid
+              ? 'Your trainer has not added a WhatsApp group for this class yet. When they do, the link and QR code to join it will appear here.'
+              : 'Loading…'}
+          </p>
+        )}
+      </>
+    );
+  }
   return (
     <>
       {wrap(

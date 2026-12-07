@@ -2,7 +2,8 @@ import pool from '../db';
 
 // Class WhatsApp group (class page → WhatsApp Group). The trainer pastes the group's invite link
 // (https://chat.whatsapp.com/<code>) on the class; the class page shows it with a QR code. A
-// learner sees the same link and QR on their own class page (class members only), and on the
+// learner always has a WhatsApp Group section on their own class page (link and QR for class
+// members once set, else a "not added yet" note), and sees the group on the
 // check-in form (pages/checkin/[token].tsx) after their FIRST check-in on the class when that is on
 // Day 1; later check-ins do not show it. The check-in form never shows it before a check-in.
 
