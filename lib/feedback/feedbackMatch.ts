@@ -6,8 +6,8 @@
  * email, only the name the learner typed, which rarely matches the SSG record
  * exactly ("Beng Nah Seah" for SEAH BENG NAH, "Goh Hui Min Felicia" for
  * GOH HUI MIN, FELICIA). A response counts for a learner when it gives their
- * account (phone app), one of their emails, or a name that fits exactly one
- * learner in the class. DB-free so it can be unit tested.
+ * account (phone app), one of their emails, the same words as their name, or a
+ * name that fits exactly one learner in the class. DB-free so it can be unit tested.
  */
 
 export interface FeedbackResponseIdentity {
@@ -35,6 +35,30 @@ export function nameTokens(name: string | null | undefined): string[] {
         .filter(Boolean);
 }
 
+/**
+ * The ways a name is written with its words in any order, also with any two neighbouring
+ * words run together: "Raja Mohan Govindarajulu" and "GOVINDARAJULU RAJAMOHAN" share
+ * "govindarajulu rajamohan".
+ */
+export function nameKeys(name: string | null | undefined): Set<string> {
+    const t = nameTokens(name);
+    const keys = new Set<string>();
+    if (t.length === 0) return keys;
+    keys.add([...t].sort().join(' '));
+    for (let i = 0; i + 1 < t.length; i++) {
+        keys.add([...t.slice(0, i), t[i] + t[i + 1], ...t.slice(i + 2)].sort().join(' '));
+    }
+    return keys;
+}
+
+/** The same name: the same words in any order, allowing one split or joined word. */
+export function sameName(a: string | null | undefined, b: string | null | undefined): boolean {
+    const kb = nameKeys(b);
+    if (kb.size === 0) return false;
+    for (const k of nameKeys(a)) if (kb.has(k)) return true;
+    return false;
+}
+
 const tokenFits = (a: string, b: string) =>
     a === b || (a.length === 1 && b.startsWith(a)) || (b.length === 1 && a.startsWith(b));
 
@@ -48,6 +72,7 @@ export function namesMatch(a: string | null | undefined, b: string | null | unde
     const tb = nameTokens(b);
     if (ta.length === 0 || tb.length === 0) return false;
     if (ta.join('') === tb.join('')) return true;
+    if (sameName(a, b)) return true;
     const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
     if (short.length < 2) {
         // One word against several: only the same letters run together ("Liangshixi").
@@ -77,6 +102,14 @@ export function feedbackSubmittedKeys(
         );
         if (direct.length > 0) {
             direct.forEach(s => done.add(s.key));
+            continue;
+        }
+        // The same words as a learner's name (any order) win first: a learner with a second
+        // account under a shorter name ("Kelvin Wee" beside "Wee Chu En Kelvin") would otherwise
+        // make the name fit "two people" and tick neither.
+        const exact = roster.filter(s => sameName(r.learner_name, s.name));
+        if (exact.length > 0) {
+            exact.forEach(s => done.add(s.key));
             continue;
         }
         const byName = roster.filter(s => namesMatch(r.learner_name, s.name));

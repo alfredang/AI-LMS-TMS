@@ -251,6 +251,20 @@ function findByPhone(roster: RosterPerson[], phone: string): RosterPerson | null
   return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * The class member a phone checked in as: the email it checked in with, else a phone number
+ * that fits exactly one learner. Used by the Course Feedback form, which reads the check-in
+ * details this phone remembers, so the learner never has to sign in or type their name.
+ */
+export function findRosterPerson(roster: RosterPerson[], who: { email?: string | null; phone?: string | null }): RosterPerson | null {
+  const email = String(who.email || '').trim().toLowerCase();
+  if (email) {
+    const hit = roster.find(p => p.email === email);
+    if (hit) return hit;
+  }
+  return who.phone ? findByPhone(roster, who.phone) : null;
+}
+
 export function maskEmail(email: string | null): string {
   if (!email) return '';
   const [local, domain = ''] = email.split('@');
