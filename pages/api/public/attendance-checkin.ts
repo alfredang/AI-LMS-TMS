@@ -5,6 +5,7 @@ import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn, trainerCheckIn, type CheckinContext } from '../../../lib/attendance/checkin';
 import { decodeSignature, listRunTrainers } from '../../../lib/attendance/signatures';
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
+import { readTrainerTicket } from '../../../lib/attendance/trainerTicket';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID = 'This check-in link is not valid.';
@@ -34,6 +35,12 @@ const STAFF_ROLES = ['admin', 'trainingProvider', 'finance', 'payroll', 'trainer
 
 /** The signed-in viewer of the form (their own details only), or null. */
 async function viewerOf(req: NextApiRequest, ctx: CheckinContext) {
+  // The Trainer Check In QR's ticket (?k=): the trainer's phone, not signed in to the TMS.
+  const ticketUser = readTrainerTicket(req.query.k, ctx.runUuid);
+  if (ticketUser) {
+    const t = (await listRunTrainers(ctx.runUuid).catch(() => [])).find(x => x.userId === ticketUser);
+    if (t?.email) return { role: 'trainer' as const, name: t.name, email: t.email };
+  }
   const user = await getAuthedUser(req);
   if (!user || user.isService) return null;
   const r = await pool.query(

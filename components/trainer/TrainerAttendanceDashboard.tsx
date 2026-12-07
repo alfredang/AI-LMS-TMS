@@ -340,7 +340,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinSessionText, setCheckinSessionText]    = useState('');
   // The class's first session: learners register on the TMS as they check in.
   const [checkinFirst, setCheckinFirst]                = useState(false);
-  const checkinTitle = checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
+  // 'trainer': the Trainer Check In QR, which the trainer scans with their own phone to sign.
+  const [checkinAs, setCheckinAs]                      = useState<'learner' | 'trainer'>('learner');
+  const checkinTitle = checkinAs === 'trainer' ? 'Trainer Check In'
+    : checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
   // Manual Attendance signatures of the selected session + sheet downloads
   const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string; source?: string } | null>(null);
   const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string; source?: string }>>([]);
@@ -1151,6 +1154,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     const runId = selectedCourse?.courseRunId;
     if (!runId) return;
     setCheckinMode('class');
+    setCheckinAs('learner');
     setCheckinSessionText('');
     setCheckinOpen(true);
     setCheckinUrl('');
@@ -1263,6 +1267,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const openTakeAttendance = async () => {
     if (!selectedManualSession) return;
     setCheckinMode('session');
+    setCheckinAs('learner');
     setCheckinSessionText('');
     setCheckinFirst(false);
     setCheckinOpen(true);
@@ -1284,25 +1289,36 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   };
 
   /**
-   * Trainer Check In (trainer view only): the trainer signs the session on the check-in form as
-   * Trainer, filled in from their TMS sign-in. The QR codes are for learners. The tab is opened at
-   * once (so the browser does not block it) and sent to the class's or the session's form.
+   * Trainer Check In (trainer view only): a QR, like Take Attendance, that the trainer scans with
+   * their own phone to sign the session as Trainer. The link carries a 12-hour ticket naming the
+   * trainer (lib/attendance/trainerTicket.ts), so the phone's form is filled in with their name
+   * and email without a TMS sign-in. "Open on this computer" signs here instead.
    */
   const openTrainerCheckin = async (scope: 'class' | 'session') => {
     const url = scope === 'class'
-      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}` : '')
-      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}` : '');
+      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}&as=trainer` : '')
+      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}&as=trainer` : '');
     if (!url) return;
-    const win = window.open('about:blank', '_blank');
+    setCheckinMode(scope);
+    setCheckinAs('trainer');
+    setCheckinSessionText('');
+    setCheckinFirst(false);
+    setCheckinOpen(true);
+    setCheckinUrl('');
+    setCheckinError(null);
+    setCheckinCopied(false);
+    setCheckinLoading(true);
     try {
       const res = await fetch(url);
       const json = await res.json();
-      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not open Trainer Check In');
-      const target = `${window.location.origin}${json.path}?as=trainer`;
-      if (win) win.location.href = target; else window.location.href = target;
+      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not load the Trainer Check In QR');
+      const k = json.trainerTicket ? `&k=${encodeURIComponent(json.trainerTicket)}` : '';
+      setCheckinUrl(`${window.location.origin}${json.path}?as=trainer${k}`);
+      if (scope === 'class') setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
     } catch (err) {
-      win?.close();
-      alert(err instanceof Error ? err.message : 'Could not open Trainer Check In');
+      setCheckinError(err instanceof Error ? err.message : 'Could not load the Trainer Check In QR');
+    } finally {
+      setCheckinLoading(false);
     }
   };
 
@@ -3223,10 +3239,23 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             ) : checkinUrl ? (
               <button type="button" onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={qrSrc(checkinUrl, 600)} alt="Manual Attendance QR code" width={240} height={240} />
+                <img src={qrSrc(checkinUrl, 600)} alt={`${checkinTitle} QR code`} width={240} height={240} />
               </button>
             ) : null}
-            {ssgPageUrl && (
+            {checkinAs === 'trainer' && (
+              <div className="space-y-2">
+                <p className="text-sm text-on-surface-secondary">Scan with your phone, then sign and check in. Your name and email are filled in.</p>
+                <button
+                  type="button"
+                  disabled={!checkinUrl}
+                  onClick={() => window.open(checkinUrl, '_blank', 'noopener')}
+                  className="btn btn-outline w-full disabled:opacity-50"
+                >
+                  Open on this computer
+                </button>
+              </div>
+            )}
+            {ssgPageUrl && checkinAs === 'learner' && (
               <div className="space-y-1">
                 <button
                   type="button"

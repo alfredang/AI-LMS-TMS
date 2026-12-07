@@ -3,6 +3,7 @@ import { requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getClassCheckinToken, loadCheckinContext } from '../../../lib/attendance/checkin';
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
+import { trainerTicketFor } from '../../../lib/attendance/trainerTicket';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -12,6 +13,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * for the whole class; the clock picks the session a learner is checked into. `session` is the
  * session open right now (null outside the check-in hours). Only the class's assigned trainers
  * and staff may fetch it. The token stays the same, so a printed or projected QR keeps working.
+ * ?as=trainer (Trainer Check In QR) adds `trainerTicket` when the caller is one of the class's
+ * trainers: their phone's form then opens filled in with their name and email.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -28,6 +31,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       session: ctx && ctx.status !== 'no_session' ? ctx.sessionLabel : null,
       firstSession: !!ctx?.firstSession,
       hours: CHECKIN_HOURS_TEXT,
+      trainerTicket: req.query.as === 'trainer' ? await trainerTicketFor((req as AuthedApiRequest).authUser?.id, courseRunId) : undefined,
     });
   } catch (err: any) {
     console.error('[class-checkin-link] failed:', err?.message);

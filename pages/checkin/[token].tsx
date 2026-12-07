@@ -87,13 +87,15 @@ export default function CheckinPage() {
   const lastLookup = useRef('');
   const pad = useRef<SignaturePadHandle | null>(null);
 
+  // ?k=: the Trainer Check In QR's ticket, so the trainer's phone fills in their name and email.
+  const ticket = typeof router.query.k === 'string' ? router.query.k : '';
   const load = useCallback(() => {
     if (!token) return;
-    fetch(`/api/public/attendance-checkin?t=${encodeURIComponent(token)}`)
+    fetch(`/api/public/attendance-checkin?t=${encodeURIComponent(token)}${ticket ? `&k=${encodeURIComponent(ticket)}` : ''}`)
       .then(r => r.json())
       .then(j => { if (!j.success) setLoadError(j.error || 'This check-in link is not valid.'); else setCtx(j); })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
-  }, [token]);
+  }, [token, ticket]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -110,7 +112,12 @@ export default function CheckinPage() {
     if (!router.isReady) return;
     const p = loadProfiles();
     setProfiles(p);
-    if (asTrainer) { setRole('trainer'); return; }
+    if (asTrainer) {
+      // This phone's last Trainer Check In, until the ticket or the TMS sign-in fills it in.
+      const t = router.query.new ? undefined : p.find(x => x.role === 'trainer' && x.email);
+      if (t) { fill(t); setRemembered(true); } else setRole('trainer');
+      return;
+    }
     if (!router.query.new && p.length) {
       fill(p[0]);
       // A learner found by phone alone has no email stored: the phone finds them again.
