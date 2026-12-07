@@ -647,7 +647,7 @@ const OngoingClasses: React.FC = () => {
                           </span>
                         ) : classItem.tpgSyncStatus === 'no_tpg_profile' ? (
                           <span className="text-red-400 text-xs inline-flex items-center gap-1">
-                            <span className="cursor-pointer" title="Trainer not in TPG — click for steps to add" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
+                            <span className="cursor-pointer" title="Trainer not in the SSG TP Profile, and the automatic submission to it failed — click for the manual steps" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
                               No TPG Profile
                             </span>
                             <a href="https://www.tpgateway.gov.sg/" target="_blank" rel="noopener noreferrer" title="Open TPG">
@@ -669,6 +669,10 @@ const OngoingClasses: React.FC = () => {
                         ) : classItem.tpgSyncStatus === 'not_editable' ? (
                           <span className="text-amber-400 text-xs inline-flex items-center gap-1" title="Not editable on SSG — assign directly via TPG.">
                             <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Not Editable
+                          </span>
+                        ) : classItem.tpgSyncStatus === 'course_code_mismatch' ? (
+                          <span className="text-red-400 text-xs inline-flex items-center gap-1" title="SSG says this run is not under the course code sent (renewed course?). Check the course's new TGS code.">
+                            <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Course Code Mismatch
                           </span>
                         ) : classItem.tpgSyncStatus === 'run_not_found_ssg' ? (
                           <span className="text-red-400 text-xs inline-flex items-center gap-1" title="Course run not found on SSG.">

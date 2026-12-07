@@ -4,6 +4,7 @@ import { getSSGCredentialsService } from './services/credentials-service';
 import { createSSGCourseAPI } from './api/course-api';
 import { TrainerType, type RunTrainerEditInfo } from './models/course-runs';
 import { classifySsgError } from '../../pages/api/external/sync-trainer-to-tpg';
+import { editRunTrainersWithAutoAdd, ssgErrorText } from './tpProfileAutoAdd';
 
 export interface PushTrainerResult {
   status: 'synced' | 'skipped_no_trainer' | 'skipped_no_nric' | 'no_tpg_profile' | 'error';
@@ -11,6 +12,8 @@ export interface PushTrainerResult {
   trainerName?: string;
   trainerEmail?: string;
   ssgStatus?: number;
+  /** Trainers that were missing from the SSG TP Profile and were added to it by this push. */
+  addedToTpProfile?: string[];
 }
 
 /**
@@ -205,15 +208,18 @@ export async function pushTrainerToTpgForRun(courseRunUuid: string, opts?: { onl
     const ssgBaseUrl = process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
     const courseApi = createSSGCourseAPI(ssgBaseUrl, credentials);
 
-    const editRes = await courseApi.editCourseRunTrainerOnly(ssgRunId, {
+    // A trainer missing from the TP Profile is submitted to it as New (tpProfileAutoAdd.ts).
+    const { editRes, addedToTpProfile } = await editRunTrainersWithAutoAdd(courseApi, {
+      ssgRunId,
       courseReferenceNumber: course_code,
-      linkCourseRunTrainer: trainerPayloads,
+      trainers: trainerPayloads,
+      courseRunUuid,
     });
 
     const ssgStatus = editRes.status ?? 0;
     const hasErr = editRes.error && (editRes.error.code || editRes.error.message);
     if (hasErr || (ssgStatus !== 200 && ssgStatus !== 201)) {
-      const ssgErrMsg = editRes.error?.message || '';
+      const ssgErrMsg = ssgErrorText(editRes.error);
       const syncStatus = classifySsgError(ssgErrMsg, ssgStatus);
       if (syncStatus === 'no_tpg_profile') {
         await pool.query(
@@ -245,7 +251,11 @@ export async function pushTrainerToTpgForRun(courseRunUuid: string, opts?: { onl
        WHERE id = $1`,
       [courseRunUuid, primary.name, primary.email || null]
     );
-    return { status: 'synced', message: 'Trainer pushed to TPG', trainerName: primary.name, trainerEmail: primary.email, ssgStatus };
+    return {
+      status: 'synced',
+      message: addedToTpProfile.length ? `Trainer added to the SSG TP Profile and pushed to TPG (${addedToTpProfile.join(', ')})` : 'Trainer pushed to TPG',
+      trainerName: primary.name, trainerEmail: primary.email, ssgStatus, addedToTpProfile,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { status: 'error', message: msg };
@@ -285,7 +295,7 @@ export async function clearTrainerOnTpgForRun(courseRunUuid: string): Promise<Pu
     const ssgStatus = editRes.status ?? 0;
     const hasErr = editRes.error && (editRes.error.code || editRes.error.message);
     if (hasErr || (ssgStatus !== 200 && ssgStatus !== 201)) {
-      const ssgErrMsg = editRes.error?.message || '';
+      const ssgErrMsg = ssgErrorText(editRes.error);
       const syncStatus = classifySsgError(ssgErrMsg, ssgStatus);
       await pool.query(`UPDATE course_run SET tpg_sync_status = $2, updated_at = NOW() WHERE id = $1`, [courseRunUuid, syncStatus]);
       return { status: 'error', message: ssgErrMsg || 'SSG rejected trainer clear', ssgStatus };

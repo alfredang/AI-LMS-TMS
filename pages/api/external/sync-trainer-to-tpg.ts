@@ -4,6 +4,8 @@ import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { TrainerType } from '../../../lib/ssg/models/course-runs';
 import type { RunTrainerEditInfo } from '../../../lib/ssg/models/edit-delete-course-run';
+import { RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
+import { editRunTrainersWithAutoAdd, ssgErrorText } from '../../../lib/ssg/tpProfileAutoAdd';
 
 
 /**
@@ -74,12 +76,17 @@ function maskNric(nric: string): string {
 
 // ── Parse SSG error into a tpg_sync_status value ─────────────────────────────
 // Exported so run-bulk-tpg-assign.ts can reuse the same classification.
+// Pass ssgErrorText(editRes.error), not error.message alone: SSG's message is the generic
+// "Invalid input parameter(s)" and the real reason is only in error.details.
 
 export function classifySsgError(ssgErrorMsg: string, ssgStatus?: number): string {
   const msg = (ssgErrorMsg || '').toLowerCase();
 
   if (msg.includes('existing_trainer_notfound'))                                return 'no_tpg_profile';
   if (msg.includes('field_error') && msg.includes('trainer'))                   return 'no_tpg_profile';
+  // Renewed course: the run lives under the new TGS code (2026-12-08: the nightly sync sent the
+  // retired code and every renewed-course run showed "No TPG Profile").
+  if (msg.includes('unmatched with courserefno'))                               return 'course_code_mismatch';
   if (msg.includes('viewcourserun failed'))                                     return 'run_not_found_ssg';
   if (msg.includes('registrationopeningdate') || (msg.includes('registration') && msg.includes('past')))
                                                                                 return 'reg_date_passed';
@@ -166,7 +173,7 @@ async function _runSyncTrainerToTpgInner() {
        FROM course_run cr
      )
      SELECT cr.id, cr.course_run_id, c.course_code,
-            c.course_code AS course_ref_number,
+            ${RUN_COURSE_CODE_SQL} AS course_ref_number,
             cr.tpg_assigned_trainer_name,
             lp.local_name AS local_primary_name
      FROM course_run cr
@@ -367,13 +374,16 @@ async function _runSyncTrainerToTpgInner() {
       }
 
       // ── Submit all trainers in one SSG call ─────────────────────────────────
-      const editRes = await courseApi.editCourseRunTrainerOnly(
-        run.course_run_id,
-        {
-          courseReferenceNumber: run.course_ref_number,
-          linkCourseRunTrainer: trainerPayloads,
-        }
-      );
+      // A trainer missing from the TP Profile is submitted to it as New (tpProfileAutoAdd.ts).
+      const { editRes, addedToTpProfile } = await editRunTrainersWithAutoAdd(courseApi, {
+        ssgRunId: run.course_run_id,
+        courseReferenceNumber: run.course_ref_number,
+        trainers: trainerPayloads,
+        courseRunUuid: run.id,
+      });
+      if (addedToTpProfile.length) {
+        console.log(`  ➕ ${run.course_run_id} | added to SSG TP Profile: ${addedToTpProfile.join(', ')}`);
+      }
 
       const ssgStatus = editRes.status ?? 0;
       const hasEditError = editRes.error && (editRes.error.code || editRes.error.message);
@@ -382,7 +392,7 @@ async function _runSyncTrainerToTpgInner() {
         : JSON.stringify(editRes.data ?? {});
 
       if (hasEditError || (ssgStatus !== 200 && ssgStatus !== 201)) {
-        const ssgErrorMsg = editRes.error?.message || '';
+        const ssgErrorMsg = ssgErrorText(editRes.error);
         const syncStatus = classifySsgError(ssgErrorMsg, ssgStatus);
 
         console.error(
