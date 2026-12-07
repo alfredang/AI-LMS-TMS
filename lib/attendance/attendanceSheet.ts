@@ -8,11 +8,13 @@
  *    signature)" when marked present without one, else "Absent"), then Trainer Name and the
  *    trainer's signature for each session. `sessionIds` limits it to some sessions (the
  *    per-session sheet).
- *  - Signatures not taken at check-in come from the class's Assessment Summary Records (user
- *    rule 2026-12-06): a learner marked present without a check-in signature (typically ticked
- *    automatically from SSG e-attendance because the trainer did not take manual attendance,
- *    lib/attendance/markSource.ts) gets the signature from their signed ASR for this class, and a
- *    session the trainer did not sign gets the trainer's signature from this class's ASRs. They
+ *  - Signatures not taken at check-in come from the class's Assessment Summary Records, else from
+ *    assessment grading (user rules 2026-12-06/07, lib/attendance/fallbackSignatures.ts): a learner
+ *    marked present without a check-in signature (typically ticked automatically from SSG
+ *    e-attendance because the trainer did not take manual attendance, lib/attendance/markSource.ts)
+ *    gets the signature from their signed ASR for this class, else their saved learner signature;
+ *    a session the trainer did not sign gets the trainer's signature from this class's ASRs, else
+ *    the class trainer's saved assessor signature. They
  *    are read when the sheet is built (not copied), so the hourly Drive sync picks up ASRs signed
  *    at the end of the class (around 6 PM) by the fingerprint. A present learner with neither
  *    prints "Present (SSG e-Attendance)" for an SSG tick, else "Present (no signature)".
@@ -31,6 +33,7 @@ import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf
 import pool from '../db';
 import { loadRoster } from './checkin';
 import { listSignatures } from './signatures';
+import { loadFallbackSignatures } from './fallbackSignatures';
 import { isManualMark } from './markSource';
 import { halfOfDay, labelSessions, sgtNow, toIsoDate } from './sessionLabel';
 
@@ -52,8 +55,11 @@ export interface SheetMark {
   via: string | null;
 }
 
-/** Where a printed signature came from: the check-in / E-Attendance pad, or the class's ASR. */
-export type SigSource = 'checkin' | 'asr';
+/**
+ * Where a printed signature came from: the check-in / E-Attendance pad, the class's ASR, or the
+ * saved signature from assessment grading (lib/attendance/fallbackSignatures.ts).
+ */
+export type SigSource = 'checkin' | 'asr' | 'grading';
 
 export interface SheetLearner {
   name: string;
@@ -85,41 +91,6 @@ export interface SheetData {
 }
 
 const lower = (v: unknown) => String(v ?? '').trim().toLowerCase();
-
-const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-/** A stored `data:image/png;base64,…` signature (ASR) as PNG bytes, or null. */
-function pngFromDataUrl(v: unknown): Buffer | null {
-  const m = String(v ?? '').match(/^data:image\/png;base64,(.+)$/s);
-  if (!m) return null;
-  const b = Buffer.from(m[1].replace(/\s+/g, ''), 'base64');
-  return b.length > 100 && b.subarray(0, 8).equals(PNG_MAGIC) ? b : null;
-}
-
-/** Learner (by user id) and trainer signatures signed on this class's Assessment Summary Records. */
-async function loadAsrSignatures(courseRunId: string): Promise<{ learners: Map<string, Buffer>; trainer: { name: string; png: Buffer } | null }> {
-  const learners = new Map<string, Buffer>();
-  let trainer: { name: string; png: Buffer } | null = null;
-  try {
-    const r = await pool.query(
-      `SELECT learner_user_id, learner_signature_png, learner_signed_at, trainer_name, trainer_signature_png, trainer_signed_at
-         FROM assessment_summary_record
-        WHERE course_run_id = $1
-        ORDER BY trainer_signed_at DESC NULLS LAST`,
-      [courseRunId]
-    );
-    for (const row of r.rows) {
-      const lp = row.learner_signed_at ? pngFromDataUrl(row.learner_signature_png) : null;
-      if (lp && row.learner_user_id) learners.set(row.learner_user_id, lp);
-      if (!trainer && row.trainer_signed_at) {
-        const tp = pngFromDataUrl(row.trainer_signature_png);
-        if (tp) trainer = { name: String(row.trainer_name || '').trim(), png: tp };
-      }
-    }
-  } catch (e: any) {
-    console.warn('[attendance sheet] ASR signatures unavailable:', e?.message);
-  }
-  return { learners, trainer };
-}
 
 async function loadCompany(): Promise<SheetData['company']> {
   const tp = (await pool.query(
@@ -270,21 +241,22 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     if (l) { l.sig[s.sessionId] = s.png; l.sigFrom[s.sessionId] = 'checkin'; }
   }
 
-  // Signatures signed on this class's Assessment Summary Records fill the cells nobody signed at
-  // check-in: a present learner's own ASR signature, and the trainer's ASR signature for a session
-  // already held that the trainer did not sign.
-  const asr = await loadAsrSignatures(courseRunId);
+  // Cells nobody signed at check-in: a present learner's ASR signature for this class, else their
+  // saved signature from assessment grading; the trainer's, for a session already held that the
+  // trainer did not sign, from this class's ASRs, else their saved assessor signature.
+  const fb = await loadFallbackSignatures(courseRunId, learners.map(l => l.userId));
   const today = sgtNow().date;
   for (const l of learners) {
-    const png = l.userId ? asr.learners.get(l.userId) : undefined;
-    if (!png) continue;
+    const f = l.userId ? fb.learners.get(l.userId) : undefined;
+    if (!f) continue;
     for (const sid of Object.keys(l.att)) {
-      if (l.att[sid]?.present && !l.sig[sid]) { l.sig[sid] = png; l.sigFrom[sid] = 'asr'; }
+      if (l.att[sid]?.present && !l.sig[sid]) { l.sig[sid] = f.png; l.sigFrom[sid] = f.from; }
     }
   }
-  if (asr.trainer) {
+  if (fb.trainer) {
+    const t = { name: fb.trainer.name, png: fb.trainer.png, from: fb.trainer.from };
     for (const s of sessions) {
-      if (!trainerSig[s.id] && s.isoDate && s.isoDate <= today) trainerSig[s.id] = { ...asr.trainer, from: 'asr' };
+      if (!trainerSig[s.id] && s.isoDate && s.isoDate <= today) trainerSig[s.id] = t;
     }
   }
 
@@ -639,7 +611,7 @@ export async function buildSignedSheetPdf(d: SheetData, sessionIds?: string[] | 
   for (const day of days) await drawDay(c, day, dayCount);
 
   const pages = doc.getPages();
-  const foot = safeText(font, `${d.company.name ? `${d.company.name} · ` : ''}Signatures from check-in (Take Attendance QR) or E-Attendance; any not signed there are taken from the class's Assessment Summary Records · Downloaded ${nowSgtText()}`);
+  const foot = safeText(font, `${d.company.name ? `${d.company.name} · ` : ''}Signatures from check-in (Take Attendance QR) or E-Attendance; any not signed there are taken from the class's Assessment Summary Records, else from assessment grading · Downloaded ${nowSgtText()}`);
   pages.forEach((p, i) => {
     p.drawText(foot, { x: MARGIN, y: MARGIN - 6, size: 7, font, color: MUTED });
     const pn = `Page ${i + 1} of ${pages.length}`;
@@ -701,7 +673,7 @@ export async function buildAttendanceWorkbook(d: SheetData, sessionId?: string |
     const rows: any[][] = [...info([['Session', s.label], ['Present', `${present} of ${d.learners.length}`]]), head];
     d.learners.forEach((l, i) => {
       const a = l.att[s.id];
-      rows.push([i + 1, l.name, l.email, l.phone, mark(l, s), a && !a.present ? a.reason : '', l.sig[s.id] ? (l.sigFrom[s.id] === 'asr' ? 'Yes (ASR)' : 'Yes') : '', markedBy(a),
+      rows.push([i + 1, l.name, l.email, l.phone, mark(l, s), a && !a.present ? a.reason : '', l.sig[s.id] ? (l.sigFrom[s.id] === 'asr' ? 'Yes (ASR)' : l.sigFrom[s.id] === 'grading' ? 'Yes (Assessment)' : 'Yes') : '', markedBy(a),
         a?.updatedAt ? new Date(a.updatedAt).toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : '']);
     });
     const ws = XLSX.utils.aoa_to_sheet(rows);

@@ -158,20 +158,16 @@ export async function findRunTrainerByEmail(courseRunId: string, email: string):
 }
 
 export interface RunTrainer {
-  /** Opaque, stable per class and trainer email: the check-in form sends it back to sign as them. */
-  key: string;
   userId: string | null;
   name: string;
   email: string;
 }
 
 /**
- * The class's trainers (junction rows, assigned and TPG-assigned trainer), one per email, for the
- * public check-in form's Trainer option: the form shows the names and masked emails and signs the
- * chosen trainer by `key`, so a trainer never has to type their details.
+ * The class's trainers (junction rows, assigned and TPG-assigned trainer), one per email. The public
+ * check-in form uses it to recognise a signed-in trainer of the class (Trainer Check In).
  */
 export async function listRunTrainers(courseRunId: string): Promise<RunTrainer[]> {
-  const { createHash } = await import('crypto');
   const r = await pool.query(
     `SELECT au.id AS user_id, COALESCE(NULLIF(TRIM(au.full_name), ''), crt.trainer_name) AS name,
             LOWER(TRIM(COALESCE(NULLIF(TRIM(au.email), ''), crt.trainer_email))) AS email, 1 AS pri
@@ -202,8 +198,7 @@ export async function listRunTrainers(courseRunId: string): Promise<RunTrainer[]
   for (const row of r.rows as Array<{ user_id: string | null; name: string | null; email: string | null }>) {
     const email = String(row.email || '').trim();
     if (!email || out.some(t => t.email === email)) continue;
-    const key = createHash('sha256').update(`${courseRunId}|${email}`).digest('hex').slice(0, 16);
-    out.push({ key, userId: row.user_id || null, name: String(row.name || '').trim(), email });
+    out.push({ userId: row.user_id || null, name: String(row.name || '').trim(), email });
   }
   return out;
 }

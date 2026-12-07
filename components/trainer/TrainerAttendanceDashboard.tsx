@@ -1283,6 +1283,29 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     }
   };
 
+  /**
+   * Trainer Check In (trainer view only): the trainer signs the session on the check-in form as
+   * Trainer, filled in from their TMS sign-in. The QR codes are for learners. The tab is opened at
+   * once (so the browser does not block it) and sent to the class's or the session's form.
+   */
+  const openTrainerCheckin = async (scope: 'class' | 'session') => {
+    const url = scope === 'class'
+      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}` : '')
+      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}` : '');
+    if (!url) return;
+    const win = window.open('about:blank', '_blank');
+    try {
+      const res = await fetch(url);
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not open Trainer Check In');
+      const target = `${window.location.origin}${json.path}?as=trainer`;
+      if (win) win.location.href = target; else window.location.href = target;
+    } catch (err) {
+      win?.close();
+      alert(err instanceof Error ? err.message : 'Could not open Trainer Check In');
+    }
+  };
+
   const fetchDigitalAttendanceId = async (courseRunUuid: string, courseRunCode: string) => {
     setIsFetchingDigitalId(true);
     setDigitalIdError(null);
@@ -2224,9 +2247,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               <p className="text-sm text-on-surface-secondary">
                 One QR for the whole class. Learners check in with name, email, contact (optional) and their signature, and are
                 registered on the class at their first check-in. The session is picked by the clock ({CHECKIN_HOURS_TEXT}).
-                The trainer signs with it too (Trainer).
+                The trainer signs with Trainer Check In.
               </p>
             </div>
+            <div className="flex flex-wrap gap-2 flex-shrink-0">
             <button
               type="button"
               onClick={openClassTakeAttendance}
@@ -2239,6 +2263,21 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               </svg>
               Take Attendance
             </button>
+              {!isAdminMode && (
+                <button
+                  type="button"
+                  onClick={() => openTrainerCheckin('class')}
+                  disabled={!selectedCourse?.courseRunId}
+                  title="Sign this session as the trainer"
+                  className="btn btn-outline flex items-center gap-2 px-4 py-2.5 text-sm font-semibold flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z" />
+                  </svg>
+                  Trainer Check In
+                </button>
+              )}
+            </div>
           </div>
 
           {fetchError && (
@@ -2663,6 +2702,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             <h2 className="text-sm font-semibold text-on-surface">Manual Attendance{selectedSessionLabel && <span className="font-normal text-on-surface-secondary"> · {selectedSessionLabel}</span>}</h2>
             <p className="text-xs text-muted mt-0.5">Attendance marked in the LMS for this session: Take Attendance QR check-ins, SSG e-attendance and learners marked by hand.</p>
           </div>
+          <div className="flex flex-wrap gap-2 flex-shrink-0">
           <button
             type="button"
             onClick={openTakeAttendance}
@@ -2675,6 +2715,21 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             </svg>
             Take Attendance
           </button>
+            {!isAdminMode && (
+              <button
+                type="button"
+                onClick={() => openTrainerCheckin('session')}
+                disabled={!selectedManualSession}
+                title="Sign this session as the trainer"
+                className="btn btn-outline flex items-center gap-2 px-4 py-2.5 text-sm font-semibold flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z" />
+                </svg>
+                Trainer Check In
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm">
@@ -2742,6 +2797,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={trainerSig.image} alt={`Trainer signature of ${trainerSig.name}`} className="h-10 w-28 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
               {trainerSig.source === 'asr' && <span className="text-xs text-muted">from the class&apos;s ASR (sign to replace for this session)</span>}
+              {trainerSig.source === 'grading' && <span className="text-xs text-muted">from Assessment Grading (sign to replace for this session)</span>}
             </>
           ) : (
             <span className="text-sm text-muted italic">{selectedManualSession ? 'Not signed for this session yet' : 'Select a session'}</span>
@@ -2752,7 +2808,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             disabled={!selectedManualSession}
             className="px-4 py-2 rounded-lg border border-primary text-sm font-medium text-primary hover:bg-surface-elevated transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {trainerSig && trainerSig.source !== 'asr' ? 'Sign again' : 'Sign as Trainer'}
+            {trainerSig && trainerSig.source === 'checkin' ? 'Sign again' : 'Sign as Trainer'}
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -3024,6 +3080,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={sig.image} alt={`Signature of ${record.fullName || 'learner'}`} className="h-9 w-24 object-contain rounded border border-default" style={{ background: '#ffffff' }} />
                           {sig.source === 'asr' && <span className="text-[10px] text-muted" title="No check-in signature: taken from the learner's signed Assessment Summary Record">from ASR</span>}
+                          {sig.source === 'grading' && <span className="text-[10px] text-muted" title="No check-in or ASR signature: taken from the learner's saved signature in assessment grading">from Assessment</span>}
                         </div>
                       ) : record.isPresent && !isManualMark(manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia)
                           && (manualAttendanceDbMap[nric]?.markedVia ?? record.markedVia) === 'ssg' ? (

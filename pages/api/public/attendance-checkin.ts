@@ -2,8 +2,8 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { limited } from '../../../lib/android/auth';
 import pool from '../../../lib/db';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
-import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, maskEmail, publicCheckIn, trainerCheckIn, type CheckinContext } from '../../../lib/attendance/checkin';
-import { decodeSignature, listRunTrainers, type RunTrainer } from '../../../lib/attendance/signatures';
+import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn, trainerCheckIn, type CheckinContext } from '../../../lib/attendance/checkin';
+import { decodeSignature, listRunTrainers } from '../../../lib/attendance/signatures';
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -16,16 +16,15 @@ const INVALID = 'This check-in link is not valid.';
  *  - a class token (top card → Manual Attendance QR): marks the session open right now
  *    (AM 8am–12pm, PM 12pm–6pm on a class day), else the form says no session is open.
  *
- * GET  ?t=                                          → the class and session shown on the form, the
- *      class's trainers (name + masked email + key, for the Trainer option) and, when the browser
- *      is signed in to the LMS (Bearer token), `me`: that person's own name and email, so the form
- *      opens filled in (as Trainer for the class's trainer, as Learner for a learner account)
+ * GET  ?t=                                          → the class and session shown on the form and,
+ *      when the browser is signed in to the TMS (Bearer token), `me`: that person's own name and
+ *      email, so the form opens filled in (Trainer Check In for the class's trainer, the learners'
+ *      form for a learner-only account). Nothing about anyone else.
  * POST { t, action: 'lookup', phone }               → { found, name, email (masked) } — this class only
  * POST { t, action: 'checkin', role, name, email, phone, signature }
  *      role 'learner' (default): mark the learner present (registering them on the class on their
  *                                first check-in) and save their finger signature for the session;
- *      role 'trainer': the class's trainer signs the session as trainer, chosen by `trainerKey`
- *                      from the GET list or found by the email typed.
+ *      role 'trainer': the class's assigned trainer (by email) signs the session as trainer.
  *      signature: PNG data URL from the form's signature pad (required).
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
@@ -34,7 +33,7 @@ const INVALID = 'This check-in link is not valid.';
 const STAFF_ROLES = ['admin', 'trainingProvider', 'finance', 'payroll', 'trainer', 'developer'];
 
 /** The signed-in viewer of the form (their own details only), or null. */
-async function viewerOf(req: NextApiRequest, trainers: RunTrainer[]) {
+async function viewerOf(req: NextApiRequest, ctx: CheckinContext) {
   const user = await getAuthedUser(req);
   if (!user || user.isService) return null;
   const r = await pool.query(
@@ -47,18 +46,12 @@ async function viewerOf(req: NextApiRequest, trainers: RunTrainer[]) {
   const u = r?.rows[0];
   if (!u) return null;
   const emails = new Set([u.email, u.email2, ...(u.more as string[]).map(x => String(x).trim().toLowerCase())].filter(Boolean));
+  const trainers = await listRunTrainers(ctx.runUuid).catch(() => []);
   const t = trainers.find(x => x.userId === user.id || emails.has(x.email));
-  if (t) return { role: 'trainer' as const, name: t.name || u.full_name || '', email: t.email, trainerKey: t.key };
+  if (t) return { role: 'trainer' as const, name: t.name || String(u.full_name || ''), email: t.email };
   // A staff account that is not this class's trainer is not filled in as a learner.
   if (STAFF_ROLES.some(x => user.roles.has(x)) || !u.email) return null;
-  return { role: 'learner' as const, name: String(u.full_name || ''), email: u.email, phone: String(u.tel || '') };
-}
-
-async function trainersOf(ctx: CheckinContext): Promise<RunTrainer[]> {
-  return listRunTrainers(ctx.runUuid).catch((err) => {
-    console.warn('[public attendance-checkin] trainer list failed:', err?.message);
-    return [];
-  });
+  return { role: 'learner' as const, name: String(u.full_name || ''), email: u.email as string, phone: String(u.tel || '') };
 }
 
 function clientIp(req: NextApiRequest): string {
@@ -77,7 +70,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!ctx) return res.status(404).json({ success: false, error: INVALID });
 
     if (req.method === 'GET') {
-      const trainers = await trainersOf(ctx);
       return res.status(200).json({
         success: true,
         status: ctx.status,
@@ -86,8 +78,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         hours: CHECKIN_HOURS_TEXT,
         course: { title: ctx.title, code: ctx.courseCode, courseRunId: ctx.runCode },
         session: { label: ctx.sessionLabel, date: ctx.sessionDate },
-        trainers: trainers.map(t => ({ key: t.key, name: t.name, email: maskEmail(t.email) })),
-        me: await viewerOf(req, trainers),
+        me: await viewerOf(req, ctx).catch(() => null),
       });
     }
     if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -115,8 +106,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (phone && phoneDigits.length < 8) {
       return res.status(400).json({ success: false, error: 'Please enter a valid phone number, or leave it blank.' });
     }
-    const trainerKey = String(req.body?.trainerKey || '').trim();
-    if (!email && !phoneDigits && !(req.body?.role === 'trainer' && trainerKey)) {
+    if (!email && !phoneDigits) {
       return res.status(400).json({ success: false, error: 'Please enter your name and email.' });
     }
     if (email && !EMAIL_RE.test(email)) {
@@ -135,15 +125,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (req.body?.role === 'trainer') {
-      if (trainerKey) {
-        // Chosen from the class's trainer list: their own details are used, nothing is typed.
-        const pick = (await trainersOf(ctx)).find(x => x.key === trainerKey);
-        if (!pick) return res.status(409).json({ success: false, error: 'This trainer is not on this class. Please choose your name again.' });
-        const t = await trainerCheckIn(ctx, { name: pick.name || 'Trainer', email: pick.email, signature });
-        console.log(`[checkin] class ${ctx.runCode} ${ctx.sessionLabel}: trainer ${t.ok ? 'signed (picked)' : `REFUSED ${t.message}`}`);
-        if (!t.ok) return res.status(409).json({ success: false, error: t.message });
-        return res.status(200).json({ success: true, trainer: true, message: t.message, name: t.name, trainerKey: pick.key, session: ctx.sessionLabel });
-      }
       if (!EMAIL_RE.test(email)) return res.status(400).json({ success: false, error: 'Please enter the email of your trainer account.' });
       if (name.length < 2) return res.status(400).json({ success: false, error: 'Please enter your full name.' });
       const t = await trainerCheckIn(ctx, { name, email, signature });

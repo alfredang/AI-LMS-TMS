@@ -3,41 +3,36 @@ import { requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { decodeSignature, listSignatures, saveSignature } from '../../../lib/attendance/signatures';
+import { loadFallbackSignatures } from '../../../lib/attendance/fallbackSignatures';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dataUrl = (png: Buffer) => `data:image/png;base64,${png.toString('base64')}`;
 
-const isPngDataUrl = (v: unknown) => /^data:image\/png;base64,/.test(String(v ?? ''));
-
-/** ASR signatures for present learners who did not sign at check-in, and the trainer's. */
-async function asrFallback(courseRunId: string, sessionId: string, signed: Array<{ attendanceKey: string | null; userId: string | null; email: string | null }>) {
+/**
+ * Fallback signatures for one session (lib/attendance/fallbackSignatures.ts): present learners
+ * who did not sign at check-in (their ASR signature for the class, else their saved signature from
+ * assessment grading), and the trainer's (the class's ASR, else their saved assessor signature).
+ */
+async function fallback(courseRunId: string, sessionId: string, signed: Array<{ attendanceKey: string | null; userId: string | null; email: string | null }>) {
   const rows = (await pool.query(
-    `SELECT ca.nric, COALESCE(ca.user_id, plp.user_id) AS user_id, LOWER(au.email) AS email, au.full_name,
-            a.learner_signature_png, a.learner_signed_at
+    `SELECT ca.nric, COALESCE(ca.user_id, plp.user_id) AS user_id, LOWER(au.email) AS email, au.full_name
        FROM course_attendance ca
        LEFT JOIN LATERAL (SELECT x.user_id FROM learner_profile x
                            WHERE ca.user_id IS NULL AND UPPER(TRIM(x.nric)) = UPPER(ca.nric) LIMIT 1) plp ON true
-       JOIN assessment_summary_record a
-         ON a.course_run_id = $2 AND a.learner_user_id = COALESCE(ca.user_id, plp.user_id)
-        AND a.learner_signed_at IS NOT NULL
        LEFT JOIN app_user au ON au.id = COALESCE(ca.user_id, plp.user_id)
-      WHERE ca.session_id = $1 AND ca.is_present`,
-    [sessionId, courseRunId]
+      WHERE ca.session_id = $1 AND ca.is_present AND COALESCE(ca.user_id, plp.user_id) IS NOT NULL`,
+    [sessionId]
   )).rows;
   const has = (r: any) => signed.some(x => (x.attendanceKey && x.attendanceKey === r.nric) || (x.userId && x.userId === r.user_id)
     || (x.email && r.email && x.email === r.email));
-  const learners = rows.filter(r => isPngDataUrl(r.learner_signature_png) && !has(r)).map(r => ({
-    attendanceKey: r.nric, userId: r.user_id, email: r.email, name: r.full_name || '',
-    signedAt: new Date(r.learner_signed_at).toISOString(), image: r.learner_signature_png, source: 'asr',
-  }));
-  const t = (await pool.query(
-    `SELECT trainer_name, trainer_signature_png, trainer_signed_at FROM assessment_summary_record
-      WHERE course_run_id = $1 AND trainer_signed_at IS NOT NULL
-      ORDER BY trainer_signed_at DESC LIMIT 1`,
-    [courseRunId]
-  )).rows[0];
-  const trainer = t && isPngDataUrl(t.trainer_signature_png)
-    ? { name: t.trainer_name || '', signedAt: new Date(t.trainer_signed_at).toISOString(), image: t.trainer_signature_png, source: 'asr' }
+  const todo = rows.filter(r => !has(r));
+  const fb = await loadFallbackSignatures(courseRunId, todo.map(r => r.user_id));
+  const learners = todo.flatMap(r => {
+    const f = fb.learners.get(r.user_id);
+    return f ? [{ attendanceKey: r.nric, userId: r.user_id, email: r.email, name: r.full_name || '', signedAt: f.signedAt, image: f.dataUrl, source: f.from }] : [];
+  });
+  const trainer = fb.trainer
+    ? { name: fb.trainer.name, signedAt: fb.trainer.signedAt, image: fb.trainer.dataUrl, source: fb.trainer.from }
     : null;
   return { learners, trainer };
 }
@@ -48,7 +43,8 @@ async function asrFallback(courseRunId: string, sessionId: string, signed: Array
  * GET  ?sessionId=           → { trainer: { name, signedAt, image, source } | null,
  *                                learners: [{ attendanceKey, userId, email, name, signedAt, image, source }] }
  *      source 'checkin' = signed at check-in / Sign as Trainer; 'asr' = filled from the class's
- *      signed Assessment Summary Record because no check-in signature exists (never replaces one).
+ *      signed Assessment Summary Record because no check-in signature exists; 'grading' = no ASR
+ *      signature either, so the saved signature from assessment grading (never replaces one).
  * POST { sessionId, signature } → the signed-in trainer signs the session as its trainer
  *                                 ("Sign as Trainer"; replaces an earlier trainer signature).
  *
@@ -74,11 +70,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         attendanceKey: x.attendanceKey, userId: x.userId, email: x.email, name: x.name, signedAt: x.signedAt,
         image: dataUrl(x.png), source: 'checkin',
       }));
-      // Missing signatures are filled from this class's signed Assessment Summary Records, as on the
-      // signed attendance sheet (lib/attendance/attendanceSheet.ts): a present learner without a
-      // check-in signature, and the trainer when they have not signed this session.
-      const asr = await asrFallback(s.course_run_id, sessionId, learners).catch((e) => {
-        console.warn('[attendance-signature] ASR signatures unavailable:', e?.message);
+      // Missing signatures are filled from this class's signed Assessment Summary Records, else from
+      // assessment grading, as on the signed attendance sheet (lib/attendance/attendanceSheet.ts):
+      // a present learner without a check-in signature, and the trainer when they have not signed.
+      const asr = await fallback(s.course_run_id, sessionId, learners).catch((e) => {
+        console.warn('[attendance-signature] fallback signatures unavailable:', e?.message);
         return { learners: [], trainer: null };
       });
       return res.status(200).json({
