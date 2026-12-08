@@ -722,7 +722,7 @@ The same codebase is deployed across multiple tenants on **Coolify** (self-hoste
 | **Tertiary Infotech Academy** | Dockerfile | https://lms-tms.tertiaryinfotech.com |
 | **Chariot / Intellisoft** | Docker Compose | (per-tenant) |
 
-The old Tertiary address `ai-lms-tms.tertiaryinfo.tech` is obsolete (2026-12-08): the Coolify proxy answers every request on it with **410 Gone** and a notice naming https://lms-tms.tertiaryinfotech.com, the only address in use. It does not redirect. Do not add it back to the app's domain list.
+The old Tertiary address `ai-lms-tms.tertiaryinfo.tech` is retired (2026-12-09): the Coolify proxy answers every request on it with a **permanent redirect** (301, or 308 for POST) to the same path on https://lms-tms.tertiaryinfotech.com, the only address the app serves. The redirect lives in the proxy's dynamic config (`ai-lms-tms-old-domain-redirect.yaml`), not in the app. Do not add the old address back to the app's domain list.
 
 Tenant-specific behavior is gated via DB config, env vars, or feature flags (e.g. `payroll_enabled` in `lib/payroll/featureFlag.ts`) — never by forking shared code.
 
