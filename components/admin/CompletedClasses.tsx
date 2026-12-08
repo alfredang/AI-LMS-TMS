@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { COMPLETED_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -6,7 +7,7 @@ import { Icon, IconName } from '../ui/Icon';
 import { useLms } from '@contexts/LmsContext';
 import { authService } from '@lib/services/authService';
 import { AdminPage } from '@app-types';
-import ClassRecordsPanel from './ClassRecordsPanel';
+import ClassExpandedRecords from './ClassExpandedRecords';
 
 interface CompletedClass {
   id: string;
@@ -76,18 +77,6 @@ const CompletedClasses: React.FC = () => {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  // The table is wider than the screen; size an expanded panel to the visible part of it.
-  const tableWrapRef = useRef<HTMLDivElement>(null);
-  const [wrapWidth, setWrapWidth] = useState(0);
-  useEffect(() => {
-    const el = tableWrapRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setWrapWidth(el.clientWidth));
-    ro.observe(el);
-    setWrapWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, [loading, completedClasses.length]);
-
   // Sync from SSG modal state
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [syncInput, setSyncInput] = useState('');
@@ -105,12 +94,12 @@ const CompletedClasses: React.FC = () => {
   const [courseCode, setCourseCode] = useState('');
   const [courseRunId, setCourseRunId] = useState('');
   const [selectedTrainer, setSelectedTrainer] = useState('');
-  // Default view: Confirmed classes whose assessments are all done.
-  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>('Confirmed');
-  const [selectedAssessmentFilter, setSelectedAssessmentFilter] = useState<'all' | 'done' | 'notDone'>('done');
+  // Default view: every Confirmed class with learners that has ended (COMPLETED_LIST_DEFAULTS).
+  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'Confirmed' | 'Pending' | 'Cancelled'>(COMPLETED_LIST_DEFAULTS.classStatus);
+  const [selectedAssessmentFilter, setSelectedAssessmentFilter] = useState<'all' | 'done' | 'notDone'>(COMPLETED_LIST_DEFAULTS.assessmentFilter);
   const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
   const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(COMPLETED_LIST_DEFAULTS.learnerFilter);
   const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
   const [startDateFrom, setStartDateFrom] = useState('');
   const [endDateUntil, setEndDateUntil] = useState('');
@@ -288,11 +277,11 @@ const CompletedClasses: React.FC = () => {
     setCourseCode('');
     setCourseRunId('');
     setSelectedTrainer('');
-    setSelectedClassStatus('Confirmed');
-    setSelectedAssessmentFilter('done');
+    setSelectedClassStatus(COMPLETED_LIST_DEFAULTS.classStatus);
+    setSelectedAssessmentFilter(COMPLETED_LIST_DEFAULTS.assessmentFilter);
     setSelectedClassType('all');
     setSelectedCourseType('all');
-    setSelectedLearnerFilter('withLearners');
+    setSelectedLearnerFilter(COMPLETED_LIST_DEFAULTS.learnerFilter);
     setSelectedTrainerAssignmentFilter('all');
     setStartDateFrom('');
     setEndDateUntil('');
@@ -790,14 +779,14 @@ const CompletedClasses: React.FC = () => {
             <Icon name={IconName.CheckCircle} className="w-12 h-12 text-muted mx-auto mb-4" />
             <h3 className="text-lg font-medium text-on-surface mb-2">No completed classes found</h3>
             <p className="text-muted mb-6">
-              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== 'Confirmed' || selectedAssessmentFilter !== 'done' || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
+              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== COMPLETED_LIST_DEFAULTS.classStatus || selectedAssessmentFilter !== COMPLETED_LIST_DEFAULTS.assessmentFilter || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== COMPLETED_LIST_DEFAULTS.learnerFilter || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
                 ? "No classes match your current search criteria."
                 : "There are no completed classes in the system yet."}
             </p>
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto" ref={tableWrapRef}>
+            <div className="overflow-x-auto">
               <table className="divide-y divide-default" style={{ tableLayout: 'fixed', width: '1890px' }}>
                 <colgroup>
                   <col style={{ width: '130px' }} />
@@ -886,11 +875,8 @@ const CompletedClasses: React.FC = () => {
                     </tr>
                     {expandedIds.has(classItem.id) && (
                       <tr className="bg-surface-elevated border-b border-default">
-                        {/* sticky-left so the panel stays in view on the wide, scrolling table */}
                         <td colSpan={11} className="px-6 py-4">
-                          <div className="sticky left-6" style={{ maxWidth: wrapWidth ? `${wrapWidth - 48}px` : undefined }}>
-                            <ClassRecordsPanel courseRunUuid={classItem.id} compact />
-                          </div>
+                          <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDate} />
                         </td>
                       </tr>
                     )}

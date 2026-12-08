@@ -32,8 +32,9 @@ import { promises as fs } from 'fs';
 import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'pdf-lib';
 import pool from '../db';
 import { loadRoster } from './checkin';
-import { listSignatures } from './signatures';
-import { loadFallbackSignatures } from './fallbackSignatures';
+import { listRunTrainers, listSignatures } from './signatures';
+import { loadFallbackSignatures, type FallbackSig } from './fallbackSignatures';
+import { mergeSamePerson } from './samePerson';
 import { isManualMark } from './markSource';
 import { halfOfDay, labelSessions, sgtNow, toIsoDate } from './sessionLabel';
 
@@ -66,6 +67,8 @@ export interface SheetLearner {
   email: string;
   phone: string;
   userId: string | null;
+  /** Every account whose marks or signatures landed on this row (for ASR / saved signatures). */
+  accountIds: string[];
   nric: string | null;
   keys: string[];
   att: Record<string, SheetMark>;
@@ -161,6 +164,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     email: p.email || '',
     phone: p.phones[0] || '',
     userId: p.userId,
+    accountIds: p.userId ? [p.userId] : [],
     nric: p.nric,
     keys: [p.nric, p.userId ? `_uid_${p.userId}` : null].filter((k): k is string => !!k),
     att: {},
@@ -203,16 +207,29 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
       ORDER BY ca.updated_at`,
     [courseRunId, runCode]
   )).rows;
+  // The class's trainers: the TPG attendance API returns the trainer's own SSG e-attendance, stored
+  // by NRIC like a learner's. It shows in the trainer row, never as a learner (user report 2026-12-07).
+  const trainerIds = (await listRunTrainers(courseRunId)).map(t => t.userId).filter((x): x is string => !!x);
+  const trainerNrics = new Set<string>(trainerIds.length ? (await pool.query(
+    `SELECT UPPER(TRIM(nric)) AS n FROM trainer_profile WHERE user_id = ANY($1::uuid[]) AND NULLIF(TRIM(nric), '') IS NOT NULL
+     UNION SELECT UPPER(TRIM(nric)) FROM learner_profile WHERE user_id = ANY($1::uuid[]) AND NULLIF(TRIM(nric), '') IS NOT NULL`,
+    [trainerIds]
+  ).catch(() => ({ rows: [] as any[] }))).rows.map(x => x.n) : []);
+  const isTrainerMark = (r: any) =>
+    (r.nric && trainerNrics.has(String(r.nric).trim().toUpperCase())) || (r.user_id && trainerIds.includes(r.user_id));
+
   for (const r of att) {
     if (!sessionIds.has(r.session_id)) continue;
     let l = find({ key: r.nric, userId: r.user_id || r.profile_user_id, email: r.email });
     if (!l) {
+      if (isTrainerMark(r)) continue;
       if (!r.is_present && !r.full_name && !r.ssg_name) continue; // an absent mark for nobody we can name
       l = {
         name: String(r.full_name || r.ssg_name || r.email || 'Unknown learner').trim(),
         email: r.email || '',
         phone: String(r.tel || '').replace(/\s+/g, ''),
         userId: r.user_id || r.profile_user_id || null,
+        accountIds: [],
         nric: r.nric && !String(r.nric).startsWith('_uid_') ? String(r.nric).toUpperCase() : null,
         keys: [r.nric].filter(Boolean),
         att: {},
@@ -223,6 +240,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     } else if (r.nric && !l.keys.includes(r.nric)) {
       l.keys.push(r.nric);
     }
+    for (const id of [r.user_id, r.profile_user_id]) if (id && !l.accountIds.includes(id)) l.accountIds.push(id);
     const prev = l.att[r.session_id];
     l.att[r.session_id] = {
       present: !!r.is_present || !!prev?.present,
@@ -238,16 +256,25 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     if (!sessionIds.has(s.sessionId)) continue;
     if (s.role === 'trainer') { trainerSig[s.sessionId] = { name: s.name, png: s.png, from: 'checkin' }; continue; }
     const l = find({ key: s.attendanceKey, userId: s.userId, email: s.email || (s.signerKey.includes('@') ? s.signerKey : null) });
-    if (l) { l.sig[s.sessionId] = s.png; l.sigFrom[s.sessionId] = 'checkin'; }
+    if (l) {
+      l.sig[s.sessionId] = s.png; l.sigFrom[s.sessionId] = 'checkin';
+      if (s.userId && !l.accountIds.includes(s.userId)) l.accountIds.push(s.userId);
+    }
   }
 
+  // One row per person: a learner with two accounts on the class (SSG-enrolled + self-registered,
+  // often a typo'd email) is merged into one row (samePerson.ts, user request 2026-12-07).
+  const merged = mergeSamePerson(learners);
+
   // Cells nobody signed at check-in: a present learner's ASR signature for this class, else their
-  // saved signature from assessment grading; the trainer's, for a session already held that the
-  // trainer did not sign, from this class's ASRs, else their saved assessor signature.
-  const fb = await loadFallbackSignatures(courseRunId, learners.map(l => l.userId));
+  // saved signature from assessment grading, from any of the person's accounts; the trainer's, for
+  // a session already held that the trainer did not sign, from this class's ASRs, else their
+  // saved assessor signature.
+  const fb = await loadFallbackSignatures(courseRunId, merged.flatMap(l => l.accountIds));
   const today = sgtNow().date;
-  for (const l of learners) {
-    const f = l.userId ? fb.learners.get(l.userId) : undefined;
+  for (const l of merged) {
+    const all = l.accountIds.map(id => fb.learners.get(id)).filter((x): x is FallbackSig => !!x);
+    const f = all.find(x => x.from === 'asr') || all[0];
     if (!f) continue;
     for (const sid of Object.keys(l.att)) {
       if (l.att[sid]?.present && !l.sig[sid]) { l.sig[sid] = f.png; l.sigFrom[sid] = f.from; }
@@ -260,7 +287,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
     }
   }
 
-  learners.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  const rows = merged.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 
   return {
     run: {
@@ -273,7 +300,7 @@ export async function loadSheetData(courseRunId: string): Promise<SheetData | nu
       trainerName: String(run.trainer_name || ''),
     },
     sessions,
-    learners,
+    learners: rows,
     trainerSig,
     company: await loadCompany(),
     today,
@@ -612,8 +639,10 @@ export async function buildSignedSheetPdf(d: SheetData, sessionIds?: string[] | 
 
   const pages = doc.getPages();
   const foot = safeText(font, `${d.company.name ? `${d.company.name} · ` : ''}Signatures from check-in (Take Attendance QR) or E-Attendance; any not signed there are taken from the class's Assessment Summary Records, else from assessment grading · Downloaded ${nowSgtText()}`);
+  // The note wraps clear of the page number (it ran into "Page 1 of 2" once the download time grew).
+  const footLines = fitLines(font, foot, 7, PAGE_W - 2 * MARGIN - font.widthOfTextAtSize(`Page ${pages.length} of ${pages.length}`, 7) - 16, 2);
   pages.forEach((p, i) => {
-    p.drawText(foot, { x: MARGIN, y: MARGIN - 6, size: 7, font, color: MUTED });
+    footLines.forEach((line, k) => p.drawText(line, { x: MARGIN, y: MARGIN - 6 - k * 8, size: 7, font, color: MUTED }));
     const pn = `Page ${i + 1} of ${pages.length}`;
     p.drawText(pn, { x: PAGE_W - MARGIN - font.widthOfTextAtSize(pn, 7), y: MARGIN - 6, size: 7, font, color: MUTED });
   });

@@ -15,6 +15,8 @@ interface UpcomingClass {
   digitalAttendanceId: string;
   startDate: string;
   endDate: string;
+  startDateText?: string | null;
+  endDateText?: string | null;
   registrationOpeningDate?: string;
   registrationClosingDate?: string;
   assignedTrainerTpg: string;
@@ -461,6 +463,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           cr.digital_attendance_id,
           cr.start_date,
           cr.end_date,
+          cr.start_date::text AS start_date_text,
+          cr.end_date::text AS end_date_text,
           cr.registration_opening_date,
           cr.registration_closing_date,
           cr.class_type,
@@ -915,6 +919,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         digitalAttendanceId: row.digital_attendance_id || '',
         startDate: row.start_date,
         endDate: row.end_date,
+        startDateText: row.start_date_text || null,
+        endDateText: row.end_date_text || null,
         registrationOpeningDate: row.registration_opening_date,
         registrationClosingDate: row.registration_closing_date,
         assignedTrainerTpg: rawTpgTrainer,

@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classHasLearnersSql } from '@lib/class/classListDefaults';
 import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
 
 interface OngoingClass {
@@ -156,9 +157,9 @@ async function handler(
     }
 
     if (learnerFilter === 'withLearners') {
-      whereConditions.push(`EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
+      whereConditions.push(classHasLearnersSql('cr'));
     } else if (learnerFilter === 'noLearners') {
-      whereConditions.push(`NOT EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id)`);
+      whereConditions.push(`NOT ${classHasLearnersSql('cr')}`);
     }
 
     const trainerAssignedSql = `(
@@ -300,6 +301,8 @@ async function handler(
         cr.digital_attendance_id as "digitalAttendanceId",
         cr.start_date as "startDate",
         cr.end_date as "endDate",
+        cr.start_date::text as "startDateText",
+        cr.end_date::text as "endDateText",
         COALESCE(cr.assigned_trainer_name, 'Unassigned') as "trainerName",
         cr.tpg_assigned_trainer_name as "assignedTrainerTpg",
         cr.tpg_assigned_trainer_email as "assignedTrainerTpgEmail",

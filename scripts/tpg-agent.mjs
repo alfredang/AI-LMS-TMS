@@ -17,7 +17,7 @@
  *
  * WHAT YOU NEED ON THIS MACHINE
  *   - the LMS running locally (npm run dev), which is where the browser opens
- *   - LIVE_URL        e.g. https://ai-lms-tms.tertiaryinfo.tech
+ *   - LIVE_URL        e.g. https://lms-tms.tertiaryinfotech.com
  *   - LOCAL_URL       defaults to http://localhost:3000
  *   - AGENT_KEY       service key both ends accept for machine callers
  *                     (same value as SCHEDULER_SECRET / EXTERNAL_API_KEY_FOR_CLAWDBOT)

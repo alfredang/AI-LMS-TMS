@@ -175,7 +175,7 @@ const ProfileDropdown: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 };
 
 const Header: React.FC = () => {
-  const { role, userRoles, currentView, adminPage, trainerPage, developerPage, financePage, setFinancePage, handleNavigation, setAdminPage, setTrainerPage, setDeveloperPage, setSelectedCourse, resetCreateView, resetAdminView, trainingProviderProfile, currentUserProfile, logout } = useLms();
+  const { role, userRoles, currentView, adminPage, trainerPage, developerPage, financePage, setFinancePage, handleNavigation, setAdminPage, setTrainerPage, setDeveloperPage, setSelectedCourse, setEditingCourse, setCourseEditMode, resetCreateView, resetAdminView, trainingProviderProfile, currentUserProfile, logout } = useLms();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isRoleSwitcherOpen, setIsRoleSwitcherOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -226,7 +226,9 @@ const Header: React.FC = () => {
     };
   }, [isProfileOpen, isRoleSwitcherOpen]);
 
-  const classManagementPages = [AdminPage.ViewCourses, AdminPage.ViewTrainers, AdminPage.FundingValidity, AdminPage.OngoingClasses, AdminPage.UpcomingClasses, AdminPage.CompletedClasses, AdminPage.CreateNewClass, AdminPage.EditClass, AdminPage.EnrollLearners, AdminPage.AssignTrainer];
+  // The Class Management hub (top nav) and the three class lists it opens.
+  const classManagementPages = [AdminPage.ClassManagement, AdminPage.OngoingClasses, AdminPage.UpcomingClasses, AdminPage.CompletedClasses];
+  const isClassManagementActive = currentView === View.Admin && classManagementPages.includes(adminPage);
   const tpgManagementPages = [
     AdminPage.TpgDirectApplication,
     AdminPage.TpgCourseRun,
@@ -269,6 +271,10 @@ const Header: React.FC = () => {
     AdminPage.ApplyNewClaim,
   ];
 
+  // Finance: the TPG Management hub and every TPG page under it.
+  const isFinanceTpgActive = currentView === View.Dashboard && typeof financePage === 'string' && financePage.startsWith('tpg');
+  const centerHubActive = isFinance ? isFinanceTpgActive : isClassManagementActive;
+
   const isAdminPageActive = (item: any) => {
     if (currentView !== View.Admin || !('page' in item)) return false;
     if (item.label === 'Admin Dashboard') return adminPage === AdminPage.Dashboard;
@@ -295,9 +301,9 @@ const Header: React.FC = () => {
       { view: View.Admin, label: 'TPG Management', icon: IconName.DollarSign, page: AdminPage.TpgManagement },
     ],
     [UserRole.Finance]: [
-      { view: View.Finance, label: 'Financial Dashboard', icon: IconName.DollarSign, financePage: 'dashboard' },
-      { view: View.Finance, label: 'TPG Management', icon: IconName.Settings, financePage: 'tpgManagement' },
-      { view: View.Finance, label: 'Claim Management', icon: IconName.ClipboardCheck, financePage: 'claimManagement' },
+      { view: View.Dashboard, label: 'Financial Dashboard', icon: IconName.DollarSign, financePage: 'dashboard' },
+      { view: View.Dashboard, label: 'TPG Management', icon: IconName.Settings, financePage: 'tpgManagement' },
+      { view: View.Dashboard, label: 'Claim Management', icon: IconName.ClipboardCheck, financePage: 'claimManagement' },
     ],
     [UserRole.Payroll]: [],
     [UserRole.TrainingProvider]: [
@@ -326,10 +332,35 @@ const Header: React.FC = () => {
             </span>
           </div>
 
-          {/* Center Section: Admin & Finance get a wide search bar; other roles keep their nav. */}
-          {isAdmin ? (
-            /* Admin: the tenant's mobile app store badges in place of the search bar; the function search stays on ⌘K. */
-            <div className="flex items-center justify-center px-2">
+          {/* Center Section: Admin and Finance get their hub link and the app store badges (function search on ⌘K); Training Provider a search bar; other roles keep their nav. */}
+          {isAdmin || isFinance ? (
+            /* Admin: Class Management; Finance: TPG Management. Then the tenant's mobile app store badges in place of the search bar; the function search stays on ⌘K. */
+            <div className="flex items-center justify-center gap-1.5 px-2">
+              <a
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (isFinance) {
+                    setFinancePage('tpgManagement');
+                    handleNavigation(View.Dashboard);
+                    return;
+                  }
+                  setSelectedCourse(null);
+                  setEditingCourse(null);
+                  setCourseEditMode(null);
+                  setAdminPage(AdminPage.ClassManagement);
+                  handleNavigation(View.Admin);
+                }}
+                title={isFinance ? 'TPG Management' : 'Class Management'}
+                aria-current={centerHubActive ? 'page' : undefined}
+                className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${centerHubActive
+                  ? 'text-primary bg-surface-elevated'
+                  : 'text-on-surface hover:bg-surface-elevated hover:text-primary'
+                  }`}
+              >
+                <Icon name={isFinance ? IconName.Globe : IconName.Briefcase} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+                <span className="hidden lg:inline">{isFinance ? 'TPG Management' : 'Class Management'}</span>
+              </a>
               <AppStoreBadges
                 iosUrl={trainingProviderProfile?.mobileAppIosUrl}
                 androidUrl={trainingProviderProfile?.mobileAppAndroidUrl}

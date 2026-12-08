@@ -6,6 +6,8 @@ interface AdminStatistics {
   ongoingClasses: number;
   upcomingClasses: number;
   completedClasses: number;
+  /** Completed classes whose status is Confirmed (the Class Management card). */
+  completedConfirmedClasses: number;
   assignedTrainersLocal: number;
   missingTrainersLocal: number;
   missingTrainersTPG: number;
@@ -51,6 +53,12 @@ async function handler(
            WHERE cr.end_date < CURRENT_DATE
              AND cr.class_status IS DISTINCT FROM 'Cancelled') AS "completedClasses",
 
+          -- Completed classes that are Confirmed
+          (SELECT COUNT(*)
+           FROM course_run cr
+           WHERE cr.end_date < CURRENT_DATE
+             AND cr.class_status = 'Confirmed') AS "completedConfirmedClasses",
+
           -- Assigned Trainers (Local) for Upcoming Classes
           (SELECT COUNT(*)
            FROM course_run cr
@@ -84,6 +92,7 @@ async function handler(
       ongoingClasses: parseInt(result.rows[0].ongoingClasses) || 0,
       upcomingClasses: parseInt(result.rows[0].upcomingClasses) || 0,
       completedClasses: parseInt(result.rows[0].completedClasses) || 0,
+      completedConfirmedClasses: parseInt(result.rows[0].completedConfirmedClasses) || 0,
       assignedTrainersLocal: parseInt(result.rows[0].assignedTrainersLocal) || 0,
       missingTrainersLocal: parseInt(result.rows[0].missingTrainersLocal) || 0,
       missingTrainersTPG: parseInt(result.rows[0].missingTrainersTPG) || 0,

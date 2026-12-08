@@ -191,7 +191,6 @@
   "layouts/FinanceLayout.tsx": 26,
   "pages/ai-provider.tsx": 9,
   "pages/enrol/[runId].tsx": 26,
-  "pages/feedback/[runId].tsx": 1,
   "pages/index.tsx": 2,
   "pages/renew-google.tsx": 3,
   "pages/ssg-courses.tsx": 1

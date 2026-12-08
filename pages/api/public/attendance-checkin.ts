@@ -5,6 +5,8 @@ import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { CHECKIN_TOKEN_RE, loadCheckinContext, lookupByPhone, publicCheckIn, trainerCheckIn, type CheckinContext } from '../../../lib/attendance/checkin';
 import { decodeSignature, listRunTrainers } from '../../../lib/attendance/signatures';
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
+import { readTrainerTicket } from '../../../lib/attendance/trainerTicket';
+import { getWhatsappGroupLink } from '../../../lib/class/whatsappGroup';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID = 'This check-in link is not valid.';
@@ -26,6 +28,9 @@ const INVALID = 'This check-in link is not valid.';
  *                                first check-in) and save their finger signature for the session;
  *      role 'trainer': the class's assigned trainer (by email) signs the session as trainer.
  *      signature: PNG data URL from the form's signature pad (required).
+ *      A learner's successful check-in also returns `whatsappGroupLink` (the class WhatsApp group
+ *      the trainer set on the class page, lib/class/whatsappGroup.ts, shown with its QR code), but
+ *      only on their first check-in on the class and only on Day 1; later check-ins do not show it.
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
  * (generous: a class shares the venue Wi-Fi).
@@ -34,6 +39,12 @@ const STAFF_ROLES = ['admin', 'trainingProvider', 'finance', 'payroll', 'trainer
 
 /** The signed-in viewer of the form (their own details only), or null. */
 async function viewerOf(req: NextApiRequest, ctx: CheckinContext) {
+  // The Trainer Check In QR's ticket (?k=): the trainer's phone, not signed in to the TMS.
+  const ticketUser = readTrainerTicket(req.query.k, ctx.runUuid);
+  if (ticketUser) {
+    const t = (await listRunTrainers(ctx.runUuid).catch(() => [])).find(x => x.userId === ticketUser);
+    if (t?.email) return { role: 'trainer' as const, name: t.name, email: t.email };
+  }
   const user = await getAuthedUser(req);
   if (!user || user.isService) return null;
   const r = await pool.query(
@@ -145,6 +156,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       email: result.email,
       byPhone: result.byPhone,
       session: ctx.sessionLabel,
+      whatsappGroupLink: result.firstCheckin && ctx.firstDay
+        ? await getWhatsappGroupLink(ctx.runUuid).catch(() => null)
+        : null,
     });
   } catch (err: any) {
     console.error('[public attendance-checkin] failed:', err?.message);

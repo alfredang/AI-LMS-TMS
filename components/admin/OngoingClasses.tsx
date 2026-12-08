@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { ONGOING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -6,7 +7,7 @@ import { Icon, IconName } from '../ui/Icon';
 import { useLms } from '@contexts/LmsContext';
 import { authService } from '@lib/services/authService';
 import { AdminPage } from '@app-types';
-import { ClassSessionsCard } from './ClassSessionsCard';
+import ClassExpandedRecords from './ClassExpandedRecords';
 
 interface OngoingClass {
   id: string;
@@ -18,6 +19,8 @@ interface OngoingClass {
   digitalAttendanceId: string;
   startDate: string;
   endDate: string;
+  startDateText?: string; // YYYY-MM-DD, the class's first day
+  endDateText?: string; // YYYY-MM-DD, the class's last day
   trainerName: string;
   numOfTrainee: string;
   assignedTrainerTpg?: string;
@@ -75,13 +78,12 @@ const OngoingClasses: React.FC = () => {
   const [courseCode, setCourseCode] = useState('');
   const [courseRunId, setCourseRunId] = useState('');
   const [selectedTrainer, setSelectedTrainer] = useState('');
-  // Default to 'ActiveOnly' (Pending + Confirmed) so the Ongoing Classes
-  // list doesn't clutter with cancelled runs. Admins can switch to 'all'
-  // from the Advanced Filters dropdown to include cancelled classes.
-  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>('ActiveOnly');
+  // Default view (lib/class/classListDefaults.ts): Confirmed classes with learners, the
+  // number the Class Management card shows. Advanced Filters widen it.
+  const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(ONGOING_LIST_DEFAULTS.classStatus);
   const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
   const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+  const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(ONGOING_LIST_DEFAULTS.learnerFilter);
   const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
   const [startDateFrom, setStartDateFrom] = useState('');
   const [endDateUntil, setEndDateUntil] = useState('');
@@ -98,30 +100,14 @@ const OngoingClasses: React.FC = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
-  // Expandable per-class session breakdown (lazy-loaded, cached by run UUID).
+  // Rows opened to show the class's records and sessions.
   const [expandedSessionsId, setExpandedSessionsId] = useState<Set<string>>(new Set());
-  const [sessionsCache, setSessionsCache] = useState<Record<string, any>>({});
-  const [loadingSessions, setLoadingSessions] = useState<Set<string>>(new Set());
-
-  const fetchClassSessions = async (courseRunUuid: string) => {
-    if (sessionsCache[courseRunUuid]) return;
-    setLoadingSessions(prev => new Set(prev).add(courseRunUuid));
-    try {
-      const response = await fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(courseRunUuid)}`));
-      const result = await response.json();
-      setSessionsCache(prev => ({ ...prev, [courseRunUuid]: result.success ? result : { sessions: [] } }));
-    } catch {
-      setSessionsCache(prev => ({ ...prev, [courseRunUuid]: { sessions: [] } }));
-    } finally {
-      setLoadingSessions(prev => { const n = new Set(prev); n.delete(courseRunUuid); return n; });
-    }
-  };
 
   const toggleSessionExpand = (courseRunUuid: string) => {
     setExpandedSessionsId(prev => {
       const next = new Set(prev);
       if (next.has(courseRunUuid)) { next.delete(courseRunUuid); }
-      else { next.add(courseRunUuid); fetchClassSessions(courseRunUuid); }
+      else { next.add(courseRunUuid); }
       return next;
     });
   };
@@ -291,10 +277,10 @@ const OngoingClasses: React.FC = () => {
     setSelectedTrainer('');
     // Reset to the default view (Pending + Confirmed), not 'all' — 'all'
     // would surface cancelled runs which admins usually don't want to see.
-    setSelectedClassStatus('ActiveOnly');
+    setSelectedClassStatus(ONGOING_LIST_DEFAULTS.classStatus);
     setSelectedClassType('all');
     setSelectedCourseType('all');
-    setSelectedLearnerFilter('withLearners');
+    setSelectedLearnerFilter(ONGOING_LIST_DEFAULTS.learnerFilter);
     setSelectedTrainerAssignmentFilter('all');
     setStartDateFrom('');
     setEndDateUntil('');
@@ -566,7 +552,7 @@ const OngoingClasses: React.FC = () => {
             <Icon name={IconName.BookOpen} className="w-12 h-12 text-muted mx-auto mb-4" />
             <h3 className="text-lg font-medium text-on-surface mb-2">No ongoing classes found</h3>
             <p className="text-muted mb-6">
-              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || (selectedClassStatus !== 'all' && selectedClassStatus !== 'ActiveOnly') || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
+              {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== ONGOING_LIST_DEFAULTS.classStatus || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || startDateFrom || endDateUntil
                 ? "No classes match your current search criteria."
                 : "There are no ongoing classes in the system yet."}
             </p>
@@ -661,7 +647,7 @@ const OngoingClasses: React.FC = () => {
                           </span>
                         ) : classItem.tpgSyncStatus === 'no_tpg_profile' ? (
                           <span className="text-red-400 text-xs inline-flex items-center gap-1">
-                            <span className="cursor-pointer" title="Trainer not in TPG — click for steps to add" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
+                            <span className="cursor-pointer" title="Trainer not in the SSG TP Profile, and the automatic submission to it failed — click for the manual steps" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
                               No TPG Profile
                             </span>
                             <a href="https://www.tpgateway.gov.sg/" target="_blank" rel="noopener noreferrer" title="Open TPG">
@@ -683,6 +669,10 @@ const OngoingClasses: React.FC = () => {
                         ) : classItem.tpgSyncStatus === 'not_editable' ? (
                           <span className="text-amber-400 text-xs inline-flex items-center gap-1" title="Not editable on SSG — assign directly via TPG.">
                             <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Not Editable
+                          </span>
+                        ) : classItem.tpgSyncStatus === 'course_code_mismatch' ? (
+                          <span className="text-red-400 text-xs inline-flex items-center gap-1" title="SSG says this run is not under the course code sent (renewed course?). Check the course's new TGS code.">
+                            <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Course Code Mismatch
                           </span>
                         ) : classItem.tpgSyncStatus === 'run_not_found_ssg' ? (
                           <span className="text-red-400 text-xs inline-flex items-center gap-1" title="Course run not found on SSG.">
@@ -723,12 +713,8 @@ const OngoingClasses: React.FC = () => {
                     </tr>
                     {expandedSessionsId.has(classItem.id) && (
                     <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                      <td colSpan={11} className="px-6 py-3">
-                        {loadingSessions.has(classItem.id) ? (
-                          <div className="text-sm text-muted">Loading sessions…</div>
-                        ) : (
-                          <ClassSessionsCard sessions={sessionsCache[classItem.id]?.sessions || []} calendarChecked={sessionsCache[classItem.id]?.calendarChecked} ssgError={sessionsCache[classItem.id]?.ssgError} />
-                        )}
+                      <td colSpan={11} className="px-6 py-4">
+                        <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} showRefresh />
                       </td>
                     </tr>
                     )}

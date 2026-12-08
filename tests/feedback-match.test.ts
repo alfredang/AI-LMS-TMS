@@ -44,3 +44,29 @@ test('feedbackSubmittedKeys: account, email, then a name that fits one learner',
 test('feedbackSubmittedKeys: nothing submitted, nothing ticked', () => {
   assert.equal(feedbackSubmittedKeys(roster, []).size, 0);
 });
+
+test('feedbackSubmittedKeys: an exact name wins over a shorter second account (run 1464483, 2026-12-07)', () => {
+  const kelvin = [
+    { key: 'gmail', user_id: 'k1', emails: ['kelvinwee11@gmail.com'], name: 'Wee Chu En Kelvin' },
+    { key: 'gmsil', user_id: 'k2', emails: ['kelvinwee11@gmsil.com'], name: 'WEE CHU EN KELVIN' },
+    { key: 'gmai', user_id: 'k3', emails: ['kelvinwee11@gmai.com'], name: 'Kelvin Wee ' },
+    { key: 'other', user_id: 'o1', emails: ['x@x.com'], name: 'Tan Wei Ming' },
+  ];
+  const one = (n: string) => [...feedbackSubmittedKeys(kelvin, [{ user_id: null, learner_email: null, learner_name: n }])].sort();
+  assert.deepEqual(one('Wee Chu En Kelvin'), ['gmail', 'gmsil']);
+  assert.deepEqual(one('Kelvin Wee'), ['gmai']);
+  // No exact name: still only a name that fits one person.
+  assert.deepEqual(one('Kelvin Chu Wee'), []);
+});
+
+test('sameName: a given name split or joined (run 1464483, 2026-12-07)', () => {
+  const roster2 = [
+    { key: 'g1', user_id: 'g1', emails: ['grmohan68@gmail.com'], name: 'GOVINDARAJULU RAJAMOHAN' },
+    { key: 'g2', user_id: 'g2', emails: ['grmohan68@yahoo.com'], name: 'Govindarajulu Rajamohan' },
+    { key: 'x', user_id: 'x', emails: [], name: 'Raja Kumar' },
+  ];
+  const done = feedbackSubmittedKeys(roster2, [{ user_id: null, learner_email: null, learner_name: 'Raja Mohan Govindarajulu' }]);
+  assert.deepEqual([...done].sort(), ['g1', 'g2']);
+  assert.ok(namesMatch('Tan Weiming', 'TAN WEI MING'));
+  assert.ok(!namesMatch('Tan Wei Ming', 'Tan Wei Liang'));
+});

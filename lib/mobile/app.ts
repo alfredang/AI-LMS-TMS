@@ -5,6 +5,8 @@ import { ensureMarkedViaColumn } from '../attendance/markSource';
 import { ensureMobileSchema } from './schema';
 import { venueAddress } from './venue';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
+import { TRAQOM_SURVEY_URL, traqomScanPath } from '../traqom/scanLink';
+import { makeTraqomTicket } from '../traqom/scanTicket';
 
 // Shared logic behind the learner/trainer app routes (/api/mobile/*), used by both the iOS
 // and the Android app. Rule for everything here: the caller's identity is the verified
@@ -15,7 +17,6 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export type MobileRole = 'learner' | 'trainer';
 
 const ACTIVE_ENROLMENT = `lower(coalesce(e.enrolment_status,'')) NOT IN ('admin removed','cancelled','canceled','withdrawn')`;
-const TRAQOM_URL = 'https://ssgtraqom.qualtrics.com/jfe/form/SV_3K9i7rTJ9OLsauW?Q_CHL=qr';
 const METHODS: [string, string][] = [
   ['writtenAssessment', 'Written Assessment'], ['practicalExam', 'Practical Performance'],
   ['caseStudy', 'Case Study'], ['rolePlay', 'Role Play'], ['oralQuestioning', 'Oral Questioning'],
@@ -152,7 +153,20 @@ function methodsFor(courseMethods: any, runMethods: any, published: any, legacy:
 }
 
 
-export async function classDetail(userId: string, role: MobileRole, runId: string) {
+function traqomLink(origin: string | undefined, runUuid: string, learnerId: string | null): string {
+  const base = (origin || '').replace(/\/$/, '');
+  if (!/^https:\/\/[^\s/]+$/i.test(base) || !UUID_RE.test(runUuid)) return TRAQOM_SURVEY_URL;
+  const ticket = learnerId ? makeTraqomTicket(learnerId, runUuid) : null;
+  return `${base}${traqomScanPath(runUuid)}${ticket ? `?k=${encodeURIComponent(ticket)}` : ''}`;
+}
+
+/**
+ * `origin` (the LMS's https base URL) lets the TRAQOM link go through /traqom/<class>, which ticks
+ * TQ before redirecting to the survey: a learner's link carries a signed ticket naming them
+ * (lib/traqom/scanTicket.ts), so the app's browser needs no sign-in or email. Without it, the
+ * link is the survey itself.
+ */
+export async function classDetail(userId: string, role: MobileRole, runId: string, origin?: string) {
   const trainer = role === 'trainer';
   const run = (await pool.query(
     `SELECT cr.id::text, cr.course_run_id AS "runCode", c.title, coalesce(nullif(c.new_course_code,''),c.course_code) AS code,
@@ -246,7 +260,7 @@ export async function classDetail(userId: string, role: MobileRole, runId: strin
   const base: any = {
     id: run.id, runCode: run.runCode, title: run.title, code: run.code, startDate: run.startDate, endDate: run.endDate,
     format: run.format, classStatus: run.classStatus, meetingURL: httpsOnly(run.meetingURL), venue: venueAddress(run, tp.address),
-    materials, sessions, traqomURL: TRAQOM_URL,
+    materials, sessions, traqomURL: traqomLink(origin, run.id, trainer ? null : userId),
     // The class page's Course Details and Class Details panels.
     courseDetails: {
       tscTitle: casl ? 'NA' : run.tsc_title || null,

@@ -693,7 +693,7 @@ const AssessmentGrading: React.FC = () => {
                   </div>
                 );
               })()}
-              {/* TRAQOM completion count — manually ticked by the trainer */}
+              {/* TRAQOM completion count — ticked when the learner scans the TRAQOM QR, or by the trainer */}
               {students.length > 0 && (() => {
                 const traqomCount = students.filter(s => s.traqom_completed).length;
                 return (
@@ -915,7 +915,7 @@ const AssessmentGrading: React.FC = () => {
                   {assessmentMethods.length > 0 && (
                     <>Submission status: {assessmentMethods.map(m => `${(METHOD_INFO[m] || { abbr: m }).abbr} = ${(METHOD_INFO[m] || { label: m }).label}`).join(' · ')} · </>
                   )}
-                  CF = Course Feedback (ticked when the learner submits it) · TQ = TRAQOM Survey (tick manually) · {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
+                  CF = Course Feedback (ticked when the learner submits it) · TQ = TRAQOM Survey (ticked when the learner scans the TRAQOM QR; tick manually otherwise) · {asrEnabled && <>ASR = Learner signed the Assessment Summary Record · </>}AS = Assessor Sign ({asrEnabled ? 'signs the Assessment Summary Record and every submitted assessment' : 'signs every submitted assessment'})
                 </span>
               </div>
 
@@ -973,7 +973,7 @@ const AssessmentGrading: React.FC = () => {
                       {/* In this order (user rule, 2026-12-04): the assessment submission status
                           (WA, PP, … ticked when the learner has submitted that method), the
                           Course Feedback form (CF, ticked when the learner submits it), the
-                          trainer-ticked TRAQOM survey box (TQ), the learner's Assessment Summary
+                          TRAQOM survey box (TQ, ticked by the learner's QR scan or the trainer), the learner's Assessment Summary
                           Record signature (ASR), AS (Assessor Sign), then the Assessor Sign button */}
                       <div className="flex items-center gap-3 pr-3 border-r border-default flex-shrink-0">
                           {assessmentMethods.map(m => {
@@ -1018,7 +1018,7 @@ const AssessmentGrading: React.FC = () => {
                               CF
                             </span>
                           </label>
-                          {/* TRAQOM survey — manual tick (SSG publishes no per-learner completion) */}
+                          {/* TRAQOM survey — ticked by the learner's QR scan (lib/traqom/scan.ts) or by hand; SSG publishes no per-learner completion */}
                           <label
                             title={`TRAQOM Survey: ${student.traqom_completed ? 'Completed' : 'Not completed'} — click to toggle`}
                             className={`flex items-center gap-1 w-10 select-none ${

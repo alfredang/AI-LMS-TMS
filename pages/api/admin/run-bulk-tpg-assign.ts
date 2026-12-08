@@ -5,6 +5,8 @@ import { getSSGCredentialsService } from '@lib/ssg/services/credentials-service'
 import { createSSGCourseAPI } from '@lib/ssg/api/course-api';
 import { RunTrainerEditInfo, TrainerType } from '@lib/ssg/models/course-runs';
 import { classifySsgError } from '../external/sync-trainer-to-tpg';
+import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
+import { editRunTrainersWithAutoAdd, ssgErrorText } from '@lib/ssg/tpProfileAutoAdd';
 
 /**
  * POST /api/admin/run-bulk-tpg-assign
@@ -34,7 +36,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       try {
         // Get course run details
         const crResult = await pool.query(
-          `SELECT cr.course_run_id, c.course_code
+          `SELECT cr.course_run_id, ${RUN_COURSE_CODE_SQL} AS course_code
            FROM course_run cr JOIN course c ON c.id = cr.course_id
            WHERE cr.id = $1`,
           [courseRunUuid]
@@ -77,19 +79,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           trainerIdNumber: nric.trim(),
         }];
 
-        const editRes = await courseApi.editCourseRunTrainerOnly(
-          course_run_id,
-          {
-            courseReferenceNumber: course_code,
-            linkCourseRunTrainer: trainerPayloads,
-          }
-        );
+        // A trainer missing from the TP Profile is submitted to it as New (tpProfileAutoAdd.ts).
+        const { editRes, addedToTpProfile } = await editRunTrainersWithAutoAdd(courseApi, {
+          ssgRunId: course_run_id,
+          courseReferenceNumber: course_code,
+          trainers: trainerPayloads,
+          courseRunUuid,
+        });
 
         const hasEditError = editRes.error && (editRes.error.code || editRes.error.message);
 
         if (hasEditError) {
           // Check for Existing_Trainer_NotFound — save locally anyway per business rule
-          const ssgErrorMsg = editRes.error?.message || '';
+          const ssgErrorMsg = ssgErrorText(editRes.error);
           const syncStatus = classifySsgError(ssgErrorMsg, editRes.status);
           if (syncStatus === 'no_tpg_profile') {
             await pool.query(
@@ -123,7 +125,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           [courseRunUuid, trainerName, trainerEmail || null]
         );
 
-        results.push({ courseRunUuid, courseRunId: course_run_id, trainerName, status: 'sent', message: 'Assigned to TPG' });
+        results.push({
+          courseRunUuid, courseRunId: course_run_id, trainerName, status: 'sent',
+          message: addedToTpProfile.length ? 'Added to the SSG TP Profile and assigned to TPG' : 'Assigned to TPG',
+        });
         sent++;
       } catch (err) {
         results.push({ courseRunUuid, trainerName, status: 'error', message: err instanceof Error ? err.message : String(err) });

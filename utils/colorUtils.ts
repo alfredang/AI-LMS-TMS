@@ -14,7 +14,7 @@ const THEME_STORAGE_KEY = 'lmsThemePreference';
 const LEGACY_THEME_STORAGE_KEY = 'trainingProviderTheme';
 const COLOR_STORAGE_KEY = 'trainingProviderPrimaryColor';
 /** Every user (all roles) follows the device until they pick Light or Dark on their profile. */
-const DEFAULT_PREFERENCE: ThemePreference = 'system';
+const DEFAULT_PREFERENCE: ThemePreference = 'light';
 /** Fallback when the device setting cannot be read (server render, no matchMedia). */
 const DEFAULT_THEME: ThemeMode = 'light';
 const DEFAULT_COLOR = '#3b82f6';
@@ -111,7 +111,7 @@ export const THEME_PREFERENCE_EVENT = 'themepreferencechange';
 const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
 let systemListener: ((e: MediaQueryListEvent) => void) | null = null;
 
-/** The stored preference ('light' | 'dark' | 'system'); System when nothing is stored. */
+/** The stored preference ('light' | 'dark' | 'system'); Light when nothing is stored. */
 export const getThemePreference = (): ThemePreference => {
     if (typeof window === 'undefined') return DEFAULT_PREFERENCE;
     localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);

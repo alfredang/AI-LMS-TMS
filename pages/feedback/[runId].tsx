@@ -41,6 +41,25 @@ const StarIcon: React.FC<{ className?: string; filled?: boolean }> = ({ classNam
   </svg>
 );
 
+// The digital attendance check-in form (pages/checkin/[token].tsx) remembers on the phone the
+// name, email and phone each learner checked in with (newest first). The learner scans this
+// form's QR on the same phone, so it is filled in from there: no sign-in, no typing, only the
+// ratings and the comment. The email/phone go with the response so the server can link it to
+// the learner's account in this class (pages/api/feedback-form/submit.ts), which ticks Course
+// Feedback (CF) on the trainer's grading roster exactly.
+interface CheckinProfile { name: string; email: string; phone: string; role?: string }
+const CHECKIN_STORE = 'lmsCheckinProfiles';
+const lastCheckin = (): CheckinProfile | null => {
+  try {
+    const list = JSON.parse(localStorage.getItem(CHECKIN_STORE) || '[]');
+    if (!Array.isArray(list)) return null;
+    const p = list.find((x: CheckinProfile) => x && x.role !== 'trainer' && String(x.name || '').trim());
+    return p ? { name: String(p.name).trim(), email: String(p.email || ''), phone: String(p.phone || '') } : null;
+  } catch { return null; }
+};
+const isNameField = (f: FeedbackFormField) => f.id === 'learner_name' || f.label.toLowerCase().includes('name');
+const isEmailField = (f: FeedbackFormField) => f.id === 'learner_email' || f.type === 'email';
+
 const resolveAutofill = (field: FeedbackFormField, ctx: RunContext | null): string => {
   if (!ctx || !field.autofill) return '';
   switch (field.autofill) {
@@ -60,6 +79,9 @@ export default function FeedbackFormPage() {
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkin, setCheckin] = useState<CheckinProfile | null>(null);
+  // Asked only when the phone has no check-in to fill in from and the form has no email field.
+  const [extraEmail, setExtraEmail] = useState('');
 
   useEffect(() => {
     if (!runId) return;
@@ -70,25 +92,40 @@ export default function FeedbackFormPage() {
         const data: TemplatePayload = j.data;
         setTmpl(data);
         const initial: Record<string, string | number> = {};
+        const me = lastCheckin();
         data.sections.forEach(s => s.fields.forEach(f => {
           initial[f.id] = resolveAutofill(f, data.run_context);
+          if (me && isNameField(f) && !f.autofill) initial[f.id] = me.name;
+          if (me && me.email && isEmailField(f)) initial[f.id] = me.email;
         }));
+        setCheckin(me);
         setValues(initial);
       })
       .catch(e => setError(String(e)));
   }, [runId]);
 
   const learnerName = useMemo(() => {
-    const f = tmpl?.sections.flatMap(s => s.fields).find(f => f.id === 'learner_name' || f.label.toLowerCase().includes('name'));
+    const f = tmpl?.sections.flatMap(s => s.fields).find(isNameField);
     return f ? String(values[f.id] || '') : '';
   }, [tmpl, values]);
 
   const learnerEmail = useMemo(() => {
-    const f = tmpl?.sections.flatMap(s => s.fields).find(f => f.id === 'learner_email' || f.type === 'email');
-    return f ? String(values[f.id] || '') : '';
-  }, [tmpl, values]);
+    const f = tmpl?.sections.flatMap(s => s.fields).find(isEmailField);
+    return f ? String(values[f.id] || '') : extraEmail.trim();
+  }, [tmpl, values, extraEmail]);
+  const hasEmailField = !!tmpl?.sections.some(s => s.fields.some(isEmailField));
 
   const onChange = (fid: string, v: string | number) => setValues(prev => ({ ...prev, [fid]: v }));
+
+  // The check-in details count only while the name is still the one checked in with: someone
+  // else using this phone types their own name, and the response is not linked to the owner.
+  const asCheckedIn = !!checkin && learnerName.trim().toLowerCase() === checkin.name.toLowerCase();
+  const askEmail = !hasEmailField && !asCheckedIn;
+  const notMe = () => {
+    const f = tmpl?.sections.flatMap(s => s.fields).find(isNameField);
+    if (f) onChange(f.id, '');
+    setCheckin(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,6 +138,10 @@ export default function FeedbackFormPage() {
         }
       }
     }
+    if (askEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(extraEmail.trim())) {
+      setError('Please fill: Email (the one you registered for the class with)');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -110,7 +151,8 @@ export default function FeedbackFormPage() {
         body: JSON.stringify({
           template_id: tmpl.id,
           course_run_id: runId,
-          learner_email: learnerEmail,
+          learner_email: learnerEmail || (asCheckedIn ? checkin!.email : ''),
+          learner_phone: asCheckedIn ? checkin!.phone : '',
           learner_name: learnerName,
           answers: values,
         }),
@@ -161,6 +203,30 @@ export default function FeedbackFormPage() {
                     value={values[field.id] ?? ''}
                     onChange={v => onChange(field.id, v)}
                   />
+                  {checkin && isNameField(field) && !field.autofill && asCheckedIn && (
+                    <p className="text-xs text-muted -mt-2">
+                      Filled in from your attendance check-in on this phone.{' '}
+                      <button type="button" onClick={notMe} className="text-primary underline">Not you?</button>
+                    </p>
+                  )}
+                  {askEmail && isNameField(field) && !field.autofill && (
+                    <div>
+                      <label htmlFor="fb-email" className="block text-sm font-medium text-on-surface-secondary mb-1">
+                        Email<span className="text-danger"> *</span>
+                      </label>
+                      <input
+                        id="fb-email"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        required
+                        value={extraEmail}
+                        onChange={e => setExtraEmail(e.target.value)}
+                        className="w-full px-3 py-2 border border-strong rounded-lg bg-surface text-on-surface"
+                      />
+                      <p className="text-xs text-muted mt-1">The email you registered for the class with.</p>
+                    </div>
+                  )}
                   {field.autofill === 'course_code' && tmpl.run_context?.trainer_name && (
                     <div>
                       <label className="block text-sm font-medium text-on-surface-secondary mb-1">
@@ -170,7 +236,7 @@ export default function FeedbackFormPage() {
                         type="text"
                         readOnly
                         value={tmpl.run_context.trainer_name}
-                        className="w-full px-3 py-2 border border-strong rounded-lg dark:text-white bg-surface-elevated"
+                        className="w-full px-3 py-2 border border-strong rounded-lg text-on-surface bg-surface-elevated"
                       />
                     </div>
                   )}
@@ -184,7 +250,7 @@ export default function FeedbackFormPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded-lg disabled:opacity-50"
+            className="btn btn-primary w-full py-2.5 disabled:opacity-50"
           >
             {submitting ? 'Submitting…' : 'Submit Feedback'}
           </button>
@@ -199,7 +265,7 @@ const FieldInput: React.FC<{
   value: string | number;
   onChange: (v: string | number) => void;
 }> = ({ field, value, onChange }) => {
-  const base = 'w-full px-3 py-2 border border-strong rounded-lg dark:bg-gray-700 dark:text-white';
+  const base = 'w-full px-3 py-2 border border-strong rounded-lg bg-surface text-on-surface';
   const labelEl = (
     <label className="block text-sm font-medium text-on-surface-secondary mb-1">
       {field.label}{field.required && <span className="text-danger"> *</span>}

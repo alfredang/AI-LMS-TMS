@@ -38,6 +38,9 @@ interface CalendarEvent {
   nextAvailableTrainer: string;
   nextAvailableTrainerEmail: string;
   latestInvitationStatus: string;
+  // A trainer has accepted or is assigned (local, legacy or TPG) — same rule as
+  // upcoming-classes' 'accepted' outcome. The UI then shows no next trainer and no invite.
+  trainerAccepted: boolean;
   approvedTrainers: string[]; // course.trainers_list split — populates Next Trainer dropdown
   acceptedTrainers: string[]; // trainers who ACCEPTED their invite (legacy; superseded by taggedTrainers)
   taggedTrainers: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags (calendar model)
@@ -510,6 +513,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         nextAvailableTrainer,
         nextAvailableTrainerEmail,
         latestInvitationStatus,
+        trainerAccepted: hasLocalTrainer || hasLegacyLocalTrainer || hasTpgTrainer || acceptedTrainers.length > 0,
         approvedTrainers: trainerPool,
         acceptedTrainers,
         taggedTrainers,
@@ -611,7 +615,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         tpgTrainerName: row.tpg_assigned_trainer_name || '', tpgTrainerEmail: row.tpg_assigned_trainer_email || '',
         localTrainerName: row.legacy_assigned_trainer_name || '', localTrainerEmail: row.legacy_assigned_trainer_email || '',
         localTrainers: [], nextAvailableTrainer: '', nextAvailableTrainerEmail: '', latestInvitationStatus: '',
-        approvedTrainers: [], acceptedTrainers: tagged.filter((t) => t.tags.includes('accepted')).map((t) => t.name),
+        trainerAccepted: hasTrainer, approvedTrainers: [], acceptedTrainers: tagged.filter((t) => t.tags.includes('accepted')).map((t) => t.name),
         taggedTrainers: tagged, trainerInvitations: {}, noSessions: true,
       };
     }));

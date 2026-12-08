@@ -1253,6 +1253,9 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           courseRunId: trainerData.data.courseDetail.courseRunId, // String format for display
           courseRunUuid: trainerData.data.courseDetail.courseRunUuid, // UUID format for API calls
           digitalAttendanceId: trainerData.data.courseDetail.digitalAttendanceId,
+          // Class Details → Trainer: every field the panel shows must be copied here, or the
+          // trainer's view shows N/A while the learner's (which passes the API object whole) is fine.
+          trainerNames: trainerData.data.courseDetail.trainerNames || '',
           trainingHours: trainerData.data.courseDetail.trainingHours,
           assessmentHours: trainerData.data.courseDetail.assessmentHours,
           lessonPlanUrl: trainerData.data.courseDetail.lessonPlanUrl,
@@ -1276,8 +1279,11 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           startDate: trainerData.data.courseDetail.startDate || null,
           endDate: trainerData.data.courseDetail.endDate || null,
           fundingValidity: trainerData.data.courseDetail.fundingValidity || null,
+          fundingValidityStart: trainerData.data.courseDetail.fundingValidityStart || null,
           skillsfutureLink: trainerData.data.courseDetail.skillsfutureLink || null,
           classType: trainerData.data.courseDetail.classType || 'Physical',
+          // Physical class address (the run's venue, else the tenant's default; lib/class/classVenue.ts)
+          venue: trainerData.data.courseDetail.venue || null,
           virtualMeetingLink: trainerData.data.courseDetail.virtualMeetingLink || null,
           certificate: ''
         } as any);

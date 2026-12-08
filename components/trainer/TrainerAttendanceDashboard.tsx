@@ -4,6 +4,7 @@ import { useLms } from '../../contexts/LmsContext';
 import { useTrainerCourses } from '../../hooks/useTrainerCourses';
 import { labelSessions, pickCurrentSession, CHECKIN_HOURS_TEXT } from '../../lib/attendance/sessionLabel';
 import SignaturePad, { type SignaturePadHandle } from '../attendance/SignaturePad';
+import SessionKpis, { type SessionKpiData } from '../attendance/SessionKpis';
 import {
   buildEnrolmentUploadRows, UPLOAD_TEMPLATE_SHEET, UPLOAD_TEMPLATE_URL,
 } from '../../lib/ssg/enrolmentUploadTemplate';
@@ -152,79 +153,6 @@ const CollapseToggle: React.FC<{ open: boolean; onToggle: () => void }> = ({ ope
   </button>
 );
 
-interface SessionKpiData {
-  eAttendance: number;
-  enrolments: number;
-  manual: number;
-  missingEAttendance: string[];
-  missingManual: string[];
-  /** Trainers/assessors who signed in on SSG: listed in the E-Attendance table, never counted. */
-  staffSignIns: string[];
-  loading: boolean;
-}
-
-/** Three per-session numbers a trainer reconciles: they should all be equal. */
-const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
-  const { eAttendance, enrolments, manual, missingEAttendance, missingManual, staffSignIns, loading } = kpis;
-  const allMatch = !loading && enrolments > 0 && eAttendance === enrolments && manual === enrolments;
-  const tiles: Array<{ label: string; value: number; hint: string }> = [
-    { label: 'E-Attendance Taken', value: eAttendance, hint: "Trainees signed in on SSG for this session (the trainer's own sign-in is not counted)" },
-    { label: 'Confirmed Enrolments', value: enrolments, hint: 'Confirmed SSG enrolments for this class (pending enrolment-form submissions are not counted)' },
-    { label: 'Manual Attendance', value: manual, hint: 'Marked present in Manual Attendance Taking' },
-  ];
-  return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {tiles.map(t => {
-          const off = !loading && enrolments > 0 && t.value !== enrolments;
-          return (
-            <div
-              key={t.label}
-              title={t.hint}
-              className={`rounded-lg border px-4 py-3 bg-surface-elevated ${off ? 'border-warning/60' : allMatch ? 'border-success/60' : 'border-default'}`}
-            >
-              <div className="text-xs font-medium text-on-surface-secondary">{t.label}</div>
-              <div className={`text-2xl font-bold mt-0.5 ${off ? 'text-warning' : 'text-on-surface'}`}>
-                {loading ? <span className="inline-block h-6 w-8 rounded bg-surface animate-pulse align-middle" /> : t.value}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {!loading && enrolments > 0 && (
-        allMatch ? (
-          <p className="text-sm text-success flex items-center gap-1.5">
-            <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-            All three numbers match.
-          </p>
-        ) : (
-          <div className="text-sm text-warning space-y-1">
-            {missingEAttendance.length > 0 && (
-              <p><span className="font-semibold">No e-attendance yet ({missingEAttendance.length}):</span> {missingEAttendance.join(', ')}</p>
-            )}
-            {missingManual.length > 0 && (
-              <p><span className="font-semibold">Not marked present manually ({missingManual.length}):</span> {missingManual.join(', ')}</p>
-            )}
-            {eAttendance > enrolments && (
-              <p>More e-attendance than confirmed enrolments: someone signed in without a confirmed SSG enrolment (check SWDA Enrolment).</p>
-            )}
-            {missingEAttendance.length === 0 && missingManual.length === 0 && manual > enrolments && (
-              <p>Manual attendance includes learners added by hand who are not in the SSG enrolments.</p>
-            )}
-          </div>
-        )
-      )}
-      {!loading && staffSignIns.length > 0 && (
-        <p className="text-xs text-muted">
-          The E-Attendance list also shows the trainer&apos;s own sign-in ({staffSignIns.join(', ')}), which is not counted as a learner.
-        </p>
-      )}
-    </div>
-  );
-};
-
 /** URL query param holding the class open on E-Attendance (trainer mode), so a refresh keeps it. */
 const ATTENDANCE_RUN_PARAM = 'attendanceRunId';
 /** URL query param holding the open session tab (SSG session id), so a refresh reopens it. */
@@ -340,7 +268,13 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [checkinSessionText, setCheckinSessionText]    = useState('');
   // The class's first session: learners register on the TMS as they check in.
   const [checkinFirst, setCheckinFirst]                = useState(false);
-  const checkinTitle = checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
+  // 'trainer': the Trainer Check In QR, which the trainer scans with their own phone to sign.
+  const [checkinAs, setCheckinAs]                      = useState<'learner' | 'trainer'>('learner');
+  // The class WhatsApp group (class page → WhatsApp Group, lib/class/whatsappGroup.ts): its QR shows
+  // beside the learners' Manual Attendance QR in the full-screen view.
+  const [waGroupLink, setWaGroupLink]                  = useState<string | null>(null);
+  const checkinTitle = checkinAs === 'trainer' ? 'Trainer Check In'
+    : checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
   // Manual Attendance signatures of the selected session + sheet downloads
   const [trainerSig, setTrainerSig]                    = useState<{ name: string; signedAt: string; image: string; source?: string } | null>(null);
   const [learnerSigs, setLearnerSigs]                  = useState<Array<{ attendanceKey: string | null; userId: string | null; email: string | null; image: string; source?: string }>>([]);
@@ -507,6 +441,19 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [checkinZoom, checkinOpen]);
+
+  // Re-read the class's WhatsApp group link each time a check-in QR opens (the trainer may have
+  // just set it on the class page).
+  useEffect(() => {
+    const runId = selectedCourse?.courseRunId;
+    if (!checkinOpen || !runId) return;
+    let cancelled = false;
+    fetch(`/api/trainer/class-whatsapp-group?courseRunId=${encodeURIComponent(runId)}`)
+      .then(r => r.json())
+      .then(j => { if (!cancelled) setWaGroupLink(j?.success && j.link ? j.link : null); })
+      .catch(() => { if (!cancelled) setWaGroupLink(null); });
+    return () => { cancelled = true; };
+  }, [checkinOpen, selectedCourse?.courseRunId]);
 
   // Admin: fetch ongoing classes once for the dropdown
   useEffect(() => {
@@ -1151,6 +1098,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     const runId = selectedCourse?.courseRunId;
     if (!runId) return;
     setCheckinMode('class');
+    setCheckinAs('learner');
     setCheckinSessionText('');
     setCheckinOpen(true);
     setCheckinUrl('');
@@ -1263,6 +1211,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const openTakeAttendance = async () => {
     if (!selectedManualSession) return;
     setCheckinMode('session');
+    setCheckinAs('learner');
     setCheckinSessionText('');
     setCheckinFirst(false);
     setCheckinOpen(true);
@@ -1284,25 +1233,36 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   };
 
   /**
-   * Trainer Check In (trainer view only): the trainer signs the session on the check-in form as
-   * Trainer, filled in from their TMS sign-in. The QR codes are for learners. The tab is opened at
-   * once (so the browser does not block it) and sent to the class's or the session's form.
+   * Trainer Check In (trainer view only): a QR, like Take Attendance, that the trainer scans with
+   * their own phone to sign the session as Trainer. The link carries a 12-hour ticket naming the
+   * trainer (lib/attendance/trainerTicket.ts), so the phone's form is filled in with their name
+   * and email without a TMS sign-in. "Open on this computer" signs here instead.
    */
   const openTrainerCheckin = async (scope: 'class' | 'session') => {
     const url = scope === 'class'
-      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}` : '')
-      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}` : '');
+      ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}&as=trainer` : '')
+      : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}&as=trainer` : '');
     if (!url) return;
-    const win = window.open('about:blank', '_blank');
+    setCheckinMode(scope);
+    setCheckinAs('trainer');
+    setCheckinSessionText('');
+    setCheckinFirst(false);
+    setCheckinOpen(true);
+    setCheckinUrl('');
+    setCheckinError(null);
+    setCheckinCopied(false);
+    setCheckinLoading(true);
     try {
       const res = await fetch(url);
       const json = await res.json();
-      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not open Trainer Check In');
-      const target = `${window.location.origin}${json.path}?as=trainer`;
-      if (win) win.location.href = target; else window.location.href = target;
+      if (!res.ok || !json.success || !json.path) throw new Error(json.error || 'Could not load the Trainer Check In QR');
+      const k = json.trainerTicket ? `&k=${encodeURIComponent(json.trainerTicket)}` : '';
+      setCheckinUrl(`${window.location.origin}${json.path}?as=trainer${k}`);
+      if (scope === 'class') setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
     } catch (err) {
-      win?.close();
-      alert(err instanceof Error ? err.message : 'Could not open Trainer Check In');
+      setCheckinError(err instanceof Error ? err.message : 'Could not load the Trainer Check In QR');
+    } finally {
+      setCheckinLoading(false);
     }
   };
 
@@ -3223,10 +3183,23 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             ) : checkinUrl ? (
               <button type="button" onClick={() => { setCheckinSplit(false); setCheckinZoom(true); }} title="Show full screen" className="p-4 rounded-xl cursor-zoom-in" style={{ background: '#ffffff' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={qrSrc(checkinUrl, 600)} alt="Manual Attendance QR code" width={240} height={240} />
+                <img src={qrSrc(checkinUrl, 600)} alt={`${checkinTitle} QR code`} width={240} height={240} />
               </button>
             ) : null}
-            {ssgPageUrl && (
+            {checkinAs === 'trainer' && (
+              <div className="space-y-2">
+                <p className="text-sm text-on-surface-secondary">Scan with your phone, then sign and check in. Your name and email are filled in.</p>
+                <button
+                  type="button"
+                  disabled={!checkinUrl}
+                  onClick={() => window.open(checkinUrl, '_blank', 'noopener')}
+                  className="btn btn-outline w-full disabled:opacity-50"
+                >
+                  Open on this computer
+                </button>
+              </div>
+            )}
+            {ssgPageUrl && checkinAs === 'learner' && (
               <div className="space-y-1">
                 <button
                   type="button"
@@ -3303,14 +3276,38 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               ? <p className="text-2xl md:text-3xl font-bold text-on-surface">2. Manual Attendance</p>
               : <p className="text-base md:text-xl font-semibold text-primary">{checkinTitle}</p>}
             {checkinSplit
-              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners sign and check in</p>
+              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners Sign and Register to TMS</p>
               : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
             {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
             <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
-            <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', height: checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)', imageRendering: 'pixelated' }} />
-            </div>
+            {(() => {
+              // With a class WhatsApp group, its QR stands beside the attendance QR (learners' QR only).
+              const wa = checkinAs === 'learner' ? waGroupLink : null;
+              const qrSize = wa
+                ? (checkinSplit ? 'min(44vh, 23vw)' : 'min(46vh, 40vw)')
+                : (checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)');
+              const waSize = checkinSplit ? 'min(32vh, 16vw)' : 'min(36vh, 28vw)';
+              return (
+                <div className={`flex items-center justify-center ${checkinSplit ? 'gap-4' : 'gap-6 md:gap-10'}`}>
+                  <div className="flex flex-col items-center gap-2">
+                    {wa && <p className={`${checkinSplit ? 'text-base md:text-lg' : 'text-lg md:text-2xl'} font-bold text-on-surface`}>Scan to Check In</p>}
+                    <div className="p-4 md:p-6 rounded-3xl border border-default shadow-xl" style={{ background: '#ffffff' }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={qrSrc(checkinUrl, 1000)} alt="Manual Attendance QR code" style={{ width: qrSize, height: qrSize, imageRendering: 'pixelated' }} />
+                    </div>
+                  </div>
+                  {wa && (
+                    <div className="flex flex-col items-center gap-2">
+                      <p className={`${checkinSplit ? 'text-base md:text-lg' : 'text-lg md:text-2xl'} font-bold text-success`}>Join Class WhatsApp Group</p>
+                      <div className="p-3 md:p-4 rounded-3xl border-4 border-success shadow-xl" style={{ background: '#ffffff' }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={qrSrc(wa, 800)} alt="Class WhatsApp group QR code" style={{ width: waSize, height: waSize, imageRendering: 'pixelated' }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {selectedCourse?.courseRunCode && (
               <div className="rounded-2xl border-4 border-primary bg-surface px-8 py-2">
                 <p className="text-sm md:text-xl font-semibold tracking-widest uppercase text-on-surface">Course Run ID</p>

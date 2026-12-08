@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import ReactDOM from 'react-dom';
 import { useLms } from '@contexts/LmsContext';
 import { Card } from './ui/Card';
@@ -7,7 +8,7 @@ import { Icon, IconName } from './ui/Icon';
 import { AdminPage } from '@app-types';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
-import { ClassSessionsCard } from './admin/ClassSessionsCard';
+import ClassExpandedRecords from './admin/ClassExpandedRecords';
 
 /**
  * Fixed horizontal scrollbar pinned to the bottom of the viewport.
@@ -244,6 +245,8 @@ interface UpcomingClass {
     digitalAttendanceId: string;
     startDate: string;
     endDate: string;
+    startDateText?: string; // YYYY-MM-DD, the class's first day
+    endDateText?: string; // YYYY-MM-DD, the class's last day
     assignedTrainerTpg: string;
     assignedTrainerTpgEmail: string;
     tpgSyncStatus: string | null;
@@ -340,12 +343,12 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     // Default to 'ActiveOnly' (Pending + Confirmed) so the Upcoming Classes
     // list doesn't clutter with cancelled runs. Admins can switch to 'all' or
     // 'Cancelled' from the Advanced Filters dropdown to see cancelled classes.
-    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>('ActiveOnly');
+    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(UPCOMING_LIST_DEFAULTS.classStatus);
     const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
     const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>('withLearners');
+    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(UPCOMING_LIST_DEFAULTS.learnerFilter);
     const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
-    const [selectedUpcomingWindow, setSelectedUpcomingWindow] = useState<'30' | '60' | '90' | 'custom'>('30');
+    const [selectedUpcomingWindow, setSelectedUpcomingWindow] = useState<'30' | '60' | '90' | 'custom'>(UPCOMING_LIST_DEFAULTS.thresholdDays);
     const [customUpcomingWindowDays, setCustomUpcomingWindowDays] = useState('');
     const [debouncedCustomUpcomingWindowDays, setDebouncedCustomUpcomingWindowDays] = useState('');
     const [startDateFrom, setStartDateFrom] = useState('');
@@ -422,10 +425,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     // Per-row next trainer overrides (courseRun UUID → selected trainer name)
     const [nextTrainerOverrides, setNextTrainerOverrides] = useState<Record<string, string>>({});
-    // Expandable per-class session card (courseRun UUID keyed)
+    // Rows opened to show the class's records and sessions (courseRun UUID keyed)
     const [expandedSessionsId, setExpandedSessionsId] = useState<Set<string>>(new Set());
-    const [sessionsCache, setSessionsCache] = useState<Record<string, any>>({});
-    const [loadingSessions, setLoadingSessions] = useState<Set<string>>(new Set());
 
     const ITEMS_PER_PAGE = 20;
     const totalUnassignedTrainers = Math.max(stats.totalClasses - stats.totalAssignedLocalClasses, 0);
@@ -528,27 +529,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         }
     };
 
-    // Lazy-load a class's sessions for the expandable session card.
-    const fetchClassSessions = async (courseRunUuid: string) => {
-        setLoadingSessions(prev => new Set(prev).add(courseRunUuid));
-        try {
-            const response = await fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(courseRunUuid)}`));
-            const result = await response.json();
-            if (result.success) setSessionsCache(prev => ({ ...prev, [courseRunUuid]: result }));
-            else console.error('❌ Error fetching sessions:', result.error);
-        } catch (error) {
-            console.error('❌ Error fetching sessions:', error);
-        } finally {
-            setLoadingSessions(prev => { const c = new Set(prev); c.delete(courseRunUuid); return c; });
-        }
-    };
-
     const toggleSessionExpand = (courseRunUuid: string) => {
         setExpandedSessionsId(prev => {
             const next = new Set(prev);
             if (next.has(courseRunUuid)) { next.delete(courseRunUuid); return next; }
             next.add(courseRunUuid);
-            if (!sessionsCache[courseRunUuid]) void fetchClassSessions(courseRunUuid);
             return next;
         });
     };
@@ -649,14 +634,14 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setSelectedTrainer('');
         // Reset to the default view (Pending + Confirmed), not 'all' —
         // 'all' would surface cancelled runs which admins usually don't want.
-        setSelectedClassStatus('ActiveOnly');
+        setSelectedClassStatus(UPCOMING_LIST_DEFAULTS.classStatus);
         setSelectedClassType('all');
         setSelectedCourseType('all');
-        setSelectedLearnerFilter('withLearners');
+        setSelectedLearnerFilter(UPCOMING_LIST_DEFAULTS.learnerFilter);
         setSelectedTrainerAssignmentFilter('all');
         setAttentionOnly(false);
         setAttentionType('all');
-        setSelectedUpcomingWindow('30');
+        setSelectedUpcomingWindow(UPCOMING_LIST_DEFAULTS.thresholdDays);
         setCustomUpcomingWindowDays('');
         setDebouncedCustomUpcomingWindowDays('');
         setStartDateFrom('');
@@ -1423,7 +1408,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                         </span>
                                                     ) : classItem.tpgSyncStatus === 'no_tpg_profile' ? (
                                                         <span className="text-red-400 text-xs inline-flex items-center gap-1">
-                                                            <span className="cursor-pointer" title="Trainer not in TPG — click for steps to add" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
+                                                            <span className="cursor-pointer" title="Trainer not in the SSG TP Profile, and the automatic submission to it failed — click for the manual steps" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
                                                                 No TPG Profile
                                                             </span>
                                                             <a href="https://www.tpgateway.gov.sg/" target="_blank" rel="noopener noreferrer" title="Open TPG">
@@ -1446,6 +1431,10 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                         <span className="text-amber-400 text-xs inline-flex items-center gap-1" title="Not editable on SSG — assign directly via TPG.">
                                                             <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Not Editable
                                                         </span>
+                                                    ) : classItem.tpgSyncStatus === 'course_code_mismatch' ? (
+                                                      <span className="text-red-400 text-xs inline-flex items-center gap-1" title="SSG says this run is not under the course code sent (renewed course?). Check the course's new TGS code.">
+                                                        <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Course Code Mismatch
+                                                      </span>
                                                     ) : classItem.tpgSyncStatus === 'run_not_found_ssg' ? (
                                                         <span className="text-red-400 text-xs inline-flex items-center gap-1" title="Course run not found on SSG.">
                                                             <Icon name={IconName.Warning} className="w-3.5 h-3.5" />Not Found (SSG)
@@ -1508,12 +1497,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </tr>
                                             {expandedSessionsId.has(classItem.id) && (
                                             <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                                <td colSpan={13} className="px-6 py-3">
-                                                    {loadingSessions.has(classItem.id) ? (
-                                                        <div className="text-sm text-muted">Loading sessions…</div>
-                                                    ) : (
-                                                        <ClassSessionsCard sessions={sessionsCache[classItem.id]?.sessions || []} calendarChecked={sessionsCache[classItem.id]?.calendarChecked} ssgError={sessionsCache[classItem.id]?.ssgError} />
-                                                    )}
+                                                <td colSpan={13} className="px-6 py-4">
+                                                    <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                                 </td>
                                             </tr>
                                             )}
@@ -1638,7 +1623,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                     </span>
                                                 ) : classItem.tpgSyncStatus === 'no_tpg_profile' ? (
                                                     <span className="text-red-400 text-xs inline-flex items-center gap-1">
-                                                        <span className="cursor-pointer" title="Trainer not in TPG — click for steps to add" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
+                                                        <span className="cursor-pointer" title="Trainer not in the SSG TP Profile, and the automatic submission to it failed — click for the manual steps" onClick={() => alert('How to add a trainer to TPG:\n\n1. Login to TPG via Singpass (need Dr. Ang to give you access)\n2. Click "Course Runs"\n3. Click "Trainers" in the header menu\n4. Click "Add Trainer"\n5. Fill in the details — for Expertise and Experience, search the course at tertiarycourses.com.sg (trainer section for reference). Education: if unknown, put First Degree.\n6. Click "Add Trainer"\n7. Try assigning to TPG again — it should work.')}>
                                                             No TPG Profile
                                                         </span>
                                                         <a href="https://www.tpgateway.gov.sg/" target="_blank" rel="noopener noreferrer" title="Open TPG">
@@ -1673,7 +1658,18 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 )}
                                             </td>
                                             <td className="px-4 py-2 text-sm text-on-surface-secondary">
-                                                {classItem.nextAvailableTrainer ? (() => {
+                                                {classItem.invitationOutcome?.state === 'accepted' ? (
+                                                    // A trainer has accepted (or is assigned): nobody is next, so the
+                                                    // picker is greyed out and empty, and Send Invite is off.
+                                                    <select
+                                                        value=""
+                                                        disabled
+                                                        title="A trainer has already accepted this class"
+                                                        className="w-full min-w-[160px] border border-default rounded-md px-2 py-1 text-xs bg-surface-elevated text-muted cursor-not-allowed opacity-60"
+                                                    >
+                                                        <option value=""></option>
+                                                    </select>
+                                                ) : classItem.nextAvailableTrainer ? (() => {
                                                     const courseTrainers = splitTrainerList(classItem.trainersList);
                                                     return (
                                                         <select
@@ -1693,6 +1689,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </td>
                                             <td className="px-4 py-2 align-top text-sm text-on-surface-secondary">
                                                 <div className="flex flex-col gap-1.5">
+                                                    {/* A confirmed/accepted class has its trainer: no invite to send. */}
+                                                    {classItem.invitationOutcome?.state !== 'accepted' && (
                                                     <Button
                                                         variant="secondary"
                                                         size="sm"
@@ -1710,6 +1708,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                             </>
                                                         )}
                                                     </Button>
+                                                    )}
                                                     {renderInvitationOutcome(classItem)}
                                                 </div>
                                             </td>
@@ -1726,12 +1725,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         </tr>
                                         {expandedSessionsId.has(classItem.id) && (
                                         <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                            <td colSpan={14} className="px-6 py-3">
-                                                {loadingSessions.has(classItem.id) ? (
-                                                    <div className="text-sm text-muted">Loading sessions…</div>
-                                                ) : (
-                                                    <ClassSessionsCard sessions={sessionsCache[classItem.id]?.sessions || []} calendarChecked={sessionsCache[classItem.id]?.calendarChecked} ssgError={sessionsCache[classItem.id]?.ssgError} />
-                                                )}
+                                            <td colSpan={14} className="px-6 py-4">
+                                                <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                             </td>
                                         </tr>
                                         )}

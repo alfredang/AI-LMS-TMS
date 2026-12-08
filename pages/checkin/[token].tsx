@@ -22,6 +22,9 @@ import SignaturePad, { type SignaturePadHandle } from '../../components/attendan
 // "Register on TMS and Take Attendance" (learners are registered as they check in); later ones
 // "Take Attendance". The signature prints on the signed attendance sheet. This marks the class's
 // attendance in the LMS only; SSG e-attendance is still taken with the SSG QR.
+// After a learner's first check-in on the class, on Day 1, the page shows the class WhatsApp group
+// (link + QR code) when the trainer has set one on the class page (lib/class/whatsappGroup.ts), so
+// they can join it; later check-ins do not show it (the learner's class page always does).
 
 type Status = 'open' | 'not_yet' | 'closed' | 'no_session';
 type Role = 'learner' | 'trainer';
@@ -35,7 +38,7 @@ interface Ctx {
   /** The signed-in TMS account viewing the page (their own details), if any. */
   me?: { role: Role; name: string; email: string; phone?: string } | null;
 }
-interface Done { name: string; message: string; registered: boolean; trainer: boolean; email: string; session: string; at: string }
+interface Done { name: string; message: string; registered: boolean; trainer: boolean; email: string; session: string; at: string; whatsappGroupLink: string | null }
 interface Profile { name: string; email: string; phone: string; role?: Role }
 
 const STORE = 'lmsCheckinProfiles';
@@ -53,6 +56,8 @@ const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-strong text-base b
 // Read-only boxes are divs, not inputs, so a long session name wraps instead of being cut off.
 const roCls = 'w-full min-h-[2.875rem] px-3 py-2.5 rounded-lg border border-default text-base bg-surface-elevated text-on-surface-secondary break-words';
 const labelCls = 'block text-sm font-semibold text-on-surface mb-1.5';
+const qrSrc = (url: string, size: number) =>
+  `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(url)}`;
 const nowSgt = () => new Date().toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 const sgtDate = () => new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
 const sgtTime = () => new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit', hour12: true });
@@ -87,13 +92,15 @@ export default function CheckinPage() {
   const lastLookup = useRef('');
   const pad = useRef<SignaturePadHandle | null>(null);
 
+  // ?k=: the Trainer Check In QR's ticket, so the trainer's phone fills in their name and email.
+  const ticket = typeof router.query.k === 'string' ? router.query.k : '';
   const load = useCallback(() => {
     if (!token) return;
-    fetch(`/api/public/attendance-checkin?t=${encodeURIComponent(token)}`)
+    fetch(`/api/public/attendance-checkin?t=${encodeURIComponent(token)}${ticket ? `&k=${encodeURIComponent(ticket)}` : ''}`)
       .then(r => r.json())
       .then(j => { if (!j.success) setLoadError(j.error || 'This check-in link is not valid.'); else setCtx(j); })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
-  }, [token]);
+  }, [token, ticket]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -110,7 +117,12 @@ export default function CheckinPage() {
     if (!router.isReady) return;
     const p = loadProfiles();
     setProfiles(p);
-    if (asTrainer) { setRole('trainer'); return; }
+    if (asTrainer) {
+      // This phone's last Trainer Check In, until the ticket or the TMS sign-in fills it in.
+      const t = router.query.new ? undefined : p.find(x => x.role === 'trainer' && x.email);
+      if (t) { fill(t); setRemembered(true); } else setRole('trainer');
+      return;
+    }
     if (!router.query.new && p.length) {
       fill(p[0]);
       // A learner found by phone alone has no email stored: the phone finds them again.
@@ -186,6 +198,7 @@ export default function CheckinPage() {
       setDone({
         name: j.name || name, message: j.message, registered: !!j.registered, trainer: !!j.trainer,
         email: j.email || '', session: j.session || ctx?.session.label || '', at: nowSgt(),
+        whatsappGroupLink: typeof j.whatsappGroupLink === 'string' && j.whatsappGroupLink ? j.whatsappGroupLink : null,
       });
     } catch {
       setError('Check-in failed. Please check your connection and try again.');
@@ -222,6 +235,21 @@ export default function CheckinPage() {
           <dt className="text-muted">Session</dt><dd className="text-on-surface">{done.session}</dd>
           <dt className="text-muted">Time</dt><dd className="text-on-surface">{done.at}</dd>
         </dl>
+        {done.whatsappGroupLink && (
+          <div className="rounded-lg border-2 border-success bg-success-bg p-4 space-y-3 text-center">
+            <p className="text-base font-semibold text-on-surface">Join the class WhatsApp group</p>
+            <p className="text-sm text-on-surface-secondary">Your trainer shares class updates and materials in this group.</p>
+            <a href={done.whatsappGroupLink} target="_blank" rel="noopener noreferrer"
+              className="w-full btn btn-primary py-3 text-base font-semibold">
+              Join WhatsApp Group
+            </a>
+            <img src={qrSrc(done.whatsappGroupLink, 240)} alt="QR code of the class WhatsApp group"
+              width={200} height={200} className="mx-auto rounded-lg border border-default" />
+            <p className="text-xs text-muted">Or scan the QR code with another phone</p>
+            <a href={done.whatsappGroupLink} target="_blank" rel="noopener noreferrer"
+              className="block text-sm text-primary underline break-all">{done.whatsappGroupLink}</a>
+          </div>
+        )}
         {done.registered && (
           <div className="rounded-lg bg-info-bg p-4 space-y-2">
             <p className="text-sm text-info">

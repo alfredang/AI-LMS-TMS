@@ -76,13 +76,14 @@ async function handler(
           cr.id AS course_run_uuid,
           cr.digital_attendance_id,
           -- Trainer(s) of this class: the course_run_trainer junction is canonical;
-          -- the legacy scalar name / assigned_trainer_id is the fallback.
+          -- the legacy scalar name / assigned_trainer_id, then the trainer on TPGateway, are the fallbacks.
           COALESCE(
             (SELECT string_agg(crt.trainer_name, ', ' ORDER BY crt.assigned_at, crt.trainer_name)
                FROM course_run_trainer crt
               WHERE crt.course_run_id = cr.id AND crt.trainer_name <> ''),
             NULLIF(cr.assigned_trainer_name, ''),
-            (SELECT au_t.full_name FROM app_user au_t WHERE au_t.id = cr.assigned_trainer_id)
+            (SELECT au_t.full_name FROM app_user au_t WHERE au_t.id = cr.assigned_trainer_id),
+            NULLIF(cr.tpg_assigned_trainer_name, '')
           ) AS trainer_names,
           c.training_hours,
           c.assessment_hours,
@@ -140,13 +141,14 @@ async function handler(
           cr.id AS course_run_uuid,
           cr.digital_attendance_id,
           -- Trainer(s) of this class: the course_run_trainer junction is canonical;
-          -- the legacy scalar name / assigned_trainer_id is the fallback.
+          -- the legacy scalar name / assigned_trainer_id, then the trainer on TPGateway, are the fallbacks.
           COALESCE(
             (SELECT string_agg(crt.trainer_name, ', ' ORDER BY crt.assigned_at, crt.trainer_name)
                FROM course_run_trainer crt
               WHERE crt.course_run_id = cr.id AND crt.trainer_name <> ''),
             NULLIF(cr.assigned_trainer_name, ''),
-            (SELECT au_t.full_name FROM app_user au_t WHERE au_t.id = cr.assigned_trainer_id)
+            (SELECT au_t.full_name FROM app_user au_t WHERE au_t.id = cr.assigned_trainer_id),
+            NULLIF(cr.tpg_assigned_trainer_name, '')
           ) AS trainer_names,
           c.training_hours,
           c.assessment_hours,

@@ -11,6 +11,13 @@ lists, updates and deletes. You add a trainer by linking them to a course run as
 record, and every later run links them as **"1 Existing"** (the normal LMS push). No Singpass or
 Corppass login is needed. First used 2026-11-30 on run 1449950 (TGS-2023036088).
 
+**Automatic since 2026-12-08:** every LMS trainer push (`/api/external/assign-trainer`, invitation accept,
+default trainer, the nightly `sync-trainer-to-tpg`, Bulk TPG Assign) goes through
+`editRunTrainersWithAutoAdd` (`lib/ssg/tpProfileAutoAdd.ts`): on `Existing_Trainer_NotFound` it resends the
+trainer as New from the LMS profile. So for a trainer with an NRIC on file, step 4 alone usually does it
+(the reply says "Trainer added to the SSG TP Profile and pushed to TPG"). Use step 3 when you want a richer
+profile than the LMS holds (domain, experience, real qualifications from the resume) or the auto add failed.
+
 All prod calls use `x-api-key: $EXTERNAL_API_KEY_FOR_CLAWDBOT` from `.env.local` against
 `https://lms-tms.tertiaryinfotech.com`. Run scripts with
 `./node_modules/.bin/tsx --env-file=.env.local --tsconfig tsconfig.json` (node is not on PATH:
@@ -68,9 +75,11 @@ run the user did not ask for (`action:"unassign"`, `sync_tpg:false`, `sync_calen
 
 ## Gotchas
 
-- `classifySsgError` maps a generic SSG "Invalid input parameter(s)" to `no_tpg_profile`. Before
-  telling the user the trainer is missing, read the raw SSG `details`: `Existing_Trainer_NotFound`
-  means not in the TP Profile; anything else is a different problem.
+- "No TPG Profile" is not proof the trainer is missing. Read the raw SSG reply in `sync_trainer_tpg_log.ssg_response`
+  (or the run's push result): `Existing_Trainer_NotFound` = not in the TP Profile; `CourseRunId is unmatched with
+  courseRefNo` = the push sent a retired course code (now `course_code_mismatch`). Classify with
+  `classifySsgError(ssgErrorText(error))`, never `error.message` alone. 2026-12-08: Kesston showed "No TPG Profile"
+  on run 1414798 while already in the TP Profile; the nightly sync was sending TGS-2024046112 instead of TGS-2026065050.
 - TP Profile search: `GET /trainingProviders/{uen}/trainers?keyword=<one word>&pageSize=50&page=0`.
   The response is encrypted (decrypt with `Cryptography.decryptJSON`), and a no-match returns HTTP 404, not an empty list.
   Multi-word keywords return 404, so search one word.

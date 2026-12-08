@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getApiUrl } from '@/lib/urlHelpers';
+import { COMPLETED_LIST_DEFAULTS, ONGOING_LIST_DEFAULTS, UPCOMING_LIST_DEFAULTS, defaultListQuery } from '@lib/class/classListDefaults';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { useAppVersion } from '@hooks/useAppVersion';
@@ -90,18 +92,33 @@ interface ManagementDashboardProps {
 const ManagementDashboard: React.FC<ManagementDashboardProps> = ({ type }) => {
   const { setAdminPage } = useLms();
 
+  // Class Management (top nav): the three class lists, each with the number its list
+  // shows when it opens: the list's own API with its default filters
+  // (lib/class/classListDefaults.ts), read from the same headline figure.
+  const [classCounts, setClassCounts] = useState<{ ongoing?: number; upcoming?: number; completed?: number }>({});
+  useEffect(() => {
+    if (type !== 'class') return;
+    let cancelled = false;
+    const count = (path: string, defaults: Record<string, string>, pick: (data: any) => unknown, key: 'ongoing' | 'upcoming' | 'completed') =>
+      fetch(getApiUrl(`${path}?${defaultListQuery(defaults)}`))
+        .then(r => r.json())
+        .then(json => {
+          const n = Number(json?.success ? pick(json.data) : NaN);
+          if (!cancelled && Number.isFinite(n)) setClassCounts(prev => ({ ...prev, [key]: n }));
+        })
+        .catch(() => {});
+    count('/api/admin/ongoing-classes', ONGOING_LIST_DEFAULTS, d => d?.statistics?.ongoingClassesFound, 'ongoing');
+    count('/api/admin/upcoming-classes', UPCOMING_LIST_DEFAULTS, d => d?.stats?.totalClasses, 'upcoming');
+    count('/api/admin/completed-classes', COMPLETED_LIST_DEFAULTS, d => d?.statistics?.completedClassesFound, 'completed');
+    return () => { cancelled = true; };
+  }, [type]);
+  const countText = (n: number | undefined, one: string, many: string) =>
+    n === undefined ? 'Loading…' : `${n.toLocaleString('en-SG')} ${n === 1 ? one : many}`;
+
   const classManagementLinks: NavBoxProps[] = [
-    { title: "View Courses", description: "Browse and manage all course templates.", icon: IconName.BookOpen, onClick: () => setAdminPage(AdminPage.ViewCourses) },
-    { title: "View Trainers", description: "View details and assignments for all trainers.", icon: IconName.User, onClick: () => setAdminPage(AdminPage.ViewTrainers) },
-    { title: "Course Funding Validity", description: "Track WSQ course validity dates and renewal planning.", icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.FundingValidity) },
-    { title: "View Learners", description: "View learner profiles, status, and contact details.", icon: IconName.MyAccount, onClick: () => setAdminPage(AdminPage.ViewLearners) },
-    { title: "Ongoing Classes", description: "Monitor classes that are currently in session.", icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
-    { title: "Upcoming Classes", description: "See all scheduled upcoming classes.", icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
-    { title: "Completed Classes", description: "Review past classes and their records.", icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
-    { title: "Create New Class", description: "Schedule a new class run from a course template.", icon: IconName.Add, onClick: () => setAdminPage(AdminPage.CreateNewClass) },
-    { title: "Enroll Learners", description: "Add or remove learners from a specific class.", icon: IconName.MyAccount, onClick: () => setAdminPage(AdminPage.EnrollLearners) },
-    { title: "Assign Trainer", description: "Assign or change the trainer for a class.", icon: IconName.SwitchProfile, onClick: () => setAdminPage(AdminPage.AssignTrainer) },
-    { title: "Upcoming Enrolment", description: "View confirmed enrolments and match with calendar events.", icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.UpcomingEnrolment) },
+    { title: "Ongoing Classes", description: countText(classCounts.ongoing, 'confirmed ongoing class', 'confirmed ongoing classes'), icon: IconName.Clock, onClick: () => setAdminPage(AdminPage.OngoingClasses) },
+    { title: "Upcoming Classes", description: countText(classCounts.upcoming, 'upcoming class in the next 30 days', 'upcoming classes in the next 30 days'), icon: IconName.Calendar, onClick: () => setAdminPage(AdminPage.UpcomingClasses) },
+    { title: "Completed Classes", description: countText(classCounts.completed, 'completed class', 'completed classes'), icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.CompletedClasses) },
   ];
 
   const tpgManagementLinks: NavBoxProps[] = [
@@ -123,7 +140,7 @@ const ManagementDashboard: React.FC<ManagementDashboardProps> = ({ type }) => {
   return (
     <div>
       <h2 className="text-3xl font-bold mb-6 dark:text-white">{title}</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className={`grid grid-cols-1 md:grid-cols-2 ${isClass ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-6`}>
         {links.map((link, index) => (
           <NavBox key={index} {...link} />
         ))}
