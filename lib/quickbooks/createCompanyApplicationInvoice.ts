@@ -1371,6 +1371,41 @@ export async function generateInvoicesForApplications(
   };
   if (!applicationIds.length) return result;
 
+  // A company invoice covers the whole class, not just the rows the caller
+  // happened to pass. Auto-Process on one re-enrolled learner billed him on an
+  // invoice of his own, and his 7 classmates got a second one a minute later
+  // (ITE run 1494051, 8 Dec 2026). Pull in every active, unbilled, not
+  // billed-by-hand classmate of the same employer + run; the guards below still
+  // hold the whole group while any of them is not enrolled or not granted.
+  // Per-learner mode bills exactly what was picked, so it is left alone.
+  if (mode === 'consolidated') {
+    const classmates = await pool.query(
+      `SELECT DISTINCT o.id::text AS id
+         FROM public.company_application o
+         JOIN public.company_application s
+           ON TRIM(COALESCE(o.course_run_id, '')) = TRIM(COALESCE(s.course_run_id, ''))
+          AND (
+            (COALESCE(TRIM(s.employer_uen), '') <> ''
+              AND LOWER(TRIM(o.employer_uen)) = LOWER(TRIM(s.employer_uen)))
+            OR (COALESCE(TRIM(s.employer_uen), '') = ''
+              AND COALESCE(TRIM(o.employer_uen), '') = ''
+              AND COALESCE(TRIM(s.employer_org_name), '') <> ''
+              AND LOWER(TRIM(o.employer_org_name)) = LOWER(TRIM(s.employer_org_name)))
+          )
+        WHERE s.id = ANY($1::uuid[])
+          AND COALESCE(TRIM(s.course_run_id), '') <> ''
+          AND o.ca_cancelled_at IS NULL
+          AND COALESCE(o.invoice_id, '') = ''
+          AND COALESCE(o.billed_manually, false) = false`,
+      [applicationIds]
+    );
+    const extra = classmates.rows.map((r: any) => String(r.id)).filter(id => !applicationIds.includes(id));
+    if (extra.length > 0) {
+      console.log(`[ca-invoice] Pulled in ${extra.length} unbilled classmate(s) so each employer + run gets one invoice`);
+      applicationIds = [...applicationIds, ...extra];
+    }
+  }
+
   const rowsRes = await pool.query(
     `${CA_INVOICE_ROW_SELECT}
      WHERE ca.id = ANY($1::uuid[])
