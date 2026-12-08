@@ -721,6 +721,8 @@ The same codebase is deployed across multiple tenants on **Coolify** (self-hoste
 | **Tertiary Infotech Academy** | Dockerfile | https://lms-tms.tertiaryinfotech.com |
 | **Chariot / Intellisoft** | Docker Compose | (per-tenant) |
 
+The old Tertiary address `ai-lms-tms.tertiaryinfo.tech` was retired on 2026-12-08. The Coolify proxy now redirects it (path and query kept) to https://lms-tms.tertiaryinfotech.com, so old links and bookmarks still work. Do not add it back to the app's domain list.
+
 Tenant-specific behavior is gated via DB config, env vars, or feature flags (e.g. `payroll_enabled` in `lib/payroll/featureFlag.ts`) — never by forking shared code.
 
 ### Local Docker

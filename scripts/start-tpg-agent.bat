@@ -21,7 +21,7 @@ REM ===========================================================================
 
 REM ----------------------------- SETTINGS ------------------------------------
 REM The live LMS address:
-set LIVE_URL=https://ai-lms-tms.tertiaryinfo.tech
+set LIVE_URL=https://lms-tms.tertiaryinfotech.com
 REM ---------------------------------------------------------------------------
 
 cd /d "%~dp0.."
