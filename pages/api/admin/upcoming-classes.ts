@@ -5,6 +5,7 @@ import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
 import { cancelEnrolmentForLearnerOnRun } from '@lib/ssg/mutateEnrolmentForLearner';
 import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
+import { deriveClassStatus, runHasLearnersSql } from '@lib/class/confirmedClassRule';
 
 interface UpcomingClass {
   id: string;
@@ -160,7 +161,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       values.push(id);
       const result = await pool.query(
         `UPDATE course_run SET ${setClauses.join(', ')} WHERE id = $${paramIdx}
-         RETURNING id, virtual_meeting_link, virtual_meeting_host_link, virtual_meeting_provider`,
+         RETURNING id, class_status, virtual_meeting_link, virtual_meeting_host_link, virtual_meeting_provider`,
         values
       );
 
@@ -482,7 +483,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           ${tpgEmailExpr} AS assigned_trainer_tpg_email,
           cr.tpg_sync_status,
           cr.assigned_trainer_name AS legacy_assigned_trainer_name,
-          COUNT(e.id) AS num_of_trainee
+          COUNT(e.id) AS num_of_trainee,
+          ${runHasLearnersSql('cr')} AS has_learners,
+          (COALESCE(cr.end_date, cr.start_date) < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS has_ended
         ${baseQuery}
         GROUP BY
           cr.id,
@@ -860,7 +863,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const hasLocalTrainer = !!(allLocalPairs[0]?.name);
       const hasLegacyLocalTrainer = !!effectiveLegacyTrainer;
       const hasTpgTrainer = !!effectiveTpgTrainer;
-      const hasLearners = Number(row.num_of_trainee) > 0;
+      // Any learner source counts (enrolment, attendance, SSG, self-registration):
+      // lib/class/confirmedClassRule.ts.
+      const hasLearners = row.has_learners === true || Number(row.num_of_trainee) > 0;
 
       // Invitation outcome: an actual trainer assignment (local/TPG/legacy) or an
       // accepted invitation → 'accepted'; else pending / exhausted / open / none.
@@ -901,9 +906,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       if (outcomeState === 'exhausted') attentionIssue = 'exhausted';
       else if (!hasLocalTrainer && withinWindow) attentionIssue = 'no_lms';
       else if (hasLocalTrainer && !tpgAssignedRaw && tpgApplicable && withinWindow) attentionIssue = 'no_tpg';
-      const derivedStatus = (row.class_status === 'Cancelled' || row.class_status === 'Unconfirmed' || row.class_status === 'Confirmed')
-        ? row.class_status
-        : ((hasLocalTrainer || hasLegacyLocalTrainer || hasTpgTrainer) && hasLearners ? 'Confirmed' : 'Pending');
+      // Confirmed only with learners (user rule, 2026-12-09): lib/class/confirmedClassRule.ts.
+      const derivedStatus = deriveClassStatus({
+        current: row.class_status,
+        hasTrainer: hasLocalTrainer || hasLegacyLocalTrainer || hasTpgTrainer,
+        hasLearners,
+        ended: row.has_ended === true,
+      });
 
       // Persist to DB if status changed (skipped automatically when already Cancelled)
       if (row.class_status !== derivedStatus) {
@@ -933,6 +942,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         latestInvitationStatus,
         latestInvitationTrainer,
         numOfTrainee: parseInt(row.num_of_trainee || '0', 10),
+        hasLearners,
         trainersList: row.trainers_list || '',
         trainerInvitations: perTrainerInvitation,
         invitationOutcome,

@@ -17,6 +17,7 @@
 
 import { google } from 'googleapis';
 import pool from './db';
+import { runHasLearnersSql } from './class/confirmedClassRule';
 import { invitationAccess } from './mmsSync/accessContext';
 import { normalOperationsEnabled } from './mmsSync/operationPolicy';
 import { accessInstruction } from './mmsSync/accessPolicy';
@@ -234,12 +235,14 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     };
   }
 
-  // Block invitations when there are no learners enrolled
-  const learnerCountRes = await pool.query(
-    `SELECT COUNT(*) AS cnt FROM enrollment WHERE course_run_id = $1`,
+  // No learners, no trainer invitation (user rule, 2026-12-09): the same learner
+  // test that decides Confirmed (lib/class/confirmedClassRule.ts). Withdrawn,
+  // removed and cancelled enrolments do not count.
+  const learnerRes = await pool.query(
+    `SELECT ${runHasLearnersSql('cr')} AS has_learners FROM course_run cr WHERE cr.id = $1`,
     [courseRunUuid]
   );
-  if (Number(learnerCountRes.rows[0]?.cnt) === 0) {
+  if (learnerRes.rows[0]?.has_learners !== true) {
     return {
       status: 'skipped_no_learners',
       courseRunUuid,

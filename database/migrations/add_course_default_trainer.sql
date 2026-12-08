@@ -1,3 +1,8 @@
+-- SUPERSEDED IN PART (2026-12-09): confirmed_class_needs_learners.sql replaces the
+-- trigger body below. The default trainer is now assigned when a class gets its first
+-- learner, and a class is Confirmed only with learners. Apply that file after this one
+-- (lib/trainers/courseDefaultTrainer.ts does both).
+--
 -- Default trainer per course.
 -- A course may name a default trainer (course.default_trainer_id). Whenever a new
 -- course_run is created for that course WITHOUT a trainer — from any code path:

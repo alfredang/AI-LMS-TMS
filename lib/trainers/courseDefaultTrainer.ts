@@ -1,12 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import pool from '../db';
+import { runHasLearnersSql } from '../class/confirmedClassRule';
 
 let ensured: Promise<void> | null = null;
 
 /**
- * Lazily applies database/migrations/add_course_default_trainer.sql (column + trigger).
- * Migrations are not run on deploy, so the API self-heals the schema once per process.
+ * Lazily applies database/migrations/add_course_default_trainer.sql (column + trigger)
+ * and then confirmed_class_needs_learners.sql, which replaces the trigger's body: the
+ * default trainer is assigned when a class gets its first learner, and a class is
+ * Confirmed only with learners (lib/class/confirmedClassRule.ts). Migrations are not
+ * run on deploy, so the API self-heals the schema once per process.
  */
 export function ensureCourseDefaultTrainerSchema(): Promise<void> {
   if (!ensured) {
@@ -17,11 +21,17 @@ export function ensureCourseDefaultTrainerSchema(): Promise<void> {
       const trg = await pool.query(
         `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_apply_course_default_trainer' AND NOT tgisinternal`
       );
-      if (col.rowCount && trg.rowCount) return;
-      const file = path.join(process.cwd(), 'database', 'migrations', 'add_course_default_trainer.sql');
-      const sql = fs.readFileSync(file, 'utf8');
-      await pool.query(sql);
-      console.log('[courseDefaultTrainer] schema ensured (course.default_trainer_id + trigger)');
+      const guard = await pool.query(
+        `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_course_run_confirm_needs_learners' AND NOT tgisinternal`
+      );
+      if (col.rowCount && trg.rowCount && guard.rowCount) return;
+      const dir = path.join(process.cwd(), 'database', 'migrations');
+      if (!col.rowCount || !trg.rowCount) {
+        await pool.query(fs.readFileSync(path.join(dir, 'add_course_default_trainer.sql'), 'utf8'));
+      }
+      // Always after the file above: it must never leave the old auto-confirm in place.
+      await pool.query(fs.readFileSync(path.join(dir, 'confirmed_class_needs_learners.sql'), 'utf8'));
+      console.log('[courseDefaultTrainer] schema ensured (default trainer + confirmed-needs-learners rule)');
     })().catch(err => { ensured = null; throw err; });
   }
   return ensured;
@@ -43,7 +53,10 @@ export async function listTrainerOptions(): Promise<TrainerOption[]> {
   return r.rows;
 }
 
-/** Upcoming (not ended), non-cancelled runs of a course with no trainer at all. */
+/**
+ * Upcoming (not ended), non-cancelled runs of a course with no trainer at all and
+ * with learners: a class with no learners gets no trainer (confirmedClassRule.ts).
+ */
 export async function listUnassignedUpcomingRuns(courseId: string): Promise<{ id: string; course_run_id: string; start_date: string }[]> {
   const r = await pool.query(
     `SELECT cr.id, cr.course_run_id, to_char(cr.start_date, 'YYYY-MM-DD') AS start_date
@@ -56,6 +69,7 @@ export async function listUnassignedUpcomingRuns(courseId: string): Promise<{ id
         AND NULLIF(BTRIM(COALESCE(cr.assigned_trainer_name, '')), '') IS NULL
         AND NULLIF(BTRIM(COALESCE(cr.tpg_assigned_trainer_name, '')), '') IS NULL
         AND NOT EXISTS (SELECT 1 FROM course_run_trainer t WHERE t.course_run_id = cr.id)
+        AND ${runHasLearnersSql('cr')}
       ORDER BY cr.start_date`,
     [courseId]
   );

@@ -8,6 +8,7 @@ import { Icon, IconName } from './ui/Icon';
 import { AdminPage } from '@app-types';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
+import { deriveClassStatus } from '@/lib/class/confirmedClassRule';
 import ClassExpandedRecords from './admin/ClassExpandedRecords';
 
 /**
@@ -257,6 +258,7 @@ interface UpcomingClass {
     latestInvitationStatus: string;
     latestInvitationTrainer: string;
     numOfTrainee: number;
+    hasLearners?: boolean;
     modeOfTraining: string;
     classType: string;
     invitationPaused: boolean;
@@ -1567,16 +1569,24 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                         const selection = e.target.value;
                                                         const hasLocalTrainer = !!(classItem.assignedTrainerLocal || '').trim();
                                                         const hasTpgTrainer = !!(classItem.assignedTrainerTpg || '').trim();
+                                                        // Confirmed only with learners (lib/class/confirmedClassRule.ts);
+                                                        // the database has the last word, so show what it stored.
                                                         const newStatus = (selection === 'Cancelled' || selection === 'Unconfirmed')
                                                             ? selection
-                                                            : ((hasLocalTrainer || hasTpgTrainer) ? 'Confirmed' : 'Pending');
+                                                            : deriveClassStatus({
+                                                                current: 'Pending',
+                                                                hasTrainer: hasLocalTrainer || hasTpgTrainer,
+                                                                hasLearners: classItem.hasLearners ?? classItem.numOfTrainee > 0,
+                                                            });
                                                         try {
-                                                            await fetch(getApiUrl('/api/admin/upcoming-classes'), {
+                                                            const resp = await fetch(getApiUrl('/api/admin/upcoming-classes'), {
                                                                 method: 'PUT',
                                                                 headers: { 'Content-Type': 'application/json' },
                                                                 body: JSON.stringify({ id: classItem.id, class_status: newStatus }),
                                                             });
-                                                            setUpcomingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: newStatus } : c));
+                                                            const saved = await resp.json().catch(() => null);
+                                                            const stored: string = saved?.data?.class_status || newStatus;
+                                                            setUpcomingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: stored } : c));
                                                         } catch { /* silent */ }
                                                     }}
                                                     className={`text-xs font-semibold rounded-full px-2 py-1 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 text-center ${getStatusColor(classItem.classStatus)}`}

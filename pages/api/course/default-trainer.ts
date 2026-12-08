@@ -80,10 +80,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             emailNorm: trainer.email.toLowerCase(),
             notes: 'course default trainer',
           });
-          // Pre-agreed trainer: no invitation needed, the class is confirmed.
+          // Pre-agreed trainer: no invitation needed, and the class has learners (the
+          // list only holds such runs), so it is confirmed. The database stores
+          // Pending instead if it has none (lib/class/confirmedClassRule.ts).
           await pool.query(
             `UPDATE course_run SET class_status = 'Confirmed', updated_at = NOW()
-              WHERE id = $1 AND class_status IN ('Pending', 'Unconfirmed')`, [run.id]
+              WHERE id = $1 AND class_status = 'Pending'`, [run.id]
           );
           applied.push({ course_run_id: run.course_run_id, start_date: run.start_date, tpg: r.tpg?.status ?? 'unknown', calendar: r.calendar?.status ?? 'unknown' });
         } catch (e: any) {
