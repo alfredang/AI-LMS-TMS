@@ -30,6 +30,22 @@ export function parseSsgDate(value: unknown): string | null {
 }
 
 /**
+ * The support end date to store. SSG's API can lag TPGateway after a validity
+ * extension, so while SSG's own period is still current, a later Funding
+ * Validity date set by staff is kept instead of being moved back. Once SSG's
+ * period has ended, SSG's date stands: a hand-set date never revives support.
+ */
+export function effectiveSupportTo(
+  ssgSupportTo: string | null,
+  fundingValidity: unknown,
+  today: string,
+): string | null {
+  if (!ssgSupportTo || ssgSupportTo < today) return ssgSupportTo;
+  const manual = parseSsgDate(fundingValidity);
+  return manual && manual > ssgSupportTo ? manual : ssgSupportTo;
+}
+
+/**
  * SSG is the availability authority. A support period alone is insufficient:
  * MySkillsFuture search only has something useful to sell when a future run is
  * published as well. Manual renewal status is used only to explain an inactive

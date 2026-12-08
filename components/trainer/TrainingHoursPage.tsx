@@ -16,6 +16,8 @@ interface CourseRecord {
     startDate: string;
     endDate: string;
     courseRunCode: string;
+    pax: number;
+    durationDays: number;
 }
 
 interface Summary {
@@ -23,6 +25,7 @@ interface Summary {
     totalTrainingHours: number;
     totalAssessmentHours: number;
     totalHours: number;
+    totalPax?: number;
 }
 
 const TrainingHoursPage: React.FC = () => {
@@ -63,22 +66,24 @@ const TrainingHoursPage: React.FC = () => {
     };
 
     const downloadCSV = () => {
-        const headers = ['Start Date', 'End Date', 'Course Title', 'Course Ref Code', 'Course Type', 'Training Hours', 'Assessment Hours', 'Total Hours'];
+        const headers = ['Course Run ID', 'Start Date', 'End Date', 'Course Title', 'Course Code', 'Pax', 'Duration (days)', 'Training Hours', 'Assessment Hours', 'Total Hours'];
         const rows = courses.map(c => {
             const total = c.trainingHours + c.assessmentHours;
             return [
-                formatDate(c.startDate),
-                formatDate(c.endDate),
+                c.courseRunCode || '—',
+                `"${formatDate(c.startDate)}"`,
+                `"${formatDate(c.endDate)}"`,
                 `"${c.title.replace(/"/g, '""')}"`,
                 c.courseCode || '—',
-                c.courseType || '—',
+                c.pax,
+                c.durationDays,
                 c.trainingHours,
                 c.assessmentHours,
                 total,
             ].join(',');
         });
 
-        rows.push(['', '', '', '', 'TOTAL', summary.totalTrainingHours, summary.totalAssessmentHours, summary.totalHours].join(','));
+        rows.push(['', '', '', '', 'TOTAL', summary.totalPax ?? '', '', summary.totalTrainingHours, summary.totalAssessmentHours, summary.totalHours].join(','));
 
         const csv = [headers.join(','), ...rows].join('\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -96,7 +101,7 @@ const TrainingHoursPage: React.FC = () => {
                 <div>
                     <h2 className="text-3xl font-bold dark:text-white">Training Hours</h2>
                     <p className="text-sm text-muted mt-1">
-                        Cumulative training hours from completed courses.
+                        Cumulative training hours from completed classes. A class counts when it was not cancelled and has enrolled learners with e-attendance taken.
                     </p>
                 </div>
                 {courses.length > 0 && (
@@ -142,7 +147,7 @@ const TrainingHoursPage: React.FC = () => {
             {/* Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-6">
                 <Card className="p-4 text-center">
-                    <p className="text-sm text-muted">Completed Courses</p>
+                    <p className="text-sm text-muted">Completed Classes</p>
                     <p className="text-2xl font-bold text-on-surface">{summary.totalCourses}</p>
                 </Card>
                 <Card className="p-4 text-center">
@@ -174,7 +179,7 @@ const TrainingHoursPage: React.FC = () => {
                         <p className="text-lg font-medium">No completed courses found</p>
                         <p className="text-sm mt-1">
                             {hasFetched
-                                ? 'No courses with end dates in the selected range. Try adjusting the date range.'
+                                ? 'No completed classes with enrolled learners and e-attendance in the selected range. Try adjusting the date range.'
                                 : 'Click Refresh to load training hours.'}
                         </p>
                     </div>
@@ -186,10 +191,13 @@ const TrainingHoursPage: React.FC = () => {
                             <thead className="bg-surface-elevated">
                                 <tr>
                                     <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider w-10">#</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Course Run ID</th>
                                     <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Start Date</th>
                                     <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">End Date</th>
                                     <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider">Course Title</th>
-                                    <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Ref Code</th>
+                                    <th className="px-3 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Course Code</th>
+                                    <th className="px-3 py-3 text-right text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap w-16" title="Learners with e-attendance">Pax</th>
+                                    <th className="px-3 py-3 text-right text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap w-20">Duration</th>
                                     <th className="px-3 py-3 text-right text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap w-20">Train Hrs</th>
                                     <th className="px-3 py-3 text-right text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap w-20">Assess Hrs</th>
                                     <th className="px-3 py-3 text-right text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap w-20">Total</th>
@@ -201,10 +209,13 @@ const TrainingHoursPage: React.FC = () => {
                                     return (
                                         <tr key={`${course.id}-${idx}`} className="hover:bg-surface-hover">
                                             <td className="px-3 py-2.5 text-sm text-muted">{idx + 1}</td>
+                                            <td className="px-3 py-2.5 text-sm text-on-surface font-mono whitespace-nowrap">{course.courseRunCode || '—'}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface whitespace-nowrap">{formatDate(course.startDate)}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface whitespace-nowrap">{formatDate(course.endDate)}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface whitespace-nowrap">{course.title}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface font-mono whitespace-nowrap">{course.courseCode || '—'}</td>
+                                            <td className="px-3 py-2.5 text-sm text-on-surface text-right">{course.pax}</td>
+                                            <td className="px-3 py-2.5 text-sm text-on-surface text-right whitespace-nowrap">{course.durationDays} {course.durationDays === 1 ? 'day' : 'days'}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface text-right">{course.trainingHours}</td>
                                             <td className="px-3 py-2.5 text-sm text-on-surface text-right">{course.assessmentHours}</td>
                                             <td className="px-3 py-2.5 text-sm font-semibold text-on-surface text-right">{total}</td>
@@ -214,7 +225,9 @@ const TrainingHoursPage: React.FC = () => {
                             </tbody>
                             <tfoot className="bg-surface-elevated">
                                 <tr>
-                                    <td colSpan={5} className="px-4 py-3 text-sm font-bold text-on-surface text-right">Total ({summary.totalCourses} courses)</td>
+                                    <td colSpan={6} className="px-4 py-3 text-sm font-bold text-on-surface text-right">Total ({summary.totalCourses} classes)</td>
+                                    <td className="px-3 py-3 text-sm font-bold text-on-surface text-right">{summary.totalPax ?? ''}</td>
+                                    <td />
                                     <td className="px-4 py-3 text-sm font-bold text-primary text-right">{summary.totalTrainingHours}</td>
                                     <td className="px-4 py-3 text-sm font-bold text-purple-600 dark:text-purple-400 text-right">{summary.totalAssessmentHours}</td>
                                     <td className="px-4 py-3 text-sm font-bold text-success text-right">{summary.totalHours}</td>

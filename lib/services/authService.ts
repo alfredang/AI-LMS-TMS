@@ -1,4 +1,5 @@
 import { UserRole } from '@app-types';
+import { applyAccountThemePreference } from '@utils/colorUtils';
 
 export interface User {
   id: string;
@@ -7,6 +8,7 @@ export interface User {
   profilePictureUrl?: string;
   role: UserRole;
   roles: UserRole[]; // All roles the user has
+  themePreference?: 'light' | 'dark' | 'system' | null; // The account's theme choice
 }
 
 export interface LoginCredentials {
@@ -60,6 +62,7 @@ class AuthService {
       if (result.success && result.data) {
         // Store auth data in localStorage for persistence
         this.setAuthData(result.data.user, result.data.token);
+        applyAccountThemePreference(result.data.user.themePreference);
         console.log('✅ AuthService: Login successful');
       }
 

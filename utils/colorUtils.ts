@@ -153,6 +153,25 @@ export const setThemePreference = (pref: ThemePreference): void => {
 };
 
 /**
+ * Saves a choice the user made on this page to their account too
+ * (`PUT /api/profile/theme`), so it is applied when they sign in on another
+ * browser and in the mobile app. Best effort: the browser copy is already saved.
+ */
+export const saveThemePreferenceToAccount = (pref: ThemePreference): void => {
+    if (typeof window === 'undefined' || !localStorage.getItem('auth_token')) return;
+    fetch('/api/profile/theme', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme: pref }),
+    }).catch(() => undefined);
+};
+
+/** At sign-in: the account's stored choice wins over this browser's (none stored = keep the browser's). */
+export const applyAccountThemePreference = (pref: unknown): void => {
+    if (pref === 'light' || pref === 'dark' || pref === 'system') setThemePreference(pref);
+};
+
+/**
  * Toggles between light and dark theme
  */
 export const toggleTheme = (): ThemeMode => {

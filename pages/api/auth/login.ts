@@ -5,6 +5,7 @@ import pool from '../../../lib/db';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { isPayrollEnabled } from '../../../lib/payroll/featureFlag';
 import { createSession, pruneExpiredSessions } from '../../../lib/auth/session';
+import { readAccountThemePreference, AccountThemePreference } from '../../../lib/auth/accountThemePreference';
 
 
 interface LoginRequest {
@@ -25,6 +26,7 @@ interface LoginResponse {
       profilePictureUrl?: string;
       role: string;
       roles: string[]; // All roles the user has
+      themePreference?: AccountThemePreference | null;
     };
     role: string; // Primary/selected role
     roles: string[]; // All available roles for role selection
@@ -329,6 +331,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       }
     }
 
+    // The account's Light / Dark / System choice (shared with the mobile app);
+    // the browser applies it at sign-in. NULL = no choice, the browser keeps its own.
+    const themePreference = await readAccountThemePreference(user.id);
+
     // Issue a real server-side session token (opaque, hashed at rest).
     const sessionToken = await createSession(user.id);
     pruneExpiredSessions();
@@ -343,7 +349,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
           fullName: user.full_name || 'Unknown User',
           profilePictureUrl: user.profile_picture_url,
           role: primaryRole,
-          roles: userRoles
+          roles: userRoles,
+          themePreference
         },
         role: primaryRole,
         roles: userRoles,

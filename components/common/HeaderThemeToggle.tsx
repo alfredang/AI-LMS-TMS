@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ThemeMode, getCurrentTheme, setThemePreference } from '@utils/colorUtils';
+import { ThemeMode, getCurrentTheme, setThemePreference, saveThemePreferenceToAccount } from '@utils/colorUtils';
 
 /**
  * One-click sun/moon button in the header. It sets an explicit Light or Dark
@@ -22,7 +22,10 @@ const HeaderThemeToggle: React.FC = () => {
     return (
         <button
             type="button"
-            onClick={() => setThemePreference(next)}
+            onClick={() => {
+                setThemePreference(next);
+                saveThemePreferenceToAccount(next);
+            }}
             aria-label={`Switch to ${next} theme`}
             title={`Switch to ${next} theme`}
             className="icon-btn-round"

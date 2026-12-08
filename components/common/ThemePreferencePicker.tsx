@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ThemePreference, THEME_PREFERENCE_EVENT, getThemePreference, setThemePreference } from '@utils/colorUtils';
+import { ThemePreference, THEME_PREFERENCE_EVENT, getThemePreference, setThemePreference, saveThemePreferenceToAccount } from '@utils/colorUtils';
 
 const OPTIONS: { value: ThemePreference; label: string; icon: React.ReactNode }[] = [
     {
@@ -34,12 +34,12 @@ const OPTIONS: { value: ThemePreference; label: string; icon: React.ReactNode }[
 ];
 
 const HINT: Record<ThemePreference, string> = {
-    light: 'Light theme on this device (default)',
-    dark: 'Dark theme on this device',
+    light: 'Light theme (default)',
+    dark: 'Dark theme',
     system: 'Follows your device setting',
 };
 
-/** Appearance row for every profile page: Light (the default) / Dark / System. Saved per browser. */
+/** Appearance row for every profile page: Light (the default) / Dark / System. Saved in this browser and on the account. */
 const ThemePreferencePicker: React.FC = () => {
     const [pref, setPref] = useState<ThemePreference>('light');
 
@@ -55,6 +55,7 @@ const ThemePreferencePicker: React.FC = () => {
     const choose = (value: ThemePreference) => {
         setPref(value);
         setThemePreference(value);
+        saveThemePreferenceToAccount(value);
     };
 
     return (

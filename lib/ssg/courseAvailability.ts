@@ -1,11 +1,11 @@
 import pool from '../db';
 import { sgtToday } from '../wsqScheduleSync';
 import { createSSGCourseAPI } from './api/course-api';
-import { classifyCourseAvailability, parseSsgDate } from './courseAvailabilityRules';
+import { classifyCourseAvailability, effectiveSupportTo, parseSsgDate } from './courseAvailabilityRules';
 import { getSSGCredentialsService } from './services/credentials-service';
 import { saveSsgSupportTags } from './myskillsfutureListing';
 
-export { classifyCourseAvailability, parseSsgDate } from './courseAvailabilityRules';
+export { classifyCourseAvailability, effectiveSupportTo, parseSsgDate } from './courseAvailabilityRules';
 
 export interface RefreshOptions {
   batchSize?: number;
@@ -87,8 +87,9 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
     course_code: string;
     lookup_code: string;
     renewed_status: string | null;
+    funding_validity: string | null;
   }>(
-    `SELECT id, course_code, renewed_status,
+    `SELECT id, course_code, renewed_status, funding_validity::text AS funding_validity,
             COALESCE(
               (SELECT h.code FROM public.course_code_history h
                 WHERE h.course_id = course.id AND h.is_current LIMIT 1),
@@ -162,10 +163,13 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
     await Promise.all(round.map(async (course) => {
       try {
         const facts = await fetchFacts(course.lookup_code || course.course_code);
+        const today = sgtToday();
+        // Keep a later hand-set Funding Validity while SSG's period is current.
+        const supportTo = effectiveSupportTo(facts.support?.to ?? null, course.funding_validity, today);
         const decision = classifyCourseAvailability({
-          today: sgtToday(),
+          today,
           supportFrom: facts.support?.from ?? null,
-          supportTo: facts.support?.to ?? null,
+          supportTo,
           hasFutureRun: facts.hasFutureRun,
           renewedStatus: course.renewed_status,
         });
@@ -179,7 +183,7 @@ export async function refreshCourseAvailabilityBatch(options: RefreshOptions = {
                   course_availability_checked_at = NOW(),
                   ssg_has_future_run = $5
             WHERE id = $6`,
-          [facts.support?.from ?? null, facts.support?.to ?? null, decision.status, decision.reason, facts.hasFutureRun, course.id],
+          [facts.support?.from ?? null, supportTo, decision.status, decision.reason, facts.hasFutureRun, course.id],
         );
         // Same SSG answer: keep the course's funding tags for Browse Courses badges.
         try {

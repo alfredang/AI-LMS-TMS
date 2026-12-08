@@ -71,7 +71,7 @@ export async function getProfile(userId: string) {
   await ensureMobileSchema();
   const r = await pool.query(
     `SELECT u.id, u.email, u.full_name AS "fullName", u.profile_picture_url AS "pictureURL",
-            coalesce(u.theme_preference,'system') AS theme,
+            coalesce(u.theme_preference,'light') AS theme,
             coalesce(nullif(lp.tel,''), nullif(tp.tel,'')) AS phone,
             lp.company, lp.employment_status::text AS "employmentStatus",
             tp.linkedin_url AS "linkedinURL"

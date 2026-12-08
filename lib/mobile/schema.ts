@@ -12,6 +12,8 @@ export function ensureMobileSchema() {
     CREATE TABLE IF NOT EXISTS mobile_deletion_request (
     user_id uuid PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE, requested_at timestamptz NOT NULL DEFAULT now());
     ALTER TABLE app_user ADD COLUMN IF NOT EXISTS theme_preference text;
+    -- Every account starts on Light (user rule 2026-12-08); existing NULLs were backfilled.
+    ALTER TABLE app_user ALTER COLUMN theme_preference SET DEFAULT 'light';
     -- Trainer credentials shown as badges in the apps (ACLP stays trainer_profile.trainer_type).
     ALTER TABLE trainer_profile ADD COLUMN IF NOT EXISTS dddpl boolean NOT NULL DEFAULT false;
     ALTER TABLE trainer_profile ADD COLUMN IF NOT EXISTS taepp boolean NOT NULL DEFAULT false;
