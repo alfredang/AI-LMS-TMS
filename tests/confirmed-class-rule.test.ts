@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { deriveClassStatus, runHasLearnersSql } from '../lib/class/confirmedClassRule';
+import { deriveClassStatus, runHasLearnersSql, trainerClassVisible, trainerClassVisibleSql } from '../lib/class/confirmedClassRule';
 
 test('an empty class is never Confirmed', () => {
   assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: true, hasLearners: false }), 'Pending');
@@ -22,6 +22,17 @@ test('manual statuses and ended classes are kept', () => {
   assert.equal(deriveClassStatus({ current: 'Cancelled', hasTrainer: true, hasLearners: true }), 'Cancelled');
   assert.equal(deriveClassStatus({ current: 'Unconfirmed', hasTrainer: true, hasLearners: true }), 'Unconfirmed');
   assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: true, hasLearners: false, ended: true }), 'Confirmed');
+});
+
+test('trainer view: current/upcoming only Confirmed, past only with real enrolments', () => {
+  assert.equal(trainerClassVisible({ status: 'Confirmed', ended: false, hasEnrolments: true }), true);
+  assert.equal(trainerClassVisible({ status: 'Pending', ended: false, hasEnrolments: false }), false);
+  assert.equal(trainerClassVisible({ status: 'Cancelled', ended: false, hasEnrolments: true }), false);
+  assert.equal(trainerClassVisible({ status: 'Confirmed', ended: true, hasEnrolments: true }), true);
+  assert.equal(trainerClassVisible({ status: 'Pending', ended: true, hasEnrolments: true }), true);
+  assert.equal(trainerClassVisible({ status: 'Confirmed', ended: true, hasEnrolments: false }), false);
+  assert.equal(trainerClassVisible({ status: 'Cancelled', ended: true, hasEnrolments: true }), false);
+  assert.match(trainerClassVisibleSql('cr'), /class_status::text = 'Confirmed'/);
 });
 
 test('runHasLearnersSql calls the database rule and rejects unsafe aliases', () => {

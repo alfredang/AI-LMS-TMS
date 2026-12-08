@@ -23,6 +23,7 @@
  *
  * Pure module (no DB import): safe for API routes and client components.
  */
+import { classMemberSql } from '../enrolment/classMembership';
 
 /**
  * SQL boolean: the class aliased `alias` (a course_run row) has a learner. Needs the
@@ -52,4 +53,39 @@ export function deriveClassStatus(input: {
   if (!input.hasLearners) return 'Pending';
   if (current === 'Confirmed') return 'Confirmed';
   return input.hasTrainer ? 'Confirmed' : 'Pending';
+}
+
+/**
+ * Which classes a trainer sees (user rule, 2026-12-09): current and upcoming classes
+ * only when Confirmed (= they have learners; Pending is empty); past classes only
+ * when they were completed with real enrolments (not Cancelled, at least one class
+ * member by classMemberSql). Applies to My Classes (list and count cards) and the
+ * trainer's mobile app.
+ */
+export function trainerClassVisible(input: {
+  status: string | null | undefined;
+  ended: boolean;
+  hasEnrolments: boolean;
+}): boolean {
+  const s = (input.status || '').trim();
+  if (!input.ended) return s === 'Confirmed';
+  return s !== 'Cancelled' && input.hasEnrolments;
+}
+
+/** SQL: the class has a real enrolment (a class member, classMemberSql). */
+export function runHasEnrolmentsSql(alias = 'cr'): string {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error(`Invalid SQL alias: ${alias}`);
+  return `EXISTS (SELECT 1 FROM enrollment tv_e WHERE tv_e.course_run_id = ${alias}.id AND ${classMemberSql('tv_e')})`;
+}
+
+/** SQL form of trainerClassVisible for the course_run aliased `alias`. */
+export function trainerClassVisibleSql(alias = 'cr'): string {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error(`Invalid SQL alias: ${alias}`);
+  const today = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
+  return `(
+    (COALESCE(${alias}.end_date, ${alias}.start_date) >= ${today} AND ${alias}.class_status::text = 'Confirmed')
+    OR (COALESCE(${alias}.end_date, ${alias}.start_date) < ${today}
+        AND COALESCE(${alias}.class_status::text, '') <> 'Cancelled'
+        AND ${runHasEnrolmentsSql(alias)})
+  )`;
 }

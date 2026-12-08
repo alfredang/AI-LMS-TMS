@@ -14,6 +14,7 @@ import { CourseDetail } from './CourseDetail';
 import { getCourseImageUrl } from '@utils/imageUtils';
 import { getCourseBannerDataUrl } from '@utils/courseBanner';
 import { BulkUploadCoursesView } from './admin/BulkUploadCoursesView';
+import { trainerClassVisible } from '@lib/class/confirmedClassRule';
 
 const getTypeColor = (courseType: string) => {
     switch (courseType) {
@@ -122,7 +123,6 @@ const ManagementCourseList: React.FC = () => {
     // Default trainer class-status filter: show only Pending + Confirmed runs.
     // Trainers rarely want to see cancelled classes on their dashboard, but
     // they can switch to 'all' or 'Cancelled' from Advanced Filters.
-    const [trainerStatusFilter, setTrainerStatusFilter] = useState<'ActiveOnly' | 'all' | 'Confirmed' | 'Pending' | 'Cancelled'>('ActiveOnly');
 
     // Pagination state - stored in LmsContext so it persists across mount/unmount
     const currentPage = courseListPage;
@@ -273,16 +273,13 @@ const ManagementCourseList: React.FC = () => {
                 } else if (trainerClassView === 'past') {
                     matchesDateView = end !== null && end < todayDate;
                 }
-                // Class-status filter. Default is 'ActiveOnly' (Pending + Confirmed),
-                // so cancelled runs stay hidden unless the trainer explicitly opts
-                // in via the Advanced Filters dropdown.
-                const courseStatus = (course.classStatus || '').trim();
-                let matchesStatus = true;
-                if (trainerStatusFilter === 'ActiveOnly') {
-                    matchesStatus = courseStatus === 'Confirmed' || courseStatus === 'Pending';
-                } else if (trainerStatusFilter !== 'all') {
-                    matchesStatus = courseStatus === trainerStatusFilter;
-                }
+                // Current/upcoming: Confirmed only; past: completed with real
+                // enrolments (lib/class/confirmedClassRule.ts).
+                const matchesStatus = trainerClassVisible({
+                    status: course.classStatus,
+                    ended: end !== null && end < todayDate,
+                    hasEnrolments: course.hasEnrolments !== false,
+                });
                 return matchesSearch && matchesCourseCode && matchesType && matchesMode && matchesDateView && matchesStatus;
             }
 
@@ -303,7 +300,7 @@ const ManagementCourseList: React.FC = () => {
             }
             return 0;
         });
-    }, [relevantCourses, searchQuery, filterCourseCode, filterCourseType, filterMode, filterStartDate, role, trainerClassView, trainerStatusFilter]);
+    }, [relevantCourses, searchQuery, filterCourseCode, filterCourseType, filterMode, filterStartDate, role, trainerClassView]);
 
     // Pagination calculations
     const totalPages = Math.ceil(filteredCourses.length / itemsPerPage);
@@ -891,14 +888,14 @@ const ManagementCourseList: React.FC = () => {
                     return d;
                 };
 
-                // Apply the same class-status filter to the KPI counts so the
-                // card totals match the list below. When the default
-                // 'ActiveOnly' filter is in effect, cancelled runs don't count.
+                // Same rule as the list below (lib/class/confirmedClassRule.ts).
                 const statusMatches = (course: any): boolean => {
-                    const s = (course.classStatus || '').trim();
-                    if (trainerStatusFilter === 'ActiveOnly') return s === 'Confirmed' || s === 'Pending';
-                    if (trainerStatusFilter === 'all') return true;
-                    return s === trainerStatusFilter;
+                    const e = parseLocalDate(course.endDate);
+                    return trainerClassVisible({
+                        status: course.classStatus,
+                        ended: e !== null && e < todayKpi,
+                        hasEnrolments: course.hasEnrolments !== false,
+                    });
                 };
 
                 const statusFilteredCourses = (relevantCourses || []).filter(statusMatches);
@@ -1044,22 +1041,6 @@ const ManagementCourseList: React.FC = () => {
                                     <option value="Last Month">Last Month</option>
                                     <option value="Earlier">Earlier (Before Last Month)</option>
                                     <option value="Later">Later (After Next Month)</option>
-                                </select>
-                            </div>
-                        )}
-                        {role === UserRole.Trainer && (
-                            <div>
-                                <label className="block text-sm font-medium text-on-surface-secondary">Class Status</label>
-                                <select
-                                    value={trainerStatusFilter}
-                                    onChange={e => setTrainerStatusFilter(e.target.value as 'ActiveOnly' | 'all' | 'Confirmed' | 'Pending' | 'Cancelled')}
-                                    className={`${inputClasses} mt-1`}
-                                >
-                                    <option value="ActiveOnly">Active (Pending + Confirmed)</option>
-                                    <option value="all">All (incl. Cancelled)</option>
-                                    <option value="Confirmed">Confirmed only</option>
-                                    <option value="Pending">Pending only</option>
-                                    <option value="Cancelled">Cancelled only</option>
                                 </select>
                             </div>
                         )}

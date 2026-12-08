@@ -307,6 +307,8 @@ export interface Course {
   startDate?: string;
   endDate?: string;
   classStatus?: string;
+  /** Trainer list: the class has a real enrolment (lib/class/confirmedClassRule.ts). */
+  hasEnrolments?: boolean;
   classType?: string;
   virtualMeetingLink?: string | null;
   virtualMeetingHostLink?: string | null;

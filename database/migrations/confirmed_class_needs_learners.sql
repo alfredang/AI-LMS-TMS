@@ -19,7 +19,11 @@
 --     first learner joins, not when the run is created (the trainer invitation job
 --     already waits for a confirmed enrolment).
 --   * When the first learner joins a Pending class that has a trainer, the class
---     becomes Confirmed.
+--     becomes Confirmed; when the last learner leaves a class that has not ended
+--     (withdrawn, removed, cancelled, deleted), it goes back to Pending.
+--   * Daily/automatic jobs (SSG and WSQ schedule syncs, imports, the default
+--     trainer, trainer invitations) all write through these triggers, so none of
+--     them can confirm an empty class.
 -- Cancelled and Unconfirmed are never changed here; ended classes are left alone.
 -- TS side: lib/class/confirmedClassRule.ts. Idempotent.
 
@@ -171,41 +175,61 @@ BEGIN
 END
 $$;
 
--- ── The first learner confirms the class ─────────────────────────────────────
+-- ── Learners decide Confirmed, both ways ─────────────────────────────────────
+-- The first learner confirms a Pending class with a trainer (and brings the course's
+-- default trainer); when the last learner leaves (withdrawn, removed, cancelled,
+-- deleted), a Confirmed class that has not ended goes back to Pending.
 -- Never blocks the learner's write: a failure here is only a warning.
 CREATE OR REPLACE FUNCTION public.course_run_confirm_on_learner() RETURNS trigger
     LANGUAGE plpgsql AS $$
 DECLARE
     v_run uuid;
-    v_key text := NULLIF(BTRIM(COALESCE(NEW.course_run_id::text, '')), '');
+    v_key text;
+    v_keys text[] := ARRAY[]::text[];
 BEGIN
     -- enrollment.course_run_id is the class uuid; ssg_enrolment_record.course_run_id
     -- is the SSG run id. Compared as text so one body serves both tables.
-    IF v_key IS NULL THEN
-        RETURN NULL;
+    IF TG_OP <> 'DELETE' THEN
+        v_keys := v_keys || NULLIF(BTRIM(COALESCE(NEW.course_run_id::text, '')), '');
     END IF;
-    FOR v_run IN
-        SELECT cr.id FROM public.course_run cr
-         WHERE (TG_TABLE_NAME = 'enrollment' AND cr.id::text = v_key)
-            OR (TG_TABLE_NAME <> 'enrollment' AND cr.course_run_id = v_key)
-    LOOP
-        BEGIN
-            IF NOT public.apply_course_default_trainer_to_run(v_run) THEN
-                UPDATE public.course_run cr
-                   SET class_status = 'Confirmed', updated_at = NOW()
-                 WHERE cr.id = v_run
-                   AND cr.class_status = 'Pending'
-                   AND COALESCE(cr.end_date, cr.start_date, (NOW() AT TIME ZONE 'Asia/Singapore')::date)
-                       >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
-                   AND (EXISTS (SELECT 1 FROM public.course_run_trainer t WHERE t.course_run_id = cr.id)
-                        OR cr.assigned_trainer_id IS NOT NULL
-                        OR NULLIF(BTRIM(COALESCE(cr.assigned_trainer_name, '')), '') IS NOT NULL
-                        OR NULLIF(BTRIM(COALESCE(cr.tpg_assigned_trainer_name, '')), '') IS NOT NULL)
-                   AND public.course_run_has_learners(cr.id, cr.course_run_id);
-            END IF;
-        EXCEPTION WHEN OTHERS THEN
-            RAISE WARNING 'course_run_confirm_on_learner(%): %', v_run, SQLERRM;
-        END;
+    IF TG_OP <> 'INSERT' THEN
+        v_keys := v_keys || NULLIF(BTRIM(COALESCE(OLD.course_run_id::text, '')), '');
+    END IF;
+
+    FOREACH v_key IN ARRAY v_keys LOOP
+        CONTINUE WHEN v_key IS NULL;
+        FOR v_run IN
+            SELECT cr.id FROM public.course_run cr
+             WHERE (TG_TABLE_NAME = 'enrollment' AND cr.id::text = v_key)
+                OR (TG_TABLE_NAME <> 'enrollment' AND cr.course_run_id = v_key)
+        LOOP
+            BEGIN
+                IF public.apply_course_default_trainer_to_run(v_run) THEN
+                    CONTINUE;
+                END IF;
+                IF public.course_run_has_learners(v_run, (SELECT course_run_id FROM public.course_run WHERE id = v_run)) THEN
+                    UPDATE public.course_run cr
+                       SET class_status = 'Confirmed', updated_at = NOW()
+                     WHERE cr.id = v_run
+                       AND cr.class_status = 'Pending'
+                       AND COALESCE(cr.end_date, cr.start_date, (NOW() AT TIME ZONE 'Asia/Singapore')::date)
+                           >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+                       AND (EXISTS (SELECT 1 FROM public.course_run_trainer t WHERE t.course_run_id = cr.id)
+                            OR cr.assigned_trainer_id IS NOT NULL
+                            OR NULLIF(BTRIM(COALESCE(cr.assigned_trainer_name, '')), '') IS NOT NULL
+                            OR NULLIF(BTRIM(COALESCE(cr.tpg_assigned_trainer_name, '')), '') IS NOT NULL);
+                ELSE
+                    UPDATE public.course_run cr
+                       SET class_status = 'Pending', updated_at = NOW()
+                     WHERE cr.id = v_run
+                       AND cr.class_status = 'Confirmed'
+                       AND COALESCE(cr.end_date, cr.start_date, (NOW() AT TIME ZONE 'Asia/Singapore')::date)
+                           >= (NOW() AT TIME ZONE 'Asia/Singapore')::date;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                RAISE WARNING 'course_run_confirm_on_learner(%): %', v_run, SQLERRM;
+            END;
+        END LOOP;
     END LOOP;
     RETURN NULL;
 END
@@ -213,7 +237,7 @@ $$;
 
 DROP TRIGGER IF EXISTS trg_enrollment_confirm_class ON public.enrollment;
 CREATE TRIGGER trg_enrollment_confirm_class
-    AFTER INSERT OR UPDATE OF enrolment_status, course_run_id ON public.enrollment
+    AFTER INSERT OR DELETE OR UPDATE OF enrolment_status, course_run_id ON public.enrollment
     FOR EACH ROW
     EXECUTE FUNCTION public.course_run_confirm_on_learner();
 
@@ -222,7 +246,7 @@ BEGIN
     IF to_regclass('public.ssg_enrolment_record') IS NOT NULL THEN
         EXECUTE 'DROP TRIGGER IF EXISTS trg_ssg_enrolment_confirm_class ON public.ssg_enrolment_record';
         EXECUTE 'CREATE TRIGGER trg_ssg_enrolment_confirm_class
-                     AFTER INSERT OR UPDATE OF status, course_run_id ON public.ssg_enrolment_record
+                     AFTER INSERT OR DELETE OR UPDATE OF status, course_run_id ON public.ssg_enrolment_record
                      FOR EACH ROW EXECUTE FUNCTION public.course_run_confirm_on_learner()';
     END IF;
 END
