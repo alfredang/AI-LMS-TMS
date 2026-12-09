@@ -77,7 +77,9 @@ export function accessContext(code: unknown, source: any, dirty: boolean, origin
         if (normalizeCode(source.course_code) !== normalized || normalizeCode(snapshot.course_code) !== normalized || dirty || source.last_error ||
             snapshot.cancelled || !snapshot.roster_complete || !source.handover_at || !source.last_success_at || Date.now() - new Date(source.last_success_at).getTime() > 5 * 60000 || source.target_result?.readiness !== 'ready' ||
             Number(source.target_result?.revision) !== Number(source.revision) || source.snapshot_hash !== snapshot.snapshot_hash ||
-            source.target_result?.snapshot_hash !== source.snapshot_hash) return pending;
+            source.target_result?.snapshot_hash !== source.snapshot_hash ||
+            (source.target_result?.trainer_resolution === 'mms' && snapshot.trainers.some(trainer => trainer.email.toLowerCase() !== String(source.target_result.effective_trainer_email || '').toLowerCase())))
+            return pending;
         return { platform: 'mms', state: 'ready', source_run_key: source.source_run_key, class_id: String(source.target_result.class_id), snapshot, ...participantUrls(source.target_result, origin) };
     } catch (e) {
         return { ...pending, reason: e instanceof Error ? e.message : pending.reason };

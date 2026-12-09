@@ -33,6 +33,8 @@ test('only an approved ready current exact run has MMS access', () => {
     assert.equal(accessContext('C916', null, false).platform, 'tms');
     assert.equal(accessContext('C916', { ...source(), delivery_platform: 'tms' }, false).platform, 'tms');
     assert.equal(accessContext('C916', source(), false, 'https://mms.example.com').state, 'ready');
+    assert.equal(accessContext('C916', { ...source(), target_result: { ...source().target_result, trainer_resolution: 'mms', effective_trainer_email: 'other@example.com' } }, false, 'https://mms.example.com').state, 'pending');
+    assert.equal(accessContext('C916', { ...source(), target_result: { ...source().target_result, trainer_resolution: 'mms', effective_trainer_email: 'trainer@example.com' } }, false, 'https://mms.example.com').state, 'ready');
     for (const changed of [{ last_error: 'failure' }, { last_success_at: '2026-10-20T00:00:00Z' }, { target_result: { ...source().target_result, revision: 0 } }, { target_result: { ...source().target_result, readiness: 'incomplete' } }, { snapshot: { ...source().snapshot, cancelled: true } }, { handover_at: null }, { snapshot_hash: 'stale' }]) {
         const context = accessContext('C916', { ...source(), ...changed }, false, 'https://mms.example.com');
         assert.equal(context.platform, 'mms'); assert.equal(context.state, 'pending'); assert.equal(context.class_url, undefined);

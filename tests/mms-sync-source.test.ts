@@ -42,7 +42,7 @@ test('missing/invalid learner details are retained without blocking valid learne
     assert.equal(snapshot.learners.length, 2);
     assert.equal(snapshot.course_title, 'LMS title');
 });
-test('saved trainer is authoritative and clearing the assignment exports an empty trainer list', async () => {
+test('saved TMS trainer is exported and clearing it exports an empty candidate list', async () => {
     const assigned = await buildSnapshot(database([{ course_title: 'Pilot', trainer: 'Assigned', trainer_email: 'trainer@example.com' }]), source);
     assert.equal(assigned.trainers[0].confirmed, true);
     assert.equal(assigned.trainers[0].email, 'trainer@example.com');
