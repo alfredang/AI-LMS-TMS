@@ -2,6 +2,7 @@ import pool from '../../db';
 import { normalizeAttendanceRecord } from './attendance-decrypt';
 import { foldUidPlaceholders } from '../../attendance/foldPlaceholders';
 import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../attendance/markSource';
+import { isTrainerAttendee } from '../../attendance/ssgTickRule';
 
 /**
  * Upsert one SSG attendance record into course_attendance for a local session.
@@ -18,13 +19,17 @@ import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../attendance/mar
  * the trainer did not mark, and never changes a manual mark (QR check-in or trainer), present
  * or absent.
  *
- * Returns false when the record carries no NRIC.
+ * The trainer's own SSG sign-in (attendeeType Trainer/Assessor) is not a learner's attendance and
+ * is skipped, as on the E-Attendance page.
+ *
+ * Returns false when the record carries no NRIC or is the trainer's.
  */
 export async function upsertSsgAttendanceRecord(
   courseRunUuid: string,
   sessionUuid: string,
   att: any
 ): Promise<boolean> {
+  if (isTrainerAttendee(att)) return false;
   const normalized = normalizeAttendanceRecord(att);
   if (!normalized) return false;
   const { nric, isPresent } = normalized;

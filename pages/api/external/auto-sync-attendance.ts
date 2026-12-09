@@ -1,12 +1,7 @@
 import { isServiceRequest } from '@lib/auth/serviceKey';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
-import { createSSGAttendanceAPI } from '../../../lib/ssg/api/attendance-api';
-import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
-import { extractRecordsFromViewAttendance } from '../../../lib/ssg/utils/attendance-decrypt';
-import { upsertSsgAttendanceRecord } from '../../../lib/ssg/utils/upsertSsgAttendance';
-import { loadLiveAttendanceForRun, mergeLiveAttendance } from '../../../lib/ssg/liveAttendance';
+import { createSsgSyncClients, syncRunSsgAttendance } from '../../../lib/ssg/syncRunSsgAttendance';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -15,13 +10,17 @@ const SCHEDULER_SECRET =
   process.env.SCHEDULER_SECRET ||
   process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT ||
   globalThis.crypto.randomUUID();
-const RATE_LIMIT_MS = 1500;
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 const g = globalThis as unknown as { __autoSyncAttendanceRunning?: boolean };
 if (g.__autoSyncAttendanceRunning === undefined) g.__autoSyncAttendanceRunning = false;
 
-export async function runAutomation() {
+/**
+ * Copies SSG e-attendance into Manual Attendance (rule: lib/attendance/ssgTickRule.ts).
+ *   'daily' (job auto_sync_attendance, 6 PM): every class in progress or ended in the last 7 days.
+ *   'live'  (job sync_ssg_attendance_live, hourly in class hours): every class in progress today.
+ * Only sessions that have started are read; a manual mark is never changed.
+ */
+export async function runAutomation(mode: 'daily' | 'live' = 'daily') {
     if (g.__autoSyncAttendanceRunning) {
         console.warn('[auto-sync-attendance] Another run is already in progress — skipping.');
         return { success: false, message: 'Skipped — another run is already in progress' };
@@ -29,9 +28,10 @@ export async function runAutomation() {
     g.__autoSyncAttendanceRunning = true;
 
     try {
-        console.log(`[auto-sync-attendance] Starting run at ${new Date().toISOString()}`);
+        console.log(`[auto-sync-attendance] Starting ${mode} run at ${new Date().toISOString()}`);
 
         const result = {
+            mode,
             courseRunsProcessed: 0,
             sessionsFetched: 0,
             sessionsSynced: 0,
@@ -40,125 +40,44 @@ export async function runAutomation() {
             errors: [] as string[],
         };
 
+        // A multi-day class is synced while it runs, not only after its last day (2026-12-09).
         const runsQuery = await pool.query(`
             SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id,
-                   (cr.end_date = (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS ends_today
+                   (cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS in_progress
             FROM course_run cr
             JOIN course c ON c.id = cr.course_id
-            WHERE cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - INTERVAL '7 days'
-              AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+            WHERE cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+              AND cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+                                 - (CASE WHEN $1 = 'live' THEN INTERVAL '0 days' ELSE INTERVAL '7 days' END)
               AND (cr.class_status IS NULL OR cr.class_status::text NOT ILIKE 'cancelled')
               AND cr.course_run_id IS NOT NULL
               AND c.course_code IS NOT NULL
-        `);
+        `, [mode]);
 
         if (runsQuery.rows.length === 0) {
-            console.log('[auto-sync-attendance] No eligible course runs found in the last 7 days.');
+            console.log(`[auto-sync-attendance] No eligible course runs (${mode}).`);
             return { success: true, ...result, message: 'No eligible course runs found' };
         }
 
-        const ssgApp = 'app1'; // Default as used across the app
-        const credentials = await getSSGCredentialsService().getSSGCredentials(undefined, ssgApp);
-        if (!credentials) {
-            throw new Error(`SSG credentials not found for app: ${ssgApp}`);
-        }
-
-        const ssgBaseUrl = process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
-        const courseAPI = createSSGCourseAPI(ssgBaseUrl, credentials);
-        const attendanceAPI = createSSGAttendanceAPI(ssgBaseUrl, credentials);
+        const clients = await createSsgSyncClients('app1');
 
         for (const run of runsQuery.rows) {
-            const { uuid: crUuid, ssg_run_id: ssgRunId, course_code: courseCode } = run;
-            // A session can only be live on the run's last day here: merge SSG's live list,
-            // which the TPG attendance API lags (lib/ssg/liveAttendance)
-            const liveFeed = run.ends_today
-                ? await loadLiveAttendanceForRun(pool, crUuid, run.digital_attendance_id).catch(() => null)
-                : null;
             result.courseRunsProcessed++;
-
             try {
-                const sessionsResult = await courseAPI.viewCourseSessions(courseCode, ssgRunId, 'Y' as any, undefined, undefined);
-
-                if (sessionsResult.error && Object.keys(sessionsResult.error).length > 0 && sessionsResult.error.message) {
-                    result.errors.push(`CourseRun ${ssgRunId} fetch sessions: ${sessionsResult.error.message}`);
-                    await sleep(RATE_LIMIT_MS);
-                    continue;
-                }
-
-                if (!sessionsResult.data) {
-                    await sleep(RATE_LIMIT_MS);
-                    continue;
-                }
-
-                const sessions = Array.isArray(sessionsResult.data)
-                    ? sessionsResult.data
-                    : (sessionsResult.data?.sessions || []);
-                
-                result.sessionsFetched += sessions.length;
-
-                for (const session of sessions) {
-                    const sessionId = session?.id || session?.sessionId;
-                    if (!sessionId) continue;
-
-                    const sessionStartDate = session?.startDate || session?.modeOfTraining?.startDate || null;
-                    const sessionEndDate = session?.endDate || session?.modeOfTraining?.endDate || null;
-                    const sessionStartTime = session?.startTime || null;
-                    const sessionEndTime = session?.endTime || null;
-                    const modeOfTraining = session?.modeOfTraining?.code || session?.modeOfTraining || null;
-                    const sessionTitle = session?.title || null;
-
-                    await pool.query(
-                        `INSERT INTO course_session (course_run_id, ssg_session_id, title, start_date, end_date, start_time, end_time, mode_of_training)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                         ON CONFLICT (course_run_id, ssg_session_id) DO UPDATE SET
-                           title = COALESCE(EXCLUDED.title, course_session.title),
-                           start_date = COALESCE(EXCLUDED.start_date, course_session.start_date),
-                           end_date = COALESCE(EXCLUDED.end_date, course_session.end_date),
-                           start_time = COALESCE(EXCLUDED.start_time, course_session.start_time),
-                           end_time = COALESCE(EXCLUDED.end_time, course_session.end_time),
-                           mode_of_training = COALESCE(EXCLUDED.mode_of_training, course_session.mode_of_training),
-                           updated_at = NOW()`,
-                        [crUuid, sessionId, sessionTitle, sessionStartDate, sessionEndDate, sessionStartTime, sessionEndTime, modeOfTraining]
-                    );
-                    result.sessionsSynced++;
-
-                    try {
-                        const attResult = await attendanceAPI.viewAttendance(ssgRunId, courseCode, sessionId);
-                        if (attResult.error && Object.keys(attResult.error).length > 0 && attResult.error.message) {
-                            result.errors.push(`Session ${sessionId}: ${attResult.error.message}`);
-                        } else if (attResult.data) {
-                            let records: any[] = [];
-                            try {
-                                records = extractRecordsFromViewAttendance(attResult.data, credentials.encryptionKey, sessionId);
-                            } catch (decErr) {
-                                result.errors.push(`Session ${sessionId}: decrypt failed — ${decErr instanceof Error ? decErr.message : 'unknown'}`);
-                            }
-                            if (liveFeed) {
-                                records = mergeLiveAttendance(records, liveFeed.live, sessionId, liveFeed.roster).records;
-                            }
-                            result.attendanceFetched += records.length;
-
-                            const localSession = await pool.query(
-                                `SELECT id FROM course_session WHERE course_run_id = $1 AND ssg_session_id = $2 LIMIT 1`,
-                                [crUuid, sessionId]
-                            );
-                            const localSessionUuid = localSession.rows[0]?.id;
-                            if (localSessionUuid) {
-                                for (const att of records) {
-                                    if (await upsertSsgAttendanceRecord(crUuid, localSessionUuid, att)) {
-                                        result.attendanceUpserted++;
-                                    }
-                                }
-                            }
-                        }
-                    } catch (attErr) {
-                        result.errors.push(`Session ${sessionId}: ${attErr instanceof Error ? attErr.message : 'unknown'}`);
-                    }
-
-                    await sleep(RATE_LIMIT_MS);
-                }
+                const r = await syncRunSsgAttendance({
+                    uuid: run.uuid,
+                    ssgRunId: run.ssg_run_id,
+                    courseCode: run.course_code,
+                    digitalAttendanceId: run.digital_attendance_id,
+                    inProgress: !!run.in_progress,
+                }, clients);
+                result.sessionsFetched += r.sessionsFetched;
+                result.sessionsSynced += r.sessionsSynced;
+                result.attendanceFetched += r.attendanceFetched;
+                result.attendanceUpserted += r.attendanceUpserted;
+                result.errors.push(...r.errors);
             } catch (runErr) {
-                result.errors.push(`CourseRun ${ssgRunId} unexpected error: ${runErr instanceof Error ? runErr.message : 'unknown'}`);
+                result.errors.push(`CourseRun ${run.ssg_run_id} unexpected error: ${runErr instanceof Error ? runErr.message : 'unknown'}`);
             }
         }
 
@@ -182,7 +101,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
 
-    const result = await runAutomation();
+    const mode = (req.body?.mode ?? req.query?.mode) === 'live' ? 'live' : 'daily';
+    const result = await runAutomation(mode);
     if (result.success) {
         return res.status(200).json(result);
     } else {

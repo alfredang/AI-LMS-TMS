@@ -212,9 +212,16 @@ async function seedDefaults() {
         {
             id: 'auto_sync_attendance',
             name: 'Auto Sync SSG Attendance',
-            description: 'Automatically pulls down SSG attendance records for classes ending recently, ensuring local DB is up to date before certificates are generated.',
+            description: 'Daily at 6 PM: copies SSG e-attendance into Manual Attendance for every class in progress or ended in the last 7 days (a learner SSG has as present is ticked present; a manual mark is never changed), so the database is up to date before certificates are generated.',
             cron_expression: '0 18 * * *', // 6:00 PM daily
             api_endpoint: '/api/external/auto-sync-attendance',
+        },
+        {
+            id: 'sync_ssg_attendance_live',
+            name: 'Sync SSG Attendance During Class',
+            description: 'Hourly, 9:20 AM to 8:20 PM SGT: for every class in progress today, copies the SSG e-attendance of each session that has started into Manual Attendance, so a learner who took SSG e-attendance is marked present on the E-Attendance page and the attendance sheet without the trainer opening that session. A manual mark (QR check-in or trainer) is never changed; the trainer\'s own SSG sign-in is skipped.',
+            cron_expression: '20 9-20 * * *', // hourly at :20, before the :40 attendance-sheet save
+            api_endpoint: '/api/external/auto-sync-attendance?mode=live',
         },
         {
             id: 'auto_create_certificates',
@@ -501,6 +508,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
             return runAutomation();
+        });
+        directHandlers.set('sync_ssg_attendance_live', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-sync-attendance');
+            return runAutomation('live');
         });
         directHandlers.set('sync_attendance_sheets', async () => {
             const { runAutomation } = await import('../../pages/api/external/sync-attendance-sheets');
