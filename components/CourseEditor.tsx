@@ -15,6 +15,10 @@ import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
 
+// Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
+// storefront's lesson builder: outlined, primary-coloured icon and label.
+const ASSET_ADD_BTN = 'inline-flex items-center gap-2 rounded-lg border border-strong bg-surface-elevated px-3 py-1.5 text-sm font-semibold text-primary shadow-sm transition-colors hover:border-primary hover:bg-surface-hover';
+
 const inputGhostClasses = (isTitle: boolean) =>
     `flex-grow border border-transparent hover:border-gray-300 dark:hover:border-gray-600 focus:border-gray-300 dark:focus:border-gray-600 rounded-md px-2 py-1 bg-transparent hover:bg-surface-hover focus:bg-gray-50 dark:focus:bg-gray-800 focus:outline-none w-full transition-colors dark:text-white ${isTitle ? 'font-bold text-xl' : 'text-base'}`;
 
@@ -298,15 +302,21 @@ const EditableTopicAccordion: React.FC<{
                                         >
                                             <Icon name={IconName.Menu} className="w-5 h-5 text-muted" />
                                         </div>
-                                        <Icon name={IconName.FileText} className="w-5 h-5 text-green-500 mr-2 flex-shrink-0" />
+                                        <Icon name={IconName.FileText} className="w-5 h-5 text-on-surface mr-2 flex-shrink-0" />
                                         <input
                                             type="text"
                                             value={subtopic.title}
                                             onChange={e => onUpdateSubtopic(topic.id, subtopic.id, e.target.value)}
-                                            className={inputGhostClasses(false)}
+                                            className={`${inputGhostClasses(false)} font-semibold text-on-surface`}
                                             placeholder="Sub topic title"
                                         />
-                                        <button onClick={() => onDeleteSubtopic(topic.id, subtopic.id)} className="p-1.5 text-muted hover:text-red-500 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-full ml-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        <button
+                                            type="button"
+                                            onClick={() => onDeleteSubtopic(topic.id, subtopic.id)}
+                                            className="ml-2 flex-shrink-0 rounded-lg border border-danger p-1.5 text-danger transition-colors hover:bg-danger-bg"
+                                            title="Delete sub topic"
+                                            aria-label="Delete sub topic"
+                                        >
                                             <Icon name={IconName.Delete} className="w-4 h-4" />
                                         </button>
                                     </div>
@@ -346,12 +356,12 @@ const EditableTopicAccordion: React.FC<{
                                                         onReorderResourceLink(draggedResourceLinkId, rl.id, subtopic.id);
                                                     }
                                                 }}
-                                                className={`flex items-center gap-1.5 p-1.5 rounded cursor-grab group/rl ${
-                                                    rl.type === 'file' ? 'bg-blue-50/50 dark:bg-blue-900/10' :
-                                                    rl.type === 'document' ? 'bg-amber-50/50 dark:bg-amber-900/10' :
-                                                    rl.type === 'youtube' ? 'bg-red-50/50 dark:bg-red-900/10' :
+                                                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border border-default cursor-grab group/rl ${
+                                                    rl.type === 'file' ? 'bg-surface-elevated' :
+                                                    rl.type === 'document' ? 'bg-warning-bg' :
+                                                    rl.type === 'youtube' ? 'bg-danger-bg' :
                                                     rl.type === 'activity' ? 'bg-purple-50/50 dark:bg-purple-900/10' :
-                                                    'bg-green-50/50 dark:bg-green-900/10'
+                                                    'bg-success-bg'
                                                 }`}
                                             >
                                                 <Icon name={IconName.Menu} className="w-3.5 h-3.5 text-muted flex-shrink-0" />
@@ -372,7 +382,7 @@ const EditableTopicAccordion: React.FC<{
                                                     onClick={(e) => e.stopPropagation()}
                                                     onMouseDown={(e) => e.stopPropagation()}
                                                     onChange={e => onUpdateResourceLink(rl.id, 'title', e.target.value)}
-                                                    className="flex-1 min-w-0 px-1.5 py-1 text-sm border-0 border-b border-transparent hover:border-gray-300 dark:hover:border-gray-600 bg-transparent dark:text-white focus:outline-none focus:border-blue-500"
+                                                    className="basis-1/3 min-w-0 px-1.5 py-1 text-sm font-semibold text-on-surface border-0 border-b border-transparent hover:border-gray-300 dark:hover:border-gray-600 bg-transparent dark:text-white focus:outline-none focus:border-blue-500"
                                                 />
                                                 {rl.type === 'activity' ? (
                                                     // Activity rows let the developer choose between a URL (external
@@ -462,8 +472,15 @@ const EditableTopicAccordion: React.FC<{
                                                         className="flex-1 min-w-0 px-1.5 py-1 text-sm border-0 border-b border-transparent hover:border-gray-300 dark:hover:border-gray-600 bg-transparent dark:text-white focus:outline-none focus:border-blue-500"
                                                     />
                                                 )}
-                                                <button onClick={() => onDeleteResourceLink(rl.id)} className="p-0.5 text-muted hover:text-red-500 rounded opacity-0 group-hover/rl:opacity-100 transition-opacity flex-shrink-0">
-                                                    <Icon name={IconName.Delete} className="w-3 h-3" />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onDeleteResourceLink(rl.id)}
+                                                    onMouseDown={(e) => e.stopPropagation()}
+                                                    className="flex-shrink-0 rounded-lg border border-danger p-1 text-danger transition-colors hover:bg-danger-bg"
+                                                    title={`Delete ${rl.type === 'youtube' ? 'video' : rl.type === 'quiz' ? 'quiz' : 'link'}`}
+                                                    aria-label={`Delete ${rl.type === 'youtube' ? 'video' : rl.type === 'quiz' ? 'quiz' : 'link'}`}
+                                                >
+                                                    <Icon name={IconName.Delete} className="w-3.5 h-3.5" />
                                                 </button>
                                                 {/* QuizEditorModal is NOT rendered here on purpose:
                                                     this row is `draggable`, and React synthetic
@@ -478,15 +495,16 @@ const EditableTopicAccordion: React.FC<{
                                         {/* Three asset types: a link, an embedded video and a quiz.
                                             Rows of the older Document / Activity types still render and
                                             stay editable above; they are just no longer offered here. */}
-                                        <div className="flex flex-wrap gap-2.5 pt-2 pb-1">
-                                            <button type="button" onClick={() => onAddResourceLink(subtopic.id, 'file')} className="inline-flex items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 py-2 text-sm font-semibold text-on-surface shadow-sm transition-colors hover:bg-info-bg hover:text-info">
-                                                <Icon name={IconName.ExternalLink} className="w-5 h-5 text-info" />
+                                        <div className="flex flex-wrap gap-2 pt-2 pb-1">
+                                            <button type="button" onClick={() => onAddResourceLink(subtopic.id, 'file')} className={ASSET_ADD_BTN}>
+                                                <Icon name={IconName.ExternalLink} className="w-4 h-4" />
                                                 URL Link
                                             </button>
-                                            <button type="button" onClick={() => onAddResourceLink(subtopic.id, 'youtube')} className="inline-flex items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 py-2 text-sm font-semibold text-on-surface shadow-sm transition-colors hover:bg-danger-bg hover:text-danger">
-                                                {/* YouTube mark */}
-                                                <svg viewBox="0 0 24 24" className="w-6 h-6 text-danger" fill="currentColor" aria-hidden="true">
-                                                    <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z" />
+                                            <button type="button" onClick={() => onAddResourceLink(subtopic.id, 'youtube')} className={ASSET_ADD_BTN}>
+                                                {/* Video: play button in a screen */}
+                                                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                    <rect x="2" y="5" width="20" height="14" rx="3" />
+                                                    <polygon points="10 9 15 12 10 15 10 9" />
                                                 </svg>
                                                 Embed Video
                                             </button>
@@ -497,13 +515,13 @@ const EditableTopicAccordion: React.FC<{
                                                     const id = onAddResourceLink(subtopic.id, 'quiz');
                                                     if (id) setOpenQuizEditorId(id);
                                                 }}
-                                                className="inline-flex items-center gap-2 rounded-lg border border-strong bg-surface px-3.5 py-2 text-sm font-semibold text-on-surface shadow-sm transition-colors hover:bg-success-bg hover:text-success"
+                                                className={ASSET_ADD_BTN}
                                             >
-                                                {/* Quiz: checklist */}
-                                                <svg viewBox="0 0 24 24" className="w-5 h-5 text-success" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                                    <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
-                                                    <rect x="9" y="3" width="6" height="4" rx="1" />
-                                                    <path d="m9 14 2 2 4-4" />
+                                                {/* Quiz: clipboard with a tick */}
+                                                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                    <rect x="5" y="4" width="14" height="17" rx="2" />
+                                                    <path d="M9 4V3h6v1" />
+                                                    <polyline points="9 13 11 15 15 11" />
                                                 </svg>
                                                 Quiz
                                             </button>
