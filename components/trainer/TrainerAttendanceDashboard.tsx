@@ -271,7 +271,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // 'trainer': the Trainer Check In QR, which the trainer scans with their own phone to sign.
   const [checkinAs, setCheckinAs]                      = useState<'learner' | 'trainer'>('learner');
   // The class WhatsApp group (class page → WhatsApp Group, lib/class/whatsappGroup.ts): its QR shows
-  // beside the learners' Manual Attendance QR in the full-screen view.
+  // beside the learners' Manual Attendance QR in the full-screen view, on the class's first session
+  // only (learners join the group once, at the start; a late joiner still gets the link on their
+  // phone after their first Day 1 check-in, pages/api/public/attendance-checkin.ts).
   const [waGroupLink, setWaGroupLink]                  = useState<string | null>(null);
   const checkinTitle = checkinAs === 'trainer' ? 'Trainer Check In'
     : checkinFirst ? 'Register on TMS and Take Attendance' : 'Take Attendance';
@@ -442,18 +444,18 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     return () => window.removeEventListener('keydown', onKey);
   }, [checkinZoom, checkinOpen]);
 
-  // Re-read the class's WhatsApp group link each time a check-in QR opens (the trainer may have
-  // just set it on the class page).
+  // Re-read the class's WhatsApp group link each time the first session's check-in QR opens (the
+  // trainer may have just set it on the class page). Later sessions do not show it.
   useEffect(() => {
     const runId = selectedCourse?.courseRunId;
-    if (!checkinOpen || !runId) return;
+    if (!checkinOpen || !checkinFirst || !runId) { setWaGroupLink(null); return; }
     let cancelled = false;
     fetch(`/api/trainer/class-whatsapp-group?courseRunId=${encodeURIComponent(runId)}`)
       .then(r => r.json())
       .then(j => { if (!cancelled) setWaGroupLink(j?.success && j.link ? j.link : null); })
       .catch(() => { if (!cancelled) setWaGroupLink(null); });
     return () => { cancelled = true; };
-  }, [checkinOpen, selectedCourse?.courseRunId]);
+  }, [checkinOpen, checkinFirst, selectedCourse?.courseRunId]);
 
   // Admin: fetch ongoing classes once for the dropdown
   useEffect(() => {
@@ -3281,8 +3283,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
             {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
             <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
             {(() => {
-              // With a class WhatsApp group, its QR stands beside the attendance QR (learners' QR only).
-              const wa = checkinAs === 'learner' ? waGroupLink : null;
+              // With a class WhatsApp group, its QR stands beside the attendance QR: learners' QR,
+              // the class's first session only.
+              const wa = checkinAs === 'learner' && checkinFirst ? waGroupLink : null;
               const qrSize = wa
                 ? (checkinSplit ? 'min(44vh, 23vw)' : 'min(46vh, 40vw)')
                 : (checkinSplit ? 'min(50vh, 40vw)' : 'min(46vh, 80vw)');
