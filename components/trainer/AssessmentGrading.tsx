@@ -48,6 +48,27 @@ interface StudentData {
   asr_user_id?: string | null;
 }
 
+/** Same-learner accounts the roster found (class-students `duplicate_groups`, lib/account/samePersonRule.ts). */
+interface DuplicateGroupHint {
+  keep_user_id: string;
+  merge: { user_id: string; match: string }[];
+}
+
+interface MergePerson { userId?: string; name: string | null; email: string | null }
+
+/** The merge dialog: a dry run first (the plan), then the merge once the trainer confirms. */
+interface MergeDialogState {
+  userIds: string[];
+  loading: boolean;
+  plan?: { keep: MergePerson; merged: MergePerson[] };
+  error?: string;
+  done?: string;
+}
+
+/** Every learner account behind a roster row. */
+const accountIdsOf = (s: StudentData) =>
+  s.user_ids && s.user_ids.length > 0 ? s.user_ids : s.user_id ? [s.user_id] : [];
+
 const enrolmentIdsOf = (s: StudentData) =>
   s.enrolment_ids && s.enrolment_ids.length > 0 ? s.enrolment_ids : [s.enrolment_id];
 
@@ -134,6 +155,9 @@ const AssessmentGrading: React.FC = () => {
   // Send Certificate state
   const [selectedForCert, setSelectedForCert] = useState<Set<string>>(new Set());
   const [sendingCerts, setSendingCerts] = useState(false);
+  // Duplicate accounts of one learner, and the Merge dialog (user rule, 2026-12-10)
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupHint[]>([]);
+  const [mergeDialog, setMergeDialog] = useState<MergeDialogState | null>(null);
   const [certSendResult, setCertSendResult] = useState<{ message: string; results?: { name: string; status: string; error?: string }[] } | null>(null);
 
   useEffect(() => {
@@ -205,6 +229,7 @@ const AssessmentGrading: React.FC = () => {
           setStudents(list);
           setAssessmentMethods(Array.isArray(data?.assessment_methods) ? data.assessment_methods : []);
           setAsrEnabled(data?.asr_enabled === true);
+          setDuplicateGroups(Array.isArray(data?.duplicate_groups) ? data.duplicate_groups : []);
           if (silent) {
             // Keep the trainer's cert selection, dropping enrolments no longer in the roster
             setSelectedForCert(prev => new Set(list.filter(s => prev.has(s.enrolment_id)).map(s => s.enrolment_id)));
@@ -507,6 +532,68 @@ const AssessmentGrading: React.FC = () => {
     }
   };
 
+  // ── Merge duplicate accounts ────────────────────────────────────────────────
+  const rowNumberOfAccount = (userId: string) => students.findIndex(s => accountIdsOf(s).includes(userId)) + 1;
+
+  /**
+   * A chip for a row the same-person check flagged: it duplicates another row (keepRow), or the
+   * roster already shows the learner's accounts on this one row (keepRow 0) but they are separate.
+   */
+  const duplicateOf = (student: StudentData): { keepRow: number; userIds: string[] } | null => {
+    const ids = accountIdsOf(student);
+    for (const g of duplicateGroups) {
+      const mine = g.merge.map(m => m.user_id).filter(id => ids.includes(id));
+      if (mine.length === 0) continue;
+      if (ids.includes(g.keep_user_id)) return { keepRow: 0, userIds: [g.keep_user_id, ...mine] };
+      const keepRow = rowNumberOfAccount(g.keep_user_id);
+      if (keepRow > 0) return { keepRow, userIds: [g.keep_user_id, ...mine] };
+    }
+    return null;
+  };
+
+  const selectedRows = students.filter(s => selectedForCert.has(s.enrolment_id));
+  const selectedAccountIds = Array.from(new Set(selectedRows.flatMap(accountIdsOf)));
+  const canMergeSelected = selectedAccountIds.length >= 2 && selectedAccountIds.length <= 3
+    && selectedRows.every(s => accountIdsOf(s).length > 0);
+
+  const callMerge = async (userIds: string[], dryRun: boolean) => {
+    const res = await fetch('/api/trainer/merge-learners', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ courseRunId: selectedCourseRunId, userIds, dryRun }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) throw new Error(data?.error || `Merge failed (${res.status})`);
+    return data as { keep: MergePerson; merged: MergePerson[] };
+  };
+
+  const openMerge = async (userIds: string[]) => {
+    const ids = Array.from(new Set(userIds));
+    setMergeDialog({ userIds: ids, loading: true });
+    try {
+      const plan = await callMerge(ids, true);
+      setMergeDialog({ userIds: ids, loading: false, plan: { keep: plan.keep, merged: plan.merged } });
+    } catch (err: any) {
+      setMergeDialog({ userIds: ids, loading: false, error: err.message });
+    }
+  };
+
+  const confirmMerge = async () => {
+    if (!mergeDialog?.plan) return;
+    const { plan, userIds } = mergeDialog;
+    setMergeDialog({ ...mergeDialog, loading: true, error: undefined });
+    try {
+      await callMerge(userIds, false);
+      setMergeDialog({
+        userIds, loading: false, plan,
+        done: `${plan.merged.map(m => m.email || m.name).join(', ')} merged into ${plan.keep.name}. The learner can still sign in with either email.`,
+      });
+      fetchStudents(true);
+    } catch (err: any) {
+      setMergeDialog({ userIds, loading: false, plan, error: err.message });
+    }
+  };
+
   const handleMarkAllCompetent = async () => {
     const notCompetent = students.filter(s => !s.is_competent);
     if (notCompetent.length === 0) return;
@@ -795,6 +882,20 @@ const AssessmentGrading: React.FC = () => {
                 <Icon name={IconName.Edit} className="w-3.5 h-3.5" />
                 {assessor ? 'Assessor Signature' : 'Set Up Signature'}
               </button>
+              {/* Merge a learner's duplicate accounts: tick their 2–3 rows, then Merge */}
+              {students.length > 1 && (
+                <button
+                  onClick={() => openMerge(selectedAccountIds)}
+                  disabled={!canMergeSelected}
+                  title={canMergeSelected
+                    ? 'Merge the ticked rows into one learner account'
+                    : 'One learner showing on 2 or 3 rows (separate accounts)? Tick only those rows, then Merge'}
+                  className="btn btn-outline btn-sm inline-flex items-center gap-1.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Icon name={IconName.Users} className="w-3.5 h-3.5" />
+                  Merge Selected{canMergeSelected ? ` (${selectedAccountIds.length} accounts)` : ''}
+                </button>
+              )}
               {students.length > 0 && (
                 <button
                   onClick={handleMarkAllCompetent}
@@ -923,6 +1024,7 @@ const AssessmentGrading: React.FC = () => {
                 {students.map((student, idx) => {
                   const sId = student.enrolment_id || student.student_name;
                   const isSaving = savingStatus[sId];
+                  const dup = duplicateOf(student);
                   return (
                     <li key={sId} className="px-5 py-4 flex items-center gap-6 hover:bg-surface-hover transition-colors">
                       {/* Name column takes two parts of the free width (the certificate /
@@ -946,6 +1048,19 @@ const AssessmentGrading: React.FC = () => {
                               <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400">
                                 SSG Sync
                               </span>
+                            )}
+                            {dup && (
+                              <button
+                                type="button"
+                                onClick={() => openMerge(dup.userIds)}
+                                title={dup.keepRow
+                                  ? `This looks like the learner on row ${dup.keepRow} with another account. Merge them into one.`
+                                  : 'This learner has more than one account. Merge them into one.'}
+                                className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-warning-bg text-warning hover:underline align-middle"
+                              >
+                                <Icon name={IconName.Users} className="w-3 h-3" />
+                                {dup.keepRow ? `Same learner as #${dup.keepRow}? Merge` : `${dup.userIds.length} accounts · Merge`}
+                              </button>
                             )}
                           </p>
                           {/* A merged learner lists every email they enrolled under; the first
@@ -1250,6 +1365,71 @@ const AssessmentGrading: React.FC = () => {
               playsInline
               className="w-full rounded-lg bg-black aspect-video"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Merge duplicate accounts: plan (dry run) → confirm → done */}
+      {mergeDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => !mergeDialog.loading && setMergeDialog(null)}>
+          <div className="card w-full max-w-lg mx-4 p-5 space-y-4" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="merge-learners-title">
+            <div className="flex items-center justify-between">
+              <h3 id="merge-learners-title" className="text-base font-bold text-on-surface">Merge learner accounts</h3>
+              <button
+                onClick={() => setMergeDialog(null)}
+                disabled={mergeDialog.loading}
+                className="p-1.5 rounded-full text-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                aria-label="Close"
+              >
+                <Icon name={IconName.Close} className="w-5 h-5" />
+              </button>
+            </div>
+            {mergeDialog.loading && !mergeDialog.plan && (
+              <p className="flex items-center gap-2 text-sm text-muted">
+                <Icon name={IconName.Spinner} className="w-4 h-4 animate-spin" /> Checking the accounts…
+              </p>
+            )}
+            {mergeDialog.plan && (
+              <div className="space-y-3 text-sm">
+                <div className="rounded-lg border border-default p-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-success">Keep</p>
+                  <p className="font-medium text-on-surface">{mergeDialog.plan.keep.name}</p>
+                  <p className="text-xs text-muted break-all">{mergeDialog.plan.keep.email}</p>
+                </div>
+                {mergeDialog.plan.merged.map(m => (
+                  <div key={m.userId || m.email || ''} className="rounded-lg border border-default p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-warning">Merge into it</p>
+                    <p className="font-medium text-on-surface">{m.name}</p>
+                    <p className="text-xs text-muted break-all">{m.email}</p>
+                  </div>
+                ))}
+                {!mergeDialog.done && (
+                  <p className="text-xs text-on-surface-secondary">
+                    Attendance, signatures, assessments, Course Feedback and TRAQOM move to the kept account, and the
+                    other account is removed. The learner can still sign in and check in with either email.
+                  </p>
+                )}
+              </div>
+            )}
+            {mergeDialog.error && (
+              <p className="text-sm text-danger bg-danger-bg rounded-lg p-3">{mergeDialog.error}</p>
+            )}
+            {mergeDialog.done && (
+              <p className="text-sm text-success bg-success-bg rounded-lg p-3">{mergeDialog.done}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              {mergeDialog.done || (mergeDialog.error && !mergeDialog.plan) ? (
+                <button className="btn btn-primary btn-sm" onClick={() => setMergeDialog(null)}>Close</button>
+              ) : (
+                <>
+                  <button className="btn btn-outline btn-sm" onClick={() => setMergeDialog(null)} disabled={mergeDialog.loading}>Cancel</button>
+                  <button className="btn btn-primary btn-sm inline-flex items-center gap-1.5" onClick={confirmMerge} disabled={mergeDialog.loading || !mergeDialog.plan}>
+                    {mergeDialog.loading && mergeDialog.plan && <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" />}
+                    Merge
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

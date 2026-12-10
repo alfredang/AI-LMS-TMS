@@ -4,6 +4,7 @@ import { resolveSubmissionFolders, driveFolderUrl } from '@lib/google-drive/subm
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { feedbackSubmittedKeys } from '@lib/feedback/feedbackMatch';
+import { classDuplicateGroups } from '@lib/account/autoMergeDuplicateLearners';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { Pool } from 'pg';
 
@@ -266,8 +267,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             .sort((a, b) => a.student_name.localeCompare(b.student_name));
 
         if (withMeta === '1') {
+            // Accounts on this roster that look like the same learner (lib/account/samePersonRule.ts):
+            // the page offers to merge them; the hourly job merges them where the tenant enabled it.
+            const duplicateGroups = await classDuplicateGroups(courseRunId)
+                .then(groups => groups.map(g => ({
+                    keep_user_id: g.keep.userId,
+                    merge: g.merge.map(m => ({ user_id: m.account.userId, match: m.match })),
+                })))
+                .catch(err => { console.warn('duplicate learner check failed:', err?.message); return []; });
             return res.status(200).json({
                 students: finalStudents,
+                duplicate_groups: duplicateGroups,
                 assessment_methods: assessmentMethods,
                 // E-signing the Assessment Summary Record needs the course's template.
                 asr_enabled: !!courseRow?.assessment_summary_record_url,

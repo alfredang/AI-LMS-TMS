@@ -27,8 +27,8 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
  }
  await pool.query('DELETE FROM mobile_auth_rate WHERE expires_at<now()');
  if(action==='send'){
- const user=await pool.query(`SELECT u.id,u.email FROM app_user u WHERE (lower(u.email)=$1 OR lower(u.secondary_email)=$1) AND lower(u.account_status)='active'
- AND EXISTS(SELECT 1 FROM user_role_map r WHERE r.user_id=u.id AND lower(r.role::text) IN ('learner','trainer')) LIMIT 1`,[email]);
+ const user=await pool.query(`SELECT u.id,u.email FROM app_user u WHERE (lower(u.email)=$1 OR lower(u.secondary_email)=$1 OR $1 = ANY (SELECT lower(trim(x)) FROM unnest(coalesce(u.additional_emails,'{}')) AS x)) AND lower(u.account_status)='active'
+ AND EXISTS(SELECT 1 FROM user_role_map r WHERE r.user_id=u.id AND lower(r.role::text) IN ('learner','trainer')) ORDER BY (lower(u.email)=$1) DESC LIMIT 1`,[email]);
  if(!user.rowCount)return res.json({success:true}); // Do not reveal account existence.
  const code=crypto.randomInt(100000,1000000).toString();const salt=crypto.randomBytes(24).toString('hex');const digest=crypto.createHash('sha256').update(salt+code).digest('hex');
  await pool.query(`INSERT INTO mobile_otp(email,user_id,digest,salt,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes') ON CONFLICT(email) DO UPDATE SET user_id=$2,digest=$3,salt=$4,expires_at=now()+interval '10 minutes',attempts=0,used=false`,[email,user.rows[0].id,digest,salt]);

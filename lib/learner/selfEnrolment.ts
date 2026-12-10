@@ -81,6 +81,9 @@ export async function enrolLearner(
       `SELECT id, COALESCE(LOWER(account_status), 'active') AS account_status
        FROM app_user
        WHERE LOWER(email) = $1 OR LOWER(secondary_email) = $1
+          -- an email merged in from a duplicate account (lib/account/mergeAccounts.ts)
+          OR $1 = ANY (SELECT LOWER(TRIM(x)) FROM unnest(COALESCE(additional_emails, '{}')) AS x)
+       ORDER BY (LOWER(email) = $1) DESC
        LIMIT 1`,
       [email]
     );

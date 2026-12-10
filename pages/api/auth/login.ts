@@ -95,7 +95,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       // For password login, user MUST exist
       const userQuery = hasSecondaryEmail
         ? `SELECT id, email, password_hash as password, full_name, profile_picture_url, account_status
-           FROM public.app_user WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)`
+           FROM public.app_user WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)
+              OR LOWER($1) = ANY (SELECT LOWER(TRIM(x)) FROM unnest(COALESCE(additional_emails, '{}')) AS x)
+           ORDER BY (LOWER(email) = LOWER($1)) DESC LIMIT 1`
         : `SELECT id, email, password_hash as password, full_name, profile_picture_url, account_status
            FROM public.app_user WHERE LOWER(email) = LOWER($1)`;
       const userResult = await pool.query(userQuery, [email]);
@@ -203,7 +205,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
     // After authentication, check if user exists (or create for OTP login)
     const userQuery2 = hasSecondaryEmail
       ? `SELECT id, email, password_hash as password, full_name, profile_picture_url, account_status
-         FROM public.app_user WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)`
+         FROM public.app_user WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)
+              OR LOWER($1) = ANY (SELECT LOWER(TRIM(x)) FROM unnest(COALESCE(additional_emails, '{}')) AS x)
+           ORDER BY (LOWER(email) = LOWER($1)) DESC LIMIT 1`
       : `SELECT id, email, password_hash as password, full_name, profile_picture_url, account_status
          FROM public.app_user WHERE LOWER(email) = LOWER($1)`;
     const userResult = await pool.query(userQuery2, [email]);

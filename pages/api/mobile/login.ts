@@ -28,7 +28,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const u = (await pool.query(
       `SELECT id, email, full_name AS "fullName", password_hash, coalesce(must_change_password,false) AS must
          FROM app_user
-        WHERE (lower(email)=$1 OR lower(secondary_email)=$1) AND lower(coalesce(account_status,'active'))='active'
+        WHERE (lower(email)=$1 OR lower(secondary_email)=$1 OR $1 = ANY (SELECT lower(trim(x)) FROM unnest(coalesce(additional_emails,'{}')) AS x)) AND lower(coalesce(account_status,'active'))='active'
         ORDER BY (lower(email)=$1) DESC LIMIT 1`, [email])).rows[0];
     // Compare against a fixed hash when the account is unknown so timing does not reveal it.
     const ok = await bcrypt.compare(password, u?.password_hash || '$2a$10$CwTycUXWue0Thq9StjUM0uJ8rQbJ9bq1Y0R7G7m4uYy3Qw6q9eW3K');

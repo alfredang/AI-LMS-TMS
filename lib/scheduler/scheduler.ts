@@ -196,6 +196,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'auto_merge_duplicate_learners',
+            name: 'Merge Duplicate Learner Accounts',
+            description: 'Hourly: in every class running now, starting tomorrow or ended in the last 14 days, a learner\'s second account (made when they checked in, filled the Course Feedback form or self-registered with another or mistyped email) is merged into the account to keep, normally the SSG-enrolled one: attendance, signatures, assessments, feedback and TRAQOM move over, the other email still signs in, and the grading roster shows the learner once. Same person = same NRIC, same name, same email before the @, or one name inside the other. A pair with a conflict a person must settle (two signed ASRs, different grades, two SSG enrolments) is left alone. Off by default; enable per tenant.',
+            cron_expression: '50 * * * *', // hourly at :50
+            api_endpoint: '/api/external/auto-merge-duplicate-learners',
+            // Tenant opt-in: it merges and deletes accounts (user rule for Tertiary, 2026-12-10).
+            default_enabled: false,
+        },
+        {
             id: 'auto_create_learners',
             name: 'Auto Create Learner Accounts',
             description: 'Automatically creates learner accounts and enrolment records for classes starting tomorrow.',
@@ -507,6 +516,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
+            return runAutomation();
+        });
+        directHandlers.set('auto_merge_duplicate_learners', async () => {
+            const { runAutomation } = await import('../../pages/api/external/auto-merge-duplicate-learners');
             return runAutomation();
         });
         directHandlers.set('sync_ssg_attendance_live', async () => {

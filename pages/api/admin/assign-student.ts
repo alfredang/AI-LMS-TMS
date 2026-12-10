@@ -80,10 +80,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } else {
       // Manual mode: find or create user by email, or create without email
       if (manualEmail) {
-        // Match against primary OR secondary email, case-insensitively
+        // Match against primary, secondary or merged-in (additional) email, case-insensitively
         const existingUser = await client.query(
           `SELECT id FROM app_user
            WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)
+              -- an email merged in from a duplicate account (lib/account/mergeAccounts.ts)
+              OR LOWER($1) = ANY (SELECT LOWER(TRIM(x)) FROM unnest(COALESCE(additional_emails, '{}')) AS x)
+           ORDER BY (LOWER(email) = LOWER($1)) DESC
            LIMIT 1`,
           [manualEmail]
         );
