@@ -67,6 +67,27 @@ interface MergeDialogState {
   done?: string;
 }
 
+/** Auto Merge: the system's scan of the class (dry run), the trainer's ticks, then the result. */
+interface AutoMergePerson extends MergePerson { userId: string; ssgEnrolled?: boolean }
+interface AutoMergeGroup {
+  keep: AutoMergePerson;
+  merge: (AutoMergePerson & { match: string; refused: string | null })[];
+}
+interface AutoMergeState {
+  loading: boolean;
+  groups?: AutoMergeGroup[];
+  ticked: Set<string>; // `${keepUserId}:${mergeUserId}`
+  error?: string;
+  done?: { merged: { keep: string | null; merged: string | null }[]; failed: { name: string | null; reason: string }[] };
+}
+
+const MATCH_LABEL: Record<string, string> = {
+  nric: 'same NRIC',
+  name: 'same name',
+  email: 'same email name and a shared name',
+  subset: 'one name is part of the other',
+};
+
 /** Every learner account behind a roster row. */
 const accountIdsOf = (s: StudentData) =>
   s.user_ids && s.user_ids.length > 0 ? s.user_ids : s.user_id ? [s.user_id] : [];
@@ -160,6 +181,7 @@ const AssessmentGrading: React.FC = () => {
   // Duplicate accounts of one learner, and the Merge dialog (user rule, 2026-12-10)
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroupHint[]>([]);
   const [mergeDialog, setMergeDialog] = useState<MergeDialogState | null>(null);
+  const [autoMerge, setAutoMerge] = useState<AutoMergeState | null>(null);
   const [certSendResult, setCertSendResult] = useState<{ message: string; results?: { name: string; status: string; error?: string }[] } | null>(null);
 
   useEffect(() => {
@@ -599,6 +621,61 @@ const AssessmentGrading: React.FC = () => {
     }
   };
 
+  // Auto Merge: the system finds the class's duplicate accounts, the trainer confirms each one.
+  const duplicateAccountCount = duplicateGroups.reduce((n, g) => n + g.merge.length, 0);
+
+  const callAutoMerge = async (body: Record<string, unknown>) => {
+    const res = await fetch('/api/trainer/auto-merge-learners', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ courseRunId: selectedCourseRunId, ...body }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok && !data?.failed) throw new Error(data?.error || `Auto Merge failed (${res.status})`);
+    return data;
+  };
+
+  const openAutoMerge = async () => {
+    setAutoMerge({ loading: true, ticked: new Set() });
+    try {
+      const data = await callAutoMerge({ dryRun: true });
+      const groups: AutoMergeGroup[] = Array.isArray(data?.groups) ? data.groups : [];
+      const ticked = new Set<string>();
+      for (const g of groups) for (const m of g.merge) if (!m.refused) ticked.add(`${g.keep.userId}:${m.userId}`);
+      setAutoMerge({ loading: false, groups, ticked });
+    } catch (err: any) {
+      setAutoMerge({ loading: false, ticked: new Set(), error: err.message });
+    }
+  };
+
+  const toggleAutoMergePair = (key: string) => {
+    setAutoMerge(prev => {
+      if (!prev) return prev;
+      const ticked = new Set(prev.ticked);
+      if (ticked.has(key)) ticked.delete(key); else ticked.add(key);
+      return { ...prev, ticked };
+    });
+  };
+
+  const confirmAutoMerge = async () => {
+    if (!autoMerge?.groups || autoMerge.ticked.size === 0) return;
+    const confirm = Array.from(autoMerge.ticked).map(k => {
+      const [keepUserId, mergeUserId] = k.split(':');
+      return { keepUserId, mergeUserId };
+    });
+    setAutoMerge({ ...autoMerge, loading: true, error: undefined });
+    try {
+      const data = await callAutoMerge({ confirm });
+      setAutoMerge({
+        ...autoMerge, loading: false,
+        done: { merged: data?.merged || [], failed: data?.failed || [] },
+      });
+      fetchStudents(true);
+    } catch (err: any) {
+      setAutoMerge({ ...autoMerge, loading: false, error: err.message });
+    }
+  };
+
   const handleMarkAllCompetent = async () => {
     const notCompetent = students.filter(s => !s.is_competent);
     if (notCompetent.length === 0) return;
@@ -899,6 +976,19 @@ const AssessmentGrading: React.FC = () => {
                 >
                   <Icon name={IconName.Users} className="w-3.5 h-3.5" />
                   Merge Selected{canMergeSelected ? ` (${selectedAccountIds.length} accounts)` : ''}
+                </button>
+              )}
+              {/* Auto Merge: the system checks the class for duplicate accounts; the trainer confirms */}
+              {students.length > 1 && (
+                <button
+                  onClick={openAutoMerge}
+                  title={duplicateAccountCount > 0
+                    ? `${duplicateAccountCount} duplicate account${duplicateAccountCount === 1 ? '' : 's'} found. Check and merge them`
+                    : 'Check this class for learners with more than one account, then confirm the merge'}
+                  className={`btn btn-sm inline-flex items-center gap-1.5 text-xs ${duplicateAccountCount > 0 ? 'btn-primary' : 'btn-outline'}`}
+                >
+                  <Icon name={IconName.Search} className="w-3.5 h-3.5" />
+                  Auto Merge{duplicateAccountCount > 0 ? ` (${duplicateAccountCount} found)` : ''}
                 </button>
               )}
               {students.length > 0 && (
@@ -1431,6 +1521,126 @@ const AssessmentGrading: React.FC = () => {
                   <button className="btn btn-primary btn-sm inline-flex items-center gap-1.5" onClick={confirmMerge} disabled={mergeDialog.loading || !mergeDialog.plan}>
                     {mergeDialog.loading && mergeDialog.plan && <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" />}
                     Merge
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auto Merge: scan → the trainer ticks the accounts to merge → result */}
+      {autoMerge && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm" onClick={() => !autoMerge.loading && setAutoMerge(null)}>
+          <div className="card w-full max-w-2xl mx-4 p-5 space-y-4 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="auto-merge-title">
+            <div className="flex items-center justify-between">
+              <h3 id="auto-merge-title" className="text-base font-bold text-on-surface">Auto Merge duplicate accounts</h3>
+              <button
+                onClick={() => setAutoMerge(null)}
+                disabled={autoMerge.loading}
+                className="p-1.5 rounded-full text-muted hover:text-on-surface hover:bg-surface-hover transition-colors"
+                aria-label="Close"
+              >
+                <Icon name={IconName.Close} className="w-5 h-5" />
+              </button>
+            </div>
+
+            {autoMerge.loading && !autoMerge.groups && (
+              <p className="flex items-center gap-2 text-sm text-muted">
+                <Icon name={IconName.Spinner} className="w-4 h-4 animate-spin" /> Checking this class for learners with more than one account…
+              </p>
+            )}
+
+            {autoMerge.groups && !autoMerge.done && (
+              autoMerge.groups.length === 0 ? (
+                <p className="text-sm text-success bg-success-bg rounded-lg p-3">No duplicate accounts found in this class. Every learner has one account.</p>
+              ) : (
+                <div className="space-y-3 text-sm">
+                  <p className="text-on-surface-secondary">
+                    These learners have more than one account in this class. Untick any that are different people, then Merge.
+                  </p>
+                  {autoMerge.groups.map(g => (
+                    <div key={g.keep.userId} className="rounded-lg border border-default p-3 space-y-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-success">
+                          Keep{g.keep.ssgEnrolled ? ' · SSG enrolled' : ''}
+                        </p>
+                        <p className="font-medium text-on-surface">{g.keep.name}</p>
+                        <p className="text-xs text-muted break-all">{g.keep.email}</p>
+                      </div>
+                      {g.merge.map(m => {
+                        const key = `${g.keep.userId}:${m.userId}`;
+                        return (
+                          <label
+                            key={key}
+                            className={`flex items-start gap-2 rounded-lg p-2 ${m.refused ? 'bg-danger-bg' : 'bg-surface-elevated cursor-pointer hover:bg-surface-hover'}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-1"
+                              checked={autoMerge.ticked.has(key)}
+                              disabled={!!m.refused || autoMerge.loading}
+                              onChange={() => toggleAutoMergePair(key)}
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-[11px] font-semibold uppercase tracking-wide text-warning">
+                                Merge into it · {MATCH_LABEL[m.match] || m.match}
+                              </span>
+                              <span className="block font-medium text-on-surface">{m.name}</span>
+                              <span className="block text-xs text-muted break-all">{m.email}</span>
+                              {m.refused && <span className="block text-xs text-danger mt-1">Needs staff: {m.refused}</span>}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  <p className="text-xs text-on-surface-secondary">
+                    Attendance, signatures, assessments, Course Feedback and TRAQOM move to the kept account, and the
+                    other account is removed. The learner can still sign in and check in with either email.
+                  </p>
+                </div>
+              )
+            )}
+
+            {autoMerge.done && (
+              <div className="space-y-2 text-sm">
+                {autoMerge.done.merged.length > 0 && (
+                  <div className="text-success bg-success-bg rounded-lg p-3">
+                    <p className="font-medium">Merged {autoMerge.done.merged.length} account{autoMerge.done.merged.length === 1 ? '' : 's'}:</p>
+                    <ul className="list-disc pl-5 mt-1">
+                      {autoMerge.done.merged.map((m, i) => <li key={i}>{m.merged} into {m.keep}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {autoMerge.done.failed.length > 0 && (
+                  <div className="text-danger bg-danger-bg rounded-lg p-3">
+                    <p className="font-medium">Not merged:</p>
+                    <ul className="list-disc pl-5 mt-1">
+                      {autoMerge.done.failed.map((f, i) => <li key={i}>{f.name ? `${f.name}: ` : ''}{f.reason}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {autoMerge.error && (
+              <p className="text-sm text-danger bg-danger-bg rounded-lg p-3">{autoMerge.error}</p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              {autoMerge.done || !autoMerge.groups || autoMerge.groups.length === 0 ? (
+                <button className="btn btn-primary btn-sm" onClick={() => setAutoMerge(null)} disabled={autoMerge.loading}>Close</button>
+              ) : (
+                <>
+                  <button className="btn btn-outline btn-sm" onClick={() => setAutoMerge(null)} disabled={autoMerge.loading}>Cancel</button>
+                  <button
+                    className="btn btn-primary btn-sm inline-flex items-center gap-1.5"
+                    onClick={confirmAutoMerge}
+                    disabled={autoMerge.loading || autoMerge.ticked.size === 0}
+                  >
+                    {autoMerge.loading && <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" />}
+                    Merge {autoMerge.ticked.size} account{autoMerge.ticked.size === 1 ? '' : 's'}
                   </button>
                 </>
               )}
