@@ -14,19 +14,25 @@ const CARDS: GuideCard[] = [
   {
     page: TrainerPage.LessonDeliveryGuide,
     title: 'Physical Class Guide',
-    description: 'Best practices for delivering in-person classroom training, from preparation to wrap-up.',
+    description: 'Running a class in the classroom: SSG attendance with Singpass, signed Manual Attendance, the lesson, Course Feedback and TRAQOM, and the assessment.',
     icon: IconName.BookOpen,
   },
   {
     page: TrainerPage.VirtualClassGuide,
     title: 'Virtual Class Guide',
-    description: 'Tips and tools for running engaging virtual training sessions over video conferencing.',
+    description: 'Running a class on Google Meet: the same steps as a physical class, plus the class Meet, cameras on and a class photo each session.',
     icon: IconName.Video,
+  },
+  {
+    page: TrainerPage.HybridClassGuide,
+    title: 'Hybrid Class Guide',
+    description: 'Running a class with learners in the classroom and on Google Meet at the same time, with both groups on the same records.',
+    icon: IconName.Users,
   },
   {
     page: TrainerPage.AssessmentGuide,
     title: 'Assessment Guide',
-    description: 'How to design, deliver, and grade learner assessments aligned with WSQ/IBF standards.',
+    description: 'From the briefing to grading, signing and Competent, the signed Assessment Summary Record and the final attendance sheet.',
     icon: IconName.Award,
   },
 ];
@@ -43,7 +49,7 @@ const TrainerGuidesPage: React.FC = () => {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {CARDS.map(({ page, title, description, icon }) => (
           <button
             key={page}

@@ -44,6 +44,7 @@ const NAV_ITEMS: { page: TrainerPage; label: string; icon: IconName }[] = [
 const TRAINER_GUIDE_ITEMS: { page: TrainerPage; label: string; icon: IconName }[] = [
   { page: TrainerPage.LessonDeliveryGuide, label: 'Physical Class Guide', icon: IconName.BookOpen },
   { page: TrainerPage.VirtualClassGuide,   label: 'Virtual Class Guide',  icon: IconName.BookOpen },
+  { page: TrainerPage.HybridClassGuide,    label: 'Hybrid Class Guide',   icon: IconName.BookOpen },
   { page: TrainerPage.AssessmentGuide,     label: 'Assessment Guide',     icon: IconName.BookOpen },
 ];
 
@@ -61,6 +62,7 @@ const TrainerSidebar: React.FC<TrainerSidebarProps> = ({ onNavigate, collapsed =
   const [trainerGuidesOpen, setTrainerGuidesOpen] = useState(
     trainerPage === TrainerPage.LessonDeliveryGuide ||
     trainerPage === TrainerPage.VirtualClassGuide ||
+    trainerPage === TrainerPage.HybridClassGuide ||
     trainerPage === TrainerPage.AssessmentGuide
   );
   const [edToolsOpen, setEdToolsOpen] = useState(trainerPage === TrainerPage.EdTools);

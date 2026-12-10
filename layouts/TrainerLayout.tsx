@@ -149,6 +149,8 @@ const TrainerLayout: React.FC = () => {
         return <LessonDeliveryGuidePage variant="physical" />;
       case TrainerPage.VirtualClassGuide:
         return <LessonDeliveryGuidePage variant="virtual" />;
+      case TrainerPage.HybridClassGuide:
+        return <LessonDeliveryGuidePage variant="hybrid" />;
       case TrainerPage.AssessmentGuide:
         return <AssessmentGuidePage />;
       case TrainerPage.PaymentHistory:

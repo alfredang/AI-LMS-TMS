@@ -269,6 +269,7 @@ export enum TrainerPage {
   TrainerGuides = 'trainerGuides',
   LessonDeliveryGuide = 'lessonDeliveryGuide',
   VirtualClassGuide = 'virtualClassGuide',
+  HybridClassGuide = 'hybridClassGuide',
   AssessmentGuide = 'assessmentGuide',
   PaymentHistory = 'paymentHistory',
 }
