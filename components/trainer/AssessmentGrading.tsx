@@ -30,6 +30,8 @@ interface StudentData {
   feedback_submitted?: boolean;
   /** Files the learner uploaded for this run (all methods). */
   submission_count?: number;
+  /** Assessment papers (PDF/DOCX/ODT/Pages) among the files; images, video, audio etc. are evidence and never signed. */
+  document_count?: number;
   /** True when every uploaded file carries the assessor sign-off stamp. */
   assessor_signed?: boolean;
   /** Learner's "Assessment Records" folder in Google Drive, when they have uploaded. */
@@ -385,7 +387,8 @@ const AssessmentGrading: React.FC = () => {
       const results: { fileName: string; status: string; reason?: string; filled?: string[] }[] = json.results || [];
       setStudents(prev => prev.map((s, i) => (i === index ? { ...s, assessor_signed: !!json.signed } : s)));
 
-      const lines = results.map(r => {
+      // "Already signed" is not a problem: only files that still need attention are listed.
+      const lines = results.filter(r => !(r.status === 'skipped' && r.reason === 'Already signed')).map(r => {
         if (r.status === 'signed') return `✓ ${r.fileName}`;
         if (r.status === 'unsigned') return `↩ ${r.fileName} restored`;
         return `• ${r.fileName}: ${r.reason || r.status}`;
@@ -396,8 +399,10 @@ const AssessmentGrading: React.FC = () => {
       if (asrProblem) {
         lines.push(`• Assessment Summary Record: ${asr!.error || asr!.generationError || asr!.skipped}`);
       }
-      const ok = signed ? results.some(r => r.status === 'signed') : results.every(r => r.status !== 'error');
-      if (!ok || asrProblem || results.some(r => r.status === 'skipped' || r.status === 'error')) {
+      // Signing is fine when every assessment paper is now signed (newly or before).
+      const ok = signed ? (!!json.signed || results.length === 0) : results.every(r => r.status !== 'error');
+      const needsAttention = results.some(r => r.status === 'error' || (r.status === 'skipped' && r.reason !== 'Already signed'));
+      if (!ok || asrProblem || needsAttention) {
         setSignResult({ name: student.student_name, lines, ok });
       }
       if (signed) fetchStudents(true); // the TS box ticks with SIGN
@@ -416,7 +421,7 @@ const AssessmentGrading: React.FC = () => {
    * both. Ticked only when everything that exists is signed.
    */
   const assessorSignState = (student: StudentData) => {
-    const hasFiles = (student.submission_count || 0) > 0 && !!student.user_id;
+    const hasFiles = (student.document_count || 0) > 0 && !!student.user_id;
     const hasAsr = asrEnabled && !!(student.asr_user_id || student.user_id);
     const canSign = hasFiles || hasAsr;
     const signed = canSign && (!hasFiles || !!student.assessor_signed) && (!hasAsr || !!student.asr_trainer_signed);
@@ -1176,7 +1181,7 @@ const AssessmentGrading: React.FC = () => {
                             const busy = !!signingStudent[sId] || !!signingAsr[sId];
                             const what = [
                               ...(st.hasAsr ? ['the Assessment Summary Record'] : []),
-                              ...(st.hasFiles ? [`${student.submission_count} submitted file${student.submission_count === 1 ? '' : 's'}`] : []),
+                              ...(st.hasFiles ? [`${student.document_count} submitted assessment${student.document_count === 1 ? '' : 's'}`] : []),
                             ].join(' and ');
                             const title = !st.canSign
                               ? 'Assessor Sign: nothing to sign yet (no submitted assessment and no Assessment Summary Record)'

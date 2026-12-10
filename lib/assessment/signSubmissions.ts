@@ -9,6 +9,9 @@
  * A Mac Pages submission is first converted to PDF (see pagesToPdf.ts) and
  * signed as "<name> (signed).pdf"; the .pages file stays the original.
  *
+ * Only the assessment paper is signed (assessmentDocumentRule.ts): images,
+ * video, audio and other evidence files are left alone and not reported.
+ *
  * Unsigning: the row is pointed back at the original and the stamped copy is
  * removed from Drive (best effort).
  *
@@ -32,6 +35,7 @@ import {
   type LabelKey,
 } from './assessorStamp';
 import { convertPagesToPdf, isPagesFile, pagesPdfName } from './pagesToPdf';
+import { hasFileExtension, isAssessmentDocument } from './assessmentDocumentRule';
 
 export interface AssessorRecord {
   user_id: string;
@@ -126,12 +130,16 @@ export function toAssessorDetails(rec: AssessorRecord): AssessorDetails {
 
 // ── Drive I/O ─────────────────────────────────────────────────────────────────
 
-async function downloadSubmission(drive: drive_v3.Drive, fileId: string) {
+async function getSubmissionMeta(drive: drive_v3.Drive, fileId: string) {
   const meta = await drive.files.get({ fileId, fields: 'id, name, mimeType, parents, properties' });
-  const mimeType = meta.data.mimeType || '';
-  let name = meta.data.name || 'assessment';
-  const parents = meta.data.parents || [];
-  const properties = (meta.data.properties as Record<string, string>) || null;
+  return meta.data;
+}
+
+async function downloadSubmission(drive: drive_v3.Drive, fileId: string, meta: drive_v3.Schema$File) {
+  const mimeType = meta.mimeType || '';
+  let name = meta.name || 'assessment';
+  const parents = meta.parents || [];
+  const properties = (meta.properties as Record<string, string>) || null;
 
   let data: ArrayBuffer;
   if (mimeType === GOOGLE_DOC_MIME) {
@@ -237,6 +245,9 @@ export async function signLearnerSubmissions(params: {
 
   for (const row of rows) {
     const base = { submissionId: row.id, fileName: row.file_name, assessmentType: row.assessment_type };
+    // Evidence (images, video, audio, spreadsheets …) is never signed or reported.
+    const recordedName = row.original_file_name || row.file_name;
+    if (hasFileExtension(recordedName) && !isAssessmentDocument(recordedName)) continue;
     if (row.assessor_signed_at) {
       results.push({ ...base, status: 'skipped', reason: 'Already signed', fileUrl: row.file_url });
       continue;
@@ -248,7 +259,10 @@ export async function signLearnerSubmissions(params: {
     }
 
     try {
-      let src = await downloadSubmission(drive, fileId);
+      const meta = await getSubmissionMeta(drive, fileId);
+      // A name without an extension: Drive's own name and type decide.
+      if (!isAssessmentDocument(meta.name || '', meta.mimeType)) continue;
+      let src = await downloadSubmission(drive, fileId, meta);
       if (isPagesFile(src.name, src.mimeType)) {
         // Pages can't be stamped in place — sign a PDF rendition instead.
         const pdf = await convertPagesToPdf(src.buffer);

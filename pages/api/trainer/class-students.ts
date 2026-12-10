@@ -2,6 +2,7 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { requireCourseRunTrainer } from '@lib/auth/courseRunAccess';
 import { resolveSubmissionFolders, driveFolderUrl } from '@lib/google-drive/submissionFolder';
 import { classMemberSql } from '@lib/enrolment/classMembership';
+import { assessmentDocumentSql } from '@lib/assessment/assessmentDocumentRule';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { feedbackSubmittedKeys } from '@lib/feedback/feedbackMatch';
 import { classDuplicateGroups } from '@lib/account/autoMergeDuplicateLearners';
@@ -36,7 +37,9 @@ interface RosterRow {
     submitted_assessments: string[];
     /** Files the learner uploaded for this run (all methods). */
     submission_count: number;
-    /** True when every uploaded file carries the assessor sign-off stamp. */
+    /** Assessment papers (PDF/DOCX/ODT/Pages) among those files; the rest is evidence. */
+    document_count: number;
+    /** True when every assessment paper carries the assessor sign-off stamp (evidence files are ignored). */
     assessor_signed: boolean;
     /** Learner's "Assessment Records" folder in Google Drive, when known. */
     assessment_folder_url: string | null;
@@ -105,9 +108,10 @@ function mergeDuplicateLearners(rows: RosterRow[]): RosterLearner[] {
             feedback_submitted: ordered.some(r => r.feedback_submitted),
             submitted_assessments: METHOD_ORDER.filter(m => ordered.some(r => r.submitted_assessments.includes(m))),
             submission_count: Math.max(...ordered.map(r => r.submission_count)),
-            // Signed only when every account that uploaded files has them all stamped.
-            assessor_signed: ordered.some(r => r.submission_count > 0)
-                && ordered.every(r => r.submission_count === 0 || r.assessor_signed),
+            document_count: Math.max(...ordered.map(r => r.document_count)),
+            // Signed only when every account that uploaded an assessment paper has them all stamped.
+            assessor_signed: ordered.some(r => r.document_count > 0)
+                && ordered.every(r => r.document_count === 0 || r.assessor_signed),
             assessment_folder_url: ordered.find(r => r.assessment_folder_url)?.assessment_folder_url ?? null,
             asr_learner_signed: ordered.some(r => r.asr_learner_signed),
             asr_trainer_signed: ordered.some(r => r.asr_trainer_signed),
@@ -166,7 +170,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 `SELECT user_id,
                         array_agg(DISTINCT assessment_type) as types,
                         COUNT(*)::int AS submission_count,
-                        bool_and(assessor_signed_at IS NOT NULL) AS assessor_signed,
+                        -- AS counts the assessment papers only (lib/assessment/assessmentDocumentRule.ts)
+                        COUNT(*) FILTER (WHERE ${assessmentDocumentSql()})::int AS document_count,
+                        COALESCE(bool_and(assessor_signed_at IS NOT NULL) FILTER (WHERE ${assessmentDocumentSql()}), false) AS assessor_signed,
                         MAX(drive_folder_id) AS drive_folder_id,
                         MIN(file_url) AS any_file_url
                  FROM link_assessment_submission
@@ -218,13 +224,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         // Per-user set of submitted assessment methods (normalized to canonical keys),
         // plus the file count and whether the assessor stamp is on every file.
         const submittedByUser: Record<string, string[]> = {};
-        const submissionMetaByUser: Record<string, { count: number; signed: boolean }> = {};
+        const submissionMetaByUser: Record<string, { count: number; documents: number; signed: boolean }> = {};
         subsData.rows.forEach(row => {
             const normalized = new Set<string>(
                 (row.types || []).map((t: string) => LEGACY_TYPE_MAP[t] || t)
             );
             submittedByUser[row.user_id] = METHOD_ORDER.filter(m => normalized.has(m));
-            submissionMetaByUser[row.user_id] = { count: row.submission_count || 0, signed: row.assessor_signed === true };
+            submissionMetaByUser[row.user_id] = {
+                count: row.submission_count || 0,
+                documents: row.document_count || 0,
+                signed: row.assessor_signed === true,
+            };
         });
 
         // Learner's Drive folder (Course > Assessment Records > Session > Learner);
@@ -256,6 +266,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             feedback_submitted: feedbackDone.has(s.enrolment_id),
             submitted_assessments: (s.user_id && submittedByUser[s.user_id]) || [],
             submission_count: (s.user_id && submissionMetaByUser[s.user_id]?.count) || 0,
+            document_count: (s.user_id && submissionMetaByUser[s.user_id]?.documents) || 0,
             assessor_signed: !!(s.user_id && submissionMetaByUser[s.user_id]?.signed),
             assessment_folder_url: s.user_id && folderByUser[s.user_id] ? driveFolderUrl(folderByUser[s.user_id]) : null,
             asr_learner_signed: !!(s.user_id && asrByUser[s.user_id]?.learner),
