@@ -289,8 +289,9 @@ const Header: React.FC = () => {
     ],
     [UserRole.Trainer]: [
       { view: View.Dashboard, label: 'My Classes', icon: IconName.BookOpen, trainerPage: TrainerPage.MyClasses },
-      { view: View.Dashboard, label: 'Break Timer', icon: IconName.Clock, href: 'https://alfredang.github.io/musical-timer-countdown/' },
+      { view: View.Dashboard, label: 'Timer', icon: IconName.Clock, href: 'https://alfredang.github.io/musical-timer-countdown/' },
       { view: View.Dashboard, label: 'Whiteboard', icon: IconName.Edit, href: 'https://alfredang.github.io/whiteboard/' },
+      { view: View.Dashboard, label: 'Poll', icon: IconName.Analytics, href: 'https://alfredang.github.io/livepoll/' },
     ],
     [UserRole.Developer]: [
       { view: View.Dashboard, label: 'Course Management', icon: IconName.Courses, developerPage: DeveloperPage.CourseList },
