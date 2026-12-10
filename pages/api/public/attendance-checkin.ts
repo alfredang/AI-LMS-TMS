@@ -30,7 +30,8 @@ const INVALID = 'This check-in link is not valid.';
  *      signature: PNG data URL from the form's signature pad (required).
  *      A learner's successful check-in also returns `whatsappGroupLink` (the class WhatsApp group
  *      the trainer set on the class page, lib/class/whatsappGroup.ts, shown with its QR code), but
- *      only on their first check-in on the class and only on Day 1; later check-ins do not show it.
+ *      only on a check-in into the class's first session; other sessions do not show it, and nor
+ *      does a class with no group set.
  *
  * Returns nothing about anyone else on the class beyond the masked lookup. Rate limited per IP
  * (generous: a class shares the venue Wi-Fi).
@@ -156,7 +157,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       email: result.email,
       byPhone: result.byPhone,
       session: ctx.sessionLabel,
-      whatsappGroupLink: result.firstCheckin && ctx.firstDay
+      // The class WhatsApp group: on a check-in into the class's first session only, and only when
+      // the trainer has set the group (an empty field gives null and nothing shows).
+      whatsappGroupLink: ctx.firstSession
         ? await getWhatsappGroupLink(ctx.runUuid).catch(() => null)
         : null,
     });
