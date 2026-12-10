@@ -261,6 +261,16 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // half of the screen, the Manual Attendance QR on the right half of this one.
   const [checkinSplit, setCheckinSplit]                = useState(false);
   const [ssgWindowBlocked, setSsgWindowBlocked]        = useState(false);
+  // The SSG e-attendance window this page opened; closing the full-screen Manual Attendance view
+  // (X, a click outside or Esc) closes it too.
+  const ssgWindowRef = useRef<Window | null>(null);
+  const closeCheckinZoom = () => {
+    setCheckinZoom(false);
+    setCheckinSplit(false);
+    const w = ssgWindowRef.current;
+    ssgWindowRef.current = null;
+    try { if (w && !w.closed) w.close(); } catch { /* the trainer already closed it */ }
+  };
   const [checkinCopied, setCheckinCopied]              = useState(false);
   // 'class': the class-wide Manual Attendance QR (top card; the clock picks the session).
   // 'session': the QR of the selected session tab.
@@ -438,7 +448,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     if (!checkinZoom && !checkinOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (checkinZoom) { setCheckinZoom(false); setCheckinSplit(false); } else setCheckinOpen(false);
+      if (checkinZoom) closeCheckinZoom(); else setCheckinOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1579,11 +1589,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
     const top = scr.availTop ?? 0;
     const width = Math.floor(scr.availWidth / 2);
     const height = scr.availHeight;
-    // Opened blank first so the SSG page gets no handle on this one (opener cleared), then sent to SSG.
-    const win = window.open('about:blank', 'ssg-e-attendance', `popup=yes,left=${left},top=${top},width=${width},height=${height}`);
+    // The opener link is kept on purpose: clearing it (win.opener = null) stops this page from
+    // closing the window later, and closing the Manual Attendance view must close SSG's window too.
+    const win = window.open(ssgPageUrl, 'ssg-e-attendance', `popup=yes,left=${left},top=${top},width=${width},height=${height}`);
+    ssgWindowRef.current = win;
     if (win) {
-      try { win.opener = null; } catch { /* already cross-origin */ }
-      win.location.href = ssgPageUrl;
       win.focus();
     }
     setSsgWindowBlocked(!win);
@@ -3249,12 +3259,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           role="dialog"
           aria-modal="true"
           aria-label="Manual Attendance QR code full screen"
-          onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+          onClick={closeCheckinZoom}
           className="fixed inset-0 z-[60] bg-background/90 backdrop-blur-sm flex cursor-zoom-out"
         >
           <button
             type="button"
-            onClick={() => { setCheckinZoom(false); setCheckinSplit(false); }}
+            onClick={closeCheckinZoom}
             className="absolute top-4 right-4 z-10 p-2 rounded-full border-2 border-strong bg-surface text-on-surface hover:bg-surface-hover transition-colors"
             aria-label="Close full screen QR code"
           >
