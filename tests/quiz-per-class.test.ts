@@ -271,7 +271,7 @@ test('class-quiz-results: an assigned trainer or staff gets learners x quizzes f
   const res = await call('pages/api/trainer/class-quiz-results.ts', { method: 'GET', user: TRAINER, query: { courseRunUuid: RUN } });
   assert.equal(res.statusCode, 200);
   const d = res.body.data;
-  assert.deepEqual(d.quizzes, [{ id: QUIZ.id, title: 'Topic 1 check', topic: 'Topic 1: OpenAI LLM', questionCount: 2 }]);
+  assert.deepEqual(d.quizzes, [{ id: QUIZ.id, title: 'Topic 1 check', topic: 'Topic 1: OpenAI LLM', questionCount: 2, removed: false }]);
   assert.deepEqual(d.learners.map((l: any) => l.name), ['Adam Lim', 'Zara Tan']);
   assert.deepEqual(d.learners[0].results, {}, 'not attempted');
   assert.deepEqual(d.learners[1].results[QUIZ.id], { bestScore: 2, bestTotal: 2, lastScore: 1, lastTotal: 2, attempts: 2, lastAt: '2026-12-01T03:00:00Z' });

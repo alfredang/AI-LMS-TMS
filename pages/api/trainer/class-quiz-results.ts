@@ -4,7 +4,7 @@ import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { UUID_RE } from '../../../lib/quiz/quizRules';
+import { UUID_RE, removedQuizColumns } from '../../../lib/quiz/quizRules';
 import { ensureQuizAttemptClassColumn } from '../../../lib/quiz/quizAttemptClass';
 
 export interface QuizCell {
@@ -20,7 +20,8 @@ export interface QuizCell {
  * GET ?courseRunUuid= → the quiz scores of one class for the class page's Quiz Results
  * section: every learner in the class (classMemberSql) × every quiz on the course (in
  * Lesson order), with the best score, last score, number of attempts and the time of the
- * last attempt. Only attempts taken in this class count. Same access as Course Feedback:
+ * last attempt. Only attempts taken in this class count. A quiz removed from the course keeps
+ * its column while this class has attempts on it (`removed: true`). Same access as Course Feedback:
  * staff, or a trainer assigned to the class.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -60,6 +61,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         title: String(rl.title || 'Quiz'),
         topic: order.get(rl.topicId)?.topic || '',
         questionCount: Array.isArray(rl.questions) ? rl.questions.length : 0,
+        removed: false,
       }));
 
     await ensureClassMembershipTables();
@@ -89,6 +91,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         [runUuid]
       ),
     ]);
+
+    // A quiz score is never lost (user rule, 2026-12-10): attempts on a quiz that is no longer on the
+    // course (removed from the Lesson, or re-pushed under a new id) still show, after the current quizzes.
+    const removedQuizzes = removedQuizColumns(quizzes.map(q => q.id), attemptRows.rows);
+    quizzes.push(...removedQuizzes);
 
     const byLearner = new Map<string, Record<string, QuizCell>>();
     for (const a of attemptRows.rows) {

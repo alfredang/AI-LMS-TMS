@@ -102,3 +102,29 @@ export function findQuiz(resourceLinks: unknown, quizId: string): any | null {
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Columns for quizzes this class attempted that are no longer on the course, in first-attempt order.
+ * The quiz definition is gone, so the title comes from the id ("quiz-t4" → "Topic 4 quiz") and the
+ * question count from the largest total an attempt was marked out of.
+ */
+export function removedQuizColumns(
+  currentIds: string[],
+  attempts: Array<{ quiz_id: string; best_total: number; last_total: number; last_at: string | Date }>
+) {
+  const known = new Set(currentIds);
+  const cols = new Map<string, { total: number; first: number }>();
+  for (const a of attempts) {
+    if (!a.quiz_id || known.has(a.quiz_id)) continue;
+    const at = new Date(a.last_at).getTime() || 0;
+    const prev = cols.get(a.quiz_id);
+    const total = Math.max(Number(a.best_total) || 0, Number(a.last_total) || 0, prev?.total || 0);
+    cols.set(a.quiz_id, { total, first: Math.min(prev?.first ?? at, at) });
+  }
+  return Array.from(cols.entries())
+    .sort((a, b) => a[1].first - b[1].first || a[0].localeCompare(b[0]))
+    .map(([id, c]) => {
+      const n = /^quiz-t(\d+)$/i.exec(id)?.[1];
+      return { id, title: n ? `Topic ${n} quiz` : `Quiz ${id}`, topic: '', questionCount: c.total, removed: true };
+    });
+}

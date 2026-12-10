@@ -16,7 +16,7 @@ interface QuizCell {
 interface QuizResultsData {
   classId: string;
   title: string;
-  quizzes: Array<{ id: string; title: string; topic: string; questionCount: number }>;
+  quizzes: Array<{ id: string; title: string; topic: string; questionCount: number; removed?: boolean }>;
   learners: Array<{ userId: string; name: string; results: Record<string, QuizCell> }>;
 }
 
@@ -141,6 +141,9 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
               <p className="text-xs text-on-surface-secondary">
                 {taken} of {data.learners.length} learner{data.learners.length === 1 ? ' has' : 's have'} taken a quiz. Ranked by the total of best scores, shown as a percentage of all quiz points; hover a score for the last score and attempts.
               </p>
+              {data.quizzes.some(q => q.removed) && (
+                <p className="text-xs text-on-surface-secondary">* No longer in the Lesson; this class's scores on it are kept.</p>
+              )}
               <div className="overflow-x-auto rounded-xl border border-default">
                 <table className="text-sm">
                   <thead className="bg-surface-elevated">
@@ -148,8 +151,8 @@ export const ClassQuizResultsSection: React.FC<{ courseRunUuid: string }> = ({ c
                       <th className="px-2 py-1.5 text-center font-semibold text-on-surface w-8">#</th>
                       <th className="px-2 py-1.5 text-left font-semibold text-on-surface whitespace-nowrap">Learner</th>
                       {data.quizzes.map((q, i) => (
-                        <th key={q.id} className="px-2 py-1.5 text-center font-semibold text-on-surface whitespace-nowrap" title={`${q.title} · ${q.questionCount} questions`}>
-                          {labels[i]}
+                        <th key={q.id} className="px-2 py-1.5 text-center font-semibold text-on-surface whitespace-nowrap" title={`${q.title} · ${q.questionCount} questions${q.removed ? ' · no longer in the Lesson' : ''}`}>
+                          {labels[i]}{q.removed ? '*' : ''}
                         </th>
                       ))}
                       <th className="px-2 py-1.5 text-center font-semibold text-on-surface whitespace-nowrap">Total</th>
