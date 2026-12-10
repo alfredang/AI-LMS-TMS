@@ -6,13 +6,29 @@ import { TRAQOM_SURVEY_URL } from '../../lib/traqom/scanLink';
 // PUBLIC page behind the class's TRAQOM Survey QR code (lib/traqom/scan.ts). It ticks TQ on the
 // trainer's grading roster for the learner who scanned it, then redirects to the SSG TRAQOM survey.
 // A learner who opens it from the phone app is recognised by the signed ticket (?k=) in the app's
-// link, and one signed in to the LMS on this phone by their session; anyone else enters the email
-// they registered with once (remembered on the phone for the next class).
+// link, one signed in to the LMS on this phone by their session, and one who checked in for digital
+// attendance on this phone by the email/phone that check-in remembers (lmsCheckinProfiles, written
+// by pages/checkin/[token].tsx, the same source the Course Feedback form fills in from). Only when
+// none of these finds them do they enter the email they registered with (remembered for next time).
 
 const FALLBACK_SURVEY_URL = TRAQOM_SURVEY_URL;
 const EMAIL_KEY = 'traqom_scan_email';
 
 interface CourseInfo { title: string; courseRunId: string }
+interface Checkin { email: string; phone: string }
+
+const CHECKIN_STORE = 'lmsCheckinProfiles';
+/** The learner check-ins this phone remembers, newest first (trainer check-ins left out). */
+const phoneCheckins = (): Checkin[] => {
+  try {
+    const list = JSON.parse(window.localStorage.getItem(CHECKIN_STORE) || '[]');
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((x: any) => x && x.role !== 'trainer' && (x.email || x.phone))
+      .slice(0, 5)
+      .map((x: any) => ({ email: String(x.email || ''), phone: String(x.phone || '') }));
+  } catch { return []; }
+};
 
 export default function TraqomScanPage() {
   const router = useRouter();
@@ -27,6 +43,7 @@ export default function TraqomScanPage() {
   const [notFound, setNotFound] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const started = useRef(false);
+  const checkins = useRef<Checkin[]>([]);
 
   const goToSurvey = (url = surveyUrl) => {
     setRedirecting(true);
@@ -37,14 +54,20 @@ export default function TraqomScanPage() {
     const res = await fetch('/api/public/traqom-scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ run: runId, k: ticket || undefined, email: emailToTry || undefined }),
+      body: JSON.stringify({
+        run: runId,
+        k: ticket || undefined,
+        email: emailToTry || undefined,
+        checkins: checkins.current.length ? checkins.current : undefined,
+      }),
     });
     const j = await res.json().catch(() => ({}));
     if (j.surveyUrl) setSurveyUrl(j.surveyUrl);
     return j as { success?: boolean; recorded?: boolean; error?: string; surveyUrl?: string };
   };
 
-  // First try without asking: the LMS session on this phone, or the email saved from a past scan.
+  // First try without asking: the app ticket, the LMS session on this phone, the email saved from a
+  // past scan, or the phone's attendance check-in.
   useEffect(() => {
     if (!runId || started.current) return;
     started.current = true;
@@ -56,9 +79,10 @@ export default function TraqomScanPage() {
         setCourse(info.course);
         let saved = '';
         try { saved = window.localStorage.getItem(EMAIL_KEY) || ''; } catch { /* private mode */ }
-        setEmail(saved);
+        checkins.current = phoneCheckins();
+        setEmail(saved || checkins.current.find(c => c.email)?.email || '');
         const hasSession = (() => { try { return !!window.localStorage.getItem('auth_token'); } catch { return false; } })();
-        if (ticket || hasSession || saved) {
+        if (ticket || hasSession || saved || checkins.current.length) {
           const j = await record(saved);
           if (j.recorded) { goToSurvey(j.surveyUrl || info.surveyUrl); return; }
         }
