@@ -18,6 +18,8 @@ Same codebase deployed for multiple tenants on **Coolify** (self-hosted, not Ver
 
 **Scan `git status` at session start.** If pre-existing modified/untracked files relate to the current task, surface them and ask whether to include in the commit. Silently leaving them caused real prod drift (Payroll role broke on live because dependent files were never committed). Untracked files imported by tracked files will fail the live build.
 
+**Always ask to commit when a change is done (user rule, 2026-12-10).** After a change is built and tested, end the turn by asking the user directly whether to commit and push it to `main`, and say plainly that it is not live until then. Never leave finished work uncommitted without that question. 2026-12-10: the Past Attendance table was finished and tested but left uncommitted, so the user found the old page on live.
+
 **Test on localhost before pushing.** DB migrations: throwaway Postgres (`docker run --rm postgres:17-alpine`), load `database/01-schema.sql`, apply, diff, run twice for idempotency. UI: `npm run dev` and exercise it.
 
 **"Live ≠ localhost":** check `git status` and `git log origin/main..HEAD` first — usually uncommitted/unpushed work, not a runtime bug.
