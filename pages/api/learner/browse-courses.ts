@@ -5,7 +5,7 @@ import { loadBrowseCourses } from '@lib/learner/browseCourses';
 /**
  * GET /api/learner/browse-courses
  * Active WSQ / CASL / IBF courses with their upcoming SSG course runs, plus the
- * caller's favourites, started/attended courses and KPIs. The learner is always
+ * caller's favourites, upcoming/attended courses and KPIs. The learner is always
  * the signed-in user (never a query parameter).
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {

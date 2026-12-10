@@ -56,10 +56,11 @@ interface BrowseCourse {
   isFavourite: boolean;
   started: boolean;
   attended: boolean;
+  upcoming: boolean;
   upcomingRuns: BrowseCourseRun[];
 }
 
-type Tab = 'all' | 'favourites' | 'started' | 'attended';
+type Tab = 'all' | 'favourites' | 'upcoming' | 'attended';
 type SortKey = 'code' | 'title' | 'nextRun';
 
 const PAGE_SIZE = 20;
@@ -118,9 +119,10 @@ const FundingPills: React.FC<{ course: BrowseCourse }> = ({ course }) => {
 };
 
 const StatusChip: React.FC<{ course: BrowseCourse }> = ({ course }) =>
-  course.attended ? <span className="chip chip-success">Attended</span>
-    : course.started ? <span className="chip chip-info">Started</span>
-      : null;
+  course.upcoming ? <span className="chip chip-info">Upcoming</span>
+    : course.attended ? <span className="chip chip-success">Attended</span>
+      : course.started ? <span className="chip chip-info">Started</span>
+        : null;
 
 // One height and one border for every action button, so they line up.
 const ACTION_BTN = 'btn h-9 border text-sm whitespace-nowrap';
@@ -164,7 +166,7 @@ const BrowseCoursesView: React.FC = () => {
   }, [notice]);
 
   const kpis = useMemo(() => ({
-    started: courses.filter(c => c.started).length,
+    upcoming: courses.filter(c => c.upcoming).length,
     attended: courses.filter(c => c.attended).length,
     favourites: courses.filter(c => c.isFavourite).length,
     active: courses.filter(c => c.active).length,
@@ -172,7 +174,7 @@ const BrowseCoursesView: React.FC = () => {
 
   const tabCourses = useMemo(() => {
     if (tab === 'favourites') return courses.filter(c => c.isFavourite);
-    if (tab === 'started') return courses.filter(c => c.started);
+    if (tab === 'upcoming') return courses.filter(c => c.upcoming);
     if (tab === 'attended') return courses.filter(c => c.attended);
     return courses.filter(c => c.active);
   }, [courses, tab]);
@@ -268,7 +270,7 @@ const BrowseCoursesView: React.FC = () => {
   const shown = filtered.slice(0, visible);
   const emptyMessage =
     tab === 'favourites' && kpis.favourites === 0 ? 'No favourites yet. Tap ☆ Favourite on any course to save it here.'
-      : tab === 'started' && kpis.started === 0 ? 'You have not started a course yet.'
+      : tab === 'upcoming' && kpis.upcoming === 0 ? 'You have no upcoming classes.'
         : tab === 'attended' && kpis.attended === 0 ? 'You have not attended a course yet.'
           : 'No courses match your search.';
 
@@ -284,8 +286,8 @@ const BrowseCoursesView: React.FC = () => {
       {/* KPI cards */}
       <div className="grid grid-cols-3 gap-2 sm:gap-4">
         <Card className="p-3 sm:p-6 text-center">
-          <p className="text-2xl sm:text-4xl font-bold text-primary">{kpis.started}</p>
-          <p className="text-xs sm:text-base text-on-surface-secondary mt-1">Courses Started</p>
+          <p className="text-2xl sm:text-4xl font-bold text-primary">{kpis.upcoming}</p>
+          <p className="text-xs sm:text-base text-on-surface-secondary mt-1">Upcoming Courses</p>
         </Card>
         <Card className="p-3 sm:p-6 text-center">
           <p className="text-2xl sm:text-4xl font-bold text-success">{kpis.attended}</p>
@@ -293,7 +295,7 @@ const BrowseCoursesView: React.FC = () => {
         </Card>
         <Card className="p-3 sm:p-6 text-center">
           <p className="text-2xl sm:text-4xl font-bold text-warning">{kpis.favourites}</p>
-          <p className="text-xs sm:text-base text-on-surface-secondary mt-1">Favourites</p>
+          <p className="text-xs sm:text-base text-on-surface-secondary mt-1">Favorite Courses</p>
         </Card>
       </div>
 
@@ -303,7 +305,7 @@ const BrowseCoursesView: React.FC = () => {
           {([
             { key: 'all' as const, label: `All Courses (${kpis.active})` },
             { key: 'favourites' as const, label: 'Favourites' },
-            { key: 'started' as const, label: 'Started' },
+            { key: 'upcoming' as const, label: 'Upcoming' },
             { key: 'attended' as const, label: 'Attended' },
           ]).map(t => (
             <button key={t.key} type="button" onClick={() => setTab(t.key)} aria-pressed={tab === t.key} className={tabBtn(tab === t.key)}>
@@ -431,7 +433,7 @@ const BrowseCoursesView: React.FC = () => {
                               {validity.state === 'expired' && ' (expired)'}{validity.state === 'expiring' && ' (ends soon)'}
                             </span>
                           )]] : []),
-                          ...((course.attended || course.started) ? [['My Status', <StatusChip key="v" course={course} />]] : []),
+                          ...((course.upcoming || course.attended || course.started) ? [['My Status', <StatusChip key="v" course={course} />]] : []),
                         ].map(([label, value]) => (
                           <div key={label as string} className="grid grid-cols-[7.5rem_1fr] items-baseline gap-3 border-b border-default py-1.5 last:border-b-0">
                             <dt className="font-semibold text-muted">{label}</dt>

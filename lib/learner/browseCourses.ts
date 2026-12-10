@@ -77,12 +77,14 @@ export interface BrowseCourse {
   isFavourite: boolean;
   started: boolean;
   attended: boolean;
+  /** The learner is in a class of this course that has not ended yet (today's and in-progress classes count). */
+  upcoming: boolean;
   upcomingRuns: BrowseCourseRun[];
 }
 
 export interface BrowseCoursesResult {
   courses: BrowseCourse[];
-  kpis: { attended: number; started: number; favourites: number; activeCourses: number };
+  kpis: { upcoming: number; attended: number; started: number; favourites: number; activeCourses: number };
 }
 
 const SGT_TODAY = `(now() AT TIME ZONE 'Asia/Singapore')::date`;
@@ -111,7 +113,8 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
   await Promise.all([ensureCourseFavouriteTable(), ensureClassMembershipTables(), ensureMsfListingTable()]);
 
   // The learner's own classes in these course types: started = the class has
-  // begun, attended = its last day has come. Membership follows classMemberSql.
+  // begun, attended = its last day has come, upcoming = it has not ended yet.
+  // Membership follows classMemberSql.
   const historyCte = `
     my_class AS (
       SELECT e.course_id, cr.id AS run_id, cr.start_date, cr.end_date
@@ -124,7 +127,8 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
     my_course AS (
       SELECT course_id,
              bool_or(start_date IS NOT NULL AND start_date <= ${SGT_TODAY}) AS started,
-             bool_or(end_date IS NOT NULL AND end_date <= ${SGT_TODAY}) AS attended
+             bool_or(end_date IS NOT NULL AND end_date <= ${SGT_TODAY}) AS attended,
+             bool_or(COALESCE(end_date, start_date) >= ${SGT_TODAY}) AS upcoming
         FROM my_class
        GROUP BY course_id
     ),
@@ -157,7 +161,8 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
                  AND COALESCE(c.course_availability_status, '') NOT IN ('', 'expired', 'rejected')))) AS active,
            (f.course_id IS NOT NULL) AS is_favourite,
            COALESCE(mc.started, false) AS started,
-           COALESCE(mc.attended, false) AS attended
+           COALESCE(mc.attended, false) AS attended,
+           COALESCE(mc.upcoming, false) AS upcoming
       FROM course c
       LEFT JOIN upcoming u ON u.course_id = c.id
       LEFT JOIN my_fav f ON f.course_id = c.id
@@ -272,6 +277,7 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
       isFavourite: !!c.is_favourite,
       started: !!c.started,
       attended: !!c.attended,
+      upcoming: !!c.upcoming,
       upcomingRuns: runsByCourse.get(c.id) || [],
     };
   });
@@ -279,6 +285,7 @@ export async function loadBrowseCourses(userId: string | null): Promise<BrowseCo
   return {
     courses,
     kpis: {
+      upcoming: courses.filter((c) => c.upcoming).length,
       attended: courses.filter((c) => c.attended).length,
       started: courses.filter((c) => c.started).length,
       favourites: courses.filter((c) => c.isFavourite).length,
