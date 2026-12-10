@@ -10,6 +10,7 @@ import { getMmsRuntimeConfig, loadMmsRuntimeConfig } from './runtimeConfig';
 import { assertAutomaticSyncOpen, automaticSyncUntil } from './syncWindow';
 import { masterListSources } from './masterList';
 import { reconcileMmsRegistrations } from './reverseRegistration';
+import { calendarOwnedCourse } from './calendarOwnership';
 export const mmsSyncEnabled = (): boolean => getMmsRuntimeConfig().enabled;
 let schemaReady: Promise<void> | undefined;
 export function requireSyncEnabled(): void {
@@ -39,6 +40,7 @@ function configuration(): {
 }
 async function register(source: SourceRecord): Promise<void> {
     assertNonFunded(source.course_code);
+    if (calendarOwnedCourse(source.course_code)) throw new MmsSyncError('MMS Google Calendar owns this course.', 'calendar_owned');
     if (!courseAllowed(source.course_code))
         throw new MmsSyncError('Course is outside the configured pilot allowlist.', 'outside_pilot');
     await pool.query(`INSERT INTO mms_sync_source(source_run_key,course_code,calendar_id,event_ids,tms_run_uuid,masterlist_class_id,operational_run_id,masterlist_class_ids)
@@ -56,6 +58,7 @@ async function register(source: SourceRecord): Promise<void> {
 }
 async function currentEligibility(source: SourceRecord, _requireApproval = true): Promise<void> {
     assertNonFunded(source.course_code);
+    if (calendarOwnedCourse(source.course_code)) throw new MmsSyncError('MMS Google Calendar owns this course.', 'calendar_owned');
     if (!source.masterlist_class_id) throw new MmsSyncError('Only saved Master List classes can synchronize to MMS.', 'masterlist_required');
     const saved = (await pool.query('SELECT 1 FROM masterlist_table WHERE class_id=ANY($1::uuid[]) LIMIT 1', [source.masterlist_class_ids?.length ? source.masterlist_class_ids : [source.masterlist_class_id]])).rows;
     if (!saved.length) throw new MmsSyncError('Master List class no longer exists.', 'masterlist_required');
@@ -193,6 +196,10 @@ export async function processJobs(limit = 20, sourceKey: string | null = null): 
                 continue;
             }
             const source = (await db.query('SELECT * FROM mms_sync_source WHERE source_run_key=$1', [job.source_run_key])).rows[0] as SourceRecord;
+            if (calendarOwnedCourse(source.course_code)) {
+                await db.query("UPDATE mms_sync_job SET state='cancelled',last_error='MMS Google Calendar now owns this course',leased_at=NULL,updated_at=now() WHERE id=$1", [job.id]);
+                continue;
+            }
             if (!source.masterlist_class_id) {
                 await db.query("UPDATE mms_sync_job SET state='cancelled',last_error='Source no longer represents a saved Master List class',leased_at=NULL,updated_at=now() WHERE id=$1", [job.id]);
                 continue;

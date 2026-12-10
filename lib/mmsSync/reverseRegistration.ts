@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { SourceRecord } from './source';
 import { assertNonFunded } from './contract';
+import { calendarOwnedCourse } from './calendarOwnership';
 
 /** Merge native MMS registrations into the existing operational Master List.
  * Email/class matching makes retries safe even after the UI replaces row IDs.
@@ -9,6 +10,7 @@ import { assertNonFunded } from './contract';
 export async function reconcileMmsRegistrations(db: Pool, source: SourceRecord, registrations: unknown[]): Promise<{ added: number; existing: number; pending: number }> {
     assertNonFunded(source.course_code);
     const counts = { added: 0, existing: 0, pending: 0 };
+    if (calendarOwnedCourse(source.course_code)) return counts;
     if (!source.masterlist_class_id) return counts;
     if (!Array.isArray(registrations) || registrations.length > 10000) throw new Error('Invalid MMS registration response.');
     const client = await db.connect();

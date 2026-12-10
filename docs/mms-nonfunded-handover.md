@@ -1,5 +1,17 @@
 # Non-funded MMS handover
 
+## Optional direct Calendar ownership — 10 December 2026
+
+The MMS direct Calendar reader is documented in the sibling repository at
+ai-mms/docs/calendar-to-mms-class-sync.md. Its preview and apply settings default
+off. After the reviewed pilot applies in MMS, configure this TMS instance with
+MMS_CALENDAR_OWNED_COURSES=C1063 (or the reviewed list; C* for full cutover).
+This scope stops snapshot delivery, reverse registration copying and legacy
+handover access messages for those courses. MMS retains applicant registrations.
+Explicitly identified Calendar events stop creating new Master List rows;
+existing rows remain. The previous flow below stays active for courses outside
+the cutover scope. Production activation has not been performed.
+
 ## Current: continuous Master List synchronization — 9 December 2026
 
 This section supersedes the readiness, Calendar discovery, pilot-start and three-hour closure rules below for LMS synchronization. The LMS sends version 2 snapshots for existing Master List classes only. Calendar is neither queried nor used to discover a course, resolve participants, or approve a class. Existing Calendar identifiers are metadata only.

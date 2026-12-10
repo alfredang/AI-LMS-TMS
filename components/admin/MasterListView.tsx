@@ -1155,6 +1155,7 @@ const ClassBlock: React.FC<ClassBlockProps> = ({
   const handleImportTrainees = async () => {
     try {
       const params = new URLSearchParams({ course_title: classRun.courseTitle });
+      if (classRun.courseCode) params.set('course_code', classRun.courseCode);
       if (selectedDate) params.set('list_date', selectedDate);
       if (classRun.courseRunNo) params.set('course_run_no', classRun.courseRunNo);
       if (classRun.calendarEventId) params.set('calendar_event_id', classRun.calendarEventId);

@@ -1,5 +1,6 @@
 import { assertNonFunded, MmsSyncError, normalizeCode, type RunSnapshot, type SyncPerson } from './contract';
 import { getMmsRuntimeConfig } from './runtimeConfig';
+import { calendarOwnedCourse } from './calendarOwnership';
 import {
     DEFAULT_MMS_ACCESS_EMAIL_BODY,
     DEFAULT_MMS_ACCESS_EMAIL_SUBJECT,
@@ -68,6 +69,7 @@ export function participantUrls(result: any, origin = getMmsRuntimeConfig().publ
 export function accessContext(code: unknown, source: any, dirty: boolean, origin?: string): AccessContext {
     const normalized = normalizeCode(code);
     if (normalized.startsWith('TGS')) return { platform: 'tms', state: 'legacy' };
+    if (calendarOwnedCourse(normalized)) return { platform: 'review', state: 'pending', reason: 'This class is managed directly in MMS through Google Calendar. Use MMS for current access.' };
     if (!normalized) return { platform: 'review', state: 'pending', reason: 'Course code needs review.' };
     if (!source?.approved_at || source.delivery_platform === 'tms') return { platform: 'tms', state: 'legacy' };
     const pending: AccessContext = { platform: 'mms', state: 'pending', source_run_key: source.source_run_key, reason: 'MMS access is awaiting a current, ready handover.' };

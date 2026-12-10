@@ -4,6 +4,7 @@ import { accessMessage, recipients, withApproval, type AccessContext } from './a
 import { getAccessContext } from './accessContext';
 import { MmsSyncError, snapshotHash } from './contract';
 import { buildSnapshot } from './source';
+import { calendarOwnedCourse } from './calendarOwnership';
 import { emailService } from '../services/emailService';
 import { getMmsRuntimeConfig, loadMmsRuntimeConfig } from './runtimeConfig';
 import {
@@ -56,6 +57,10 @@ export async function recoverAccessNotifications(sourceKey: string | null = null
         AND (s.auto_sync_until IS NULL OR s.auto_sync_until<=now()) AND ($1::text IS NULL OR s.source_run_key=$1)`, [sourceKey]);
     const sources = (await pool.query(`SELECT * FROM mms_sync_source WHERE approved_at IS NOT NULL AND auto_sync_until>now() AND ($1::text IS NULL OR source_run_key=$1)`, [sourceKey])).rows;
     for (const source of sources) {
+        if (calendarOwnedCourse(source.course_code)) {
+            await pool.query("UPDATE mms_access_notification SET state='cancelled',last_error='MMS Google Calendar now owns class access',updated_at=now() WHERE source_run_key=$1 AND state IN ('pending','failed')", [source.source_run_key]);
+            continue;
+        }
         const people = source.delivery_platform === 'mms' && source.snapshot ? recipients(source.snapshot) : [];
         const pending = (await pool.query("SELECT id,person_id,role,email FROM mms_access_notification WHERE source_run_key=$1 AND state IN ('pending','failed')", [source.source_run_key])).rows;
         for (const row of pending) if (!people.some(p => p.source_id === row.person_id && p.role === row.role && p.email === row.email))

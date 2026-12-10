@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { assertNonFunded, dateInSingapore, sessionKey, validateSnapshot, MmsSyncError, type RunSnapshot, type SyncPerson, type SyncSession, type SyncTrainer } from './contract';
 import type { SourceRecord } from './source';
 import { getMmsRuntimeConfig } from './runtimeConfig';
+import { calendarOwnedCourse } from './calendarOwnership';
 
 const text = (v: unknown) => v instanceof Date ? dateInSingapore(v.toISOString()) : String(v ?? '').trim();
 const emailValid = (v: string) => v.length <= 128 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
@@ -55,6 +56,7 @@ export async function masterListSources(db: Pool, options: { persistCodes?: bool
         }
         if (!code) { options.exceptions?.push({ masterlist_class_id: row.class_id, reason: 'Master List class needs a course code; no unique LMS catalogue match exists.' }); continue; }
         try { code = assertNonFunded(code); } catch { continue; }
+        if (calendarOwnedCourse(code)) continue;
         const dates = masterListDates(row);
         if (dates.length && dates[dates.length - 1] < today) continue;
         if (options.persistCodes !== false && row.course_code !== code) await db.query('UPDATE masterlist_table SET course_code=$2 WHERE id=$1', [row.id, code]);

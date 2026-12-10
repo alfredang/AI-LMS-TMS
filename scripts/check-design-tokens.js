@@ -54,7 +54,7 @@ const files = DIRS.flatMap(d => walk(path.join(ROOT, d), []));
 const current = {};
 for (const f of files) {
   const n = count(f);
-  if (n) current[path.relative(ROOT, f)] = n;
+  if (n) current[path.relative(ROOT, f).split(path.sep).join('/')] = n;
 }
 
 if (process.argv.includes('--update')) {

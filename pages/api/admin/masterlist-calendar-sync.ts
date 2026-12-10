@@ -4,6 +4,7 @@ import { google } from 'googleapis';
 import pool from '../../../lib/db';
 import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
 import { getLocalYMD } from '../../../lib/dateHelpers';
+import { calendarEventOwnedByMms } from '../../../lib/mmsSync/calendarOwnership';
 
 type ClassTabType =
   | 'virtual'
@@ -367,7 +368,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // Use all calendar events — this is a dedicated training calendar so every
     // event is a class. Filter out events with no title or that are cancelled.
+    // Keep MMS-owned events in the orphan/dedup inventory so historical Master List
+    // rows are retained. Skip only their creation; MMS now imports them directly.
     const events = allItems.filter(e => (e.summary || '').trim() && e.status !== 'cancelled');
+    const mmsOwnedEventIds = new Set(events.filter(e => calendarEventOwnedByMms(e.description)).map(e => e.id));
 
     if (events.length === 0) {
       return res.status(200).json({ success: true, added: 0, skipped: 0 });
@@ -572,6 +576,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
       for (let i = 0; i < run.length; i++) {
         const { listDate, evtId, evtIdBase, baseTitle, classType, location } = run[i];
+        if (mmsOwnedEventIds.has(evtId)) { skipped++; continue; }
 
         // Use the stripped Google Calendar title directly — no "Day N -" / "ONE DAY -"
         // prefix is added. The entry_date column carries the actual class date(s).

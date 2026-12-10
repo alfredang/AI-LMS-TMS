@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { google } from 'googleapis';
 import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
+import { calendarOwnedCourse, calendarEventOwnedByMms } from '../../../lib/mmsSync/calendarOwnership';
 
 /**
  * GET /api/admin/masterlist-learner-lookup
@@ -29,6 +30,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   const { course_title, list_date, course_run_no, calendar_event_id } =
     req.query as Record<string, string>;
+  if (calendarOwnedCourse(req.query.course_code)) return res.json({ success: true, data: [], trainer: null, source: 'mms_calendar' });
 
   if (!course_title && !calendar_event_id) {
     return res.status(400).json({ success: false, error: 'course_title or calendar_event_id is required' });
@@ -164,6 +166,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
 
           const evtRes = await calendar.events.get({ calendarId, eventId: googleEventId });
+          if (calendarEventOwnedByMms(evtRes.data.description)) return res.json({ success: true, data: [], trainer: null, source: 'mms_calendar' });
           const EXCLUDED_EMAILS = new Set<string>();
           // Include ALL guests regardless of responseStatus (accepted/declined/tentative/needsAction)
           const attendees: string[] = (evtRes.data.attendees || [])

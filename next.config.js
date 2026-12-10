@@ -20,6 +20,7 @@ const COMMIT_HASH = (() => {
 const nextConfig = {
   reactStrictMode: true,
   output: 'standalone',
+  outputFileTracingRoot: __dirname,
   // This runtime OAuth secret must be mounted on the server, never copied into
   // a standalone artifact by Next's filesystem tracer during a local build.
   outputFileTracingExcludes: {
