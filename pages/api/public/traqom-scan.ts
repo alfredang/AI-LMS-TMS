@@ -3,7 +3,8 @@ import { limited } from '../../../lib/android/auth';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { getTraqomRun, recordTraqomScan, TRAQOM_SURVEY_URL } from '../../../lib/traqom/scan';
 import { readTraqomTicket } from '../../../lib/traqom/scanTicket';
-import { findRosterPerson, loadRoster } from '../../../lib/attendance/checkin';
+import { findRosterPerson, loadRoster, type RosterPerson } from '../../../lib/attendance/checkin';
+import { namesMatch } from '../../../lib/feedback/feedbackMatch';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -13,13 +14,14 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * The link carries the class's unguessable UUID.
  *
  * GET  ?run=            → the class shown on the page and the survey URL
- * POST { run, k?, email?, checkins? } → tick TQ for the learner, then the page redirects to the
+ * POST { run, k?, email?, name?, checkins? } → tick TQ for the learner, then the page redirects to the
  *                         survey. The learner is found by the signed ticket `k` in the link the
  *                         phone app opens (lib/traqom/scanTicket.ts), else by their LMS session on
  *                         the phone (Bearer token, sent by lib/clientAuthFetch), else by the email
  *                         typed or saved, else by the digital-attendance check-ins this phone made
  *                         (`checkins`: the email/phone pairs pages/checkin/[token].tsx remembers),
- *                         matched to the class roster like Course Feedback (findRosterPerson).
+ *                         matched to the class roster like Course Feedback (findRosterPerson),
+ *                         else by a name (typed or from the check-in) that fits exactly one learner.
  *
  * Only ever sets TQ on (never off), never returns anything about other learners, and is rate
  * limited per IP (generous: the class shares the venue Wi-Fi) and per email.
@@ -73,6 +75,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const checkins = readCheckins(req.body?.checkins);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
 
     const ticketUser = readTraqomTicket(req.body?.k, runUuid);
     let matched = 0;
@@ -82,14 +85,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // The roster also knows the learner by their SSG enrolment email and their phone, so a typed
     // email that is not the enrolment's, or the phone's own check-in, still finds them.
     const tries = [...(email ? [{ email, phone: null }] : []), ...checkins];
-    if (!matched && tries.length) {
+    if (!matched && (tries.length || name)) {
       const roster = await loadRoster(runUuid, run.courseRunId);
+      const tick = async (person: RosterPerson | null) => {
+        if (!person) return 0;
+        let n = 0;
+        if (person.userId) n = await recordTraqomScan(runUuid, { userId: person.userId });
+        if (!n && person.email) n = await recordTraqomScan(runUuid, { email: person.email });
+        return n;
+      };
       for (const who of tries) {
-        const person = findRosterPerson(roster, who);
-        if (!person) continue;
-        if (person.userId) matched = await recordTraqomScan(runUuid, { userId: person.userId });
-        if (!matched && person.email) matched = await recordTraqomScan(runUuid, { email: person.email });
+        matched = await tick(findRosterPerson(roster, who));
         if (matched) break;
+      }
+      // Last: the name, when it fits exactly one learner on the class ("Beng Nah Seah" = SEAH BENG NAH).
+      if (!matched && name) {
+        const hits = roster.filter(p => namesMatch(p.name, name));
+        if (hits.length === 1) matched = await tick(hits[0]);
       }
     }
 

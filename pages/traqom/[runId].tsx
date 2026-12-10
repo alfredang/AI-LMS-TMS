@@ -9,13 +9,15 @@ import { TRAQOM_SURVEY_URL } from '../../lib/traqom/scanLink';
 // link, one signed in to the LMS on this phone by their session, and one who checked in for digital
 // attendance on this phone by the email/phone that check-in remembers (lmsCheckinProfiles, written
 // by pages/checkin/[token].tsx, the same source the Course Feedback form fills in from). Only when
-// none of these finds them do they enter the email they registered with (remembered for next time).
+// none of these finds them does the form show, with their Name and Email already filled in from the
+// check-in or the signed-in account (both remembered on the phone for the next class).
 
 const FALLBACK_SURVEY_URL = TRAQOM_SURVEY_URL;
 const EMAIL_KEY = 'traqom_scan_email';
+const NAME_KEY = 'traqom_scan_name';
 
 interface CourseInfo { title: string; courseRunId: string }
-interface Checkin { email: string; phone: string }
+interface Checkin { name: string; email: string; phone: string }
 
 const CHECKIN_STORE = 'lmsCheckinProfiles';
 /** The learner check-ins this phone remembers, newest first (trainer check-ins left out). */
@@ -24,11 +26,23 @@ const phoneCheckins = (): Checkin[] => {
     const list = JSON.parse(window.localStorage.getItem(CHECKIN_STORE) || '[]');
     if (!Array.isArray(list)) return [];
     return list
-      .filter((x: any) => x && x.role !== 'trainer' && (x.email || x.phone))
+      .filter((x: any) => x && x.role !== 'trainer' && (x.email || x.phone || x.name))
       .slice(0, 5)
-      .map((x: any) => ({ email: String(x.email || ''), phone: String(x.phone || '') }));
+      .map((x: any) => ({ name: String(x.name || '').trim(), email: String(x.email || ''), phone: String(x.phone || '') }));
   } catch { return []; }
 };
+
+/** The account signed in to the LMS on this phone (stored by lib/services/authService.ts), if any. */
+const signedInUser = (): { name: string; email: string } | null => {
+  try {
+    const u = JSON.parse(window.localStorage.getItem('user_data') || 'null');
+    if (!u || typeof u !== 'object') return null;
+    return { name: String(u.name || u.fullName || u.full_name || '').trim(), email: String(u.email || '').trim() };
+  } catch { return null; }
+};
+
+const read = (key: string) => { try { return window.localStorage.getItem(key) || ''; } catch { return ''; } };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function TraqomScanPage() {
   const router = useRouter();
@@ -38,6 +52,7 @@ export default function TraqomScanPage() {
   const [surveyUrl, setSurveyUrl] = useState(FALLBACK_SURVEY_URL);
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -50,7 +65,7 @@ export default function TraqomScanPage() {
     window.location.replace(url);
   };
 
-  const record = async (emailToTry: string) => {
+  const record = async (emailToTry: string, nameToTry = '') => {
     const res = await fetch('/api/public/traqom-scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -58,6 +73,7 @@ export default function TraqomScanPage() {
         run: runId,
         k: ticket || undefined,
         email: emailToTry || undefined,
+        name: nameToTry || undefined,
         checkins: checkins.current.length ? checkins.current : undefined,
       }),
     });
@@ -77,13 +93,18 @@ export default function TraqomScanPage() {
         if (info.surveyUrl) setSurveyUrl(info.surveyUrl);
         if (!info.success) { goToSurvey(info.surveyUrl || FALLBACK_SURVEY_URL); return; }
         setCourse(info.course);
-        let saved = '';
-        try { saved = window.localStorage.getItem(EMAIL_KEY) || ''; } catch { /* private mode */ }
+        const saved = read(EMAIL_KEY);
+        const savedName = read(NAME_KEY);
         checkins.current = phoneCheckins();
-        setEmail(saved || checkins.current.find(c => c.email)?.email || '');
-        const hasSession = (() => { try { return !!window.localStorage.getItem('auth_token'); } catch { return false; } })();
-        if (ticket || hasSession || saved || checkins.current.length) {
-          const j = await record(saved);
+        const me = checkins.current[0];
+        const account = signedInUser();
+        // Fill the form in, in case it is needed: this phone's last TRAQOM scan, else its
+        // attendance check-in, else the LMS account signed in on it.
+        setEmail(saved || checkins.current.find(c => c.email)?.email || account?.email || '');
+        setName(savedName || me?.name || account?.name || '');
+        const hasSession = !!read('auth_token');
+        if (ticket || hasSession || saved || savedName || checkins.current.length) {
+          const j = await record(saved, savedName || me?.name || '');
           if (j.recorded) { goToSurvey(j.surveyUrl || info.surveyUrl); return; }
         }
       } catch { /* fall through to the form */ }
@@ -97,12 +118,17 @@ export default function TraqomScanPage() {
     setError(null);
     setNotFound(false);
     const value = email.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) { setError('Please enter a valid email address.'); return; }
+    const who = name.trim();
+    if (value && !EMAIL_RE.test(value)) { setError('Please enter a valid email address.'); return; }
+    if (!value && !who) { setError('Please enter your name or email.'); return; }
     setBusy(true);
     try {
-      const j = await record(value);
+      const j = await record(value, who);
       if (j.recorded) {
-        try { window.localStorage.setItem(EMAIL_KEY, value); } catch { /* private mode */ }
+        try {
+          if (value) window.localStorage.setItem(EMAIL_KEY, value);
+          if (who) window.localStorage.setItem(NAME_KEY, who);
+        } catch { /* private mode */ }
         goToSurvey(j.surveyUrl);
         return;
       }
@@ -138,8 +164,19 @@ export default function TraqomScanPage() {
             )}
           </div>
           <p className="text-on-surface-secondary text-sm">
-            Enter the email you registered for this class with, so your trainer knows you have done the survey.
+            Check your name and email, so your trainer knows you have done the survey.
           </p>
+          <div>
+            <label htmlFor="traqom-name" className="block text-sm font-medium text-on-surface-secondary mb-1">Name</label>
+            <input
+              id="traqom-name"
+              type="text"
+              autoComplete="name"
+              className="input w-full text-base"
+              value={name}
+              onChange={e => setName(e.target.value)}
+            />
+          </div>
           <div>
             <label htmlFor="traqom-email" className="block text-sm font-medium text-on-surface-secondary mb-1">Email</label>
             <input
@@ -150,13 +187,12 @@ export default function TraqomScanPage() {
               className="input w-full text-base"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              required
             />
           </div>
           {error && <p className="text-danger text-sm">{error}</p>}
           {notFound && (
             <p className="text-warning text-sm">
-              We could not find this email in the class. Check the email you registered with, or continue to the survey anyway.
+              We could not find you in this class. Check the name and email you registered with, or continue to the survey anyway.
             </p>
           )}
           <button type="submit" disabled={busy} className="btn btn-primary w-full disabled:opacity-50">
