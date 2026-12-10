@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLms } from '../../contexts/LmsContext';
 import { Icon, IconName } from '../ui/Icon';
 
@@ -11,8 +11,50 @@ interface PastClass {
   start_date: string;
   end_date: string;
   class_status: string;
+  class_type?: string | null;
   assigned_trainer_name: string;
+  pax?: number | null;
 }
+
+const PAGE_SIZE = 30;
+
+// Compare as YYYY-MM-DD strings in Asia/Singapore so timestamps stored at
+// T16:00:00Z (which is the next calendar day in SGT) line up with what the
+// user sees in the UI.
+const toSgDate = (iso: string | null | undefined): string | null => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Singapore',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find(p => p.type === 'year')?.value;
+  const m = parts.find(p => p.type === 'month')?.value;
+  const day = parts.find(p => p.type === 'day')?.value;
+  return y && m && day ? `${y}-${m}-${day}` : null;
+};
+
+/** dd/mm/yyyy (SGT) for display, '—' when missing. */
+const formatClassDate = (iso: string | null | undefined): string => {
+  const ymd = toSgDate(iso);
+  if (!ymd) return '—';
+  const [y, m, d] = ymd.split('-');
+  return `${d}/${m}/${y}`;
+};
+
+/** Page numbers to show around the current page, with gaps as null. */
+const pageWindow = (page: number, total: number): (number | null)[] => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, page - 1, page, page + 1]);
+  const sorted = Array.from(pages).filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  sorted.forEach((p, i) => {
+    if (i > 0 && p - sorted[i - 1] > 1) out.push(null);
+    out.push(p);
+  });
+  return out;
+};
 
 interface StudentRecord {
   enrolment_id: string;
@@ -63,29 +105,32 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
   const [endDateFrom, setEndDateFrom] = useState('');
   const [endDateTo, setEndDateTo] = useState('');
 
-  const filteredClasses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    // Compare as YYYY-MM-DD strings in Asia/Singapore so timestamps stored at
-    // T16:00:00Z (which is the next calendar day in SGT) line up with what
-    // the user sees in the UI.
-    const toSgDate = (iso: string | null | undefined): string | null => {
-      if (!iso) return null;
-      const d = new Date(iso);
-      if (isNaN(d.getTime())) return null;
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Singapore',
-        year: 'numeric', month: '2-digit', day: '2-digit',
-      }).formatToParts(d);
-      const y = parts.find(p => p.type === 'year')?.value;
-      const m = parts.find(p => p.type === 'month')?.value;
-      const day = parts.find(p => p.type === 'day')?.value;
-      return y && m && day ? `${y}-${m}-${day}` : null;
-    };
+  const [page, setPage] = useState(1);
+  const detailRef = useRef<HTMLDivElement>(null);
 
-    return classes.filter(c => {
-      if (q) {
-        const haystack = `${c.run_id} ${c.run_code} ${c.course_title} ${c.course_code}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
+  // Latest class first: end date, then start date, then run ID, all descending.
+  const sortedClasses = useMemo(() => {
+    const key = (c: PastClass) => `${toSgDate(c.end_date) || ''}|${toSgDate(c.start_date) || ''}`;
+    return [...classes].sort((a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      if (ka !== kb) return ka < kb ? 1 : -1;
+      return String(b.run_code || '').localeCompare(String(a.run_code || ''), undefined, { numeric: true });
+    });
+  }, [classes]);
+
+  const filteredClasses = useMemo(() => {
+    // General search: every word must appear somewhere in the class's row.
+    const terms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+    return sortedClasses.filter(c => {
+      if (terms.length > 0) {
+        const haystack = [
+          c.run_code, c.course_title, c.course_code, c.class_status, c.class_type,
+          c.assigned_trainer_name, formatClassDate(c.start_date), formatClassDate(c.end_date),
+          toSgDate(c.start_date), toSgDate(c.end_date), c.pax != null ? `${c.pax} pax` : '',
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!terms.every(t => haystack.includes(t))) return false;
       }
       const start = toSgDate(c.start_date);
       const end = toSgDate(c.end_date);
@@ -95,14 +140,25 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
       if (endDateTo && (!end || end > endDateTo)) return false;
       return true;
     });
-  }, [classes, searchQuery, startDateFrom, startDateTo, endDateFrom, endDateTo]);
+  }, [sortedClasses, searchQuery, startDateFrom, startDateTo, endDateFrom, endDateTo]);
 
-  // Clear selection if it falls outside the filtered set
+  const totalPages = Math.max(1, Math.ceil(filteredClasses.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageClasses = filteredClasses.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const firstShown = filteredClasses.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const lastShown = Math.min(currentPage * PAGE_SIZE, filteredClasses.length);
+
+  // A new search or date filter starts again at page 1.
+  useEffect(() => { setPage(1); }, [searchQuery, startDateFrom, startDateTo, endDateFrom, endDateTo]);
+
+  const selectClass = (runId: string) => {
+    setSelectedRunId(prev => (prev === runId ? '' : runId));
+  };
+
+  // Bring the attendance into view once a class is picked from the list.
   useEffect(() => {
-    if (selectedRunId && !filteredClasses.some(c => c.run_id === selectedRunId)) {
-      setSelectedRunId('');
-    }
-  }, [filteredClasses, selectedRunId]);
+    if (selectedRunId) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [selectedRunId]);
 
   const hasActiveFilters = !!(searchQuery || startDateFrom || startDateTo || endDateFrom || endDateTo);
   const clearFilters = () => {
@@ -203,8 +259,6 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
 
   const selectedClass = classes.find(c => c.run_id === selectedRunId);
 
-  const filterInputClass = "w-full px-3 py-2 text-sm border border-strong rounded-md dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500";
-
   // Parse SSG/local date strings: handles YYYYMMDD (SSG raw), YYYY-MM-DD,
   // and full ISO. Returns null if unparseable.
   const parseSessionDate = (raw: string | null | undefined): Date | null => {
@@ -224,88 +278,187 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold dark:text-white">Past Attendance</h1>
-      <p className="text-sm text-muted">View attendance records from your completed classes.</p>
+      <h1 className="text-2xl font-bold text-on-surface">Past Attendance</h1>
+      <p className="text-sm text-muted">Your completed classes, latest first. Pick a class to see its attendance records.</p>
 
-      {/* Class Selection */}
+      {/* Completed classes */}
       <div className="bg-surface rounded-lg border border-default shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-default bg-surface-elevated space-y-4">
-          {/* Filters */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
-            <div className="lg:col-span-1">
-              <label className="block text-xs font-medium text-on-surface-secondary mb-1">Search</label>
+          {/* General search */}
+          <div>
+            <label htmlFor="past-class-search" className="label">Search</label>
+            <div className="relative">
+              <Icon name={IconName.Search} className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
               <input
-                type="text"
+                id="past-class-search"
+                type="search"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Run ID, code, course title…"
-                className={filterInputClass}
+                placeholder="Search course title, course code, run ID, date, status…"
+                className="input pl-9"
               />
             </div>
+          </div>
+
+          {/* Date filters */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-medium text-on-surface-secondary mb-1">Start Date From</label>
-              <input type="date" value={startDateFrom} onChange={e => setStartDateFrom(e.target.value)} className={filterInputClass} />
+              <input type="date" value={startDateFrom} onChange={e => setStartDateFrom(e.target.value)} className="input" />
             </div>
             <div>
               <label className="block text-xs font-medium text-on-surface-secondary mb-1">Start Date To</label>
-              <input type="date" value={startDateTo} onChange={e => setStartDateTo(e.target.value)} className={filterInputClass} />
+              <input type="date" value={startDateTo} onChange={e => setStartDateTo(e.target.value)} className="input" />
             </div>
             <div>
               <label className="block text-xs font-medium text-on-surface-secondary mb-1">End Date From</label>
-              <input type="date" value={endDateFrom} onChange={e => setEndDateFrom(e.target.value)} className={filterInputClass} />
+              <input type="date" value={endDateFrom} onChange={e => setEndDateFrom(e.target.value)} className="input" />
             </div>
             <div>
               <label className="block text-xs font-medium text-on-surface-secondary mb-1">End Date To</label>
-              <input type="date" value={endDateTo} onChange={e => setEndDateTo(e.target.value)} className={filterInputClass} />
+              <input type="date" value={endDateTo} onChange={e => setEndDateTo(e.target.value)} className="input" />
             </div>
           </div>
           {hasActiveFilters && (
             <div className="flex items-center justify-between text-xs text-muted">
               <span>{filteredClasses.length} of {classes.length} classes match</span>
-              <button onClick={clearFilters} className="text-primary hover:text-primary font-medium">Clear filters</button>
+              <button onClick={clearFilters} className="text-primary hover:underline font-medium">Clear filters</button>
             </div>
           )}
-
-          <div>
-            <label className="block text-sm font-semibold text-on-surface-secondary mb-2">
-              Select a Past Class
-            </label>
-            <div className="relative w-full">
-              {loadingClasses ? (
-                <div className="flex items-center gap-2 text-sm text-muted py-2">
-                  <Icon name={IconName.Spinner} className="w-5 h-5 animate-spin text-blue-500" />
-                  Loading your past classes...
-                </div>
-              ) : classes.length === 0 ? (
-                <p className="text-sm text-muted py-2">No past classes found.</p>
-              ) : filteredClasses.length === 0 ? (
-                <p className="text-sm text-muted py-2">No classes match the current filters.</p>
-              ) : (
-                <select
-                  value={selectedRunId}
-                  onChange={e => setSelectedRunId(e.target.value)}
-                  className="w-full pl-3 pr-10 py-2.5 text-base border-strong focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md dark:bg-gray-700 dark:text-white shadow-sm"
-                >
-                  <option value="">— Choose a past class —</option>
-                  {filteredClasses.map(c => (
-                    <option key={c.run_id} value={c.run_id}>
-                      {c.course_title} | {c.run_code} ({new Date(c.start_date || '').toLocaleDateString('en-GB')} - {new Date(c.end_date || '').toLocaleDateString('en-GB')})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
         </div>
 
-        {/* Class Info */}
+        <div className="px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <h2 className="text-sm font-semibold text-on-surface-secondary">Completed Classes</h2>
+          {!loadingClasses && classes.length > 0 && (
+            <span className="text-xs text-muted">Latest first · click a class to see its attendance</span>
+          )}
+        </div>
+
+        {loadingClasses ? (
+          <div className="flex items-center justify-center gap-2 text-sm text-muted py-10">
+            <Icon name={IconName.Spinner} className="w-5 h-5 animate-spin text-primary" />
+            Loading your past classes...
+          </div>
+        ) : classes.length === 0 ? (
+          <p className="text-sm text-muted text-center py-10">No completed classes found.</p>
+        ) : filteredClasses.length === 0 ? (
+          <p className="text-sm text-muted text-center py-10">No classes match the current search.</p>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th className="w-12">#</th>
+                    <th>Course Title</th>
+                    <th>Course Code</th>
+                    <th>Course Run ID</th>
+                    <th>Start Date</th>
+                    <th>End Date</th>
+                    <th className="text-center">Pax Enrolled</th>
+                    <th>Mode</th>
+                    {isAdminMode && <th>Trainer</th>}
+                    <th>Status</th>
+                    <th className="text-right">Attendance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageClasses.map((c, idx) => {
+                    const selected = c.run_id === selectedRunId;
+                    return (
+                      <tr
+                        key={c.run_id}
+                        onClick={() => selectClass(c.run_id)}
+                        className={`cursor-pointer ${selected ? 'bg-info-bg' : ''}`}
+                        aria-selected={selected}
+                      >
+                        <td className="text-muted font-mono text-xs">{firstShown + idx}</td>
+                        <td className="font-medium text-on-surface min-w-[16rem]">{c.course_title}</td>
+                        <td className="font-mono text-xs whitespace-nowrap">{c.course_code || '—'}</td>
+                        <td className="font-mono text-xs whitespace-nowrap">{c.run_code || '—'}</td>
+                        <td className="whitespace-nowrap">{formatClassDate(c.start_date)}</td>
+                        <td className="whitespace-nowrap">{formatClassDate(c.end_date)}</td>
+                        <td className="text-center font-semibold">{c.pax ?? '—'}</td>
+                        <td className="whitespace-nowrap text-on-surface-secondary">{c.class_type || '—'}</td>
+                        {isAdminMode && <td className="whitespace-nowrap text-on-surface-secondary">{c.assigned_trainer_name || '—'}</td>}
+                        <td className="whitespace-nowrap">
+                          <span className={`chip ${c.class_status === 'Cancelled' ? 'chip-danger' : 'chip-success'}`}>
+                            {c.class_status === 'Confirmed' || !c.class_status ? 'Completed' : c.class_status}
+                          </span>
+                        </td>
+                        <td className="text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); selectClass(c.run_id); }}
+                            className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-outline'}`}
+                          >
+                            {selected ? 'Hide' : 'View'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="px-5 py-3 border-t border-default flex items-center justify-between gap-3 flex-wrap text-sm">
+              <span className="text-muted">
+                Showing {firstShown}–{lastShown} of {filteredClasses.length} class{filteredClasses.length === 1 ? '' : 'es'}
+              </span>
+              {totalPages > 1 && (
+                <nav className="flex items-center gap-1" aria-label="Pagination">
+                  <button
+                    type="button"
+                    onClick={() => setPage(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="btn btn-sm btn-secondary"
+                  >
+                    Previous
+                  </button>
+                  {pageWindow(currentPage, totalPages).map((p, i) =>
+                    p === null ? (
+                      <span key={`gap-${i}`} className="px-1 text-muted">…</span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPage(p)}
+                        aria-current={p === currentPage ? 'page' : undefined}
+                        className={`btn btn-sm min-w-[2.25rem] ${p === currentPage ? 'btn-primary' : 'btn-ghost'}`}
+                      >
+                        {p}
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPage(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="btn btn-sm btn-secondary"
+                  >
+                    Next
+                  </button>
+                </nav>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Selected class */}
+      <div ref={detailRef} className="scroll-mt-4">
         {selectedClass && (
-          <div className="px-5 py-3 bg-info-bg text-sm">
+          <div className="bg-info-bg rounded-lg border border-default px-5 py-3 text-sm flex items-start justify-between gap-3">
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-on-surface-secondary">
               <span><strong>Course:</strong> {selectedClass.course_title}</span>
+              <span><strong>Code:</strong> {selectedClass.course_code}</span>
               <span><strong>Run:</strong> {selectedClass.run_code}</span>
-              <span><strong>Status:</strong> {selectedClass.class_status || 'Completed'}</span>
+              <span><strong>Dates:</strong> {formatClassDate(selectedClass.start_date)} – {formatClassDate(selectedClass.end_date)}</span>
+              <span><strong>Status:</strong> {selectedClass.class_status === 'Confirmed' || !selectedClass.class_status ? 'Completed' : selectedClass.class_status}</span>
             </div>
+            <button type="button" onClick={() => setSelectedRunId('')} className="btn btn-sm btn-ghost shrink-0">Close</button>
           </div>
         )}
       </div>
@@ -325,14 +478,14 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
             const avgScore = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
             const fullyAttended = scores.filter(s => s === 100).length;
             const getAvgColor = (pct: number) => {
-              if (pct >= 75) return 'text-green-500';
-              if (pct >= 50) return 'text-yellow-500';
+              if (pct >= 75) return 'text-success';
+              if (pct >= 50) return 'text-warning';
               return 'text-danger';
             };
             return (
               <>
                 <div className="bg-surface rounded-lg border border-default shadow-sm p-5 text-center">
-                  <div className="text-3xl font-bold text-white">{students.length}</div>
+                  <div className="text-3xl font-bold text-on-surface">{students.length}</div>
                   <div className="text-xs text-muted mt-1">No. of Learners</div>
                 </div>
                 <div className="bg-surface rounded-lg border border-default shadow-sm p-5 text-center">
@@ -340,7 +493,7 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
                   <div className="text-xs text-muted mt-1">Average Overall Attendance ({totalSessions} session{totalSessions === 1 ? '' : 's'})</div>
                 </div>
                 <div className="bg-surface rounded-lg border border-default shadow-sm p-5 text-center">
-                  <div className="text-3xl font-bold text-white">{fullyAttended}<span className="text-base text-muted font-normal"> / {students.length}</span></div>
+                  <div className="text-3xl font-bold text-on-surface">{fullyAttended}<span className="text-base text-muted font-normal"> / {students.length}</span></div>
                   <div className="text-xs text-muted mt-1">Fully Attended (100%)</div>
                 </div>
               </>
@@ -368,7 +521,7 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
               <button
                 onClick={handleRefreshFromSSG}
                 disabled={syncing || loadingStudents || loadingAttendance}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-blue-200 dark:border-blue-700 bg-surface text-primary hover:bg-blue-50 dark:hover:bg-blue-900/30 disabled:opacity-60 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-primary bg-surface text-primary hover:bg-primary/10 disabled:opacity-60 disabled:cursor-not-allowed"
                 title="Pull the latest sessions and attendance from SSG"
               >
                 <Icon name={syncing ? IconName.Spinner : IconName.Sync} className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
@@ -385,7 +538,7 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
           <div className="p-0">
             {(loadingStudents || loadingAttendance) ? (
               <div className="flex flex-col items-center justify-center py-12 text-muted">
-                <Icon name={IconName.Spinner} className="w-8 h-8 animate-spin text-blue-500 mb-3" />
+                <Icon name={IconName.Spinner} className="w-8 h-8 animate-spin text-primary mb-3" />
                 <p>Loading attendance records...</p>
               </div>
             ) : students.length === 0 ? (

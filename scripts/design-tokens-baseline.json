@@ -141,7 +141,6 @@
   "components/trainer/MLToolsPage.tsx": 2,
   "components/trainer/NetworkingToolsPage.tsx": 2,
   "components/trainer/PastAssessment.tsx": 1,
-  "components/trainer/PastAttendance.tsx": 2,
   "components/trainer/PracticeExamPanel.tsx": 6,
   "components/trainer/ProblemSolvingToolsPage.tsx": 2,
   "components/trainer/ProjectMgtToolsPage.tsx": 2,

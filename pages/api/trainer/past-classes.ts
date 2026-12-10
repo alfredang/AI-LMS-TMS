@@ -2,6 +2,16 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { requireSelfTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
+import { classMemberSql } from '@lib/enrolment/classMembership';
+import { runHasEnrolmentsSql } from '@lib/class/confirmedClassRule';
+import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
+
+// GET /api/trainer/past-classes?email=
+// The trainer's completed classes for Past Attendance, latest first: ended before
+// today (SGT), not Cancelled or deleted, with at least one class member (the
+// past-class half of trainerClassVisibleSql). `pax` counts the class members
+// (classMemberSql); `course_code` is the code the class ran under.
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method !== 'GET') {
@@ -18,6 +28,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (!(await requireSelfTrainer((req as AuthedApiRequest).authUser!, res, { email }))) return;
 
     try {
+        await ensureClassMembershipTables();
         const query = `
             WITH me AS (
                 SELECT au.id, au.email, au.secondary_email, au.additional_emails
@@ -36,13 +47,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             SELECT
                 c.id as course_id,
                 c.title as course_title,
-                c.course_code,
+                ${RUN_COURSE_CODE_SQL} as course_code,
                 cr.id as run_id,
                 cr.course_run_id as run_code,
                 cr.start_date,
                 cr.end_date,
                 cr.class_status,
-                cr.assigned_trainer_name
+                cr.class_type,
+                cr.assigned_trainer_name,
+                (SELECT COUNT(DISTINCT COALESCE(pe.user_id::text, pe.id::text))::int
+                   FROM enrollment pe
+                  WHERE pe.course_run_id = cr.id AND ${classMemberSql('pe')}) AS pax
             FROM course_run cr
             JOIN course c ON cr.course_id = c.id
             WHERE (
@@ -65,8 +80,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                            OR LOWER(TRIM(crt.trainer_email)) IN (SELECT email FROM my_emails))
                 )
             )
-              AND cr.end_date IS NOT NULL AND cr.end_date < CURRENT_DATE
-            ORDER BY cr.end_date DESC
+              AND cr.end_date IS NOT NULL
+              AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date
+              AND COALESCE(cr.is_deleted, false) = false
+              AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+              AND ${runHasEnrolmentsSql('cr')}
+            ORDER BY cr.end_date DESC, cr.start_date DESC, cr.course_run_id DESC
         `;
 
         const values = [`%${email.trim()}%`, email];
