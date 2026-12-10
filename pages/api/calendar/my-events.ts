@@ -1,6 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { myCalendarDayVisibleSql } from '../../../lib/calendar/myCalendarRule';
 
 /**
  * GET /api/calendar/my-events?role=trainer|learner&start=YYYY-MM-DD&end=YYYY-MM-DD
@@ -11,6 +12,9 @@ import pool from '../../../lib/db';
  *   - trainer: runs assigned via course_run_trainer, the legacy scalars, or a
  *     per-session trainer override
  *   - learner: runs the user is enrolled in (cancelled enrolments excluded)
+ *
+ * Both roles follow lib/calendar/myCalendarRule.ts: no Cancelled class; past and
+ * current days only for Confirmed classes; future days for any class not Cancelled.
  */
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -138,6 +142,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       FROM ranked r
       JOIN my_runs mr ON mr.id = r.course_run_id
       WHERE r.session_date >= $1 AND r.session_date <= $2
+        AND ${myCalendarDayVisibleSql('mr.class_status', 'r.session_date')}
       ORDER BY r.session_date ASC, r.earliest_start ASC, mr.course_run_id ASC
       `,
       [isoToCompact(start), isoToCompact(end), userId]

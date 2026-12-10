@@ -38,7 +38,9 @@ export const STALE_AFTER_MS = 5 * 60 * 1000;
 /** Entries older than this are treated as absent (too old to show at all). */
 const MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
-const SESSION_PREFIX = 'lms.myCalendar.v1:';
+// v2 (2026-12-10): the API stopped returning Cancelled / unconfirmed past days
+// (myCalendarRule.ts); a new prefix drops ranges cached before that.
+const SESSION_PREFIX = 'lms.myCalendar.v2:';
 
 const memory = new Map<string, CacheEntry>();
 /** In-flight requests, so two mounts racing the same range share one fetch. */
