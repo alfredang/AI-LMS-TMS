@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import type { FeedbackFormField, FeedbackFormSection } from '../../types';
@@ -19,6 +19,8 @@ interface TemplatePayload {
   title: string;
   sections: FeedbackFormSection[];
   run_context: RunContext | null;
+  /** The learner on this phone (check-in ticket or TMS session): their TMS name and sign-in email. */
+  me?: { name: string; email: string } | null;
 }
 
 // Course run dates are stored as Asia/Singapore midnight (e.g. 2026-07-08 00:00 SGT =
@@ -57,6 +59,15 @@ const lastCheckin = (): CheckinProfile | null => {
     return p ? { name: String(p.name).trim(), email: String(p.email || ''), phone: String(p.phone || '') } : null;
   } catch { return null; }
 };
+/** The class ticket this phone's attendance check-in saved (pages/checkin/[token].tsx): it names the
+ *  learner's TMS account, so the server fills in their name and TMS sign-in email (user rule,
+ *  2026-12-10: the learner types neither). */
+const storedTicket = (run: string): string => {
+  try {
+    const map = JSON.parse(localStorage.getItem('lmsTraqomTickets') || '{}');
+    return map && typeof map[run] === 'string' ? map[run] : '';
+  } catch { return ''; }
+};
 const isNameField = (f: FeedbackFormField) => f.id === 'learner_name' || f.label.toLowerCase().includes('name');
 const isEmailField = (f: FeedbackFormField) => f.id === 'learner_email' || f.type === 'email';
 
@@ -82,17 +93,29 @@ export default function FeedbackFormPage() {
   const [checkin, setCheckin] = useState<CheckinProfile | null>(null);
   // Asked only when the phone has no check-in to fill in from and the form has no email field.
   const [extraEmail, setExtraEmail] = useState('');
+  // Name and email came from the learner's TMS account: filled in for them, still editable in case
+  // anything is wrong (the response stays linked to the account through the phone's ticket).
+  const [fromAccount, setFromAccount] = useState(false);
+  const ticket = useRef('');
 
   useEffect(() => {
     if (!runId) return;
-    fetch(`/api/feedback-form/template?course_run_id=${encodeURIComponent(runId)}`)
+    ticket.current = storedTicket(runId);
+    const k = ticket.current ? `&k=${encodeURIComponent(ticket.current)}` : '';
+    fetch(`/api/feedback-form/template?course_run_id=${encodeURIComponent(runId)}${k}`)
       .then(r => r.json())
       .then(j => {
         if (!j.success) { setError(j.error || 'Failed to load form'); return; }
         const data: TemplatePayload = j.data;
         setTmpl(data);
         const initial: Record<string, string | number> = {};
-        const me = lastCheckin();
+        const account = data.me && data.me.name ? data.me : null;
+        // The TMS account first (its sign-in email, never a typed one), else this phone's check-in.
+        const me: CheckinProfile | null = account
+          ? { name: account.name, email: account.email, phone: '' }
+          : lastCheckin();
+        setFromAccount(!!account);
+        if (account?.email) setExtraEmail(account.email);
         data.sections.forEach(s => s.fields.forEach(f => {
           initial[f.id] = resolveAutofill(f, data.run_context);
           if (me && isNameField(f) && !f.autofill) initial[f.id] = me.name;
@@ -120,11 +143,16 @@ export default function FeedbackFormPage() {
   // The check-in details count only while the name is still the one checked in with: someone
   // else using this phone types their own name, and the response is not linked to the owner.
   const asCheckedIn = !!checkin && learnerName.trim().toLowerCase() === checkin.name.toLowerCase();
-  const askEmail = !hasEmailField && !asCheckedIn;
+  // The email box: filled in from the TMS account (editable), or asked when the phone knows nobody.
+  const askEmail = !hasEmailField && (!asCheckedIn || fromAccount);
   const notMe = () => {
     const f = tmpl?.sections.flatMap(s => s.fields).find(isNameField);
     if (f) onChange(f.id, '');
+    const ef = tmpl?.sections.flatMap(s => s.fields).find(isEmailField);
+    if (ef && fromAccount) onChange(ef.id, '');
     setCheckin(null);
+    setFromAccount(false);
+    ticket.current = '';
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -153,6 +181,7 @@ export default function FeedbackFormPage() {
           course_run_id: runId,
           learner_email: learnerEmail || (asCheckedIn ? checkin!.email : ''),
           learner_phone: asCheckedIn ? checkin!.phone : '',
+          k: ticket.current || undefined,
           learner_name: learnerName,
           answers: values,
         }),
@@ -203,9 +232,11 @@ export default function FeedbackFormPage() {
                     value={values[field.id] ?? ''}
                     onChange={v => onChange(field.id, v)}
                   />
-                  {checkin && isNameField(field) && !field.autofill && asCheckedIn && (
+                  {checkin && isNameField(field) && !field.autofill && (asCheckedIn || fromAccount) && (
                     <p className="text-xs text-muted -mt-2">
-                      Filled in from your attendance check-in on this phone.{' '}
+                      {fromAccount
+                        ? 'Filled in from your TMS account. Correct anything that is wrong.'
+                        : 'Filled in from your attendance check-in on this phone.'}{' '}
                       <button type="button" onClick={notMe} className="text-primary underline">Not you?</button>
                     </p>
                   )}
@@ -224,7 +255,7 @@ export default function FeedbackFormPage() {
                         onChange={e => setExtraEmail(e.target.value)}
                         className="w-full px-3 py-2 border border-strong rounded-lg bg-surface text-on-surface"
                       />
-                      <p className="text-xs text-muted mt-1">The email you registered for the class with.</p>
+                      <p className="text-xs text-muted mt-1">{fromAccount ? 'The email you sign in to the TMS with.' : 'The email you registered for the class with.'}</p>
                     </div>
                   )}
                   {field.autofill === 'course_code' && tmpl.run_context?.trainer_name && (

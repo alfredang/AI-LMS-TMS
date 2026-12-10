@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
+import { classLearnerIdentity } from '../../../lib/feedback/classLearnerIdentity';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   await cors(req, res);
@@ -85,6 +86,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
+    // The learner on this phone (their check-in's class ticket `k`, or their TMS session): their
+    // own name and TMS sign-in email fill the form in, so they type neither.
+    const runUuid = String(runContext?.course_run_id || '');
+    const me = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(runUuid)
+      ? await classLearnerIdentity(req, runUuid, req.query.k).catch(() => null)
+      : null;
+
     return res.status(200).json({
       success: true,
       data: {
@@ -93,6 +101,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         sections: row.sections,
         is_active: row.is_active,
         run_context: runContext,
+        me: me ? { name: me.name, email: me.email } : null,
       },
     });
   } catch (error) {

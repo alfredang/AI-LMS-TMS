@@ -4,18 +4,22 @@ import { cors } from '../../../lib/cors';
 import { postFeedbackReview } from '../../../lib/feedback/postReview';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { findRosterPerson, loadRoster } from '../../../lib/attendance/checkin';
+import { classLearnerIdentity } from '../../../lib/feedback/classLearnerIdentity';
 
 /**
- * Who sent the feedback, without asking them to sign in. In order: the TMS account this
- * browser is signed in to; the class member this phone checked in as for digital attendance
+ * Who sent the feedback, without asking them to sign in. In order: the class ticket the phone's
+ * attendance check-in saved (`k`, lib/feedback/classLearnerIdentity.ts: their TMS account, with
+ * its sign-in email); the TMS account this browser is signed in to; the class member this phone checked in as for digital attendance
  * (the page sends the email or phone the check-in form remembers on the phone). Only a member
  * of this class is ever linked, and nothing about them is returned to the caller.
  */
 async function identifyLearner(
   req: NextApiRequest,
   run: { uuid: string; code: string },
-  who: { email: string | null; phone: string | null },
+  who: { email: string | null; phone: string | null; ticket?: unknown },
 ): Promise<{ userId: string | null; email: string | null }> {
+  const me = await classLearnerIdentity(req, run.uuid, who.ticket).catch(() => null);
+  if (me) return { userId: me.userId, email: me.email || null };
   const authed = await getAuthedUser(req).catch(() => null);
   if (authed && !authed.isService) return { userId: authed.id, email: null };
   if (!who.email && !who.phone) return { userId: null, email: null };
@@ -27,7 +31,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   await cors(req, res);
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
 
-  const { template_id, course_run_id, user_id, learner_email, learner_name, learner_phone, answers } = req.body || {};
+  const { template_id, course_run_id, user_id, learner_email, learner_name, learner_phone, answers, k } = req.body || {};
 
   if (!answers || typeof answers !== 'object') {
     return res.status(400).json({ success: false, error: 'answers (object) is required' });
@@ -87,7 +91,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const typedEmail = typeof learner_email === 'string' && learner_email.trim() ? learner_email.trim().slice(0, 200) : null;
     const phone = typeof learner_phone === 'string' && learner_phone.trim() ? learner_phone.trim().slice(0, 40) : null;
     const who = resolvedRunId
-      ? await identifyLearner(req, { uuid: resolvedRunId, code: resolvedRunCode }, { email: typedEmail, phone })
+      ? await identifyLearner(req, { uuid: resolvedRunId, code: resolvedRunCode }, { email: typedEmail, phone, ticket: k })
           .catch(() => ({ userId: null, email: null }))
       : { userId: null, email: null };
 
