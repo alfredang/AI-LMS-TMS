@@ -1,5 +1,6 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
+import { actualPaxSql } from '@lib/class/actualPaxRule';
 import pool from '../../../lib/db';
 import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 import { trainingHoursClassSql } from '../../../lib/trainer/trainingHoursRule';
@@ -43,12 +44,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           cr.course_run_id AS course_run_code,
           cr.start_date,
           cr.end_date,
-          -- pax: distinct learners with real e-attendance (marked present in a live session)
-          (SELECT COUNT(DISTINCT COALESCE(a.user_id::text, UPPER(a.nric)))
-             FROM course_attendance a
-             JOIN course_session s ON s.id = a.session_id
-            WHERE s.course_run_id = cr.id AND NOT COALESCE(s.deleted, false) AND a.is_present
-          ) AS pax,
+          -- pax: the actual pax, SSG-enrolled learners who took e-attendance
+          ${actualPaxSql('cr')} AS pax,
           -- duration: class days on the session schedule, else the date span
           COALESCE(
             NULLIF((SELECT COUNT(DISTINCT s.start_date) FROM course_session s

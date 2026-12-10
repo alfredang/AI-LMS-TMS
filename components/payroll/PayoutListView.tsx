@@ -52,7 +52,7 @@ const toManualClass = (r: PayoutRow): ManualClass => ({
 
 /**
  * Pax, flagged when the payout's frozen figure no longer matches the class's
- * live enrolment count.
+ * actual pax (SSG-enrolled learners who took e-attendance, lib/class/actualPaxRule.ts).
  *
  * Payouts are materialized once and never re-read, on purpose — a figure that
  * has been paid out must not move underneath Payroll. The cost is that a
@@ -69,7 +69,7 @@ const PaxCell: React.FC<{ row: PayoutRow }> = ({ row }) => {
   return (
     <span
       className="inline-flex items-center gap-1 text-warning"
-      title={`This payout was worked out from ${frozen} learner${frozen === 1 ? '' : 's'}, but the class now has ${live}. Edit the payout to bring it up to date.`}
+      title={`This payout was worked out from ${frozen} learner${frozen === 1 ? '' : 's'}, but ${live} SSG learner${live === 1 ? "" : "s"} took e-attendance (the actual pax). Edit the payout to bring it up to date.`}
     >
       <Icon name={IconName.Warning} className="w-3 h-3 flex-shrink-0" />
       {frozen}

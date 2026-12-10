@@ -14,6 +14,7 @@ interface PastClass {
   class_type?: string | null;
   assigned_trainer_name: string;
   pax?: number | null;
+  e_attendance?: number | null;
 }
 
 const PAGE_SIZE = 30;
@@ -346,7 +347,8 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="table">
+              {/* One line per cell: the table scrolls sideways rather than wrapping. */}
+              <table className="table min-w-max [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap">
                 <thead>
                   <tr>
                     <th className="w-12">#</th>
@@ -355,7 +357,8 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
                     <th>Course Run ID</th>
                     <th>Start Date</th>
                     <th>End Date</th>
-                    <th className="text-center">Pax Enrolled</th>
+                    <th className="text-center" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Pax Enrolled</th>
+                    <th className="text-center" title="Actual pax: SSG-enrolled learners who took e-attendance (present in at least one session)">E-Attendance by Learners</th>
                     <th>Mode</th>
                     {isAdminMode && <th>Trainer</th>}
                     <th>Status</th>
@@ -373,12 +376,20 @@ const PastAttendance: React.FC<PastAttendanceProps> = ({ isAdminMode = false }) 
                         aria-selected={selected}
                       >
                         <td className="text-muted font-mono text-xs">{firstShown + idx}</td>
-                        <td className="font-medium text-on-surface min-w-[16rem]">{c.course_title}</td>
+                        <td className="font-medium text-on-surface">{c.course_title}</td>
                         <td className="font-mono text-xs whitespace-nowrap">{c.course_code || '—'}</td>
                         <td className="font-mono text-xs whitespace-nowrap">{c.run_code || '—'}</td>
                         <td className="whitespace-nowrap">{formatClassDate(c.start_date)}</td>
                         <td className="whitespace-nowrap">{formatClassDate(c.end_date)}</td>
                         <td className="text-center font-semibold">{c.pax ?? '—'}</td>
+                        <td className="text-center">
+                          {c.e_attendance == null ? '—' : (
+                            <span className={`font-semibold ${c.pax && c.e_attendance < c.pax ? 'text-warning' : ''}`}>
+                              {c.e_attendance}
+                              {c.pax ? <span className="text-xs text-muted font-normal"> / {c.pax}</span> : null}
+                            </span>
+                          )}
+                        </td>
                         <td className="whitespace-nowrap text-on-surface-secondary">{c.class_type || '—'}</td>
                         {isAdminMode && <td className="whitespace-nowrap text-on-surface-secondary">{c.assigned_trainer_name || '—'}</td>}
                         <td className="whitespace-nowrap">

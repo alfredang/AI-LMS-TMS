@@ -1,4 +1,5 @@
 import { NextApiRequest, NextApiResponse } from 'next';
+import { actualPaxSql, runHasLmsSessionsSql } from '@lib/class/actualPaxRule';
 import pool from '@lib/db';
 import { estimatedPayout, DEFAULT_PAYOUT_TIERS, PayoutTier } from '@lib/payroll/calculate';
 import { requireRole } from '@lib/auth/requireRole';
@@ -138,10 +139,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         cr.end_date::text  AS end_date,
         crt.trainer_id     AS trainer_id,
         crt.trainer_name   AS trainer_name,
-        (SELECT COUNT(*) FROM enrollment e
-            WHERE e.course_run_id = cr.id
-              AND COALESCE(e.enrolment_status,'') NOT IN ('Withdrawn','Cancelled','Admin Removed')
-        )::int             AS num_learners
+        -- Actual pax: SSG-enrolled learners who took e-attendance (actualPaxRule).
+        ${actualPaxSql('cr')} AS num_learners
       FROM course_run cr
       LEFT JOIN course c ON c.id = cr.course_id
       INNER JOIN course_run_trainer crt ON crt.course_run_id = cr.id
@@ -149,11 +148,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         AND ${dateBoundSql}
         AND cr.class_status::text = 'Confirmed'
         AND crt.trainer_id IS NOT NULL
+        -- Only once the class has ended (SGT), so the pax is frozen after its last
+        -- e-attendance, not part-way through the final day.
+        AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date
     `;
     const candidates = await pool.query(candidatesQuery, [dateBoundParam]);
 
     // Materialize on read: insert any (course_run, trainer) pair that doesn't yet have a
-    // payout row. Skip classes with no enrolled learners — there is nothing to pay out.
+    // payout row. Skip classes where no SSG learner took e-attendance: nothing to pay out.
     const toInsert = candidates.rows
       .map((row) => {
         const numLearners = Number(row.num_learners) || 0;
@@ -294,10 +296,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         -- and then frozen — deliberately, so a paid-out figure can't move under
         -- Payroll — but a learner withdrawing afterwards used to leave the row
         -- quietly out of date with nothing on screen saying so.
-        (SELECT COUNT(*) FROM enrollment e
-          WHERE e.course_run_id = tp.course_run_id
-            AND COALESCE(e.enrolment_status,'') NOT IN ('Withdrawn','Cancelled','Admin Removed')
-        )::int AS live_learners
+        -- The class's actual pax now (actualPaxRule), to flag a pending payout
+        -- whose frozen figure no longer matches the e-attendance.
+        -- NULL (no flag) for a class with no LMS sessions: no e-attendance data.
+        CASE WHEN ${runHasLmsSessionsSql('cr')} THEN ${actualPaxSql('cr')} END AS live_learners
       FROM trainer_payout tp
       JOIN course_run cr ON cr.id = tp.course_run_id
       LEFT JOIN trainer_bill tb ON tb.payout_id = tp.id AND tb.status <> 'voided'

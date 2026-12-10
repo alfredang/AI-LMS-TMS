@@ -3,15 +3,16 @@ import { requireSelfTrainer } from '@lib/auth/courseRunAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
-import { classMemberSql } from '@lib/enrolment/classMembership';
 import { runHasEnrolmentsSql } from '@lib/class/confirmedClassRule';
 import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
+import { ssgEnrolledPaxSql, actualPaxSql } from '@lib/class/actualPaxRule';
 
 // GET /api/trainer/past-classes?email=
 // The trainer's completed classes for Past Attendance, latest first: ended before
 // today (SGT), not Cancelled or deleted, with at least one class member (the
-// past-class half of trainerClassVisibleSql). `pax` counts the class members
-// (classMemberSql); `course_code` is the code the class ran under.
+// past-class half of trainerClassVisibleSql). `pax` = SSG-enrolled learners, `e_attendance` =
+// the actual pax (lib/class/actualPaxRule.ts); `course_code` is the code the class
+// ran under.
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method !== 'GET') {
@@ -55,9 +56,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 cr.class_status,
                 cr.class_type,
                 cr.assigned_trainer_name,
-                (SELECT COUNT(DISTINCT COALESCE(pe.user_id::text, pe.id::text))::int
-                   FROM enrollment pe
-                  WHERE pe.course_run_id = cr.id AND ${classMemberSql('pe')}) AS pax
+                ${ssgEnrolledPaxSql('cr')} AS pax,
+                ${actualPaxSql('cr')} AS e_attendance
             FROM course_run cr
             JOIN course c ON cr.course_id = c.id
             WHERE (
