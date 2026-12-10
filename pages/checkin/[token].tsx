@@ -52,6 +52,18 @@ const saveProfile = (p: Profile) => {
   } catch { /* private mode */ }
 };
 
+/** The class's TRAQOM ticket (the learner's TMS account), read by pages/traqom/[runId].tsx. */
+const TRAQOM_STORE = 'lmsTraqomTickets';
+const saveTraqomTicket = (run: string, k: string) => {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRAQOM_STORE) || '{}');
+    const map: Record<string, string> = all && typeof all === 'object' && !Array.isArray(all) ? all : {};
+    delete map[run];
+    const kept = Object.entries(map).slice(-9); // the last 10 classes
+    localStorage.setItem(TRAQOM_STORE, JSON.stringify(Object.fromEntries([...kept, [run, k]])));
+  } catch { /* private mode */ }
+};
+
 const inputCls = 'w-full px-3 py-2.5 rounded-lg border border-strong text-base bg-surface text-on-surface focus:outline-none focus:ring-2 focus:ring-primary';
 // Read-only boxes are divs, not inputs, so a long session name wraps instead of being cut off.
 const roCls = 'w-full min-h-[2.875rem] px-3 py-2.5 rounded-lg border border-default text-base bg-surface-elevated text-on-surface-secondary break-words';
@@ -194,6 +206,7 @@ export default function CheckinPage() {
       const j = await res.json();
       if (!res.ok || !j.success) { setError(j.error || 'Check-in failed. Please try again.'); return; }
       // Found by phone alone: the email was never typed here, so it is not stored on the phone.
+      if (j.traqom?.run && j.traqom?.k) saveTraqomTicket(j.traqom.run, j.traqom.k);
       saveProfile({ name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone: role === 'learner' ? phone : '', role });
       setDone({
         name: j.name || name, message: j.message, registered: !!j.registered, trainer: !!j.trainer,

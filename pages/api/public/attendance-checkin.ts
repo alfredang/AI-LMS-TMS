@@ -7,6 +7,7 @@ import { decodeSignature, listRunTrainers } from '../../../lib/attendance/signat
 import { CHECKIN_HOURS_TEXT } from '../../../lib/attendance/sessionLabel';
 import { readTrainerTicket } from '../../../lib/attendance/trainerTicket';
 import { getWhatsappGroupLink } from '../../../lib/class/whatsappGroup';
+import { makeTraqomTicket } from '../../../lib/traqom/scanTicket';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INVALID = 'This check-in link is not valid.';
@@ -157,6 +158,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       email: result.email,
       byPhone: result.byPhone,
       session: ctx.sessionLabel,
+      // A signed ticket naming the learner's TMS account for this class (lib/traqom/scanTicket.ts).
+      // The phone keeps it, and the class's TRAQOM QR page sends it, so TQ is ticked on the account
+      // they sign in to the TMS with, however they typed their email here.
+      traqom: result.userId ? { run: ctx.runUuid, k: makeTraqomTicket(result.userId, ctx.runUuid) } : null,
       // The class WhatsApp group: on a check-in into the class's first session only, and only when
       // the trainer has set the group (an empty field gives null and nothing shows).
       whatsappGroupLink: ctx.firstSession

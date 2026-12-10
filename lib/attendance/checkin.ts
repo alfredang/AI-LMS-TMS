@@ -6,6 +6,7 @@ import { ensureClassMembershipTables } from '../enrolment/classMembershipTables'
 import { labelSessions, pickCheckinSession, sgtNow, toIsoDate } from './sessionLabel';
 import { findRunTrainerByEmail, saveSignature } from './signatures';
 import { ensureMarkedViaColumn } from './markSource';
+import { namesMatch } from '../feedback/feedbackMatch';
 
 // Take Attendance QR (E-Attendance page → session tabs). One QR per session: it encodes
 // /checkin/<token>, where <token> is a random value stored on that course_session row, so the
@@ -180,6 +181,8 @@ export async function loadCheckinContext(token: string, now: Date = new Date()):
 export interface RosterPerson {
   nric: string | null;
   name: string;
+  /** Every name the class knows them by: SSG enrolment, TMS account, enrolment request. */
+  names: string[];
   email: string | null;
   phones: string[];
   userId: string | null;
@@ -229,10 +232,13 @@ export async function loadRoster(runUuid: string, runCode: string): Promise<Rost
       p.email = p.email || r.email;
       p.userId = p.userId || r.user_id;
       p.name = p.name || String(r.name || '');
+      const alt = String(r.name || '').trim();
+      if (alt && !p.names.some(x => x.toLowerCase() === alt.toLowerCase())) p.names.push(alt);
       if (phone.length >= 8 && !p.phones.includes(phone)) p.phones.push(phone);
     } else {
       people.push({
         nric: r.nric, name: String(r.name || '').trim(), email: r.email, userId: r.user_id,
+        names: String(r.name || '').trim() ? [String(r.name || '').trim()] : [],
         phones: phone.length >= 8 ? [phone] : [],
       });
     }
@@ -265,6 +271,23 @@ export function findRosterPerson(roster: RosterPerson[], who: { email?: string |
   return who.phone ? findByPhone(roster, who.phone) : null;
 }
 
+/**
+ * The one person on the class with this name, under any name the class knows them by (SSG, TMS
+ * account, enrolment request): first the same letters, else a name that fits (words in any order,
+ * "Beng Nah Seah" = SEAH BENG NAH; lib/feedback/feedbackMatch.ts). Null when nobody, or more than
+ * one learner, fits. A learner who types another email than their TMS account's is found this way,
+ * so their check-in lands on the account they sign in to the TMS with, not a new one.
+ */
+export function findRosterPersonByName(roster: RosterPerson[], name: string | null | undefined): RosterPerson | null {
+  const n = normName(name);
+  if (n.length < 3) return null;
+  const exact = roster.filter(p => p.names.some(x => normName(x) === n));
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const fits = roster.filter(p => p.names.some(x => namesMatch(x, name)));
+  return fits.length === 1 ? fits[0] : null;
+}
+
 export function maskEmail(email: string | null): string {
   if (!email) return '';
   const [local, domain = ''] = email.split('@');
@@ -290,6 +313,8 @@ export interface CheckinResult {
   signed?: boolean;
   /** The learner's first QR check-in on this class (no earlier check-in in any of its sessions). */
   firstCheckin?: boolean;
+  /** The TMS account checked in (server side only: the API turns it into a signed TRAQOM ticket). */
+  userId?: string | null;
 }
 
 /**
@@ -346,10 +371,9 @@ export async function publicCheckIn(
     if (!person) return { ok: false, message: 'We could not find you by phone number. Please enter your name and email.' };
   }
   if (!person && input.name) {
-    // Same person, different email than on the enrolment: match a unique exact name on the class.
-    const n = normName(input.name);
-    const hits = n.length >= 3 ? roster.filter(p => normName(p.name) === n) : [];
-    if (hits.length === 1) person = hits[0];
+    // Same person, different email than on the enrolment: match a name that fits one learner, so the
+    // check-in goes to the account they already have instead of registering a second one.
+    person = findRosterPersonByName(roster, input.name);
   }
 
   let registered = false;
@@ -439,5 +463,6 @@ export async function publicCheckIn(
     email: maskEmail(person?.email || email || null),
     byPhone,
     firstCheckin: !checkedInBefore,
+    userId,
   };
 }

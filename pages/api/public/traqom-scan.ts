@@ -3,8 +3,7 @@ import { limited } from '../../../lib/android/auth';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { getTraqomRun, recordTraqomScan, TRAQOM_SURVEY_URL } from '../../../lib/traqom/scan';
 import { readTraqomTicket } from '../../../lib/traqom/scanTicket';
-import { findRosterPerson, loadRoster, type RosterPerson } from '../../../lib/attendance/checkin';
-import { namesMatch } from '../../../lib/feedback/feedbackMatch';
+import { findRosterPerson, findRosterPersonByName, loadRoster, type RosterPerson } from '../../../lib/attendance/checkin';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -99,10 +98,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (matched) break;
       }
       // Last: the name, when it fits exactly one learner on the class ("Beng Nah Seah" = SEAH BENG NAH).
-      if (!matched && name) {
-        const hits = roster.filter(p => namesMatch(p.name, name));
-        if (hits.length === 1) matched = await tick(hits[0]);
-      }
+      if (!matched && name) matched = await tick(findRosterPersonByName(roster, name));
     }
 
     return res.status(200).json({ success: true, recorded: matched > 0, surveyUrl: TRAQOM_SURVEY_URL });

@@ -6,11 +6,13 @@ import { TRAQOM_SURVEY_URL } from '../../lib/traqom/scanLink';
 // PUBLIC page behind the class's TRAQOM Survey QR code (lib/traqom/scan.ts). It ticks TQ on the
 // trainer's grading roster for the learner who scanned it, then redirects to the SSG TRAQOM survey.
 // A learner who opens it from the phone app is recognised by the signed ticket (?k=) in the app's
-// link, one signed in to the LMS on this phone by their session, and one who checked in for digital
-// attendance on this phone by the email/phone that check-in remembers (lmsCheckinProfiles, written
-// by pages/checkin/[token].tsx, the same source the Course Feedback form fills in from). Only when
-// none of these finds them does the form show, with their Name and Email already filled in from the
-// check-in or the signed-in account (both remembered on the phone for the next class).
+// link, one who checked in for digital attendance on this phone by the same signed ticket, which the
+// check-in saved for this class (lmsTraqomTickets: it names their TMS account, so a different email
+// typed at check-in does not matter), one signed in to the LMS on this phone by their session, and
+// else by the email/phone/name that check-in remembers (lmsCheckinProfiles, written by
+// pages/checkin/[token].tsx, the same source the Course Feedback form fills in from). Only when
+// none of these finds them does the form show, with their Name and Email already filled in, the
+// email of the TMS account signed in on the phone first (both remembered for the next class).
 
 const FALLBACK_SURVEY_URL = TRAQOM_SURVEY_URL;
 const EMAIL_KEY = 'traqom_scan_email';
@@ -41,13 +43,22 @@ const signedInUser = (): { name: string; email: string } | null => {
   } catch { return null; }
 };
 
+/** The ticket this phone's attendance check-in saved for the class (pages/checkin/[token].tsx). */
+const storedTicket = (run: string): string => {
+  try {
+    const map = JSON.parse(window.localStorage.getItem('lmsTraqomTickets') || '{}');
+    return map && typeof map[run] === 'string' ? map[run] : '';
+  } catch { return ''; }
+};
+
 const read = (key: string) => { try { return window.localStorage.getItem(key) || ''; } catch { return ''; } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function TraqomScanPage() {
   const router = useRouter();
   const runId = typeof router.query.runId === 'string' ? router.query.runId : '';
-  const ticket = typeof router.query.k === 'string' ? router.query.k : '';
+  const urlTicket = typeof router.query.k === 'string' ? router.query.k : '';
+  const ticketRef = useRef('');
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [surveyUrl, setSurveyUrl] = useState(FALLBACK_SURVEY_URL);
   const [checking, setChecking] = useState(true);
@@ -71,7 +82,7 @@ export default function TraqomScanPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         run: runId,
-        k: ticket || undefined,
+        k: ticketRef.current || undefined,
         email: emailToTry || undefined,
         name: nameToTry || undefined,
         checkins: checkins.current.length ? checkins.current : undefined,
@@ -93,17 +104,18 @@ export default function TraqomScanPage() {
         if (info.surveyUrl) setSurveyUrl(info.surveyUrl);
         if (!info.success) { goToSurvey(info.surveyUrl || FALLBACK_SURVEY_URL); return; }
         setCourse(info.course);
+        ticketRef.current = urlTicket || storedTicket(runId);
         const saved = read(EMAIL_KEY);
         const savedName = read(NAME_KEY);
         checkins.current = phoneCheckins();
         const me = checkins.current[0];
         const account = signedInUser();
-        // Fill the form in, in case it is needed: this phone's last TRAQOM scan, else its
-        // attendance check-in, else the LMS account signed in on it.
-        setEmail(saved || checkins.current.find(c => c.email)?.email || account?.email || '');
-        setName(savedName || me?.name || account?.name || '');
+        // Fill the form in, in case it is needed: the TMS account signed in on this phone first (the
+        // email they sign in with), else this phone's last TRAQOM scan, else its attendance check-in.
+        setEmail(account?.email || saved || checkins.current.find(c => c.email)?.email || '');
+        setName(account?.name || savedName || me?.name || '');
         const hasSession = !!read('auth_token');
-        if (ticket || hasSession || saved || savedName || checkins.current.length) {
+        if (ticketRef.current || hasSession || saved || savedName || checkins.current.length) {
           const j = await record(saved, savedName || me?.name || '');
           if (j.recorded) { goToSurvey(j.surveyUrl || info.surveyUrl); return; }
         }
