@@ -44,6 +44,42 @@ test('MMS event uses actual session times; basic stage does not generate Meet or
   assert.equal(event.conferenceData,undefined); assert.doesNotMatch(event.description,/Auto-generated/);
   assert.equal(f.writes[0].request.sendUpdates,'none'); assert.equal(f.writes[1].request.sendUpdates,'all');
 });
+test('C-course registrations write one MMS class ID and keep joining details', async () => {
+  const f = fixture();
+  const input = {
+    ...base,
+    registrationFirst: true,
+    bookingDetails: 'Booking schedule: 9/11 Dec\nBooking time: 10:00am - 4:30pm\nBooking delivery: Physical\nBooking meeting link: https://meet.google.com/abc-defg-hij',
+    sessions: [base.sessions[0], { ...base.sessions[0], key: '2026-12-11', date: '2026-12-11' }],
+  };
+
+  const first = await ensureBasicClassCalendar(input, f.deps);
+  assert.equal(first.created, 2);
+  for (const event of f.remote.values()) {
+    assert.equal(event.description, 'Course Title: Power Query\nCourse Code: C1097\nMMS Class ID: C004124\nBooking meeting link: https://meet.google.com/abc-defg-hij');
+    assert.equal(event.attendees[0].email, 'learner@example.test');
+  }
+  const retry = await ensureBasicClassCalendar(input, f.deps);
+  assert.equal(retry.created, 0);
+  assert.equal(retry.attendeesAdded, 0);
+});
+test('C-course registrations omit an unavailable MMS class ID and reuse a corrected legacy event', async () => {
+  const input = { ...base, registrationFirst: true, mmsClassId: undefined };
+  const f = fixture();
+  await ensureBasicClassCalendar(input, f.deps);
+  assert.equal([...f.remote.values()][0].description, 'Course Title: Power Query\nCourse Code: C1097');
+
+  const g = fixture();
+  g.remote.set('legacy', {
+    ...existing('legacy'),
+    summary: 'Power Query (C004124)',
+    description: 'Course Title: Power Query\nCourse Code: C1097\nMMS Class ID: C004124\nCourseware/LMS: https://example.test/lmslogin',
+  });
+  const adopted = await ensureBasicClassCalendar({ ...input, mmsClassId: 'C004124' }, g.deps);
+  assert.equal(adopted.adopted, 1);
+  assert.equal(adopted.created, 0);
+  assert.deepEqual(adopted.eventIds, ['legacy']);
+});
 test('identical retry creates no event, attendee or notification',async()=>{
   const f=fixture();await ensureBasicClassCalendar(base,f.deps,{notify:true});const count=f.writes.length;
   const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});assert.equal(f.writes.length,count);assert.equal(out.created,0);assert.equal(out.attendeesAdded,0);

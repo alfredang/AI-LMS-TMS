@@ -208,11 +208,21 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           if (options.dryRun) { out.created++; continue; }
           // Persist reservation BEFORE Google. A failed response never loses the intended ID.
           await deps.save(session, binding);
-          const description = `Course Title: ${input.title}\nCourse Code: ${input.courseCode}`
-            + (input.courseRunId ? `\nCourse Run ID: ${input.courseRunId}` : input.registrationFirst?'\nCourse Run ID:':'') + (input.mmsClassId ? `\nMMS Class ID: ${input.mmsClassId}` : '')
-            + (input.registrationFirst?`\nClass ID: ${input.courseRunId || input.mmsClassId || ''}`:'')
-            + (input.bookingDetails?`\n${input.bookingDetails}`:'')
-            + (input.registrationFirst && !input.usesSsgSchedule?'\nSchedule: booking details; pending staff verification':'');
+          const courseDescription = `Course Title: ${input.title}\nCourse Code: ${input.courseCode}`;
+          const mmsClassIdLine = input.mmsClassId ? `\nMMS Class ID: ${input.mmsClassId}` : '';
+          let description: string;
+          if (input.registrationFirst && /^C\d+$/.test(input.courseCode)) {
+            // Booking details stay on the receipt. Keep any joining link shown to the guest.
+            const meetingLine = input.bookingDetails?.match(/^Booking meeting link: https:\/\/\S+$/m)?.[0];
+            description = courseDescription + mmsClassIdLine + (meetingLine ? `\n${meetingLine}` : '');
+          } else {
+            description = courseDescription
+              + (input.courseRunId ? `\nCourse Run ID: ${input.courseRunId}` : input.registrationFirst ? '\nCourse Run ID:' : '')
+              + mmsClassIdLine
+              + (input.registrationFirst ? `\nClass ID: ${input.courseRunId || input.mmsClassId || ''}` : '')
+              + (input.bookingDetails ? `\n${input.bookingDetails}` : '')
+              + (input.registrationFirst && !input.usesSsgSchedule ? '\nSchedule: booking details; pending staff verification' : '');
+          }
           try {
             event = (await deps.events.insert({ calendarId: deps.calendarId, sendUpdates: 'none', requestBody: {
               id: eventId, summary: desired.summary, description, location: desired.location,
