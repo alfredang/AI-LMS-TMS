@@ -235,14 +235,14 @@ async function seedDefaults() {
         {
             id: 'auto_create_certificates',
             name: 'Auto-Create Certificates and Send to Learner\'s Email',
-            description: 'Automatically generates certificates and sends them via email to learners in courses ending today based on final session attendance.',
+            description: 'Automatically generates and emails certificates to eligible learners in TGS-coded courses after class completion, based on recorded attendance.',
             cron_expression: '30 18 * * *',
             api_endpoint: '/api/external/auto-create-certificates',
         },
         {
             id: 'auto_send_course_confirmation',
             name: 'Auto Send Final Class Confirm Emails',
-            description: 'Sends Final Class Confirm emails to all confirmed learners in course runs starting soon. Uses the email template configured in Company Settings.',
+            description: 'Sends Final Class Confirm emails to confirmed learners in TGS-coded course runs starting soon. Uses the email template configured in Company Settings.',
             cron_expression: '0 9 * * *', // 9:00 AM daily
             api_endpoint: '/api/external/auto-send-course-confirmation',
             email_template: 'final_course_confirmation',
@@ -251,7 +251,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_class_confirmation',
             name: 'Auto Send Class Confirm Emails',
-            description: 'Sends Class Confirm emails to all confirmed learners in course runs starting soon. Uses the email template configured in Company Settings.',
+            description: 'Sends Class Confirm emails to confirmed learners in TGS-coded course runs starting soon. Uses the email template configured in Company Settings.',
             cron_expression: '0 10 * * *', // 10:00 AM daily
             api_endpoint: '/api/external/auto-send-course-confirmation',
             email_template: 'course_confirmation',

@@ -288,6 +288,7 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
             JOIN course c ON cr.course_id = c.id
             WHERE cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
               AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + $1 * INTERVAL '1 day'
+              AND c.course_code LIKE 'TGS-%'
         `, [daysInAdvance]);
 
         const courseRuns = courseRunsRes.rows;

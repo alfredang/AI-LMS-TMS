@@ -127,6 +127,7 @@ async function _runAutomationInner(targetDate?: string) {
                FROM course_run cr
                JOIN course c ON cr.course_id = c.id
                WHERE cr.end_date = $1::date
+                 AND c.course_code LIKE 'TGS-%'
                  AND (cr.class_status IS NULL OR cr.class_status::text NOT ILIKE 'cancelled')
                  AND EXISTS (
                      SELECT 1 FROM enrollment e
@@ -140,6 +141,7 @@ async function _runAutomationInner(targetDate?: string) {
                JOIN course c ON cr.course_id = c.id
                WHERE cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - INTERVAL '7 days'
                  AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+                 AND c.course_code LIKE 'TGS-%'
                  AND (cr.class_status IS NULL OR cr.class_status::text NOT ILIKE 'cancelled')
                  AND EXISTS (
                      SELECT 1 FROM enrollment e
