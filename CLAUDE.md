@@ -4,7 +4,7 @@ Guidance for Claude Code working in this repository.
 
 ## What this is
 
-LMS/TMS for **Tertiary Infotech Academy** (Singapore IT training, UEN: 201509271W) — WSQ/IBF courses, trainers, learners, enrollments, SSG/TPGateway integration.
+LMS/TMS for **Tertiary Infotech Academy** (Singapore IT training, UEN: 201200696W) — WSQ/IBF courses, trainers, learners, enrollments, SSG/TPGateway integration.
 
 **Stack:** Next.js 16 (Pages Router) + React 18 + TypeScript 5 + Tailwind 3.4 + PostgreSQL 17 (raw SQL via `pg`, no ORM).
 

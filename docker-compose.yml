@@ -40,7 +40,7 @@ services:
       - -c
       - app.company_name=${COMPANY_NAME:-Chelsea Academia Pte Ltd}
       - -c
-      - app.partner_uen=${TRAINING_PARTNER_UEN:-201509271W}
+      - app.partner_uen=${TRAINING_PARTNER_UEN:-201200696W}
     environment:
       POSTGRES_DB: ${DB_NAME:-lmsdb}
       POSTGRES_USER: postgres
