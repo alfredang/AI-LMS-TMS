@@ -7,6 +7,7 @@ import { isEnrolmentBlockedFromAutoInvoice, isEnrolmentEligibleForAutoInvoice } 
 import { refreshGrantsForEnrolments, upsertSsgEnrolmentFromLocalEnrollment } from './billingSync';
 import { uploadInvoicePdfToDrive } from './invoiceDriveUpload';
 import { resolveGrantDeductionLinesForInvoice } from './daInvoiceGrantLines';
+import { assertGrantFeeConsistency } from '../quickbooks/assertGrantFeeConsistency';
 import {
   buildCourseHeading,
   buildInvoiceLineText,
@@ -529,6 +530,7 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
   const actualFullCourseFee =
     (hasDa && fullCourseFee > 0) ? fullCourseFee :
       (ctx.feeExGst > 0 ? ctx.feeExGst : item.unitPrice);
+  assertGrantFeeConsistency(actualFullCourseFee, enrolmentId, grantDeductionLines);
 
   // Build invoice lines
   const lines: any[] = [];

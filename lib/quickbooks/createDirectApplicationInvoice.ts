@@ -5,6 +5,7 @@
 
 import pool from '../db';
 import { callQbProxy } from './qbProxyClient';
+import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { buildSfcCreditLineDescription, realApplicationId } from '../daApplicationId';
 import { getLocalYMD } from '../dateHelpers';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
@@ -384,6 +385,7 @@ async function buildAndPostDirectApplicationInvoice(
     // label the shared resolver takes.
     courseTypeLabel: family,
   });
+  assertGrantFeeConsistency(fullFee, enrolmentId, grantDeductionLines);
 
   // Refuse to bill a WSQ learner the full fee because the grant hasn't landed.
   //
