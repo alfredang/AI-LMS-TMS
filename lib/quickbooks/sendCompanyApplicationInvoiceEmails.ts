@@ -1,5 +1,12 @@
 import pool from '../db';
-import { qboSendInvoice } from '../services/qboInvoiceService';
+import { qboFetchInvoicePdf, qboGetDefaultInvoiceEmailFields } from '../services/qboInvoiceService';
+import { sendViaGmailOAuth } from '../gmailOauthSend';
+import {
+  buildCaInvoiceEmailHtml,
+  buildCaInvoiceEmailText,
+  caInvoicePdfFileName,
+  readCaInvoicePaymentDetails,
+} from './caInvoiceEmailBody';
 
 /**
  * Sends one QuickBooks email per unique main tax invoice covering the given
@@ -244,7 +251,30 @@ export async function sendCompanyApplicationInvoiceEmails(
     const claimedRowIds = claimed.rows.map(r => String(r.id));
 
     try {
-      await qboSendInvoice(undefined, g.invoiceId, g.employerEmail);
+      // QuickBooks' /send takes no message body, so the email is sent here with
+      // the agreed wording and the invoice PDF attached. CC/BCC keep the same
+      // defaults QuickBooks used. Any failure throws into the rollback below.
+      const docNumber = g.invoiceDocNumber || g.invoiceId;
+      const text = buildCaInvoiceEmailText(docNumber, readCaInvoicePaymentDetails());
+      const emailFields = await qboGetDefaultInvoiceEmailFields(undefined);
+      const pdf = await qboFetchInvoicePdf(undefined, g.invoiceId);
+      const sent = await sendViaGmailOAuth({
+        to: g.employerEmail,
+        cc: emailFields.BillEmailCc?.Address,
+        bcc: emailFields.BillEmailBcc?.Address,
+        subject: `Invoice ${docNumber}`,
+        text,
+        html: buildCaInvoiceEmailHtml(text),
+        attachments: [
+          { filename: caInvoicePdfFileName(docNumber), contentType: 'application/pdf', content: pdf },
+        ],
+        avoidDuplicateRetry: true,
+      });
+      if (!sent.ok) {
+        const failed = new Error(sent.error || 'Gmail send failed') as Error & { uncertain?: boolean };
+        failed.uncertain = !!sent.uncertain;
+        throw failed;
+      }
       summary.sent++;
       console.log(
         `[ca-email] Sent invoice ${g.invoiceDocNumber || g.invoiceId} to ${g.employerEmail} (employer: ${g.employerName}, ${claimedRowIds.length} learner${claimedRowIds.length === 1 ? '' : 's'})`
@@ -255,15 +285,21 @@ export async function sendCompanyApplicationInvoiceEmails(
       // employer would never receive the invoice. Wrapped in try/catch (not
       // just .catch on the Promise) to also handle the edge case where
       // pool.query throws synchronously during parameter binding.
+      // An uncertain Gmail outcome may already have delivered the email, so the
+      // claim stays and nobody is emailed the same invoice twice.
       try {
-        await pool.query(
-          `UPDATE public.company_application
-              SET invoice_sent_at = NULL,
-                  invoice_sent_to = NULL,
-                  updated_at      = now()
-            WHERE id = ANY($1::uuid[])`,
-          [claimedRowIds]
-        );
+        if ((err as { uncertain?: boolean })?.uncertain) {
+          console.warn(`[ca-email] Send outcome uncertain for ${g.invoiceDocNumber || g.invoiceId}; keeping claim to avoid a duplicate email. Check the sent mail before resending.`);
+        } else {
+          await pool.query(
+            `UPDATE public.company_application
+                SET invoice_sent_at = NULL,
+                    invoice_sent_to = NULL,
+                    updated_at      = now()
+              WHERE id = ANY($1::uuid[])`,
+            [claimedRowIds]
+          );
+        }
       } catch (rollbackErr) {
         console.warn(
           `[ca-email] Failed to roll back invoice_sent_at after send error for ${g.invoiceDocNumber || g.invoiceId}:`,

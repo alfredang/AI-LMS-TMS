@@ -143,6 +143,7 @@ function encodeMimeHeaderWord(value: string): string {
 export interface GmailSendOptions {
   to: string;
   cc?: string | string[];
+  bcc?: string | string[];
   subject: string;
   text?: string;
   html?: string;
@@ -183,6 +184,8 @@ function buildRawMessage(creds: GmailCreds, options: GmailSendOptions): string {
     `To: ${cleanHeader(options.to)}`,
   ];
   if (cc?.length) headers.push(`Cc: ${cc.map(cleanHeader).filter(Boolean).join(', ')}`);
+  const bcc = Array.isArray(options.bcc) ? options.bcc : options.bcc?.split(',');
+  if (bcc?.length) headers.push(`Bcc: ${bcc.map(cleanHeader).filter(Boolean).join(', ')}`);
   if (options.replyTo) headers.push(`Reply-To: ${cleanHeader(options.replyTo)}`);
   if (options.messageId) headers.push(`Message-ID: ${options.messageId}`);
 

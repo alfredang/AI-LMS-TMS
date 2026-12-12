@@ -69,6 +69,9 @@ export function daInvoiceBelongsTo(
   const text = invoiceLineText(rawInvoice);
   if (!text) return false;
   if (textHasAny(text, [ids.applicationId, ids.enrolmentId])) return true;
+  // Both name and run must be known. `textHasAll` ignores blank tokens, so a
+  // learner with no name would otherwise match any invoice on the same run.
+  if (!String(ids.traineeName ?? '').trim() || !String(ids.courseRunId ?? '').trim()) return false;
   return textHasAll(text, [ids.traineeName, ids.courseRunId]);
 }
 

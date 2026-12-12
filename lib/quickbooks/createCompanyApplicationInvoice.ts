@@ -25,6 +25,7 @@
 
 import pool from '../db';
 import { escapeQboQueryLiteral } from './qboQueryLiteral';
+import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { callQbProxy } from './qbProxyClient';
 import { appendPipelineWarning } from '../companyApplicationsTable';
 import { findEmployerQboDisplayNameByUen, upsertEmployerQboAlias } from '../employerQboAliasTable';
@@ -633,14 +634,23 @@ function normaliseAddrLine(value: string): string {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-async function buildEmployerBillAddr(opts: {
+/**
+ * The BILL TO for a Company Application invoice.
+ *
+ * Name: the registered name from ACRA, by UEN. If ACRA has none, the QuickBooks
+ * customer linked to the UEN is used. The application's employer name is never
+ * printed, so a stale or differently-worded name on the application cannot reach
+ * the learner's invoice.
+ *
+ * Address: the registered address from ACRA, by UEN. Only if ACRA has no address
+ * for the UEN do we fall back to the customer's own stored address, and we log it.
+ */
+export async function buildEmployerBillAddr(opts: {
   customerRef: string;
-  employerOrgName: string;
+  employerUen: string;
   employerContactName?: string;
 }): Promise<Record<string, string>> {
-  const company = String(opts.employerOrgName || '').trim();
   const addr: Record<string, string> = { Line1: '', Line2: '', Line3: '', Line4: '', Line5: '' };
-  if (!company) return addr;
 
   let customer: any = null;
   try {
@@ -650,39 +660,65 @@ async function buildEmployerBillAddr(opts: {
     customer = (Array.isArray(raw) ? raw[0] : raw) || null;
   } catch (err) {
     console.warn(
-      `[ca-invoice] Could not read QBO customer ${opts.customerRef} for BillAddr — billing to company name only:`,
+      `[ca-invoice] Could not read QBO customer ${opts.customerRef} for BillAddr:`,
       err instanceof Error ? err.message : err
     );
   }
 
-  const src = customer?.BillAddr || {};
+  const uen = String(opts.employerUen || '').trim();
+  const entity = uen ? await lookupAcraEntity(uen) : null;
+  const acra = acraAddressFields(entity);
 
-  // Names that must not appear in BILL TO: the application's contact person and
-  // the person name QBO holds on the customer record.
-  const personKeys = new Set<string>();
-  const addPerson = (v: string) => {
-    const k = normaliseAddrLine(v);
-    if (k) personKeys.add(k);
-  };
-  addPerson(String(opts.employerContactName || ''));
-  addPerson([customer?.GivenName, customer?.MiddleName, customer?.FamilyName].filter(Boolean).join(' '));
-
-  const companyKey = normaliseAddrLine(company);
-  const kept: string[] = [];
-  for (const key of BILL_ADDR_LINE_KEYS) {
-    const value = String(src?.[key] || '').trim();
-    if (!value) continue;
-    const norm = normaliseAddrLine(value);
-    if (norm === companyKey) continue;
-    if (personKeys.has(norm)) continue;
-    kept.push(value);
+  // The registered name from ACRA. If ACRA has no name for the UEN, fall back to
+  // the QuickBooks customer linked to it. Never the application's employer name.
+  const acraName = String(entity?.entityName || '').trim();
+  const company = acraName || String(customer?.CompanyName || customer?.DisplayName || '').trim();
+  if (!company) {
+    throw new Error(
+      `Cannot generate CA invoice: no company name for UEN ${uen || '?'} from ACRA or QuickBooks. ` +
+        'Check the UEN, or set the CompanyName on the QuickBooks customer, then Generate Invoice again.'
+    );
   }
 
-  [company, ...kept].slice(0, BILL_ADDR_LINE_KEYS.length).forEach((value, i) => {
-    addr[BILL_ADDR_LINE_KEYS[i]] = value;
+  let placeFields: Record<string, string> = {};
+  let streetLines: string[] = [];
+  if (acra) {
+    placeFields = acra;
+    if (acra.Line2) streetLines = [acra.Line2];
+  } else {
+    console.warn(
+      `[ca-invoice] No ACRA address for UEN ${uen || '—'}; using the QBO customer's address for BillAddr.`
+    );
+    // Fallback only: keep the customer's address lines, minus any line that is the
+    // company or a person's name, so no contact person prints as the bill-to.
+    const src = customer?.BillAddr || {};
+    const personKeys = new Set<string>();
+    const addPerson = (v: string) => {
+      const k = normaliseAddrLine(v);
+      if (k) personKeys.add(k);
+    };
+    addPerson(String(opts.employerContactName || ''));
+    addPerson([customer?.GivenName, customer?.MiddleName, customer?.FamilyName].filter(Boolean).join(' '));
+    const companyKey = normaliseAddrLine(company);
+    for (const key of BILL_ADDR_LINE_KEYS.slice(1)) {
+      const value = String(src?.[key] || '').trim();
+      if (!value) continue;
+      const norm = normaliseAddrLine(value);
+      if (norm === companyKey || personKeys.has(norm)) continue;
+      streetLines.push(value);
+    }
+    for (const key of BILL_ADDR_PLACE_KEYS) {
+      const value = String(src?.[key] || '').trim();
+      if (value) placeFields[key] = value;
+    }
+  }
+
+  addr.Line1 = company;
+  streetLines.slice(0, BILL_ADDR_LINE_KEYS.length - 1).forEach((value, i) => {
+    addr[BILL_ADDR_LINE_KEYS[i + 1]] = value;
   });
   for (const key of BILL_ADDR_PLACE_KEYS) {
-    const value = String(src?.[key] || '').trim();
+    const value = String(placeFields[key] || '').trim();
     if (value) addr[key] = value;
   }
 
@@ -759,7 +795,8 @@ async function fetchLearnerGrantTotals(
 
 async function aggregateGrantsByScheme(
   enrolmentIds: string[],
-  family: FundingFamily
+  family: FundingFamily,
+  courseFee: number
 ): Promise<SchemeAggregate[]> {
   if (enrolmentIds.length === 0) return [];
 
@@ -817,15 +854,20 @@ async function aggregateGrantsByScheme(
     const key = enrolmentId.toLowerCase().trim();
     const grants = grantsByEnrolment.get(key) || [];
 
-    for (const row of grants) {
+    const lines = grants.flatMap(row => {
       const amt = Number(row.amt);
-      if (!Number.isFinite(amt) || amt <= 0) continue;
+      if (!Number.isFinite(amt) || amt <= 0) return [];
 
       const itemName = resolveGrantItemName({
         family,
         fundingSchemeCode: row.funding_scheme_code,
         fundingSchemeDescription: row.funding_scheme_description,
       });
+      return [{ row, amount: amt, itemName }];
+    });
+    assertGrantFeeConsistency(courseFee, enrolmentId, lines);
+
+    for (const { row, amount, itemName } of lines) {
       const schemeLabel = resolveSchemeLabel({
         fundingSchemeCode: row.funding_scheme_code,
         fundingSchemeDescription: row.funding_scheme_description,
@@ -843,7 +885,7 @@ async function aggregateGrantsByScheme(
 
       const agg = byScheme.get(itemName)!;
       agg.qty++;
-      agg.totalAmount += amt;
+      agg.totalAmount += amount;
       agg.grantRefs.push(String(row.grant_id || '-'));
     }
   }
@@ -1019,7 +1061,7 @@ export async function createCompanyApplicationInvoice(
   );
 
   const enrolmentIds = input.learners.map(l => l.enrolmentId);
-  const schemes = await aggregateGrantsByScheme(enrolmentIds, family);
+  const schemes = await aggregateGrantsByScheme(enrolmentIds, family, input.courseFee);
 
   const customerRef = await resolveEmployerCustomerRef({
     employerOrgName: input.employerOrgName,
@@ -1173,7 +1215,7 @@ export async function createCompanyApplicationInvoice(
   // ShipAddr and renders a "Shipping to" box on the PDF.
   const billAddr = await buildEmployerBillAddr({
     customerRef,
-    employerOrgName: input.employerOrgName,
+    employerUen: input.employerUen,
     employerContactName: input.employerContactName,
   });
 
@@ -1953,6 +1995,16 @@ async function attemptGroupInvoiceReplacement(opts: {
     };
   }
 
+  const replacementRows = [...invoicedRows, ...pendingRows];
+  const replacementCourse = replacementRows[0];
+  const courseItem = await qboFindItemBySku(undefined, String(replacementCourse.course_reference_number || '').trim());
+  const family = detectFundingFamily(courseItem?.description, courseItem?.name, replacementCourse.db_course_title);
+  await aggregateGrantsByScheme(
+    replacementRows.map(row => String(row.enrolment_id || '').trim()).filter(Boolean),
+    family,
+    Number(replacementCourse.db_course_fee)
+  );
+
   const invoiceIds = Array.from(
     new Set(invoicedRows.map(r => String(r.invoice_id || '').trim()).filter(Boolean))
   );
@@ -2177,12 +2229,7 @@ export async function previewMergedInvoice(
     // Fall back to WSQ; the scheme labels stay right even if the product does not.
   }
 
-  let schemes: SchemeAggregate[] = [];
-  try {
-    schemes = await aggregateGrantsByScheme(enrolmentIds, family);
-  } catch (err) {
-    console.warn('[ca-merge-preview] Could not aggregate grants:', err instanceof Error ? err.message : err);
-  }
+  const schemes = await aggregateGrantsByScheme(enrolmentIds, family, courseFee);
 
   const quantity = rows.length;
   const courseTotal = Number((quantity * courseFee).toFixed(2));
@@ -2260,7 +2307,9 @@ export async function previewMergedInvoice(
     subtotal,
     gst,
     total,
-    billTo: String(first.employer_org_name || '').trim(),
+    // The bill-to is the ACRA registered name for the UEN, never the application's
+    // employer name. Blank if ACRA has no record of the UEN.
+    billTo: employerUen ? (await lookupAcraEntity(String(employerUen).trim()))?.entityName?.trim() || '' : '',
     lines,
   };
 }
