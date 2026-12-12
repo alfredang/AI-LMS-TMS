@@ -4,6 +4,10 @@ import pool from '../../../lib/db';
 import crypto from 'crypto';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { learnerMail } from '../../../lib/mmsSync/legacyRouting';
+import { renderConfirmationEmail } from '../../../lib/email/confirmationEmailTemplate';
+import { currentCourseCodeSql } from '../../../lib/google-drive/classFolderRule';
+import { fundedClassEmailTakeover } from '../../../lib/email/fundedClassEmails';
+import { isFundedCourseCode } from '../../../lib/email/fundedClassEmailRule';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -121,7 +125,12 @@ async function sendConfirmationEmail(opts: {
     courseDates: string;
     courseStartDate: string;
     courseStartTime: string;
+    courseEndTime: string;
     courseVenue: string;
+    displayCourseCode: string;
+    courseRunCode: string;
+    classType: string | null;
+    meetLink: string | null;
     emailSubject: string;
     emailBody: string;
     emailCc: string;
@@ -145,25 +154,22 @@ async function sendConfirmationEmail(opts: {
     oauth2Client.setCredentials({ refresh_token: tpRow.google_refresh_token });
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
-    const replacePlaceholders = (text: string) => text
-        .replace(/\{STUDENT_NAME\}/g, studentName)
-        .replace(/\{COURSE_NAME\}/g, courseName)
-        .replace(/\{COURSE_DATES\}/g, courseDates)
-        .replace(/\{COURSE_START_DATE\}/g, courseStartDate)
-        .replace(/\{COURSE_START_TIME\}/g, courseStartTime)
-        .replace(/\{COURSE_VENUE\}/g, courseVenue)
-        .replace(/\{COMPANY_NAME\}/g, tp.name || 'Training Provider')
-        .replace(/\{COMPANY_SHORT_NAME\}/g, tp.companyShortname || tp.name || 'Training Provider')
-        .replace(/\{COMPANY_WEBSITE\}/g, tp.companyWebsite || '')
-        .replace(/\{COMPANY_EMAIL\}/g, tp.companyEmail || '')
-        .replace(/\{COMPANY_PHONE\}/g, tpRow.company_tel || '');
-
+    // One renderer for the scheduled send, the test email and the editor preview
+    // (lib/email/confirmationEmailTemplate.ts): a template without sections renders as before.
     const routed = await learnerMail({ courseCode: opts.courseCode, runUuid: opts.runUuid }, { name: studentName, email: studentEmail, title: courseName, dates: courseDates, venue: courseVenue, support: tp.companyEmail || tpRow.company_email || tpRow.support_email || tpRow.company_tel || 'Training support', confirmation: true });
-    const subject = routed?.subject || replacePlaceholders(emailSubject || 'Final Course Confirmation — {COURSE_NAME}');
-    const bodyText = replacePlaceholders(emailBody || `Dear {STUDENT_NAME},\n\nThis is to confirm your enrolment in {COURSE_NAME} starting on {COURSE_START_DATE}.\n\nPlease ensure you arrive on time.\n\nBest regards,\n{COMPANY_SHORT_NAME}`);
-
-    const isHtml = /<[a-z][\s\S]*>/i.test(bodyText);
-    const htmlBody = routed?.html || `<div style="font-family: Arial, sans-serif; color: #333;">${isHtml ? bodyText : bodyText.split('\n').map(line => line.trim() ? `<p style="margin:0 0 2px 0;">${line}</p>` : '<br/>').join('\n')}</div>`;
+    const rendered = renderConfirmationEmail(
+        emailSubject || 'Final Course Confirmation — {COURSE_NAME}',
+        emailBody || `Dear {STUDENT_NAME},\n\nThis is to confirm your enrolment in {COURSE_NAME} starting on {COURSE_START_DATE}.\n\nPlease ensure you arrive on time.\n\nBest regards,\n{COMPANY_SHORT_NAME}`,
+        {
+            studentName, courseName, courseCode: opts.courseCode, displayCourseCode: opts.displayCourseCode,
+            courseRunCode: opts.courseRunCode, courseDates, courseStartDate, courseStartTime,
+            courseEndTime: opts.courseEndTime, courseVenue, classType: opts.classType, meetLink: opts.meetLink,
+            companyName: tp.name || 'Training Provider', companyShortName: tp.companyShortname || tp.name || 'Training Provider',
+            companyWebsite: tp.companyWebsite || '', companyEmail: tp.companyEmail || '', companyPhone: tpRow.company_tel || '',
+        },
+    );
+    const subject = routed?.subject || rendered.subject;
+    const htmlBody = routed?.html || rendered.html;
 
     const senderName = tpRow.contact_person_name || '';
     const emailUser = tpRow.email_user;
@@ -172,7 +178,7 @@ async function sendConfirmationEmail(opts: {
         `From: ${senderName ? `${senderName} <${emailUser}>` : emailUser}`,
         `To: ${studentEmail}`,
         ...(emailCc ? [`Cc: ${emailCc}`] : []),
-        `Subject: ${subject}`,
+        `Subject: ${/^[\x00-\x7F]*$/.test(subject) ? subject : `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`}`,
         `MIME-Version: 1.0`,
         `Content-Type: text/html; charset="UTF-8"`,
         '',
@@ -281,6 +287,8 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
         // day's run, for a course_run whose start_date only matched that one exact day.
         const courseRunsRes = await pool.query(`
             SELECT cr.id as db_uuid, cr.course_run_id, c.course_code, c.title as course_title,
+                   ${currentCourseCodeSql('c')} as display_course_code,
+                   cr.class_type, cr.virtual_meeting_link,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') as start_date_display,
                    TO_CHAR(cr.end_date, 'DD Mon YYYY') as end_date_display,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') || ' - ' || TO_CHAR(cr.end_date, 'DD Mon YYYY') as course_dates
@@ -291,7 +299,10 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
               AND c.course_code LIKE 'TGS-%'
         `, [daysInAdvance]);
 
-        const courseRuns = courseRunsRes.rows;
+        // Funded (TGS) classes get one class email, learners in Bcc, from auto_send_funded_class_confirmation
+        // while that job is on (lib/email/fundedClassEmailRule.ts): leave them to it so nobody gets both.
+        const takeover = await fundedClassEmailTakeover(taskId);
+        const courseRuns = courseRunsRes.rows.filter((r: any) => !(takeover && (isFundedCourseCode(r.course_code) || isFundedCourseCode(r.display_course_code))));
         courseRunsProcessed = courseRuns.length;
         console.log(`[auto-send-confirmation] Found ${courseRuns.length} course runs starting in ${daysInAdvance} days.`);
 
@@ -313,10 +324,12 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                 `, [run.db_uuid]);
 
                 let courseStartTime = '';
+                let courseEndTime = '';
                 let courseVenue = '';
                 if (sessionRes.rows.length > 0) {
                     const session = sessionRes.rows[0];
                     courseStartTime = session.start_time || '';
+                    courseEndTime = session.end_time || '';
                     if (session.venue) {
                         const v = typeof session.venue === 'string' ? JSON.parse(session.venue) : session.venue;
                         courseVenue = v?.block ? `${v.block} ${v.street || ''} ${v.building || ''}, S${v.postalCode || ''}`.trim() : (v?.building || v?.street || '');
@@ -374,7 +387,12 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                             courseDates: run.course_dates || '',
                             courseStartDate: run.start_date_display || '',
                             courseStartTime,
+                            courseEndTime,
                             courseVenue,
+                            displayCourseCode: run.display_course_code || run.course_code || '',
+                            courseRunCode: run.course_run_id || '',
+                            classType: run.class_type || null,
+                            meetLink: run.virtual_meeting_link || null,
                             emailSubject,
                             emailBody,
                             emailCc,

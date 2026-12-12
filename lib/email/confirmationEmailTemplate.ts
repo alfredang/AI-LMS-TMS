@@ -1,0 +1,170 @@
+/**
+ * Course confirmation emails (the 7-day "course_confirmation" and the 2-day
+ * "final_course_confirmation" templates): one client-safe renderer shared by the
+ * scheduled sender, the test email and the template editor's preview.
+ *
+ * A template with no `<!-- cw:if X -->…<!-- cw:end -->` sections renders exactly as
+ * before (plain text becomes one <p> per line, values are inserted as they are).
+ * A template with sections can branch on the class (WSQ or not, physical, virtual
+ * or hybrid, Meet link or not); its values are HTML-escaped and inserted once, so a
+ * course title can never open a section or a variable.
+ */
+export const CONFIRMATION_CONDITIONS = [
+  'FUNDED', 'NOT_FUNDED', 'PHYSICAL', 'VIRTUAL', 'HYBRID', 'IN_PERSON', 'ONLINE', 'HAS_MEET_LINK', 'NO_MEET_LINK',
+] as const;
+type Condition = typeof CONFIRMATION_CONDITIONS[number];
+export const CONFIRMATION_VARIABLES = [
+  'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE', 'COURSE_DATES', 'COURSE_START_DATE',
+  'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE', 'CLASS_TYPE', 'MEET_LINK',
+  'COMPANY_NAME', 'COMPANY_SHORT_NAME', 'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE',
+] as const;
+export const CONFIRMATION_CONDITION_HELP: Record<Condition, string> = {
+  FUNDED: 'WSQ course (code starts with TGS-)', NOT_FUNDED: 'any other course code',
+  PHYSICAL: 'Physical class', VIRTUAL: 'Virtual class', HYBRID: 'Hybrid class',
+  IN_PERSON: 'Physical or Hybrid', ONLINE: 'Virtual or Hybrid',
+  HAS_MEET_LINK: 'the class has an online meeting link', NO_MEET_LINK: 'no meeting link yet',
+};
+
+export interface ConfirmationValues {
+  studentName?: string;
+  courseName: string;
+  /** Code used for routing and for FUNDED: the course's code as stored. */
+  courseCode: string;
+  /** Code shown to the learner (a renewed course shows its new code); falls back to courseCode. */
+  displayCourseCode?: string;
+  courseRunCode?: string;
+  courseDates?: string;
+  courseStartDate?: string;
+  courseStartTime?: string;
+  courseEndTime?: string;
+  courseVenue?: string;
+  /** course_run.class_type: Physical, Virtual or Hybrid (anything else counts as Physical). */
+  classType?: string | null;
+  meetLink?: string | null;
+  companyName?: string;
+  companyShortName?: string;
+  companyWebsite?: string;
+  companyEmail?: string;
+  companyPhone?: string;
+}
+export class ConfirmationTemplateError extends Error {}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const MARKER = /<!--\s*cw:/i;
+
+export function isConditionalConfirmationTemplate(subject: string, body: string): boolean {
+  return MARKER.test(subject) || MARKER.test(body);
+}
+
+/** Limited HTML-comment sections; no expressions. Throws on a malformed or unknown marker. */
+function sections(source: string, flags: Partial<Record<Condition, boolean>>): string {
+  const marker = /<!--\s*cw:(?:if\s+([A-Z_]+)|(end))\s*-->/g;
+  const stack: boolean[] = [];
+  let output = '', cursor = 0;
+  for (const match of source.matchAll(marker)) {
+    const chunk = source.slice(cursor, match.index);
+    if (MARKER.test(chunk)) throw new ConfirmationTemplateError('Invalid conditional marker.');
+    if (stack.every(Boolean)) output += chunk;
+    if (match[1]) {
+      if (!CONFIRMATION_CONDITIONS.includes(match[1] as Condition)) throw new ConfirmationTemplateError(`Unknown condition: ${match[1]}`);
+      if (stack.length >= 12) throw new ConfirmationTemplateError('Conditions are nested too deeply.');
+      stack.push(!!flags[match[1] as Condition]);
+    } else if (!stack.length) throw new ConfirmationTemplateError('An end marker has no opening condition.');
+    else stack.pop();
+    cursor = match.index! + match[0].length;
+  }
+  const tail = source.slice(cursor);
+  if (MARKER.test(tail)) throw new ConfirmationTemplateError('Invalid conditional marker.');
+  if (stack.length) throw new ConfirmationTemplateError('A condition is missing its end marker.');
+  return output + tail;
+}
+
+/** For the template editors' save: a conditional template must parse and use only known variables. */
+export function validateConfirmationTemplate(subject: string, body: string): void {
+  if (subject.length > 1000 || body.length > 250000) throw new ConfirmationTemplateError('Template is too large.');
+  if (!isConditionalConfirmationTemplate(subject, body)) return; // older free-form templates stay as they are
+  sections(subject, {});
+  sections(body, {});
+  for (const m of (subject + body).matchAll(/\{([A-Z][A-Z0-9_]*)\}/g)) {
+    if (!CONFIRMATION_VARIABLES.includes(m[1] as typeof CONFIRMATION_VARIABLES[number]))
+      throw new ConfirmationTemplateError(`Unknown variable: ${m[1]}`);
+  }
+}
+
+/** "09:30" / "09:30:00" -> "9:30 AM"; anything else is returned as it is. */
+export function formatClassTime(t?: string | null): string {
+  const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return String(t || '').trim();
+  const h = Number(m[1]);
+  if (h > 23) return String(t).trim();
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+export function classTypeOf(classType?: string | null): 'Physical' | 'Virtual' | 'Hybrid' {
+  const t = String(classType || '').trim().toLowerCase();
+  return t === 'virtual' ? 'Virtual' : t === 'hybrid' ? 'Hybrid' : 'Physical';
+}
+
+/** Only an https link without spaces or quotes may become a "Join" button. */
+function safeMeetLink(link?: string | null): string {
+  const l = String(link || '').trim();
+  return /^https:\/\/[^\s"'<>]+$/i.test(l) ? l : '';
+}
+
+export function renderConfirmationEmail(subject: string, body: string, v: ConfirmationValues) {
+  const classType = classTypeOf(v.classType);
+  const meetLink = safeMeetLink(v.meetLink);
+  const start = formatClassTime(v.courseStartTime), end = formatClassTime(v.courseEndTime);
+  const values: Record<string, string> = {
+    STUDENT_NAME: v.studentName || '', COURSE_NAME: v.courseName || '',
+    COURSE_CODE: v.displayCourseCode || v.courseCode || '', COURSE_RUN_CODE: v.courseRunCode || '',
+    COURSE_DATES: v.courseDates || '', COURSE_START_DATE: v.courseStartDate || '',
+    COURSE_START_TIME: v.courseStartTime || '', COURSE_TIME: start && end ? `${start} - ${end}` : start || 'To be confirmed',
+    COURSE_VENUE: v.courseVenue || '', CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
+    COMPANY_NAME: v.companyName || 'Training Provider', COMPANY_SHORT_NAME: v.companyShortName || v.companyName || 'Training Provider',
+    COMPANY_WEBSITE: v.companyWebsite || '', COMPANY_EMAIL: v.companyEmail || '', COMPANY_PHONE: v.companyPhone || '',
+  };
+  const fill = (source: string, html: boolean) => source.replace(/\{([A-Z][A-Z0-9_]*)\}/g,
+    (all, key) => Object.hasOwn(values, key) ? (html ? escapeHtml(values[key]) : values[key]) : all);
+
+  if (!isConditionalConfirmationTemplate(subject, body)) {
+    // Unchanged behaviour for every template saved before sections existed.
+    const text = fill(body, false);
+    const isHtml = /<[a-z][\s\S]*>/i.test(text);
+    return {
+      conditional: false,
+      subject: fill(subject, false).replace(/[\r\n]+/g, ' ').trim(),
+      html: `<div style="font-family: Arial, sans-serif; color: #333;">${isHtml ? text : text.split('\n').map(line => line.trim() ? `<p style="margin:0 0 2px 0;">${line}</p>` : '<br/>').join('\n')}</div>`,
+    };
+  }
+
+  validateConfirmationTemplate(subject, body);
+  const funded = /^TGS-\S+$/i.test(String(v.courseCode || '').trim());
+  const flags: Record<Condition, boolean> = {
+    FUNDED: funded, NOT_FUNDED: !funded,
+    PHYSICAL: classType === 'Physical', VIRTUAL: classType === 'Virtual', HYBRID: classType === 'Hybrid',
+    IN_PERSON: classType !== 'Virtual', ONLINE: classType !== 'Physical',
+    HAS_MEET_LINK: !!meetLink, NO_MEET_LINK: !meetLink,
+  };
+  // Sections first, then one pass of values, so inserted data cannot add markers or variables.
+  return {
+    conditional: true,
+    subject: fill(sections(subject, flags), false).replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim(),
+    html: `<div style="font-family: Arial, sans-serif; color: #333;">${fill(sections(body, flags), true)}</div>`,
+  };
+}
+
+/** Sample class for previews and test emails. */
+export function confirmationSample(kind: 'physical' | 'virtual' | 'other', company: Partial<ConfirmationValues> = {}): ConfirmationValues {
+  return {
+    studentName: 'Example Learner',
+    courseName: kind === 'other' ? 'Example Non-WSQ Course' : 'Agentic AI for Video Creation',
+    courseCode: kind === 'other' ? 'C251' : 'TGS-SAMPLE', courseRunCode: kind === 'other' ? 'C000000' : 'SAMPLE',
+    courseDates: '14 Dec 2026 - 15 Dec 2026', courseStartDate: '14 Dec 2026',
+    courseStartTime: '09:30', courseEndTime: '18:30',
+    classType: kind === 'virtual' ? 'Virtual' : 'Physical',
+    meetLink: kind === 'virtual' ? 'https://meet.google.com/abc-defg-hij' : '',
+    ...company,
+  };
+}

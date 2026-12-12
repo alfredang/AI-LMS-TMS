@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
+import { CONFIRMATION_CONDITION_HELP, confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail } from '@lib/email/confirmationEmailTemplate';
 
 const DEFAULT_SUBJECT = 'Course Confirmation of {COURSE_NAME} on {COURSE_START_DATE}';
 
@@ -150,7 +151,7 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
     try {
       const response = await fetch(getApiUrl('/api/training-provider/send-test-email'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, templateType: 'course-confirmation' }),
+        body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, templateType: 'course-confirmation', confirmationScenario: previewKind }),
       });
       const data = await response.json();
       setTestMessage(data.success ? { type: 'success', text: `Test email sent to ${testEmail.trim()}` } : { type: 'error', text: data.error || 'Failed to send test email.' });
@@ -158,11 +159,18 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
     finally { setIsSendingTest(false); setTimeout(() => setTestMessage(null), 5000); }
   };
 
+  const [previewKind, setPreviewKind] = useState<'physical' | 'virtual' | 'other'>('physical');
   const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc;
 
   const variables = [
     { name: '{COURSE_NAME}', desc: 'The course title' },
     { name: '{COURSE_START_DATE}', desc: 'The course start date and time' },
+    { name: '{COURSE_DATES}', desc: 'The class dates, e.g. 14 Dec 2026 - 15 Dec 2026' },
+    { name: '{COURSE_CODE}', desc: 'The course code (a renewed course shows its new code)' },
+    { name: '{COURSE_RUN_CODE}', desc: 'The Class No (Course Run ID)' },
+    { name: '{COURSE_TIME}', desc: 'Class time, e.g. 9:30 AM - 6:30 PM' },
+    { name: '{CLASS_TYPE}', desc: 'Physical class, Virtual class or Hybrid class' },
+    { name: '{MEET_LINK}', desc: "The class's online meeting link (Virtual and Hybrid classes)" },
   ];
 
   const replaceVars = (text: string) =>
@@ -172,6 +180,14 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
 
   const previewSubject = replaceVars(subject || DEFAULT_SUBJECT);
   const previewBody = replaceVars(body || DEFAULT_BODY);
+  // A template with class sections (<!-- cw:if X --> … <!-- cw:end -->) previews through the sender's own renderer.
+  const conditional = isConditionalConfirmationTemplate(subject || DEFAULT_SUBJECT, body || DEFAULT_BODY);
+  let conditionalPreview: { subject: string; html: string } | null = null;
+  let previewError = '';
+  if (conditional) {
+    try { conditionalPreview = renderConfirmationEmail(subject || DEFAULT_SUBJECT, body || DEFAULT_BODY, confirmationSample(previewKind)); }
+    catch (e) { previewError = e instanceof Error ? e.message : 'Invalid template'; }
+  }
 
   return (
     <div className="space-y-6">
@@ -282,12 +298,28 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
 
       <Card>
         <div className="p-6">
-          <h4 className="text-sm font-semibold text-on-surface-secondary mb-3">Preview</h4>
+          <div className="flex items-center justify-between mb-3 gap-3">
+            <h4 className="text-sm font-semibold text-on-surface-secondary">Preview</h4>
+            {conditional && (
+              <select aria-label="Preview class" value={previewKind} onChange={e => setPreviewKind(e.target.value as 'physical' | 'virtual' | 'other')} className="input text-xs w-auto">
+                <option value="physical">WSQ physical class</option>
+                <option value="virtual">WSQ virtual class</option>
+                <option value="other">Non-WSQ course</option>
+              </select>
+            )}
+          </div>
+          {previewError && <p role="alert" className="mb-3 text-sm text-danger">{previewError}</p>}
+          {conditional && (
+            <details className="mb-3 text-xs text-muted">
+              <summary className="cursor-pointer font-medium">Class sections</summary>
+              <p className="mt-2">Wrap a section in <code>{'<!-- cw:if PHYSICAL -->'}</code> … <code>{'<!-- cw:end -->'}</code>. Conditions: {Object.entries(CONFIRMATION_CONDITION_HELP).map(([k, d]) => `${k} (${d})`).join(', ')}.</p>
+            </details>
+          )}
           <div className="border border-default rounded-lg bg-surface overflow-hidden">
             <div className="px-6 py-3 bg-surface-elevated border-b border-default">
               <div className="flex items-center gap-2 text-sm">
                 <span className="font-medium text-muted">Subject:</span>
-                <span className="text-on-surface font-medium">{previewSubject}</span>
+                <span className="text-on-surface font-medium">{conditionalPreview ? conditionalPreview.subject : previewSubject}</span>
               </div>
               {cc && (
                 <div className="flex items-center gap-2 text-sm mt-1">
@@ -296,7 +328,7 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
                 </div>
               )}
             </div>
-            <div className="px-6 py-5 text-sm text-on-surface-secondary max-h-96 overflow-y-auto [&_p]:mb-3 [&_p:last-child]:mb-0 [&_a]:text-blue-600 [&_a]:underline" dangerouslySetInnerHTML={{ __html: /<[a-z][\s\S]*>/i.test(previewBody) ? previewBody : previewBody.split('\n').map(l => l.trim() ? `<p>${l}</p>` : '<br/>').join('') }} />
+            <div className="px-6 py-5 text-sm text-on-surface-secondary max-h-96 overflow-y-auto [&_p]:mb-3 [&_p:last-child]:mb-0 [&_a]:text-blue-600 [&_a]:underline" dangerouslySetInnerHTML={{ __html: conditionalPreview ? conditionalPreview.html : /<[a-z][\s\S]*>/i.test(previewBody) ? previewBody : previewBody.split('\n').map(l => l.trim() ? `<p>${l}</p>` : '<br/>').join('') }} />
           </div>
         </div>
       </Card>

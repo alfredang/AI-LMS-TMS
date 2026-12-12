@@ -10,6 +10,10 @@ export interface TrainerPayoutRow {
   course_title: string | null;
   course_code: string | null;
   num_learners: number;
+  /** Compare (lib/class/actualPaxRule.ts): SSG Confirmed / present via SSG e-attendance / via manual attendance. */
+  enrolled_ssg?: number | null;
+  e_attendance?: number | null;
+  manual_attendance?: number | null;
   actual_payout: string | number | null;
   payment_date: string | null;
   remark?: string | null;
@@ -52,6 +56,9 @@ const toCsv = (rows: TrainerPayoutRow[]): string => {
     'Course Title',
     'Run ID',
     'No of Pax',
+    'Enrolled (SSG)',
+    'E-Attendance',
+    'Manual Attendance',
     'Date Received',
     'Trainer Fee (SGD)',
     'Remark',
@@ -63,6 +70,9 @@ const toCsv = (rows: TrainerPayoutRow[]): string => {
       r.course_title || '',
       r.course_run_code || '',
       r.num_learners ?? '',
+      r.enrolled_ssg ?? '',
+      r.e_attendance ?? '',
+      r.manual_attendance ?? '',
       r.payment_date || '',
       r.actual_payout === null || r.actual_payout === undefined ? '' : Number(r.actual_payout).toFixed(2),
       r.remark || '',
@@ -75,7 +85,7 @@ const toCsv = (rows: TrainerPayoutRow[]): string => {
 
 const SkeletonRow: React.FC = () => (
   <tr className="border-t border-default">
-    {Array.from({ length: 7 }).map((_, i) => (
+    {Array.from({ length: 10 }).map((_, i) => (
       <td key={i} className="px-3 py-2.5">
         <div className="h-3 bg-gray-200 dark:bg-slate-700 rounded animate-pulse" />
       </td>
@@ -248,6 +258,9 @@ const TrainerPayoutTable: React.FC<Props> = ({ trainerUserId }) => {
               <th className="px-3 py-2">Course Title</th>
               <th className="px-3 py-2 whitespace-nowrap">Run ID</th>
               <th className="px-3 py-2 text-right whitespace-nowrap">No of Pax</th>
+              <th className="px-3 py-2 text-right whitespace-nowrap" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Enrolled</th>
+              <th className="px-3 py-2 text-right whitespace-nowrap" title="SSG-enrolled learners present via SSG e-attendance">E-Attendance</th>
+              <th className="px-3 py-2 text-right whitespace-nowrap" title="SSG-enrolled learners present via Manual Attendance (QR check-in or trainer mark)">Manual Att.</th>
               <th className="px-3 py-2 whitespace-nowrap">Date Received</th>
               <th className="px-3 py-2 text-right whitespace-nowrap">Trainer Fee</th>
             </tr>
@@ -262,7 +275,7 @@ const TrainerPayoutTable: React.FC<Props> = ({ trainerUserId }) => {
             )}
             {!loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-10 text-center">
+                <td colSpan={10} className="px-3 py-10 text-center">
                   <div className="flex flex-col items-center gap-2 text-on-surface-secondary">
                     <Icon name={IconName.DollarSign} className="w-10 h-10 opacity-30" />
                     {rows.length === 0 ? (
@@ -300,6 +313,9 @@ const TrainerPayoutTable: React.FC<Props> = ({ trainerUserId }) => {
                   </td>
                   <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">{r.course_run_code || '-'}</td>
                   <td className="px-3 py-2 text-right">{r.num_learners ?? '-'}</td>
+                  <td className="px-3 py-2 text-right">{r.enrolled_ssg ?? '-'}</td>
+                  <td className="px-3 py-2 text-right">{r.e_attendance ?? '-'}</td>
+                  <td className="px-3 py-2 text-right">{r.manual_attendance ?? '-'}</td>
                   <td className="px-3 py-2 whitespace-nowrap">{fmtDate(r.payment_date)}</td>
                   <td className="px-3 py-2 text-right font-medium">{fmtCurrency(r.actual_payout)}</td>
                 </tr>

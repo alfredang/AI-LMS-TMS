@@ -59,6 +59,18 @@ const toManualClass = (r: PayoutRow): ManualClass => ({
  * withdrawal after materialization leaves a pending row quietly out of date, so
  * the difference is surfaced rather than left to be discovered in the bill.
  */
+/**
+ * Enrolled / E-Attendance / Manual for a WSQ payout, to compare with the payout's pax
+ * (lib/class/actualPaxRule.ts): SSG Confirmed learners, those present via SSG
+ * e-attendance, and those present via check-in or trainer mark. '—' when unknown
+ * (a non-WSQ class, or a class with no LMS sessions).
+ */
+const CountCell: React.FC<{ value: number | null | undefined; of?: number | null }> = ({ value, of }) => {
+  if (value === null || value === undefined) return <span className="text-muted">—</span>;
+  const short = of != null && value < of;
+  return <span className={short ? 'text-warning font-semibold' : ''}>{value}</span>;
+};
+
 const PaxCell: React.FC<{ row: PayoutRow }> = ({ row }) => {
   const frozen = Number(row.num_learners) || 0;
   const live =
@@ -957,6 +969,9 @@ const PayoutListView: React.FC = () => {
                 <th className="px-3 py-2 whitespace-nowrap">Start Date</th>
                 <th className="px-3 py-2 whitespace-nowrap">End Date</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right w-14"># Pax</th>
+                <th className="px-2 py-2 whitespace-nowrap text-right" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Enrolled</th>
+                <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via SSG e-attendance">E-Attendance</th>
+                <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via Manual Attendance (QR check-in or trainer mark)">Manual Att.</th>
                 <th className="px-3 py-2 whitespace-nowrap text-right">Course Fee</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right">Est. Pay</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right">Act. Pay</th>
@@ -969,10 +984,10 @@ const PayoutListView: React.FC = () => {
             )}
           </thead>
           <tbody>
-            {loading && <LoadingRow colSpan={groupByTrainer ? 5 : 15} label="Loading payouts…" />}
+            {loading && <LoadingRow colSpan={groupByTrainer ? 5 : 18} label="Loading payouts…" />}
             {!loading && totalItems === 0 && (
               <tr>
-                <td colSpan={groupByTrainer ? 5 : 15} className="px-3 py-12 text-center">
+                <td colSpan={groupByTrainer ? 5 : 18} className="px-3 py-12 text-center">
 
                   <div className="flex flex-col items-center gap-2 text-on-surface-secondary">
                     <Icon name={IconName.DollarSign} className="w-10 h-10 opacity-30" />
@@ -1053,6 +1068,9 @@ const PayoutListView: React.FC = () => {
                     </span>
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums"><PaxCell row={r} /></td>
+                  <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.enrolled_ssg} /></td>
+                  <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.e_attendance} of={r.enrolled_ssg} /></td>
+                  <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.manual_attendance} of={r.enrolled_ssg} /></td>
                   <td className="px-3 py-2.5 text-right tabular-nums">{fmtCurrency(r.course_fee)}</td>
                   <td className="px-2 py-2.5 text-right tabular-nums"><EstimateCell row={r} /></td>
                   <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${r.actual_payout != null && r.actual_payout !== '' ? 'text-success' : ''}`}>{fmtCurrency(r.actual_payout)}</td>
@@ -1164,6 +1182,9 @@ const PayoutListView: React.FC = () => {
                                 <th className="px-2 py-2 whitespace-nowrap">Dates</th>
                                 <th className="px-2 py-2 whitespace-nowrap">End Date</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right">Pax</th>
+                                <th className="px-2 py-2 whitespace-nowrap text-right" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Enrolled</th>
+                                <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via SSG e-attendance">E-Attendance</th>
+                                <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via Manual Attendance (QR check-in or trainer mark)">Manual Att.</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right">Course Fee</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right">Est. Pay</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right">Act. Pay</th>
@@ -1250,6 +1271,9 @@ const PayoutListView: React.FC = () => {
                                       </span>
                                     </td>
                                     <td className="px-2 py-2.5 text-right tabular-nums"><PaxCell row={r} /></td>
+                                    <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.enrolled_ssg} /></td>
+                                    <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.e_attendance} of={r.enrolled_ssg} /></td>
+                                    <td className="px-2 py-2.5 text-right tabular-nums"><CountCell value={r.manual_attendance} of={r.enrolled_ssg} /></td>
                                     <td className="px-2 py-2.5 text-right tabular-nums">{fmtCurrency(r.course_fee)}</td>
                                     <td className="px-2 py-2.5 text-right tabular-nums"><EstimateCell row={r} /></td>
                                     <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${hasActual ? 'text-success' : ''}`}>

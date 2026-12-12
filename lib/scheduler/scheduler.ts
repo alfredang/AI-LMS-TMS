@@ -249,6 +249,34 @@ async function seedDefaults() {
             days_in_advance: 3,
         },
         {
+            id: 'auto_send_funded_class_confirmation',
+            name: 'Funded Class Confirmation Email (TGS, 7 days ahead)',
+            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class (Confirmed, at least one learner, a trainer) starting in the next 7 days, sends the Final Class Confirmation email once per class: from the sending account, To the template\'s To address (else the support email), Cc the template\'s CC list, every learner in Bcc. Google Calendar guests are registered as learners first. A learner who joins later gets it on the next run. While on, the per-learner confirmation jobs skip funded classes. Template: Final Course Confirmation. Off by default; enable per tenant.',
+            cron_expression: '0 10 * * *',
+            api_endpoint: '/api/external/funded-class-emails',
+            email_template: 'final_course_confirmation',
+            days_in_advance: 7,
+            default_enabled: false,
+        },
+        {
+            id: 'auto_send_funded_class_welcome',
+            name: 'Funded Class Welcome to TIA TMS Email (TGS, 3 days ahead)',
+            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days, sends the Welcome to TIA TMS email (sign in, self-register, e-attendance, assessment, mobile apps) once per class: To the template\'s To address, Cc the template\'s CC list, every learner in Bcc. While on, the start-day courseware email skips funded classes (their learner materials are still shared). Template: Courseware and Attendance. Off by default; enable per tenant.',
+            cron_expression: '0 10 * * *',
+            api_endpoint: '/api/external/funded-class-emails',
+            email_template: 'courseware_attendance',
+            days_in_advance: 3,
+            default_enabled: false,
+        },
+        {
+            id: 'import_calendar_learners',
+            name: 'Import Google Calendar Guests as Learners',
+            description: 'Daily at 9:30 AM SGT: funded (TGS) classes starting in the next 14 days with a trainer and a calendar event. Every calendar guest who is not staff and not on the class yet is registered on the TMS (account when new + Confirmed enrolment); a guest whose name fits a learner already on the class has the email added to that account instead. Reads the calendar only. Off by default; enable per tenant.',
+            cron_expression: '30 9 * * *',
+            api_endpoint: '/api/external/import-calendar-learners',
+            default_enabled: false,
+        },
+        {
             id: 'auto_send_class_confirmation',
             name: 'Auto Send Class Confirm Emails',
             description: 'Sends Class Confirm emails to confirmed learners in TGS-coded course runs starting soon. Uses the email template configured in Company Settings.',
@@ -545,6 +573,18 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('auto_send_course_confirmation', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-course-confirmation');
             return runAutomation('auto_send_course_confirmation');
+        });
+        directHandlers.set('auto_send_funded_class_confirmation', async () => {
+            const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
+            return runAutomation('confirmation');
+        });
+        directHandlers.set('auto_send_funded_class_welcome', async () => {
+            const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
+            return runAutomation('welcome');
+        });
+        directHandlers.set('import_calendar_learners', async () => {
+            const { runAutomation } = await import('../../pages/api/external/import-calendar-learners');
+            return runAutomation();
         });
         directHandlers.set('auto_send_class_confirmation', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-course-confirmation');

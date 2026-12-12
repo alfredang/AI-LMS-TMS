@@ -5,13 +5,13 @@ import pool from '../../../lib/db';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { runHasEnrolmentsSql } from '@lib/class/confirmedClassRule';
 import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
-import { ssgEnrolledPaxSql, actualPaxSql } from '@lib/class/actualPaxRule';
+import { actualPaxSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 
 // GET /api/trainer/past-classes?email=
 // The trainer's completed classes for Past Attendance, latest first: ended before
 // today (SGT), not Cancelled or deleted, with at least one class member (the
-// past-class half of trainerClassVisibleSql). `pax` = SSG-enrolled learners, `e_attendance` =
-// the actual pax (lib/class/actualPaxRule.ts); `course_code` is the code the class
+// past-class half of trainerClassVisibleSql). `pax` = the actual pax, beside
+// enrolled_ssg / e_attendance / manual_attendance (lib/class/actualPaxRule.ts); `course_code` is the code the class
 // ran under.
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -56,8 +56,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 cr.class_status,
                 cr.class_type,
                 cr.assigned_trainer_name,
-                ${ssgEnrolledPaxSql('cr')} AS pax,
-                ${actualPaxSql('cr')} AS e_attendance
+                ${actualPaxSql('cr')} AS pax,
+        ${attendanceComparisonColumnsSql('cr')}
             FROM course_run cr
             JOIN course c ON cr.course_id = c.id
             WHERE (

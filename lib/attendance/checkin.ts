@@ -1,5 +1,6 @@
 import pool from '../db';
 import { enrolLearner } from '../learner/selfEnrolment';
+import { captureLearnerDetails } from '../learner/captureLearnerDetails';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -402,6 +403,20 @@ export async function publicCheckIn(
   } else if (!userId && nric) {
     userId = (await pool.query(`SELECT user_id FROM learner_profile WHERE UPPER(nric) = $1 LIMIT 1`, [nric])).rows[0]?.user_id || null;
   }
+  if (person && !userId && (person.email || email)) {
+    // On the class (SSG enrolment or request) but with no TMS account yet: create it now, so the
+    // learner can sign in and their attendance, assessment and certificate land on one account.
+    const result = await enrolLearner({
+      fullName: person.name || input.name.trim() || name,
+      email: person.email || email,
+      run: { id: ctx.runUuid, course_id: ctx.courseId, course_run_id: ctx.runCode, start_date: ctx.runStart, end_date: ctx.runEnd, title: ctx.title },
+      source: 'attendance-checkin',
+    });
+    if (result.outcome === 'account_inactive') return { ok: false, message: 'Your account is inactive. Please speak to your trainer.' };
+    if (result.outcome === 'enrolment_withdrawn') return { ok: false, message: 'You are no longer on this class. Please speak to your trainer.' };
+    registered = result.outcome === 'enrolled';
+    userId = result.userId;
+  }
 
   const key = nric || (userId ? `_uid_${userId}` : null);
   if (!key) return { ok: false, message: 'Check-in failed. Please ask your trainer.' };
@@ -429,13 +444,13 @@ export async function publicCheckIn(
     [ctx.sessionId, key, userId]
   );
 
-  // Remember the phone number so the next session needs it alone (never overwrite a saved one).
-  if (userId && phone.length >= 8) {
-    await pool.query(
-      `INSERT INTO learner_profile (user_id, tel) VALUES ($1, $2)
-       ON CONFLICT (user_id) DO UPDATE SET tel = COALESCE(NULLIF(learner_profile.tel, ''), EXCLUDED.tel)`,
-      [userId, phone]
-    ).catch((e) => console.warn('[checkin] phone save failed:', e?.message));
+  // Keep what the learner typed on their account (lib/learner/captureLearnerDetails.ts): their name
+  // when the account has only a placeholder, an email the account does not have yet (so the next
+  // lookup finds this account, not a new one), the phone when none is saved (so the next session
+  // needs it alone), and the NRIC from their SSG enrolment.
+  if (userId) {
+    await captureLearnerDetails(userId, { name: input.name, email, phone, nric })
+      .catch((e) => console.warn('[checkin] learner details save failed:', e?.message));
   }
 
   // The finger signature for this session (a later one replaces it); it prints on the attendance sheet.

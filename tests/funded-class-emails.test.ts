@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classLearnerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
+  isFundedCourseCode, isPlaceholderName, isStaffAddress, nameFromEmail, parseAddressList, toGmailRaw,
+} from '../lib/email/fundedClassEmailRule';
+
+test('the two funded class emails: confirmation 7 days ahead, Welcome to TIA TMS 3 days ahead', () => {
+  assert.equal(FUNDED_CLASS_EMAIL_JOBS.confirmation.daysAhead, 7);
+  assert.equal(FUNDED_CLASS_EMAIL_JOBS.confirmation.templatePrefix, 'final_course_confirmation');
+  assert.equal(FUNDED_CLASS_EMAIL_JOBS.welcome.daysAhead, 3);
+  assert.equal(FUNDED_CLASS_EMAIL_JOBS.welcome.templatePrefix, 'courseware_attendance');
+  assert.deepEqual(FUNDED_CLASS_EMAIL_JOBS.welcome.replacesTaskIds, ['auto_send_courseware_attendance']);
+  assert.equal(fundedClassEmailJob('welcome')?.taskId, 'auto_send_funded_class_welcome');
+  assert.equal(fundedClassEmailJob('other'), null);
+});
+
+test('only TGS course codes are funded', () => {
+  assert.equal(isFundedCourseCode('TGS-2024041234'), true);
+  assert.equal(isFundedCourseCode(' tgs-2026064177 '), true);
+  assert.equal(isFundedCourseCode('C728'), false);
+  assert.equal(isFundedCourseCode('TGS-'), false);
+  assert.equal(isFundedCourseCode(null), false);
+});
+
+test('a class is confirmed for the email only with status Confirmed, a learner and a trainer', () => {
+  const sql = confirmedForClassEmailSql('cr');
+  assert.match(sql, /cr\.class_status = 'Confirmed'/);
+  assert.match(sql, /public\.course_run_has_learners\(cr\.id, cr\.course_run_id\)/);
+  assert.match(sql, /course_run_trainer/);
+  assert.match(sql, /assigned_trainer_id IS NOT NULL/);
+  assert.throws(() => confirmedForClassEmailSql('cr; DROP'));
+});
+
+test('learner emails come from class members, SSG enrolments and requests, never the trainers', () => {
+  const sql = classLearnerEmailsSql();
+  assert.match(sql, /FROM enrollment e JOIN app_user/);
+  assert.match(sql, /FROM ssg_enrolments se/);
+  assert.match(sql, /FROM enrolment_detail_request r/);
+  assert.match(sql, /NOT IN \(SELECT email FROM trainers/);
+  assert.match(sql, /'admin removed', 'withdrawn', 'cancelled'/); // classMemberSql
+});
+
+test('address lists: valid ones lowercased and unique, rejects reported', () => {
+  assert.deepEqual(parseAddressList('Danny@x.com, angch@x.com; danny@x.com\nnot-an-email'), { valid: ['danny@x.com', 'angch@x.com'], invalid: ['not-an-email'] });
+  assert.deepEqual(parseAddressList(''), { valid: [], invalid: [] });
+  assert.deepEqual(parseAddressList(null), { valid: [], invalid: [] });
+});
+
+test('Bcc batches leave out To/Cc addresses, learners already emailed and duplicates', () => {
+  const learners = ['a@x.com', 'B@x.com', 'b@x.com', 'support@co.com', 'c@x.com', 'bad', 'd@x.com'];
+  assert.deepEqual(bccBatches(learners, { exclude: ['support@co.com'], alreadySent: new Set(['c@x.com']) }), [['a@x.com', 'b@x.com', 'd@x.com']]);
+  assert.deepEqual(bccBatches(['a@x.com', 'b@x.com', 'c@x.com'], { batchSize: 2 }), [['a@x.com', 'b@x.com'], ['c@x.com']]);
+  assert.deepEqual(bccBatches([], {}), []);
+});
+
+test('the class message: From the sending account, To support, Cc staff, learners in Bcc', () => {
+  const raw = buildClassEmail({
+    fromName: 'Tertiary Infotech Academy', fromEmail: 'sales@co.com', to: ['support@co.com'], cc: ['danny@co.com', 'angch@co.com'],
+    bcc: ['a@x.com', 'b@x.com'], subject: 'Final Class Confirmation: Python – Day 1', html: '<p>Dear Learner,</p>',
+  });
+  const [head, body] = raw.split('\r\n\r\n');
+  assert.match(head, /^From: "Tertiary Infotech Academy" <sales@co\.com>\r\n/);
+  assert.match(head, /\r\nTo: support@co\.com\r\n/);
+  assert.match(head, /\r\nCc: danny@co\.com, angch@co\.com\r\n/);
+  assert.match(head, /\r\nBcc: a@x\.com, b@x\.com\r\n/);
+  assert.match(head, /\r\nSubject: =\?UTF-8\?B\?/); // non-ASCII dash is encoded
+  assert.equal(Buffer.from(body.replace(/\r\n/g, ''), 'base64').toString('utf8'), '<p>Dear Learner,</p>');
+  assert.doesNotMatch(toGmailRaw(raw), /[+/=]/);
+});
+
+test('no header value can inject another header', () => {
+  const raw = buildClassEmail({ fromEmail: 'sales@co.com', to: ['support@co.com'], bcc: ['x@y.com\r\nBcc: evil@z.com'], subject: 'Hi\r\nBcc: evil@z.com', html: '' });
+  const head = raw.split('\r\n\r\n')[0];
+  assert.equal((head.match(/^Bcc:/gm) || []).length, 0); // the bad address is dropped, not split
+  assert.match(head, /^Subject: Hi Bcc: evil@z\.com$/m);
+});
+
+test('calendar guests on the tenant\'s own domains are staff, not learners', () => {
+  const domains = new Set(['tertiaryinfotech.com', 'tertiarycourses.com.sg']);
+  assert.equal(isStaffAddress('sales@tertiarycourses.com.sg', domains), true);
+  assert.equal(isStaffAddress('Danny@TertiaryInfotech.com', domains), true);
+  assert.equal(isStaffAddress('learner@ite.edu.sg', domains), false);
+  assert.equal(isStaffAddress('boss@gmail.com', [], ['boss@gmail.com']), true);
+});
+
+test('names: from an email when a guest has none, and placeholders give way to a typed name', () => {
+  assert.equal(nameFromEmail('jane.tan_88@x.com'), 'Jane Tan');
+  assert.equal(nameFromEmail('1234@x.com'), 'Learner');
+  assert.equal(isPlaceholderName('', []), true);
+  assert.equal(isPlaceholderName('jane@x.com', []), true);
+  assert.equal(isPlaceholderName('Jane Tan', ['jane.tan@x.com']), true);
+  assert.equal(isPlaceholderName('TAN JANE MEI LING', ['jane.tan@x.com']), false);
+  assert.equal(isPlaceholderName('Learner', []), true);
+});

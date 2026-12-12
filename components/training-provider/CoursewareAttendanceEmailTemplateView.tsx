@@ -29,6 +29,9 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [cc, setCc] = useState('');
+  const [to, setTo] = useState('');
+  const [originalTo, setOriginalTo] = useState('');
+  const [defaultTo, setDefaultTo] = useState('');
   const [originalSubject, setOriginalSubject] = useState('');
   const [originalBody, setOriginalBody] = useState('');
   const [originalCc, setOriginalCc] = useState('');
@@ -54,6 +57,9 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
         const s = data.data.coursewareAttendanceEmailSubject || '';
         const b = data.data.coursewareAttendanceEmailBody || '';
         const c = data.data.coursewareAttendanceEmailCc || '';
+        setTo(data.data.coursewareAttendanceEmailTo || '');
+        setOriginalTo(data.data.coursewareAttendanceEmailTo || '');
+        setDefaultTo(data.data.defaultTo || '');
         setPreviewCompany(data.data.previewCompany || {});
         setSubject(s || DEFAULT_SUBJECT);
         setBody(b || DEFAULT_BODY);
@@ -93,6 +99,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
           coursewareAttendanceEmailSubject: subject,
           coursewareAttendanceEmailBody: body,
           coursewareAttendanceEmailCc: cc,
+          coursewareAttendanceEmailTo: to,
         }),
       });
       const data = await response.json();
@@ -100,6 +107,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
         setOriginalSubject(subject);
         setOriginalBody(body);
         setOriginalCc(cc);
+        setOriginalTo(to);
         setSaveMessage({ type: 'success', text: 'Courseware and attendance email template saved successfully.' });
       } else {
         setSaveMessage({ type: 'error', text: data.error || 'Failed to save template.' });
@@ -117,6 +125,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
     setSubject(originalSubject || DEFAULT_SUBJECT);
     setBody(originalBody || DEFAULT_BODY);
     setCc(originalCc);
+    setTo(originalTo);
   };
 
   const handleSendTestEmail = async () => {
@@ -130,7 +139,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
     finally { setIsSendingTest(false); setTimeout(() => setTestMessage(null), 5000); }
   };
 
-  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc;
+  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc || to !== originalTo;
 
   const variables = COURSEWARE_VARIABLES.map(name => ({ name: `{${name}}`, desc: name.replace(/_/g, ' ').toLowerCase() }));
   const scenarioLabels: Record<CoursewareScenario, string> = {
@@ -185,7 +194,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
           {!isConditionalCoursewareTemplate(body) && <p className="text-xs text-amber-700">The saved body has no scenario blocks; its existing content is preserved.</p>}
           <details className="text-xs text-muted">
             <summary className="cursor-pointer font-medium">Conditional sections</summary>
-            <p className="mt-2">Wrap a section with <code>{'<!-- cw:if SHOW_FUNDED -->'}</code> and <code>{'<!-- cw:end -->'}</code>. Blocks may be nested. Shared wording belongs outside the blocks.</p>
+            <p className="mt-2">Wrap a section with <code>{'<!-- cw:if SHOW_FUNDED -->'}</code> and <code>{'<!-- cw:end -->'}</code>. Blocks may be nested. Shared wording belongs outside the blocks. The subject accepts the same blocks, e.g. a different title for non-funded courses.</p>
             <p className="mt-2">Available conditions: {COURSEWARE_CONDITIONS.join(', ')}. SHOW_FUNDED and SHOW_NON_FUNDED also appear in combined guidance. HAS_ATTENDANCE_LINK requires a verified attendance code.</p>
           </details>
           {previewError && <p role="alert" className="text-sm text-red-600">{previewError}</p>}
@@ -243,6 +252,19 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
                 />
               </div>
 
+              {/* To (funded class email) */}
+              <div>
+                <label className="block text-sm font-medium text-on-surface-secondary mb-1">To (funded TGS classes)</label>
+                <input
+                  type="text"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="block w-full px-4 py-2.5 text-sm text-on-surface bg-surface border border-strong rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
+                  placeholder={defaultTo || 'support@example.com'}
+                />
+                <p className="mt-1 text-xs text-muted">For a funded (TGS) class this email goes once per class: To this address, CC the list below, every learner in Bcc. Empty = the company support email{defaultTo ? ` (${defaultTo})` : ''}.</p>
+              </div>
+
               {/* CC Recipients */}
               <div>
                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Default CC Recipients</label>
@@ -280,6 +302,7 @@ const CoursewareAttendanceEmailTemplateView: React.FC = () => {
                 <span className="font-medium text-muted">Subject:</span>
                 <span className="text-on-surface font-medium">{previewSubject}</span>
               </div>
+              <div className="flex items-center gap-2 text-sm mt-1"><span className="font-medium text-muted">To:</span><span className="text-on-surface-secondary text-xs">{to || defaultTo || 'company support email'} (funded classes; learners in Bcc)</span></div>
               {cc && <div className="flex items-center gap-2 text-sm mt-1"><span className="font-medium text-muted">CC:</span><span className="text-on-surface-secondary text-xs">{cc}</span></div>}
             </div>
             {/* design-tokens-allow: email preview is always white paper. */}

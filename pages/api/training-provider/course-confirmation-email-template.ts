@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
 import { NextApiRequest, NextApiResponse } from 'next';
+import { ConfirmationTemplateError, validateConfirmationTemplate } from '../../../lib/email/confirmationEmailTemplate';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   await cors(req, res);
@@ -37,6 +38,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const { courseConfirmationEmailSubject, courseConfirmationEmailBody, courseConfirmationEmailCc } = req.body;
       if (typeof courseConfirmationEmailSubject !== 'string' || typeof courseConfirmationEmailBody !== 'string') {
         return res.status(400).json({ success: false, error: 'courseConfirmationEmailSubject and courseConfirmationEmailBody must be strings' });
+      }
+
+      // A conditional template must parse, or the scheduled send would fail for every learner.
+      try { validateConfirmationTemplate(courseConfirmationEmailSubject, courseConfirmationEmailBody); } catch (e) {
+        if (e instanceof ConfirmationTemplateError) return res.status(400).json({ success: false, error: e.message });
+        throw e;
       }
 
       try {

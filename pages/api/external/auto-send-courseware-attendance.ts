@@ -9,6 +9,7 @@ import { learnerMail } from '../../../lib/mmsSync/legacyRouting';
 import { coursewareDates, coursewareScenario, renderCoursewareEmail, type CoursewareValues } from '../../../lib/learner/coursewareEmailTemplate';
 import { ensureCoursewareSchema } from '../../../lib/mmsSync/coursewareLedger';
 import { runMmsCourseware } from '../../../lib/mmsSync/coursewareService';
+import { fundedClassEmailTakeover } from '../../../lib/email/fundedClassEmails';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -250,8 +251,12 @@ async function _runAutomationInner() {
         let totalSent = 0;
         let totalSkipped = 0;
         let totalErrors = 0;
+        // Funded (TGS) classes got the Welcome to TIA TMS email 3 days ahead from auto_send_funded_class_welcome
+        // while that job is on: no second email today, but their learner materials are still shared below.
+        const fundedTakeover = await fundedClassEmailTakeover('auto_send_courseware_attendance');
 
         for (const run of courseRuns) {
+            const emailLearners = !(fundedTakeover && coursewareScenario(run.course_code) === 'funded');
             const logContext = {
                 courseRunId: run.course_run_id,
                 courseTitle: run.course_title,
@@ -293,7 +298,7 @@ async function _runAutomationInner() {
 
                 console.log(`[auto-send-courseware-attendance] ${run.course_run_id} (${run.course_title}): ${learnersRes.rows.length} confirmed learners`);
 
-                for (const learner of learnersRes.rows) {
+                for (const learner of (emailLearners ? learnersRes.rows : [])) {
                     const traineeLogContext = {
                         ...logContext,
                         learnerName: learner.learner_name,

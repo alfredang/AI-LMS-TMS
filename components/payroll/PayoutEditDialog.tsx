@@ -35,8 +35,12 @@ export interface PayoutRow {
   /** Amount on the live billing invoice, when this payout has one. */
   bill_amount?: number | string | null;
   bill_status?: 'pending' | 'posted' | 'failed' | 'voided' | null;
-  /** Current enrolment count for the class — may differ from the frozen figure. */
+  /** The class's actual pax now (SSG learners who took e-attendance); may differ from the frozen figure. */
   live_learners?: number | null;
+  /** Compare columns (lib/class/actualPaxRule.ts): SSG Confirmed / present via SSG e-attendance / via manual attendance. */
+  enrolled_ssg?: number | null;
+  e_attendance?: number | null;
+  manual_attendance?: number | null;
   /** Each learner's overall feedback score (1-5) for the class — WSQ rows only. */
   review_scores?: {
     learner_name: string;

@@ -2,7 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
-import { ssgEnrolledPaxSql, actualPaxSql } from '@lib/class/actualPaxRule';
+import { actualPaxSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 
 // GET /api/admin/past-classes
 // Returns all course runs whose end_date is in the past (no trainer filter).
@@ -25,8 +25,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         cr.class_status,
         cr.class_type,
         cr.assigned_trainer_name,
-        ${ssgEnrolledPaxSql('cr')} AS pax,
-        ${actualPaxSql('cr')} AS e_attendance
+        ${actualPaxSql('cr')} AS pax,
+        ${attendanceComparisonColumnsSql('cr')}
       FROM course_run cr
       JOIN course c ON cr.course_id = c.id
       WHERE cr.end_date IS NOT NULL AND cr.end_date < CURRENT_DATE

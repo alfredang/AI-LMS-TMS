@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
+import { CONFIRMATION_CONDITION_HELP, confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail } from '@lib/email/confirmationEmailTemplate';
 
 const DEFAULT_SUBJECT = 'Final Course Confirmation of {COURSE_NAME} Training on {COURSE_START_DATE}';
 
@@ -56,6 +57,9 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [cc, setCc] = useState('');
+  const [to, setTo] = useState('');
+  const [originalTo, setOriginalTo] = useState('');
+  const [defaultTo, setDefaultTo] = useState('');
   const [originalSubject, setOriginalSubject] = useState('');
   const [originalBody, setOriginalBody] = useState('');
   const [originalCc, setOriginalCc] = useState('');
@@ -79,6 +83,9 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
         const s = data.data.finalCourseConfirmationEmailSubject || '';
         const b = data.data.finalCourseConfirmationEmailBody || '';
         const c = data.data.finalCourseConfirmationEmailCc || '';
+        setTo(data.data.finalCourseConfirmationEmailTo || '');
+        setOriginalTo(data.data.finalCourseConfirmationEmailTo || '');
+        setDefaultTo(data.data.defaultTo || '');
         setSubject(s || DEFAULT_SUBJECT);
         setBody(b || DEFAULT_BODY);
         setCc(c || DEFAULT_CC);
@@ -117,6 +124,7 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
           finalCourseConfirmationEmailSubject: subject,
           finalCourseConfirmationEmailBody: body,
           finalCourseConfirmationEmailCc: cc,
+          finalCourseConfirmationEmailTo: to,
         }),
       });
       const data = await response.json();
@@ -124,6 +132,7 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
         setOriginalSubject(subject);
         setOriginalBody(body);
         setOriginalCc(cc);
+        setOriginalTo(to);
         setSaveMessage({ type: 'success', text: 'Final course confirmation email template saved successfully.' });
       } else {
         setSaveMessage({ type: 'error', text: data.error || 'Failed to save template.' });
@@ -147,18 +156,25 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
     if (!testEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail.trim())) { setTestMessage({ type: 'error', text: 'Please enter a valid email address.' }); return; }
     setIsSendingTest(true); setTestMessage(null);
     try {
-      const res = await fetch(getApiUrl('/api/training-provider/send-test-email'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, templateType: 'final-course-confirmation' }) });
+      const res = await fetch(getApiUrl('/api/training-provider/send-test-email'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, templateType: 'final-course-confirmation', confirmationScenario: previewKind }) });
       const data = await res.json();
       setTestMessage(data.success ? { type: 'success', text: `Test email sent to ${testEmail.trim()}` } : { type: 'error', text: data.error || 'Failed to send test email.' });
     } catch { setTestMessage({ type: 'error', text: 'Failed to send test email.' }); }
     finally { setIsSendingTest(false); setTimeout(() => setTestMessage(null), 5000); }
   };
 
-  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc;
+  const [previewKind, setPreviewKind] = useState<'physical' | 'virtual' | 'other'>('physical');
+  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc || to !== originalTo;
 
   const variables = [
     { name: '{COURSE_NAME}', desc: 'The course title' },
     { name: '{COURSE_START_DATE}', desc: 'The course start date and time' },
+    { name: '{COURSE_DATES}', desc: 'The class dates, e.g. 14 Dec 2026 - 15 Dec 2026' },
+    { name: '{COURSE_CODE}', desc: 'The course code (a renewed course shows its new code)' },
+    { name: '{COURSE_RUN_CODE}', desc: 'The Class No (Course Run ID)' },
+    { name: '{COURSE_TIME}', desc: 'Class time, e.g. 9:30 AM - 6:30 PM' },
+    { name: '{CLASS_TYPE}', desc: 'Physical class, Virtual class or Hybrid class' },
+    { name: '{MEET_LINK}', desc: "The class's online meeting link (Virtual and Hybrid classes)" },
   ];
 
   const replaceVars = (text: string) =>
@@ -168,6 +184,14 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
 
   const previewSubject = replaceVars(subject);
   const previewBody = replaceVars(body);
+  // A template with class sections (<!-- cw:if X --> … <!-- cw:end -->) previews through the sender's own renderer.
+  const conditional = isConditionalConfirmationTemplate(subject, body);
+  let conditionalPreview: { subject: string; html: string } | null = null;
+  let previewError = '';
+  if (conditional) {
+    try { conditionalPreview = renderConfirmationEmail(subject, body, confirmationSample(previewKind)); }
+    catch (e) { previewError = e instanceof Error ? e.message : 'Invalid template'; }
+  }
 
   return (
     <div className="space-y-6">
@@ -252,6 +276,19 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
                 />
               </div>
 
+              {/* To (funded class email) */}
+              <div>
+                <label className="block text-sm font-medium text-on-surface-secondary mb-1">To (funded TGS classes)</label>
+                <input
+                  type="text"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="block w-full px-4 py-2.5 text-sm text-on-surface bg-surface border border-strong rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
+                  placeholder={defaultTo || 'support@example.com'}
+                />
+                <p className="mt-1 text-xs text-muted">For a funded (TGS) class this email goes once per class: To this address, CC the list below, every learner in Bcc. Empty = the company support email{defaultTo ? ` (${defaultTo})` : ''}.</p>
+              </div>
+
               {/* CC Recipients */}
               <div>
                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Default CC Recipients</label>
@@ -282,16 +319,33 @@ const FinalCourseConfirmationEmailTemplateView: React.FC = () => {
 
       <Card>
         <div className="p-6">
-          <h4 className="text-sm font-semibold text-on-surface-secondary mb-3">Preview</h4>
+          <div className="flex items-center justify-between mb-3 gap-3">
+            <h4 className="text-sm font-semibold text-on-surface-secondary">Preview</h4>
+            {conditional && (
+              <select aria-label="Preview class" value={previewKind} onChange={e => setPreviewKind(e.target.value as 'physical' | 'virtual' | 'other')} className="input text-xs w-auto">
+                <option value="physical">WSQ physical class</option>
+                <option value="virtual">WSQ virtual class</option>
+                <option value="other">Non-WSQ course</option>
+              </select>
+            )}
+          </div>
+          {previewError && <p role="alert" className="mb-3 text-sm text-danger">{previewError}</p>}
+          {conditional && (
+            <details className="mb-3 text-xs text-muted">
+              <summary className="cursor-pointer font-medium">Class sections</summary>
+              <p className="mt-2">Wrap a section in <code>{'<!-- cw:if PHYSICAL -->'}</code> … <code>{'<!-- cw:end -->'}</code>. Conditions: {Object.entries(CONFIRMATION_CONDITION_HELP).map(([k, d]) => `${k} (${d})`).join(', ')}.</p>
+            </details>
+          )}
           <div className="border border-default rounded-lg bg-surface overflow-hidden">
             <div className="px-6 py-3 bg-surface-elevated border-b border-default">
               <div className="flex items-center gap-2 text-sm">
                 <span className="font-medium text-muted">Subject:</span>
-                <span className="text-on-surface font-medium">{previewSubject}</span>
+                <span className="text-on-surface font-medium">{conditionalPreview ? conditionalPreview.subject : previewSubject}</span>
               </div>
+              <div className="flex items-center gap-2 text-sm mt-1"><span className="font-medium text-muted">To:</span><span className="text-on-surface-secondary text-xs">{to || defaultTo || 'company support email'} (funded classes; learners in Bcc)</span></div>
               {cc && <div className="flex items-center gap-2 text-sm mt-1"><span className="font-medium text-muted">CC:</span><span className="text-on-surface-secondary text-xs">{cc}</span></div>}
             </div>
-            <div className="px-6 py-5 text-sm text-on-surface-secondary max-h-96 overflow-y-auto [&_p]:mb-3 [&_p:last-child]:mb-0 [&_a]:text-blue-600 [&_a]:underline" dangerouslySetInnerHTML={{ __html: /<[a-z][\s\S]*>/i.test(previewBody) ? previewBody : previewBody.split('\n').map(l => l.trim() ? `<p>${l}</p>` : '<br/>').join('') }} />
+            <div className="px-6 py-5 text-sm text-on-surface-secondary max-h-96 overflow-y-auto [&_p]:mb-3 [&_p:last-child]:mb-0 [&_a]:text-blue-600 [&_a]:underline" dangerouslySetInnerHTML={{ __html: conditionalPreview ? conditionalPreview.html : /<[a-z][\s\S]*>/i.test(previewBody) ? previewBody : previewBody.split('\n').map(l => l.trim() ? `<p>${l}</p>` : '<br/>').join('') }} />
           </div>
         </div>
       </Card>

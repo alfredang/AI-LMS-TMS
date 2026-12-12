@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import { actualPaxSql, runHasLmsSessionsSql } from '@lib/class/actualPaxRule';
+import { actualPaxSql, runHasLmsSessionsSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 import pool from '@lib/db';
 import { estimatedPayout, DEFAULT_PAYOUT_TIERS, PayoutTier } from '@lib/payroll/calculate';
 import { requireRole } from '@lib/auth/requireRole';
@@ -299,7 +299,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         -- The class's actual pax now (actualPaxRule), to flag a pending payout
         -- whose frozen figure no longer matches the e-attendance.
         -- NULL (no flag) for a class with no LMS sessions: no e-attendance data.
-        CASE WHEN ${runHasLmsSessionsSql('cr')} THEN ${actualPaxSql('cr')} END AS live_learners
+        CASE WHEN ${runHasLmsSessionsSql('cr')} THEN ${actualPaxSql('cr')} END AS live_learners,
+        -- Compare: SSG enrolled / SSG e-attendance / manual attendance (actualPaxRule).
+        ${attendanceComparisonColumnsSql('cr')}
       FROM trainer_payout tp
       JOIN course_run cr ON cr.id = tp.course_run_id
       LEFT JOIN trainer_bill tb ON tb.payout_id = tp.id AND tb.status <> 'voided'

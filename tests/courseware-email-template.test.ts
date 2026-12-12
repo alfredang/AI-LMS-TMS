@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as renderer from '../lib/learner/coursewareEmailTemplate';
+import * as confirmationRenderer from '../lib/email/confirmationEmailTemplate';
+import * as fundedRule from '../lib/email/fundedClassEmailRule';
 import { buildCoursewareMasterTemplate } from '../lib/learner/coursewareMasterTemplate';
 
 const master = buildCoursewareMasterTemplate({ companyName: 'Example Academy', teamName: 'Example Team',
@@ -55,6 +57,14 @@ test('escapes course values and never reinterprets their markers or replacement 
   assert.doesNotMatch(result.html, /<img src=x|E-Attendance/);
   assert.equal(renderer.renderCoursewareEmail('{COURSE_NAME}', 'Hi', { ...sample('C1'), courseName: 'hello\r\nBcc:evil' }).subject, 'hello Bcc:evil');
 });
+test('the subject can branch per scenario and course values never open a branch', () => {
+  const subject = '<!-- cw:if NON_FUNDED -->Welcome to the LMS<!-- cw:end --><!-- cw:if SHOW_FUNDED -->{EMAIL_PURPOSE}<!-- cw:end --> - {COURSE_NAME}';
+  assert.equal(renderer.renderCoursewareEmail(subject, 'Hi', sample('C251')).subject, `Welcome to the LMS - ${sample('C251').courseName}`);
+  assert.equal(renderer.renderCoursewareEmail(subject, 'Hi', sample('TGS-1')).subject, `Course Materials, Attendance and WSQ Assessment - ${sample('TGS-1').courseName}`);
+  assert.equal(renderer.renderCoursewareEmail(subject, 'Hi', { ...sample('C251'), courseName: '<!-- cw:end -->' }).subject, 'Welcome to the LMS - <!-- cw:end -->');
+  assert.throws(() => renderer.validateCoursewareTemplate('<!-- cw:if NON_FUNDED -->x', 'Hi'), /missing its end marker/);
+  assert.throws(() => renderer.validateCoursewareTemplate('<!-- cw:if NON_FUNDED -->{NOPE}<!-- cw:end -->', '<!-- cw:if FUNDED -->x<!-- cw:end -->'), /Unknown courseware variable/);
+});
 test('ordinary HTML remains supported and date ranges collapse when dates match', () => {
   const legacy = renderer.renderCoursewareEmail('For {COURSE_NAME}', '<p>Hello {STUDENT_NAME}</p>', { ...sample('C1'), studentName: 'Alex' });
   assert.match(legacy.html, /<p>Hello Alex<\/p>/); assert.doesNotMatch(legacy.html, /Assessment Information/);
@@ -101,6 +111,7 @@ test('template API preserves one raw body, validates markers, and scopes the upd
     '../../../lib/db': { query: async (sql: string, params?: unknown[]) => { calls.push({ sql, params }); return { rows: sql.startsWith('SELECT id') ? [{ id: 'provider-one' }] : [{ courseware_attendance_email_body: master.body, courseware_attendance_email_subject: master.subject }] }; } },
     '../../../lib/cors': { cors: async () => {} }, '../../../lib/trainingPartnerIdentifiers': { getTrainingPartnerIdentifiers: async () => ({ uen: 'TEST-UEN', name: 'Example' }) },
     '@lib/learner/coursewareEmailTemplate': renderer,
+    '@lib/email/fundedClassEmailRule': fundedRule,
   }).default;
   const response = () => ({ code: 200, value: null as any, status(code: number) { this.code = code; return this; }, json(value: any) { this.value = value; return this; } });
   const get = response(); await handler({ method: 'GET' }, get); assert.equal(get.value.data.coursewareAttendanceEmailBody, master.body);
@@ -108,7 +119,14 @@ test('template API preserves one raw body, validates markers, and scopes the upd
   const save = response(); await handler({ method: 'PUT', body: { coursewareAttendanceEmailSubject: master.subject, coursewareAttendanceEmailBody: master.body, coursewareAttendanceEmailCc: 'copy@example.test' } }, save);
   assert.equal(save.code, 200);
   const update = calls.find(c => c.sql.startsWith('UPDATE'))!; assert.match(update.sql, /WHERE id=\$4 AND uen=\$5/);
-  assert.deepEqual(Array.from(update.params || []), [master.subject, master.body, 'copy@example.test', 'provider-one', 'TEST-UEN']);
+  // No To in the request keeps the saved To address (null → COALESCE keeps the column).
+  assert.deepEqual(Array.from(update.params || []), [master.subject, master.body, 'copy@example.test', 'provider-one', 'TEST-UEN', null]);
+  const badCc = response(); await handler({ method: 'PUT', body: { coursewareAttendanceEmailSubject: master.subject, coursewareAttendanceEmailBody: master.body, coursewareAttendanceEmailCc: 'not an email' } }, badCc);
+  assert.equal(badCc.code, 400);
+  calls.length = 0;
+  const withTo = response(); await handler({ method: 'PUT', body: { coursewareAttendanceEmailSubject: master.subject, coursewareAttendanceEmailBody: master.body, coursewareAttendanceEmailTo: ' support@example.test ' } }, withTo);
+  assert.equal(withTo.code, 200);
+  assert.equal(Array.from(calls.find(c => c.sql.startsWith('UPDATE'))!.params || []).at(-1), 'support@example.test');
 });
 test('test-email endpoint uses the same renderer for all scenarios and rejects invalid templates before send', async () => {
   const sent: string[] = [];
@@ -120,6 +138,7 @@ test('test-email endpoint uses the same renderer for all scenarios and rejects i
     '@lib/trainerInvitations': { parseCcList: () => [] },
     '@lib/learner/welcomeSigninEmailTemplate': { passwordSectionHtml: () => '' },
     '@lib/learner/selfEnrolment': { loginUrlFrom: () => 'https://example.test' },
+    '@lib/email/confirmationEmailTemplate': confirmationRenderer,
     '@lib/learner/coursewareEmailTemplate': renderer,
     '@lib/mmsSync/accessEmailTemplate': {},
   }).default;

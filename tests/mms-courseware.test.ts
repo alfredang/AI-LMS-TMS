@@ -133,7 +133,7 @@ test('real PostgreSQL ledger and sender preserve native roster eligibility, conc
 });
 
 test('existing scheduler retains funded recipients and uses only MMS for owned C-code courses', async () => {
-    let owned = true, enabled = true, mmsCalls = 0, mmsFail = false;
+    let owned = true, enabled = true, mmsCalls = 0, mmsFail = false, fundedTakeover = false, shared = 0;
     const enrolmentRuns: string[] = [], sent: string[] = [];
     const db = { query: async (sql: string, values?: any[]) => {
         if (sql.includes('FROM training_provider LIMIT 1')) return { rows: [{ id: 'fixture', mms_courseware_enabled: enabled, mms_courseware_owned: owned,
@@ -147,9 +147,10 @@ test('existing scheduler retains funded recipients and uses only MMS for owned C
     const sender = load('pages/api/external/auto-send-courseware-attendance.ts', {
         '@lib/auth/serviceKey': { isServiceRequest: () => false }, '../../../lib/db': db, crypto: { randomUUID: () => 'batch' },
         '../../../lib/trainingPartnerIdentifiers': { getTrainingPartnerIdentifiers: async () => ({ name: 'Fixture' }) },
-        '../../../lib/google-drive/drive-helpers': { autoShareLearnerMaterials: async () => ({ files: 0 }) },
+        '../../../lib/google-drive/drive-helpers': { autoShareLearnerMaterials: async () => { shared++; return { files: 0 }; } },
         '../../../lib/mmsSync/legacyRouting': { learnerMail: async () => null },
         '../../../lib/learner/coursewareEmailTemplate': renderer,
+        '../../../lib/email/fundedClassEmails': { fundedClassEmailTakeover: async () => fundedTakeover },
         '../../../lib/mmsSync/coursewareLedger': { ensureCoursewareSchema: async () => {} },
         '../../../lib/mmsSync/coursewareService': { runMmsCourseware: async () => { mmsCalls++; if (mmsFail) throw new Error('Unavailable'); return { totalSent: 1, totalSkipped: 0, totalErrors: 0 }; } },
         googleapis: { google: { auth: { OAuth2: class { setCredentials() {} } }, gmail: () => ({ users: { messages: { send: async (input: any) => { sent.push(Buffer.from(input.requestBody.raw, 'base64url').toString()); } } } }) } },
@@ -162,6 +163,11 @@ test('existing scheduler retains funded recipients and uses only MMS for owned C
     assert.equal((await sender.runAutomation()).stats.totalErrors, 1); assert.deepEqual(enrolmentRuns, ['funded']);
     owned = false; enabled = false; enrolmentRuns.length = 0; await sender.runAutomation();
     assert.deepEqual(enrolmentRuns, ['funded', 'unfunded']);
+    // While the funded class Welcome to TIA TMS job is on, a TGS class gets no start-day email,
+    // but its learner materials are still shared; non-funded classes are unchanged.
+    fundedTakeover = true; sent.length = 0; shared = 0; enrolmentRuns.length = 0;
+    const res = await sender.runAutomation();
+    assert.equal(res.stats.totalSent, 1); assert.doesNotMatch(sent.join('\n'), /TGS-123/); assert.equal(shared, 2);
 });
 
 test('real MMS HTTP feed traverses 103 native classes through the LMS client', { skip: process.env.MMS_COURSEWARE_HTTP_TEST !== '1' }, async () => {

@@ -38,8 +38,31 @@ export function ssgEnrolledPaxSql(alias = 'cr'): string {
          ${ssgConfirmedFrom(alias)})`;
 }
 
+/**
+ * Which attendance marks count (`course_attendance.marked_via`, lib/attendance/markSource.ts):
+ * `any` = every present mark (the actual pax); `ssg` = the learner's own SSG e-attendance;
+ * `manual` = Manual Attendance (the learner's QR check-in or the trainer's mark). Older
+ * marks with no source count only under `any`.
+ */
+export type PresenceSource = 'any' | 'ssg' | 'manual';
+
+const SOURCE_FILTER: Record<PresenceSource, string> = {
+  any: '',
+  ssg: ` AND pc_a.marked_via = 'ssg'`,
+  manual: ` AND pc_a.marked_via IN ('checkin', 'trainer')`,
+};
+
 /** SQL int: the class's actual pax, SSG-enrolled learners who took e-attendance. */
 export function actualPaxSql(alias = 'cr'): string {
+  return ssgLearnersPresentSql(alias, 'any');
+}
+
+/**
+ * SQL int: SSG-enrolled learners (Confirmed) marked present in at least one session by
+ * the given source. Shown side by side (Enrolled / E-Attendance / Manual) in payroll and
+ * on the trainer's screens to compare; the payout uses `actualPaxSql`.
+ */
+export function ssgLearnersPresentSql(alias = 'cr', source: PresenceSource = 'any'): string {
   checkAlias(alias);
   const matches = (col: string) => `(
               upper(btrim(${col})) = ${SSG_NRIC}
@@ -56,7 +79,7 @@ export function actualPaxSql(alias = 'cr'): string {
                JOIN course_session pc_s ON pc_s.id = pc_a.session_id
                LEFT JOIN learner_profile pc_lp ON pc_lp.user_id = pc_a.user_id
               WHERE pc_s.course_run_id = ${alias}.id
-                AND pc_a.is_present
+                AND pc_a.is_present${SOURCE_FILTER[source]}
                 AND (${matches('pc_a.nric')} OR ${matches('pc_lp.nric')})
            ))`;
 }
@@ -70,4 +93,18 @@ export function runHasLmsSessionsSql(alias = 'cr'): string {
   checkAlias(alias);
   return `EXISTS (SELECT 1 FROM course_session pc_hs
                    WHERE pc_hs.course_run_id = ${alias}.id AND NOT COALESCE(pc_hs.deleted, false))`;
+}
+
+/**
+ * SQL select-list fragment for the side-by-side comparison of the run aliased `alias`:
+ * `enrolled_ssg` (SSG Confirmed), `e_attendance` (present via SSG e-attendance) and
+ * `manual_attendance` (present via check-in or trainer mark). The two attendance
+ * columns are NULL for a class with no LMS sessions (no attendance data).
+ */
+export function attendanceComparisonColumnsSql(alias = 'cr'): string {
+  checkAlias(alias);
+  const hasSessions = runHasLmsSessionsSql(alias);
+  return `${ssgEnrolledPaxSql(alias)} AS enrolled_ssg,
+        CASE WHEN ${hasSessions} THEN ${ssgLearnersPresentSql(alias, 'ssg')} END AS e_attendance,
+        CASE WHEN ${hasSessions} THEN ${ssgLearnersPresentSql(alias, 'manual')} END AS manual_attendance`;
 }

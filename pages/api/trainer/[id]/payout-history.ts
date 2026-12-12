@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
 import { getAuthedUser } from '@lib/auth/requireRole';
+import { attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -36,6 +37,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
            c.title          AS course_title,
            c.course_code    AS course_code,
            tp.num_learners,
+           ${attendanceComparisonColumnsSql('cr')},
            tp.actual_payout,
            tp.payment_date::text AS payment_date,
            tp.remark,
@@ -58,6 +60,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
            mc.class_title   AS course_title,
            mc.course_code,
            mc.num_learners,
+           NULL::int AS enrolled_ssg, NULL::int AS e_attendance, NULL::int AS manual_attendance,
            mc.actual_payout,
            mc.payment_date::text AS payment_date,
            mc.remark,

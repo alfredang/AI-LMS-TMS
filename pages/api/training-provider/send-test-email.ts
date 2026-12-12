@@ -6,6 +6,7 @@ import { getTrainingPartnerIdentifiers } from '@lib/trainingPartnerIdentifiers';
 import { renderInvitationHtmlEmail, renderInvitationTemplate, parseCcList } from '@lib/trainerInvitations';
 import { passwordSectionHtml } from '@lib/learner/welcomeSigninEmailTemplate';
 import { loginUrlFrom } from '@lib/learner/selfEnrolment';
+import { confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail, ConfirmationTemplateError } from '@lib/email/confirmationEmailTemplate';
 import { COURSEWARE_SCENARIOS, CoursewareTemplateError, coursewareSample, renderCoursewareEmail, type CoursewareScenario } from '@lib/learner/coursewareEmailTemplate';
 import {
   DEFAULT_MMS_ACCESS_EMAIL_BODY,
@@ -134,7 +135,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { testEmail, subject, body: emailBody, templateType = 'certificate', cc, attachmentUrl, coursewareScenario = 'funded' } = req.body;
+  const { testEmail, subject, body: emailBody, templateType = 'certificate', cc, attachmentUrl, coursewareScenario = 'funded', confirmationScenario = 'physical' } = req.body;
 
   if (!testEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail)) {
     return res.status(400).json({ success: false, error: 'Valid test email address is required.' });
@@ -198,6 +199,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }));
       sampleSubject = `[TEST: ${rendered.scenario}] ${rendered.subject}`;
       htmlBody = `${rendered.html}<p style="font:12px Arial;color:#666;">Mock email only. Course details are sample data. Do not submit attendance or assessment from this preview.</p>`;
+    } else if ((templateType === 'course-confirmation' || templateType === 'final-course-confirmation')
+        && isConditionalConfirmationTemplate(subject || '', emailBody || '')) {
+      // Templates with class sections go through the sender's own renderer (lib/email/confirmationEmailTemplate.ts).
+      const kind = ['physical', 'virtual', 'other'].includes(confirmationScenario) ? confirmationScenario : 'physical';
+      const rendered = renderConfirmationEmail(subject, emailBody, confirmationSample(kind, {
+        companyName, companyShortName, companyWebsite, companyEmail: tp.supportEmail || tp.companyEmail, companyPhone: tp.contactTel,
+      }));
+      sampleSubject = `[TEST: ${kind}] ${rendered.subject}`;
+      htmlBody = `${rendered.html}<p style="font:12px Arial;color:#999;">--- This is a test email sent from the Email Template editor. Class details are sample data. ---</p>`;
     } else if (templateType === 'trainer-invitation') {
       const invitationReplacements: Record<string, string> = {};
       for (const [k, v] of Object.entries(replacements)) {
@@ -286,7 +296,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     return res.status(200).json({ success: true, message: `Test email sent to ${testEmail}` });
   } catch (error) {
-    if (error instanceof CoursewareTemplateError) return res.status(400).json({ success: false, error: error.message });
+    if (error instanceof CoursewareTemplateError || error instanceof ConfirmationTemplateError) return res.status(400).json({ success: false, error: error.message });
     console.error('Error sending test email:', error);
     return res.status(500).json({
       success: false,

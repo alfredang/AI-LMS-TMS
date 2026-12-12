@@ -69,7 +69,8 @@ function blocks(source: string, flags: Partial<Record<Condition, boolean>>): str
 }
 export function validateCoursewareTemplate(subject: string, body: string): void {
   if (subject.length > 1000 || body.length > 250000) throw new CoursewareTemplateError('Courseware template is too large.');
-  if (/<!--\s*cw:/i.test(subject)) throw new CoursewareTemplateError('Use variables, not conditional blocks, in the subject.');
+  // The subject may branch on the same conditions as the body, so one template can title each scenario.
+  blocks(subject, {});
   blocks(body, {});
   // Preserve old ordinary HTML, including historical third-party placeholders.
   if (isConditionalCoursewareTemplate(body)) {
@@ -113,7 +114,7 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
     (all, key) => Object.hasOwn(values, key) ? (html ? escapeCoursewareHtml(values[key]) : values[key]) : all);
   const renderedBody = replace(blocks(body, flags), htmlSource);
   const html = `<div style="font-family:Arial,sans-serif;color:#333;">${htmlSource ? renderedBody : escapeCoursewareHtml(renderedBody).replace(/\r\n|\r|\n/g, '<br>')}</div>`;
-  return { scenario, subject: replace(subject, false).replace(/[\r\n]+/g, ' ').trim(), html, body: renderedBody };
+  return { scenario, subject: replace(blocks(subject, flags), false).replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim(), html, body: renderedBody };
 }
 export function coursewareSample(scenario: CoursewareScenario, company: Partial<CoursewareValues> = {}): CoursewareValues {
   return {
