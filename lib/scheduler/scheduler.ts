@@ -235,7 +235,7 @@ async function seedDefaults() {
         {
             id: 'auto_create_certificates',
             name: 'Congratulations and Certificate Email (competent learners)',
-            description: 'Daily at 6:30 PM SGT, for TGS classes that ended in the last 7 days: every learner the trainer assessed as Competent who meets the attendance minimum gets the Certificate of Achievement generated and the Congratulations and Certificate email with the certificate attached. One message per learner (their own certificate attached): To the learner\'s registered email(s), greeted by their registered name, Cc the template\'s CC list. Template: Certificate Email.',
+            description: 'Daily at 6:30 PM SGT, for TGS classes that ended in the last 30 days: every learner the trainer assessed as Competent who meets the attendance minimum gets the Certificate of Achievement generated and the Congratulations and Certificate email with the certificate attached. One message per learner (their own certificate attached): To the learner\'s registered email(s), greeted by their registered name, Cc the template\'s CC list. Template: Certificate Email.',
             cron_expression: '30 18 * * *',
             api_endpoint: '/api/external/auto-create-certificates',
         },

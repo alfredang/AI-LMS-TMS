@@ -108,7 +108,7 @@ async function _runAutomationInner(targetDate?: string) {
 
     // Use a unique UUID for this run batch
     const runId = crypto.randomUUID();
-    const dateLabel = targetDate ? `for specific date ${targetDate}` : `for current window (last 7 days)`;
+    const dateLabel = targetDate ? `for specific date ${targetDate}` : `for current window (last 30 days)`;
     console.log(`[auto-create-certificates] Starting run ${runId} ${dateLabel} at ${new Date().toISOString()}`);
 
     try {
@@ -123,7 +123,9 @@ async function _runAutomationInner(targetDate?: string) {
         } catch { /* use default */ }
         console.log(`[auto-create-certificates] Attendance threshold: ${attendanceThreshold}%`);
 
-        // 1. Find Course Runs that ended within the last 7 days AND still have
+        // 1. Find Course Runs that ended within the last 30 days AND still have
+        //    (30, not 7: a trainer who grades a learner Competent late still gets them their
+        //    certificate; user decision 2026-12-13, 24 learners had been missed)
         //    confirmed learners without a certificate.
         //    This self-healing query means already-processed runs are automatically skipped.
         await ensureClassMembershipTables();
@@ -146,7 +148,7 @@ async function _runAutomationInner(targetDate?: string) {
                       TO_CHAR(cr.start_date AT TIME ZONE 'Asia/Singapore', 'DD Mon YYYY') || ' - ' || TO_CHAR(cr.end_date AT TIME ZONE 'Asia/Singapore', 'DD Mon YYYY') as course_dates
                FROM course_run cr
                JOIN course c ON cr.course_id = c.id
-               WHERE cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - INTERVAL '7 days'
+               WHERE cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - INTERVAL '30 days'
                  AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
                  AND c.course_code LIKE 'TGS-%'
                  AND (cr.class_status IS NULL OR cr.class_status::text NOT ILIKE 'cancelled')
