@@ -29,7 +29,7 @@ function encodeMimeHeaderWord(value: string): string {
  * templateType: 'certificate' | 'course-confirmation' | 'final-course-confirmation' |
  *               'otp' | 'feedback' | 'password-reset' | 'trainer-invitation' |
  *               'courseware-attendance' | 'proforma-invoice' | 'welcome-signin' |
- *               'mms-access-learner' | 'mms-access-trainer' | 'trainer-welcome'
+ *               'mms-access-learner' | 'mms-access-trainer' | 'trainer-welcome' | 'trainer-confirmation'
  */
 
 // Sample data per template type for variable replacement
@@ -203,8 +203,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }));
       sampleSubject = `[TEST: ${rendered.scenario}] ${rendered.subject}`;
       htmlBody = `${rendered.html}<p style="font:12px Arial;color:#666;">Mock email only. Course details are sample data. Do not submit attendance or assessment from this preview.</p>`;
-    } else if (templateType === 'trainer-welcome') {
-      // Trainer Welcome to TIA TMS: the sender's own renderer, with a sample class and trainer.
+    } else if (templateType === 'trainer-welcome' || templateType === 'trainer-confirmation') {
+      // Trainer Class Confirmation / Welcome to TIA TMS: the sender's own renderer, with a sample class and trainer.
       const kind = confirmationScenario === 'virtual' ? 'virtual' : 'physical';
       const rendered = renderConfirmationEmail(subject || '', emailBody || '', {
         ...confirmationSample(kind, {

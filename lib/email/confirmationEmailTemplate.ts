@@ -47,7 +47,7 @@ export interface ConfirmationValues {
   companyWebsite?: string;
   companyEmail?: string;
   companyPhone?: string;
-  /** Trainer emails (trainer_welcome): the trainer's name, the class's learner count and the TMS address. */
+  /** Trainer emails (trainer_confirmation, trainer_welcome): the trainer's name, the class's learner count and the TMS address. */
   trainerName?: string;
   learnerCount?: number | string;
   siteUrl?: string;

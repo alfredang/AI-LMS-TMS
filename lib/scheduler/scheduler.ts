@@ -269,6 +269,16 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'auto_send_funded_class_trainer_confirmation',
+            name: 'Trainer Class Confirmation Email (TGS, 7 days ahead)',
+            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 7 days (adjust Days before class), first pushes the class\'s TMS-assigned trainers to SSG TPGateway when TPG does not have them, then sends each assigned trainer the Class Confirmation email with the course and class details. One message per trainer, To the trainer, Cc the template\'s CC list; a trainer only on TPGateway (not assigned on the TMS) is reported, not emailed. Template: Trainer Class Confirmation Email. Off by default; enable per tenant.',
+            cron_expression: '0 10 * * *',
+            api_endpoint: '/api/external/funded-class-emails',
+            email_template: 'trainer_confirmation',
+            days_in_advance: 7,
+            default_enabled: false,
+        },
+        {
             id: 'auto_send_funded_class_trainer_welcome',
             name: 'Trainer Welcome to TIA TMS Email (TGS, 3 days ahead)',
             description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer added later gets it on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
@@ -591,6 +601,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('auto_send_funded_class_welcome', async () => {
             const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
             return runAutomation('welcome');
+        });
+        directHandlers.set('auto_send_funded_class_trainer_confirmation', async () => {
+            const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
+            return runAutomation('trainer_confirmation');
         });
         directHandlers.set('auto_send_funded_class_trainer_welcome', async () => {
             const { runAutomation } = await import('../../pages/api/external/funded-class-emails');

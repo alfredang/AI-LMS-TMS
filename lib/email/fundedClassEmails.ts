@@ -1,8 +1,10 @@
 /**
  * Sends the funded (TGS) class emails: the Final Class Confirmation (7 days ahead)
  * and the Welcome to TIA TMS email (3 days ahead), one message per CONFIRMED class,
- * learners in Bcc; and the trainers' Welcome to TIA TMS email (3 days ahead), one
- * message per trainer of the class. Rule and addressing: ./fundedClassEmailRule.ts.
+ * learners in Bcc; and the trainers' Class Confirmation (7 days ahead, after pushing
+ * the class's trainers to TPGateway when TPG lacks them) and Welcome to TIA TMS email
+ * (3 days ahead), one message per trainer assigned to the class on the TMS.
+ * Rule and addressing: ./fundedClassEmailRule.ts.
  *
  * Jobs auto_send_funded_class_confirmation / auto_send_funded_class_welcome (daily
  * 10 AM SGT, tenant opt-in). While one is on, the per-learner job it replaces leaves
@@ -18,10 +20,11 @@ import { ensureClassMembershipTables } from '../enrolment/classMembershipTables'
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../calendar/importCalendarLearners';
+import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
 import {
   FUNDED_CLASS_EMAIL_JOBS, type FundedClassEmailJob, type FundedClassEmailKind,
-  bccBatches, buildClassEmail, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql,
-  fundedCourseSql, isEmailAddress, parseAddressList, toGmailRaw,
+  bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql,
+  fundedCourseSql, isEmailAddress, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from './fundedClassEmailRule';
 
 export interface FundedClassEmailClass {
@@ -30,8 +33,12 @@ export interface FundedClassEmailClass {
   startDate: string;
   confirmed: boolean;
   learners: number;
-  /** trainer_welcome: the class's trainers. */
+  /** Trainer emails: the trainers assigned to the class on the TMS. */
   trainers?: number;
+  /** Trainer emails: TPGateway's trainer for the class when it is not assigned on the TMS (reported, not emailed). */
+  tpgOnlyTrainer?: string;
+  /** trainer_confirmation: the push of the class's trainers to TPGateway before the email. */
+  tpg?: { status: string; message?: string };
   newRecipients: number;
   sent: number;
   subject?: string;
@@ -70,11 +77,13 @@ export function ensureFundedClassEmailLog(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )`);
       await pool.query(`CREATE INDEX IF NOT EXISTS funded_class_email_log_run_idx ON funded_class_email_log (task_id, course_run_uuid)`);
-      for (const prefix of ['final_course_confirmation', 'courseware_attendance', 'course_confirmation', 'trainer_welcome']) {
+      for (const prefix of ['final_course_confirmation', 'courseware_attendance', 'course_confirmation', 'trainer_welcome', 'trainer_confirmation']) {
         await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS ${prefix}_email_to TEXT`);
       }
-      for (const col of ['subject', 'body', 'cc']) {
-        await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS trainer_welcome_email_${col} TEXT`);
+      for (const prefix of ['trainer_welcome', 'trainer_confirmation']) {
+        for (const col of ['subject', 'body', 'cc']) {
+          await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS ${prefix}_email_${col} TEXT`);
+        }
       }
     })().catch((e) => { ensured = null; throw e; });
   }
@@ -98,7 +107,7 @@ async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: s
       WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' AND learner_email IS NOT NULL`,
     [job.taskId, runUuid],
   )).rows;
-  if (job.kind === 'trainer_welcome') return new Set(rows.map((r: { e: string }) => r.e));
+  if (isTrainerEmailKind(job.kind)) return new Set(rows.map((r: { e: string }) => r.e));
   const legacy = job.kind === 'confirmation'
     ? `SELECT LOWER(learner_email) AS e FROM auto_send_confirmation_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`
     : `SELECT LOWER(learner_email) AS e FROM auto_send_courseware_attendance_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`;
@@ -148,7 +157,7 @@ export async function runFundedClassEmails(
   if (!tpRow) throw new Error('No training provider configured');
   if (!tpRow.subject && !tpRow.body) throw new Error(`Email template "${p}" is not configured`);
   const tp = await getTrainingPartnerIdentifiers();
-  const forTrainers = kind === 'trainer_welcome';
+  const forTrainers = isTrainerEmailKind(kind);
   // Trainer emails go To each trainer; the learner emails To the template's To address (else the support email).
   const to = preview ? [preview] : forTrainers ? [] : parseAddressList(tpRow.to_addr || tp.supportEmail || tpRow.support_email || tpRow.company_email).valid;
   const cc = preview ? [] : parseAddressList(tpRow.cc).valid;
@@ -166,13 +175,13 @@ export async function runFundedClassEmails(
     gmail = google.gmail({ version: 'v1', auth });
   }
 
-  // The confirmation is useful only before the class day; the welcome email may still go on the day.
-  const fromOffset = kind === 'confirmation' ? 1 : 0;
+  // The confirmations are useful only before the class day; the welcome emails may still go on the day.
+  const fromOffset = classEmailFromOffset(kind);
   const runs = (await pool.query(
     `SELECT cr.id, cr.course_run_id, c.title, c.course_code, ${currentCourseCodeSql('c')} AS display_code,
             cr.class_type, cr.virtual_meeting_link,
             TO_CHAR(cr.start_date, 'DD Mon YYYY') AS start_display, TO_CHAR(cr.end_date, 'DD Mon YYYY') AS end_display,
-            ${classHasTrainerSql('cr')} AS has_trainer,
+            ${classHasTrainerSql('cr')} AS has_trainer, cr.tpg_sync_status, LOWER(TRIM(cr.tpg_assigned_trainer_email)) AS tpg_trainer_email,
             EXISTS (SELECT 1 FROM course_run_calendar_event m WHERE m.course_run_id = cr.id) AS has_event
        FROM course_run cr JOIN course c ON c.id = cr.course_id
       WHERE ${fundedCourseSql('c')}
@@ -210,7 +219,24 @@ export async function runFundedClassEmails(
         ? (await pool.query(classTrainerEmailsSql(), [run.id])).rows as Array<{ email: string; name: string | null }>
         : [];
       const newTrainers = trainers.filter(t => isEmailAddress(t.email) && !sent.has(t.email));
-      if (forTrainers) cls.trainers = trainers.length;
+      if (forTrainers) {
+        cls.trainers = trainers.length;
+        const assigned = trainers.map(t => t.email);
+        if (run.tpg_trainer_email && !assigned.includes(run.tpg_trainer_email)) cls.tpgOnlyTrainer = run.tpg_trainer_email;
+        // The trainer confirmation first makes TPGateway carry the class's confirmed (TMS-assigned) trainers.
+        if (kind === 'trainer_confirmation' && !preview
+            && needsTpgTrainerSync({ tpgSyncStatus: run.tpg_sync_status, tpgTrainerEmail: run.tpg_trainer_email }, assigned)) {
+          if (dryRun) {
+            cls.tpg = { status: 'would_sync', message: `TPG status ${run.tpg_sync_status || 'none'}, TPG trainer ${run.tpg_trainer_email || 'none'}` };
+          } else {
+            const pushed = await pushTrainerToTpgForRun(run.id);
+            cls.tpg = { status: pushed.status, message: pushed.message };
+            if (pushed.status === 'synced') cls.tpgOnlyTrainer = undefined;
+          }
+        } else if (kind === 'trainer_confirmation' && !preview && assigned.length) {
+          cls.tpg = { status: 'synced', message: 'already on TPGateway' };
+        }
+      }
       const batches = forTrainers ? newTrainers.map(t => [t.email]) : bccBatches(learners, { exclude: [...to, ...cc], alreadySent: sent });
       cls.newRecipients = batches.reduce((n, b) => n + b.length, 0);
 
@@ -229,7 +255,7 @@ export async function runFundedClassEmails(
         ...classValues, trainerName: trainerName || 'Trainer', learnerCount: learners.length, siteUrl: tp.siteUrl,
       });
       const rendered = forTrainers
-        ? renderFor(newTrainers[0]?.name || trainers[0]?.name)
+        ? renderFor(newTrainers[0]?.name || trainers[0]?.name || 'Trainer')
         : kind === 'confirmation'
         ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', { studentName: 'Learner', ...classValues })
         : renderCoursewareEmail(tpRow.subject || '', tpRow.body || '', {
@@ -293,7 +319,11 @@ export async function runFundedClassEmails(
   }
 
   if (!dryRun && !preview) {
-    const line = `${summary.classes.length} class(es) in window, ${summary.classes.filter(c => c.status === 'sent').length} emailed, ${summary.totalSent} ${forTrainers ? 'trainer(s)' : 'learner(s) in Bcc'}, ${summary.errors} error(s), days_ahead=${daysAhead}`;
+    const line = `${summary.classes.length} class(es) in window, ${summary.classes.filter(c => c.status === 'sent').length} emailed, ${summary.totalSent} ${forTrainers ? 'trainer(s)' : 'learner(s) in Bcc'}, ${summary.errors} error(s), days_ahead=${daysAhead}`
+      + (kind === 'trainer_confirmation'
+        ? `, TPG push: ${summary.classes.filter(c => c.tpg && c.tpg.status === 'synced' && c.tpg.message !== 'already on TPGateway').length} synced, ${summary.classes.filter(c => c.tpg && c.tpg.status !== 'synced').length} not synced`
+        : '')
+      + (forTrainers ? `, TPG-only trainer (not emailed): ${summary.classes.filter(c => c.tpgOnlyTrainer).map(c => c.courseRunId).join(' ') || 'none'}` : '');
     await pool.query(
       `INSERT INTO funded_class_email_log (run_id, task_id, status, error_message) VALUES ($1, $2, 'summary', $3)`,
       [runId, job.taskId, line],

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
-  isFundedCourseCode, isPlaceholderName, isStaffAddress, nameFromEmail, parseAddressList, toGmailRaw,
+  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classEmailFromOffset, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
+  isFundedCourseCode, isPlaceholderName, isStaffAddress, isTrainerEmailKind, nameFromEmail, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from '../lib/email/fundedClassEmailRule';
 
 test('the two funded class emails: confirmation 7 days ahead, Welcome to TIA TMS 3 days ahead', () => {
@@ -102,10 +102,37 @@ test('the trainer Welcome to TIA TMS email: 3 days ahead, its own template, repl
   assert.deepEqual(job?.replacesTaskIds, []);
 });
 
-test('trainer emails come from the junction and both legacy trainer fields', () => {
+test('trainer emails go only to trainers assigned on the TMS, never a TPG-only trainer', () => {
   const sql = classTrainerEmailsSql();
   assert.match(sql, /FROM course_run_trainer t/);
   assert.match(sql, /assigned_trainer_id/);
-  assert.match(sql, /tpg_assigned_trainer_email/);
+  assert.doesNotMatch(sql, /tpg_assigned_trainer/);
   assert.match(sql, /GROUP BY email/);
+});
+
+test('the trainer Class Confirmation: 7 days ahead, before the class day, its own template', () => {
+  const job = fundedClassEmailJob('trainer_confirmation');
+  assert.equal(job?.taskId, 'auto_send_funded_class_trainer_confirmation');
+  assert.equal(job?.templatePrefix, 'trainer_confirmation');
+  assert.equal(job?.daysAhead, 7);
+  assert.deepEqual(job?.replacesTaskIds, []);
+  assert.equal(isTrainerEmailKind('trainer_confirmation'), true);
+  assert.equal(isTrainerEmailKind('trainer_welcome'), true);
+  assert.equal(isTrainerEmailKind('confirmation'), false);
+  assert.equal(classEmailFromOffset('trainer_confirmation'), 1);
+  assert.equal(classEmailFromOffset('confirmation'), 1);
+  assert.equal(classEmailFromOffset('welcome'), 0);
+  assert.equal(classEmailFromOffset('trainer_welcome'), 0);
+  assert.equal(fundedClassEmailJob('toString'), null);
+});
+
+test('the confirmed trainer is pushed to TPG unless TPG already has an assigned trainer', () => {
+  const assigned = ['ken@x.com'];
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: 'synced', tpgTrainerEmail: 'Ken@X.com' }, assigned), false);
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: 'synced', tpgTrainerEmail: 'old@x.com' }, assigned), true);
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: 'no_tpg_profile', tpgTrainerEmail: 'ken@x.com' }, assigned), true);
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: null, tpgTrainerEmail: null }, assigned), true);
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: 'synced', tpgTrainerEmail: null }, assigned), true);
+  // No trainer assigned on the TMS: nothing to push.
+  assert.equal(needsTpgTrainerSync({ tpgSyncStatus: null, tpgTrainerEmail: 'ken@x.com' }, []), false);
 });

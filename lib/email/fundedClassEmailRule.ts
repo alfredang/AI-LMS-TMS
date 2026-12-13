@@ -6,9 +6,14 @@
  *     (template final_course_confirmation_*), and
  *   - the Welcome to TIA TMS email, 3 days before the class starts
  *     (template courseware_attendance_*), and
+ *   - the trainers' Class Confirmation, 7 days before the class starts
+ *     (template trainer_confirmation_*): the full course and class details; the
+ *     class's trainers are pushed to SSG/TPGateway first when TPG does not have them,
  *   - the trainers' Welcome to TIA TMS email, 3 days before the class starts
- *     (template trainer_welcome_*): one message per confirmed trainer of the class,
- *     To that trainer, Cc the template's CC list (user rule, 2026-12-13).
+ *     (template trainer_welcome_*).
+ *   Trainer emails go one message per trainer ASSIGNED to the class on the TMS
+ *   (course_run_trainer / assigned_trainer_id), To that trainer, Cc the template's
+ *   CC list; a trainer only on TPGateway is reported, not emailed (user rule, 2026-12-13).
  * The days ahead are each job's scheduler_config.days_in_advance (Scheduler).
  * Each goes only to a CONFIRMED class: status Confirmed, at least one learner
  * (public.course_run_has_learners) and a trainer assigned. It is one message per
@@ -27,7 +32,7 @@ import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { classMemberSql } from '../enrolment/classMembership';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 
-export type FundedClassEmailKind = 'confirmation' | 'welcome' | 'trainer_welcome';
+export type FundedClassEmailKind = 'confirmation' | 'welcome' | 'trainer_confirmation' | 'trainer_welcome';
 
 export interface FundedClassEmailJob {
   kind: FundedClassEmailKind;
@@ -59,6 +64,14 @@ export const FUNDED_CLASS_EMAIL_JOBS: Record<FundedClassEmailKind, FundedClassEm
     replacesTaskIds: ['auto_send_courseware_attendance'],
     label: 'Welcome to TIA TMS',
   },
+  trainer_confirmation: {
+    kind: 'trainer_confirmation',
+    taskId: 'auto_send_funded_class_trainer_confirmation',
+    templatePrefix: 'trainer_confirmation',
+    daysAhead: 7,
+    replacesTaskIds: [],
+    label: 'Trainer Class Confirmation',
+  },
   trainer_welcome: {
     kind: 'trainer_welcome',
     taskId: 'auto_send_funded_class_trainer_welcome',
@@ -70,7 +83,29 @@ export const FUNDED_CLASS_EMAIL_JOBS: Record<FundedClassEmailKind, FundedClassEm
 };
 
 export function fundedClassEmailJob(kind: unknown): FundedClassEmailJob | null {
-  return kind === 'confirmation' || kind === 'welcome' || kind === 'trainer_welcome' ? FUNDED_CLASS_EMAIL_JOBS[kind] : null;
+  return typeof kind === 'string' && Object.prototype.hasOwnProperty.call(FUNDED_CLASS_EMAIL_JOBS, kind)
+    ? FUNDED_CLASS_EMAIL_JOBS[kind as FundedClassEmailKind] : null;
+}
+
+/** The emails that go to the class's trainers (one per trainer) rather than to its learners. */
+export function isTrainerEmailKind(kind: FundedClassEmailKind): boolean {
+  return kind === 'trainer_confirmation' || kind === 'trainer_welcome';
+}
+
+/** Emails that are useful only before the class day (the window starts tomorrow). */
+export function classEmailFromOffset(kind: FundedClassEmailKind): number {
+  return kind === 'confirmation' || kind === 'trainer_confirmation' ? 1 : 0;
+}
+
+/**
+ * The class needs its trainers pushed to SSG/TPGateway before the trainer confirmation:
+ * the last push did not succeed, or TPG's trainer is not one of the TMS-assigned trainers.
+ */
+export function needsTpgTrainerSync(run: { tpgSyncStatus?: string | null; tpgTrainerEmail?: string | null }, assignedEmails: string[]): boolean {
+  if (assignedEmails.length === 0) return false;
+  if (run.tpgSyncStatus !== 'synced') return true;
+  const tpg = String(run.tpgTrainerEmail ?? '').trim().toLowerCase();
+  return !tpg || !assignedEmails.map(e => e.toLowerCase()).includes(tpg);
 }
 
 /** A funded (SWDA/TGS) course code. */
@@ -150,8 +185,10 @@ export function classLearnerEmailsSql(): string {
 }
 
 /**
- * SQL returning (email, name) for every trainer assigned to class $1 (course_run uuid):
- * the course_run_trainer junction and the two legacy scalars (writes keep them in step).
+ * SQL returning (email, name) for every trainer ASSIGNED to class $1 (course_run uuid) on
+ * the TMS: the course_run_trainer junction and the legacy assigned_trainer_id (writes keep
+ * them in step). The TPGateway trainer (tpg_assigned_trainer_email) is not a source: a
+ * trainer only on TPG is not assigned to the class here (user rule, 2026-12-13).
  */
 export function classTrainerEmailsSql(): string {
   return `
@@ -163,10 +200,6 @@ export function classTrainerEmailsSql(): string {
       UNION ALL
       SELECT LOWER(TRIM(au.email)), au.full_name
         FROM course_run cr JOIN app_user au ON au.id = cr.assigned_trainer_id
-       WHERE cr.id = $1
-      UNION ALL
-      SELECT LOWER(TRIM(cr.tpg_assigned_trainer_email)), NULL
-        FROM course_run cr
        WHERE cr.id = $1
     )
     SELECT email, MAX(NULLIF(TRIM(name), '')) AS name

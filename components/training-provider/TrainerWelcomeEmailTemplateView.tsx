@@ -6,13 +6,15 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import { CONFIRMATION_CONDITION_HELP, confirmationSample, renderConfirmationEmail } from '@lib/email/confirmationEmailTemplate';
 
 /**
- * Trainer Welcome to TIA TMS email (job auto_send_funded_class_trainer_welcome): sent to each
- * trainer of a confirmed funded class, by default 3 days before it starts (Scheduler → Days before
- * class). To the trainer, CC the list below. Rendered by lib/email/confirmationEmailTemplate.ts.
+ * Trainer class email templates (lib/email/fundedClassEmails.ts), one view for both:
+ *   confirmation  Trainer Class Confirmation (job auto_send_funded_class_trainer_confirmation), 7 days ahead
+ *   welcome       Trainer Welcome to TIA TMS (job auto_send_funded_class_trainer_welcome), 3 days ahead
+ * Each goes to every trainer assigned to a confirmed funded class (Scheduler → Days before class),
+ * To the trainer, CC the list below. Rendered by lib/email/confirmationEmailTemplate.ts.
  */
-const DEFAULT_SUBJECT = 'Welcome to TIA TMS - {COURSE_NAME}';
+const WELCOME_SUBJECT = 'Welcome to TIA TMS - {COURSE_NAME}';
 
-const DEFAULT_BODY = `<p>Dear {TRAINER_NAME},</p>
+const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Thank you for training {COURSE_NAME} with {COMPANY_SHORT_NAME}. Your class starts on {COURSE_START_DATE}.</p>
 <p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
@@ -20,9 +22,51 @@ const DEFAULT_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;
 
+const CONFIRMATION_SUBJECT = 'Class Confirmation: {COURSE_NAME} ({COURSE_RUN_CODE}) on {COURSE_START_DATE}';
+
+const CONFIRMATION_BODY = `<p>Dear {TRAINER_NAME},</p>
+<p>This is to confirm that you are the trainer for the class below. It has been confirmed with {LEARNER_COUNT} learner(s), and your assignment is submitted to SSG TPGateway.</p>
+<p><strong>Course and class details</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No (Course Run ID): {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
+<!-- cw:if IN_PERSON --><p>Venue: {COURSE_VENUE}</p><!-- cw:end -->
+<!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
+<p>Please reply to this email if you cannot take the class, so we can arrange a replacement.</p>
+<p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
+<p>{COMPANY_SHORT_NAME} Team</p>`;
+
+type TrainerEmailKind = 'confirmation' | 'welcome';
+
+const CONFIG: Record<TrainerEmailKind, {
+  api: string; field: string; templateType: string; title: string; description: string; noun: string;
+  defaultSubject: string; defaultBody: string;
+}> = {
+  confirmation: {
+    api: '/api/training-provider/trainer-confirmation-email-template',
+    field: 'trainerConfirmation',
+    templateType: 'trainer-confirmation',
+    title: 'Trainer Class Confirmation Email Template',
+    description: 'Sent to each trainer assigned to a confirmed funded (TGS) class, with the course and class details. Before it goes out the class\'s trainers are pushed to SSG TPGateway. Set how many days before class in Scheduler → Trainer Class Confirmation Email.',
+    noun: 'trainer class confirmation email',
+    defaultSubject: CONFIRMATION_SUBJECT,
+    defaultBody: CONFIRMATION_BODY,
+  },
+  welcome: {
+    api: '/api/training-provider/trainer-welcome-email-template',
+    field: 'trainerWelcome',
+    templateType: 'trainer-welcome',
+    title: 'Trainer Welcome Email Template',
+    description: 'Welcome to TIA TMS for trainers: sent to each trainer assigned to a confirmed funded (TGS) class before it starts. Set how many days before class in Scheduler → Trainer Welcome to TIA TMS Email.',
+    noun: 'trainer welcome email',
+    defaultSubject: WELCOME_SUBJECT,
+    defaultBody: WELCOME_BODY,
+  },
+};
+
 const inputClass = 'input block w-full font-mono';
 
-const TrainerWelcomeEmailTemplateView: React.FC = () => {
+const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = ({ kind = 'welcome' }) => {
+  const cfg = CONFIG[kind];
+  const DEFAULT_SUBJECT = cfg.defaultSubject;
+  const DEFAULT_BODY = cfg.defaultBody;
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [cc, setCc] = useState('');
@@ -39,10 +83,10 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
     (async () => {
       setIsLoading(true);
       try {
-        const data = await (await fetch(getApiUrl('/api/training-provider/trainer-welcome-email-template'))).json();
-        const s = data?.data?.trainerWelcomeEmailSubject || '';
-        const b = data?.data?.trainerWelcomeEmailBody || '';
-        const c = data?.data?.trainerWelcomeEmailCc || '';
+        const data = await (await fetch(getApiUrl(cfg.api))).json();
+        const s = data?.data?.[`${cfg.field}EmailSubject`] || '';
+        const b = data?.data?.[`${cfg.field}EmailBody`] || '';
+        const c = data?.data?.[`${cfg.field}EmailCc`] || '';
         setSubject(s || DEFAULT_SUBJECT);
         setBody(b || DEFAULT_BODY);
         setCc(c);
@@ -54,7 +98,8 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
         setIsLoading(false);
       }
     })();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
 
   const hasChanges = subject !== original.subject || body !== original.body || cc !== original.cc;
 
@@ -62,14 +107,14 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
     setIsSaving(true);
     setSaveMessage(null);
     try {
-      const data = await (await fetch(getApiUrl('/api/training-provider/trainer-welcome-email-template'), {
+      const data = await (await fetch(getApiUrl(cfg.api), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trainerWelcomeEmailSubject: subject, trainerWelcomeEmailBody: body, trainerWelcomeEmailCc: cc }),
+        body: JSON.stringify({ [`${cfg.field}EmailSubject`]: subject, [`${cfg.field}EmailBody`]: body, [`${cfg.field}EmailCc`]: cc }),
       })).json();
       if (data.success) {
         setOriginal({ subject, body, cc });
-        setSaveMessage({ type: 'success', text: 'Trainer welcome email template saved successfully.' });
+        setSaveMessage({ type: 'success', text: `${cfg.title.replace(/ Template$/, ' template')} saved successfully.` });
       } else {
         setSaveMessage({ type: 'error', text: data.error || 'Failed to save template.' });
       }
@@ -89,7 +134,7 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
       const data = await (await fetch(getApiUrl('/api/training-provider/send-test-email'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, cc, templateType: 'trainer-welcome', confirmationScenario: previewKind }),
+        body: JSON.stringify({ testEmail: testEmail.trim(), subject, body, cc, templateType: cfg.templateType, confirmationScenario: previewKind }),
       })).json();
       setTestMessage(data.success ? { type: 'success', text: `Test email sent to ${testEmail.trim()}` } : { type: 'error', text: data.error || 'Failed to send test email.' });
     } catch {
@@ -137,12 +182,9 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
           <div>
             <h3 className="text-2xl font-bold leading-6 text-on-surface flex items-center gap-2">
               <Icon name={IconName.Send} className="w-7 h-7" />
-              Trainer Welcome Email Template
+              {cfg.title}
             </h3>
-            <p className="mt-2 max-w-4xl text-sm text-muted">
-              Welcome to TIA TMS for trainers: sent to each trainer of a confirmed funded (TGS) class before it starts.
-              Set how many days before class in Scheduler → Trainer Welcome to TIA TMS Email.
-            </p>
+            <p className="mt-2 max-w-4xl text-sm text-muted">{cfg.description}</p>
           </div>
           <div className="flex items-center gap-3">
             <Button variant="secondary" onClick={() => { setSubject(DEFAULT_SUBJECT); setBody(DEFAULT_BODY); }} disabled={isSaving}>Reset to Default</Button>
@@ -189,12 +231,12 @@ const TrainerWelcomeEmailTemplateView: React.FC = () => {
               </div>
               <div>
                 <p className="block text-sm font-medium text-on-surface-secondary mb-1">To</p>
-                <p className="text-xs text-muted">Each of the class&apos;s trainers, one email each.</p>
+                <p className="text-xs text-muted">Each trainer assigned to the class on the TMS, one email each.</p>
               </div>
               <div>
                 <label htmlFor="tw-cc" className="block text-sm font-medium text-on-surface-secondary mb-1">Default CC Recipients</label>
                 <input id="tw-cc" type="text" value={cc} onChange={(e) => setCc(e.target.value)} className={inputClass} placeholder="email1@example.com, email2@example.com" />
-                <p className="mt-1 text-xs text-muted">Comma-separated email addresses copied on every trainer welcome email.</p>
+                <p className="mt-1 text-xs text-muted">Comma-separated email addresses copied on every {cfg.noun}.</p>
               </div>
             </div>
           )}

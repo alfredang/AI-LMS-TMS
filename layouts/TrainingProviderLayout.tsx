@@ -120,7 +120,9 @@ const TrainingProviderLayout: React.FC = () => {
       case View.FinalCourseConfirmationEmailTemplate:
         return <FinalCourseConfirmationEmailTemplateView />;
       case View.TrainerWelcomeEmailTemplate:
-        return <TrainerWelcomeEmailTemplateView />;
+        return <TrainerWelcomeEmailTemplateView key="welcome" kind="welcome" />;
+      case View.TrainerConfirmationEmailTemplate:
+        return <TrainerWelcomeEmailTemplateView key="confirmation" kind="confirmation" />;
       case View.CourseConfirmationEmailTemplate:
         return <CourseConfirmationEmailTemplateView />;
       case View.CoursewareAttendanceEmailTemplate:

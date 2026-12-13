@@ -30,6 +30,7 @@ export enum View {
   TrainerResponseEmailTemplates = 'trainerResponseEmailTemplates',
   FinalCourseConfirmationEmailTemplate = 'finalCourseConfirmationEmailTemplate',
   TrainerWelcomeEmailTemplate = 'trainerWelcomeEmailTemplate',
+  TrainerConfirmationEmailTemplate = 'trainerConfirmationEmailTemplate',
   CourseConfirmationEmailTemplate = 'courseConfirmationEmailTemplate',
   CoursewareAttendanceEmailTemplate = 'coursewareAttendanceEmailTemplate',
   CourseCompletionEmailTemplate = 'courseCompletionEmailTemplate',

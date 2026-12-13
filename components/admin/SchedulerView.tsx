@@ -27,10 +27,10 @@ const EMAIL_TEMPLATE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_
 
 // Tasks that support days-in-advance setting
 const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'sync_google_calendar', 'auto_send_trainer_invitations',
-    'auto_send_funded_class_confirmation', 'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'];
+    'auto_send_funded_class_confirmation', 'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_confirmation', 'auto_send_funded_class_trainer_welcome'];
 
 // Default "days before class" for tasks whose default is not 3 (the funded class emails: lib/email/fundedClassEmailRule.ts).
-const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7 };
+const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7, auto_send_funded_class_trainer_confirmation: 7 };
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
 const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor'];
