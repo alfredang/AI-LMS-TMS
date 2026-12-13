@@ -5,6 +5,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import crypto from 'crypto';
 import { CertificateIssueError, issueCertificate } from '../../../lib/services/certificateDelivery';
+import { REGISTERED_LEARNER_JOIN_SQL } from '../../../lib/learner/registeredLearner';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -202,11 +203,13 @@ async function _runAutomationInner(targetDate?: string) {
                         SELECT
                             e.id as enrolment_id,
                             e.nric,
-                            COALESCE(au.full_name, e.nric, 'Unknown') as learner_name,
-                            COALESCE(au.email, e.email) as learner_email,
+                            COALESCE(reg.ssg_name, NULLIF(BTRIM(au.full_name), ''), 'Learner') as learner_name,
+                            COALESCE(NULLIF(BTRIM(au.email), ''), NULLIF(BTRIM(e.email), ''), reg.ssg_email) as learner_email,
                             COUNT(DISTINCT CASE WHEN ca.is_present = true THEN ca.session_id END) as attended_count
                         FROM enrollment e
                         LEFT JOIN app_user au ON e.user_id = au.id
+                        JOIN course_run cr ON cr.id = e.course_run_id
+                        ${REGISTERED_LEARNER_JOIN_SQL}
                         LEFT JOIN course_attendance ca ON (ca.nric = e.nric OR ca.user_id = e.user_id) AND ca.session_id IN (
                             SELECT id FROM course_session WHERE course_run_id = $1 AND deleted = false
                               AND EXISTS (SELECT 1 FROM course_attendance ca2 WHERE ca2.session_id = course_session.id)
@@ -215,7 +218,7 @@ async function _runAutomationInner(targetDate?: string) {
                           AND ${classMemberSql('e')}
                           AND (e.certificate IS NULL OR e.certificate = '')
                           AND ${COMPETENT_SQL}
-                        GROUP BY e.id, e.nric, au.full_name, au.email, e.email
+                        GROUP BY e.id, e.nric, au.full_name, au.email, e.email, reg.ssg_name, reg.ssg_email
                     `, [run.db_uuid]);
 
                     // 4. Filter learners who meet the attendance threshold (based on sessions where attendance was taken)

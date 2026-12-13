@@ -7,6 +7,7 @@ import { getGoogleDriveClient } from '../google-auth/googleAuth';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { generateAndUploadCertificate } from './certificateService';
 import { checkCertificateIssuance } from './certificateIssuance';
+import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, registeredLearnerEmails } from '../learner/registeredLearner';
 import type { CertificateEligibilityMode, CertificateIssueInput } from './certificateDeliveryRules';
 
 const GENERATING_MARKER = '__generating__';
@@ -18,6 +19,8 @@ export interface CertificateCandidate {
   learnerId: string | null;
   learnerName: string;
   learnerEmail: string | null;
+  /** SSG-registered email when it differs from the TMS account email; also sent the certificate. */
+  ssgEmail?: string | null;
   certificateUrl: string | null;
   courseId: string;
   courseCode: string | null;
@@ -103,7 +106,6 @@ export async function ensureCertificateDeliveryTable(db: Pool = pool): Promise<v
       ON certificate_delivery_log (enrollment_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS certificate_delivery_status_idx
       ON certificate_delivery_log (status, updated_at DESC);
-    ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS certificate_email_to TEXT;
   `).then(() => undefined).catch((error) => {
     deliveryTableReady.delete(db);
     throw error;
@@ -117,8 +119,9 @@ function buildCandidate(row: any): CertificateCandidate {
   return {
     enrollmentId: row.enrollment_id,
     learnerId: row.learner_id || null,
-    learnerName: row.learner_name,
+    learnerName: displayPersonName(row.learner_name) || 'Learner',
     learnerEmail: row.learner_email || null,
+    ssgEmail: row.ssg_email || null,
     certificateUrl: rawCertificate && rawCertificate !== GENERATING_MARKER ? rawCertificate : null,
     courseId: row.course_id,
     courseCode: row.course_code || null,
@@ -177,8 +180,10 @@ export async function resolveCertificateCandidates(
     SELECT
       e.id AS enrollment_id,
       e.user_id AS learner_id,
-      COALESCE(au.full_name, e.nric, 'Unknown') AS learner_name,
-      COALESCE(au.email, e.email) AS learner_email,
+      -- Registered name and email (lib/learner/registeredLearner.ts): SSG name first.
+      COALESCE(reg.ssg_name, NULLIF(BTRIM(au.full_name), ''), 'Learner') AS learner_name,
+      COALESCE(NULLIF(BTRIM(au.email), ''), NULLIF(BTRIM(e.email), ''), reg.ssg_email) AS learner_email,
+      reg.ssg_email,
       e.certificate AS certificate_url,
       e.assessment_status,
       e.enrolment_status,
@@ -199,6 +204,7 @@ export async function resolveCertificateCandidates(
     LEFT JOIN app_user au ON au.id = e.user_id
     JOIN course c ON c.id = e.course_id
     JOIN course_run cr ON cr.id = e.course_run_id
+    ${REGISTERED_LEARNER_JOIN_SQL}
     WHERE ${conditions.join(' AND ')}
     ORDER BY cr.end_date DESC NULLS LAST, e.created_at DESC
     LIMIT 10
@@ -208,7 +214,7 @@ export async function resolveCertificateCandidates(
     const candidate = buildCandidate(row);
     // If the caller supplied an email that matched either the account or the
     // enrollment record, honour that explicit delivery address.
-    if (input.learnerEmail) candidate.learnerEmail = input.learnerEmail;
+    if (input.learnerEmail) { candidate.learnerEmail = input.learnerEmail; candidate.ssgEmail = null; }
     return candidate;
   });
 }
@@ -350,7 +356,7 @@ async function sendIssuedCertificate(
   db: Pool,
 ): Promise<{ ok: boolean; messageId?: string; error?: string; uncertain?: boolean; retryable?: boolean }> {
   const settings = await db.query(`
-    SELECT certificate_email_subject, certificate_email_body, certificate_email_cc, certificate_email_to,
+    SELECT certificate_email_subject, certificate_email_body, certificate_email_cc,
            support_email, company_email
       FROM training_provider
      ORDER BY created_at ASC NULLS LAST
@@ -378,7 +384,7 @@ async function sendIssuedCertificate(
   );
 
   const subject = replace(row.certificate_email_subject || 'Certificate for Completing {COURSE_NAME}', false);
-  const defaultBody = `Hello {STUDENT_NAME},\n\nCongratulations on successfully completing {COURSE_NAME}.\n\nYour Certificate of Achievement is attached. You can also download it here: {CERTIFICATE_URL}\n\nBest regards,\n{COMPANY_SHORT_NAME}`;
+  const defaultBody = `Dear {STUDENT_NAME},\n\nCongratulations on successfully completing {COURSE_NAME}.\n\nYour Certificate of Achievement is attached. You can also download it here: {CERTIFICATE_URL}\n\nBest regards,\n{COMPANY_SHORT_NAME}`;
   const template = row.certificate_email_body || defaultBody;
   const isHtml = /<[a-z][\s\S]*>/i.test(template);
   const body = replace(template, isHtml);
@@ -388,17 +394,15 @@ async function sendIssuedCertificate(
   const pdf = await downloadCertificatePdf(certificateUrl, db);
   const safeName = target.learnerName.replace(/[^a-zA-Z0-9\s-]/g, '').trim().replace(/\s+/g, '-') || 'Learner';
 
-  // With a To address on the template (e.g. the support mailbox) the learner is in Bcc, like the
-  // other class emails (user rule, 2026-12-13); one message per learner, so each gets only their
-  // own certificate. Without one, the learner is the To address as before.
-  const templateTo = String(row.certificate_email_to || '').split(/[,;\n]+/).map((e: string) => e.trim()).filter((e: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
-  const learner = target.learnerEmail!;
-  const toList = templateTo.length ? templateTo : [learner];
+  // One message per learner, To the learner's own registered email(s) and greeting them by
+  // their registered name, with their own certificate attached (user rule, 2026-12-13); the
+  // template's CC (danny@, angch@) is copied. Never Bcc: the attachment is personal.
+  const toList = registeredLearnerEmails(target.learnerEmail, target.ssgEmail);
+  if (!toList.length) return { ok: false, error: 'The learner has no email address.' };
   const ccList = String(row.certificate_email_cc || '').split(/[,;\n]+/).map((e: string) => e.trim())
-    .filter((e: string) => e && e.toLowerCase() !== learner.toLowerCase() && !toList.some(t => t.toLowerCase() === e.toLowerCase()));
+    .filter((e: string) => e && !toList.some(t => t.toLowerCase() === e.toLowerCase()));
   return sendViaGmailOAuth({
     to: toList.join(', '),
-    ...(templateTo.length && !templateTo.some(t => t.toLowerCase() === learner.toLowerCase()) ? { bcc: [learner] } : {}),
     cc: ccList.length ? ccList : undefined,
     replyTo: row.support_email || row.company_email || undefined,
     subject,
