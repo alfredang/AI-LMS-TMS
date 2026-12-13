@@ -9,6 +9,7 @@ import { fundedClassEmailJob, type FundedClassEmailKind } from '../../../lib/ema
  * SCHEDULE: daily 10 AM SGT, two jobs (Task Scheduler):
  *   auto_send_funded_class_confirmation  kind=confirmation  Final Class Confirmation, 7 days ahead
  *   auto_send_funded_class_welcome       kind=welcome       Welcome to TIA TMS, 3 days ahead
+ *   auto_send_funded_class_trainer_welcome kind=trainer_welcome  trainers' Welcome to TIA TMS, 3 days ahead
  *
  * One email per CONFIRMED class (Confirmed, a learner, a trainer): From the sending
  * account, To the template's To address (else the support email), Cc the template's CC,
@@ -17,7 +18,7 @@ import { fundedClassEmailJob, type FundedClassEmailKind } from '../../../lib/ema
  *
  * POST /api/external/funded-class-emails
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
- * Body: kind         'confirmation' | 'welcome'
+ * Body: kind         'confirmation' | 'welcome' | 'trainer_welcome'
  *       dryRun       default true: report who would be emailed, send nothing, import nobody
  *       courseRunId  optional: one class (course_run_id or uuid), ignoring the date window
  *       previewTo    optional: send one rendered class email to this address only (no Cc/Bcc, no log)
@@ -26,7 +27,7 @@ import { fundedClassEmailJob, type FundedClassEmailKind } from '../../../lib/ema
 export async function runAutomation(kind: FundedClassEmailKind): Promise<FundedClassEmailSummary> {
   const summary = await runFundedClassEmails(kind);
   if (summary.errors > 0) {
-    throw new Error(`Funded class ${kind} emails: ${summary.errors} error(s), ${summary.totalSent} learner(s) emailed`);
+    throw new Error(`Funded class ${kind} emails: ${summary.errors} error(s), ${summary.totalSent} recipient(s) emailed`);
   }
   return summary;
 }
@@ -35,7 +36,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
   const input = { ...req.query, ...(req.body && typeof req.body === 'object' ? req.body : {}) } as Record<string, unknown>;
   const job = fundedClassEmailJob(input.kind);
-  if (!job) return res.status(400).json({ success: false, error: "kind must be 'confirmation' or 'welcome'" });
+  if (!job) return res.status(400).json({ success: false, error: "kind must be 'confirmation', 'welcome' or 'trainer_welcome'" });
   const dryRun = !(input.dryRun === false || input.dryRun === 'false' || input.dryRun === '0');
   try {
     const summary = await runFundedClassEmails(job.kind, {

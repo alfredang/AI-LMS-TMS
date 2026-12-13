@@ -17,6 +17,7 @@ export const CONFIRMATION_VARIABLES = [
   'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE', 'COURSE_DATES', 'COURSE_START_DATE',
   'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE', 'CLASS_TYPE', 'MEET_LINK',
   'COMPANY_NAME', 'COMPANY_SHORT_NAME', 'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE',
+  'TRAINER_NAME', 'LEARNER_COUNT', 'SITE_URL',
 ] as const;
 export const CONFIRMATION_CONDITION_HELP: Record<Condition, string> = {
   FUNDED: 'WSQ course (code starts with TGS-)', NOT_FUNDED: 'any other course code',
@@ -46,6 +47,10 @@ export interface ConfirmationValues {
   companyWebsite?: string;
   companyEmail?: string;
   companyPhone?: string;
+  /** Trainer emails (trainer_welcome): the trainer's name, the class's learner count and the TMS address. */
+  trainerName?: string;
+  learnerCount?: number | string;
+  siteUrl?: string;
 }
 export class ConfirmationTemplateError extends Error {}
 
@@ -124,6 +129,8 @@ export function renderConfirmationEmail(subject: string, body: string, v: Confir
     COURSE_VENUE: v.courseVenue || '', CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
     COMPANY_NAME: v.companyName || 'Training Provider', COMPANY_SHORT_NAME: v.companyShortName || v.companyName || 'Training Provider',
     COMPANY_WEBSITE: v.companyWebsite || '', COMPANY_EMAIL: v.companyEmail || '', COMPANY_PHONE: v.companyPhone || '',
+    TRAINER_NAME: v.trainerName || 'Trainer', LEARNER_COUNT: v.learnerCount == null ? '' : String(v.learnerCount),
+    SITE_URL: v.siteUrl || '',
   };
   const fill = (source: string, html: boolean) => source.replace(/\{([A-Z][A-Z0-9_]*)\}/g,
     (all, key) => Object.hasOwn(values, key) ? (html ? escapeHtml(values[key]) : values[key]) : all);

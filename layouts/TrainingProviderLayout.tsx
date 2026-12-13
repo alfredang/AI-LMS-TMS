@@ -28,6 +28,7 @@ import BriefingOnAssessmentTemplateView from '../components/training-provider/Br
 import TrainerInvitationEmailTemplateView from '../components/training-provider/TrainerInvitationEmailTemplateView';
 import MmsAccessEmailTemplateView from '../components/training-provider/MmsAccessEmailTemplateView';
 import FinalCourseConfirmationEmailTemplateView from '../components/training-provider/FinalCourseConfirmationEmailTemplateView';
+import TrainerWelcomeEmailTemplateView from '../components/training-provider/TrainerWelcomeEmailTemplateView';
 import CourseConfirmationEmailTemplateView from '../components/training-provider/CourseConfirmationEmailTemplateView';
 import CoursewareAttendanceEmailTemplateView from '../components/training-provider/CoursewareAttendanceEmailTemplateView';
 import CourseCompletionEmailTemplateView from '../components/training-provider/CourseCompletionEmailTemplateView';
@@ -118,6 +119,8 @@ const TrainingProviderLayout: React.FC = () => {
         return <WorkflowGuidesView initialWorkflowId={selectedWorkflowId || undefined} />;
       case View.FinalCourseConfirmationEmailTemplate:
         return <FinalCourseConfirmationEmailTemplateView />;
+      case View.TrainerWelcomeEmailTemplate:
+        return <TrainerWelcomeEmailTemplateView />;
       case View.CourseConfirmationEmailTemplate:
         return <CourseConfirmationEmailTemplateView />;
       case View.CoursewareAttendanceEmailTemplate:

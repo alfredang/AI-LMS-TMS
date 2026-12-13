@@ -234,8 +234,8 @@ async function seedDefaults() {
         },
         {
             id: 'auto_create_certificates',
-            name: 'Auto-Create Certificates and Send to Learner\'s Email',
-            description: 'Automatically generates and emails certificates to eligible learners in TGS-coded courses after class completion, based on recorded attendance.',
+            name: 'Congratulations and Certificate Email (competent learners)',
+            description: 'Daily at 6:30 PM SGT, for TGS classes that ended in the last 7 days: every learner the trainer assessed as Competent who meets the attendance minimum gets the Certificate of Achievement generated and the Congratulations and Certificate email with the certificate attached. One message per learner (their own certificate): To the template\'s To address (else the learner), the learner in Bcc, Cc the template\'s CC list. Template: Certificate Email.',
             cron_expression: '30 18 * * *',
             api_endpoint: '/api/external/auto-create-certificates',
         },
@@ -265,6 +265,16 @@ async function seedDefaults() {
             cron_expression: '0 10 * * *',
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'courseware_attendance',
+            days_in_advance: 3,
+            default_enabled: false,
+        },
+        {
+            id: 'auto_send_funded_class_trainer_welcome',
+            name: 'Trainer Welcome to TIA TMS Email (TGS, 3 days ahead)',
+            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer added later gets it on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
+            cron_expression: '0 10 * * *',
+            api_endpoint: '/api/external/funded-class-emails',
+            email_template: 'trainer_welcome',
             days_in_advance: 3,
             default_enabled: false,
         },
@@ -581,6 +591,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('auto_send_funded_class_welcome', async () => {
             const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
             return runAutomation('welcome');
+        });
+        directHandlers.set('auto_send_funded_class_trainer_welcome', async () => {
+            const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
+            return runAutomation('trainer_welcome');
         });
         directHandlers.set('import_calendar_learners', async () => {
             const { runAutomation } = await import('../../pages/api/external/import-calendar-learners');

@@ -1,7 +1,8 @@
 /**
  * Sends the funded (TGS) class emails: the Final Class Confirmation (7 days ahead)
  * and the Welcome to TIA TMS email (3 days ahead), one message per CONFIRMED class,
- * learners in Bcc. Rule and addressing: ./fundedClassEmailRule.ts.
+ * learners in Bcc; and the trainers' Welcome to TIA TMS email (3 days ahead), one
+ * message per trainer of the class. Rule and addressing: ./fundedClassEmailRule.ts.
  *
  * Jobs auto_send_funded_class_confirmation / auto_send_funded_class_welcome (daily
  * 10 AM SGT, tenant opt-in). While one is on, the per-learner job it replaces leaves
@@ -19,7 +20,7 @@ import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../calendar/importCalendarLearners';
 import {
   FUNDED_CLASS_EMAIL_JOBS, type FundedClassEmailJob, type FundedClassEmailKind,
-  bccBatches, buildClassEmail, classHasTrainerSql, classLearnerEmailsSql, confirmedForClassEmailSql,
+  bccBatches, buildClassEmail, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql,
   fundedCourseSql, isEmailAddress, parseAddressList, toGmailRaw,
 } from './fundedClassEmailRule';
 
@@ -29,6 +30,8 @@ export interface FundedClassEmailClass {
   startDate: string;
   confirmed: boolean;
   learners: number;
+  /** trainer_welcome: the class's trainers. */
+  trainers?: number;
   newRecipients: number;
   sent: number;
   subject?: string;
@@ -67,8 +70,11 @@ export function ensureFundedClassEmailLog(): Promise<void> {
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )`);
       await pool.query(`CREATE INDEX IF NOT EXISTS funded_class_email_log_run_idx ON funded_class_email_log (task_id, course_run_uuid)`);
-      for (const prefix of ['final_course_confirmation', 'courseware_attendance', 'course_confirmation']) {
+      for (const prefix of ['final_course_confirmation', 'courseware_attendance', 'course_confirmation', 'trainer_welcome']) {
         await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS ${prefix}_email_to TEXT`);
+      }
+      for (const col of ['subject', 'body', 'cc']) {
+        await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS trainer_welcome_email_${col} TEXT`);
       }
     })().catch((e) => { ensured = null; throw e; });
   }
@@ -92,6 +98,7 @@ async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: s
       WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' AND learner_email IS NOT NULL`,
     [job.taskId, runUuid],
   )).rows;
+  if (job.kind === 'trainer_welcome') return new Set(rows.map((r: { e: string }) => r.e));
   const legacy = job.kind === 'confirmation'
     ? `SELECT LOWER(learner_email) AS e FROM auto_send_confirmation_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`
     : `SELECT LOWER(learner_email) AS e FROM auto_send_courseware_attendance_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`;
@@ -141,9 +148,11 @@ export async function runFundedClassEmails(
   if (!tpRow) throw new Error('No training provider configured');
   if (!tpRow.subject && !tpRow.body) throw new Error(`Email template "${p}" is not configured`);
   const tp = await getTrainingPartnerIdentifiers();
-  const to = preview ? [preview] : parseAddressList(tpRow.to_addr || tp.supportEmail || tpRow.support_email || tpRow.company_email).valid;
+  const forTrainers = kind === 'trainer_welcome';
+  // Trainer emails go To each trainer; the learner emails To the template's To address (else the support email).
+  const to = preview ? [preview] : forTrainers ? [] : parseAddressList(tpRow.to_addr || tp.supportEmail || tpRow.support_email || tpRow.company_email).valid;
   const cc = preview ? [] : parseAddressList(tpRow.cc).valid;
-  if (to.length === 0) throw new Error(`Email template "${p}" has no To address and the company has no support email`);
+  if (to.length === 0 && !forTrainers) throw new Error(`Email template "${p}" has no To address and the company has no support email`);
 
   const summary: FundedClassEmailSummary = { runId, kind, dryRun, daysAhead, to, cc, classes: [], totalSent: 0, errors: 0 };
   const sending = !dryRun;
@@ -185,7 +194,7 @@ export async function runFundedClassEmails(
     };
     try {
       // Guests on the class's calendar event join the class first (they can also confirm it).
-      if (run.has_trainer && run.has_event && !preview) {
+      if (run.has_trainer && run.has_event && !preview && !forTrainers) {
         const imp = await importCalendarLearners(run.id, { dryRun, staff });
         if (imp.status !== 'ok' || imp.enrolled.length || imp.linked.length) {
           cls.calendar = { status: imp.status, reason: imp.reason, enrolled: imp.enrolled, linked: imp.linked };
@@ -197,7 +206,12 @@ export async function runFundedClassEmails(
       const learners = (await pool.query(classLearnerEmailsSql(), [run.id, run.course_run_id])).rows.map(r => r.email as string);
       cls.learners = learners.length;
       const sent = preview ? new Set<string>() : await alreadySent(job, run.id, run.course_run_id);
-      const batches = bccBatches(learners, { exclude: [...to, ...cc], alreadySent: sent });
+      const trainers = forTrainers
+        ? (await pool.query(classTrainerEmailsSql(), [run.id])).rows as Array<{ email: string; name: string | null }>
+        : [];
+      const newTrainers = trainers.filter(t => isEmailAddress(t.email) && !sent.has(t.email));
+      if (forTrainers) cls.trainers = trainers.length;
+      const batches = forTrainers ? newTrainers.map(t => [t.email]) : bccBatches(learners, { exclude: [...to, ...cc], alreadySent: sent });
       cls.newRecipients = batches.reduce((n, b) => n + b.length, 0);
 
       const session = await firstSession(run.id);
@@ -205,13 +219,19 @@ export async function runFundedClassEmails(
         companyName: tp.name || 'Training Provider', companyShortName: tp.companyShortname || tp.name || 'Training Provider',
         companyWebsite: tp.companyWebsite || '', companyEmail: tp.supportEmail || tp.companyEmail || '', companyPhone: tp.contactTel || tpRow.company_tel || '',
       };
-      const rendered = kind === 'confirmation'
-        ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', {
-            studentName: 'Learner', courseName: run.title, courseCode: run.course_code, displayCourseCode: run.display_code || run.course_code,
-            courseRunCode: run.course_run_id, courseDates: `${run.start_display} - ${run.end_display}`, courseStartDate: run.start_display,
-            courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
-            classType: run.class_type, meetLink: run.virtual_meeting_link, ...company,
-          })
+      const classValues = {
+        courseName: run.title, courseCode: run.course_code, displayCourseCode: run.display_code || run.course_code,
+        courseRunCode: run.course_run_id, courseDates: `${run.start_display} - ${run.end_display}`, courseStartDate: run.start_display,
+        courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
+        classType: run.class_type, meetLink: run.virtual_meeting_link, ...company,
+      };
+      const renderFor = (trainerName?: string | null) => renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', {
+        ...classValues, trainerName: trainerName || 'Trainer', learnerCount: learners.length, siteUrl: tp.siteUrl,
+      });
+      const rendered = forTrainers
+        ? renderFor(newTrainers[0]?.name || trainers[0]?.name)
+        : kind === 'confirmation'
+        ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', { studentName: 'Learner', ...classValues })
         : renderCoursewareEmail(tpRow.subject || '', tpRow.body || '', {
             studentName: 'Learner', courseName: run.title, courseCode: run.display_code || run.course_code, courseRunCode: run.course_run_id,
             courseDates: coursewareDates(run.start_display, run.end_display), courseStartDate: run.start_display,
@@ -236,9 +256,13 @@ export async function runFundedClassEmails(
 
       for (const bcc of batches) {
         try {
-          const res = await gmail!.users.messages.send({ userId: 'me', requestBody: { raw: toGmailRaw(buildClassEmail({
-            fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to, cc, bcc, subject: rendered.subject, html: rendered.html,
-          })) } });
+          // A trainer email goes To that trainer, personalised; a learner email Bccs the batch.
+          const trainer = forTrainers ? newTrainers.find(t => t.email === bcc[0]) : undefined;
+          const msg = trainer ? renderFor(trainer.name) : rendered;
+          const res = await gmail!.users.messages.send({ userId: 'me', requestBody: { raw: toGmailRaw(buildClassEmail(trainer
+            ? { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to: [trainer.email], cc: cc.filter(c => c !== trainer.email), subject: msg.subject, html: msg.html }
+            : { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to, cc, bcc, subject: msg.subject, html: msg.html },
+          )) } });
           for (const e of bcc) {
             await pool.query(
               `INSERT INTO funded_class_email_log (run_id, task_id, course_run_uuid, course_run_id, learner_email, status, message_id)
@@ -269,7 +293,7 @@ export async function runFundedClassEmails(
   }
 
   if (!dryRun && !preview) {
-    const line = `${summary.classes.length} class(es) in window, ${summary.classes.filter(c => c.status === 'sent').length} emailed, ${summary.totalSent} learner(s) in Bcc, ${summary.errors} error(s), days_ahead=${daysAhead}`;
+    const line = `${summary.classes.length} class(es) in window, ${summary.classes.filter(c => c.status === 'sent').length} emailed, ${summary.totalSent} ${forTrainers ? 'trainer(s)' : 'learner(s) in Bcc'}, ${summary.errors} error(s), days_ahead=${daysAhead}`;
     await pool.query(
       `INSERT INTO funded_class_email_log (run_id, task_id, status, error_message) VALUES ($1, $2, 'summary', $3)`,
       [runId, job.taskId, line],

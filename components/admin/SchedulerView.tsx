@@ -26,7 +26,11 @@ interface SchedulerTask {
 const EMAIL_TEMPLATE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'auto_create_certificates', 'auto_send_courseware_attendance'];
 
 // Tasks that support days-in-advance setting
-const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'sync_google_calendar', 'auto_send_trainer_invitations'];
+const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'sync_google_calendar', 'auto_send_trainer_invitations',
+    'auto_send_funded_class_confirmation', 'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'];
+
+// Default "days before class" for tasks whose default is not 3 (the funded class emails: lib/email/fundedClassEmailRule.ts).
+const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7 };
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
 const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor'];
@@ -684,7 +688,7 @@ export const SchedulerView: React.FC = () => {
 
                                     const isCalendarSync = task.id === 'sync_google_calendar';
                                     const isTrainerInvitations = task.id === 'auto_send_trainer_invitations';
-                                    const defaultDays = isCalendarSync ? 21 : isTrainerInvitations ? 30 : 3;
+                                    const defaultDays = DEFAULT_DAYS[task.id] ?? 3;
                                     const maxDays = isCalendarSync ? 90 : isTrainerInvitations ? 180 : 30;
 
                                     const handleDaysChange = async (delta: number) => {

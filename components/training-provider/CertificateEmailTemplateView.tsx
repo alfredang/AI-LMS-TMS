@@ -37,6 +37,9 @@ const CertificateEmailTemplateView: React.FC = () => {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [cc, setCc] = useState('');
+  const [to, setTo] = useState('');
+  const [originalTo, setOriginalTo] = useState('');
+  const [supportEmail, setSupportEmail] = useState('');
   const [originalSubject, setOriginalSubject] = useState('');
   const [originalBody, setOriginalBody] = useState('');
   const [originalCc, setOriginalCc] = useState('');
@@ -62,6 +65,9 @@ const CertificateEmailTemplateView: React.FC = () => {
         const s = data.data.certificateEmailSubject || '';
         const b = data.data.certificateEmailBody || '';
         const c = data.data.certificateEmailCc || '';
+        setTo(data.data.certificateEmailTo || '');
+        setOriginalTo(data.data.certificateEmailTo || '');
+        setSupportEmail(data.data.supportEmail || '');
         setSubject(s || DEFAULT_SUBJECT);
         setBody(b || DEFAULT_BODY);
         setCc(c || DEFAULT_CC);
@@ -100,6 +106,7 @@ const CertificateEmailTemplateView: React.FC = () => {
           certificateEmailSubject: subject,
           certificateEmailBody: body,
           certificateEmailCc: cc,
+          certificateEmailTo: to,
         }),
       });
       const data = await response.json();
@@ -107,6 +114,7 @@ const CertificateEmailTemplateView: React.FC = () => {
         setOriginalSubject(subject);
         setOriginalBody(body);
         setOriginalCc(cc);
+        setOriginalTo(to);
         setSaveMessage({ type: 'success', text: 'Certificate email template saved successfully.' });
       } else {
         setSaveMessage({ type: 'error', text: data.error || 'Failed to save template.' });
@@ -159,7 +167,7 @@ const CertificateEmailTemplateView: React.FC = () => {
     }
   };
 
-  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc;
+  const hasChanges = subject !== originalSubject || body !== originalBody || cc !== originalCc || to !== originalTo;
 
   const variables = [
     { name: '{STUDENT_NAME}', desc: "The learner's full name" },
@@ -168,6 +176,8 @@ const CertificateEmailTemplateView: React.FC = () => {
     { name: '{COMPANY_SHORT_NAME}', desc: 'Your short company name' },
     { name: '{COMPANY_WEBSITE}', desc: 'Your company website URL' },
     { name: '{CERTIFICATE_URL}', desc: 'Google Drive download link for the certificate' },
+    { name: '{COMPANY_PHONE}', desc: 'Your company phone' },
+    { name: '{COMPANY_SUPPORT_EMAIL}', desc: 'Your support email' },
   ];
 
   const companyName = trainingProviderProfile?.companyName || 'Training Provider';
@@ -202,7 +212,7 @@ const CertificateEmailTemplateView: React.FC = () => {
               Certificate Email Template
             </h3>
             <p className="mt-2 max-w-4xl text-sm text-muted">
-              Customise the email sent to learners when they receive their Certificate of Achievement.
+              The Congratulations and Certificate email: sent at 6:30 PM to every learner assessed Competent after the class ends, with their Certificate of Achievement attached.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -273,6 +283,19 @@ const CertificateEmailTemplateView: React.FC = () => {
                   className="block w-full px-4 py-3 text-sm text-on-surface bg-surface border border-strong rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono leading-relaxed resize-y"
                   placeholder="Email body content..."
                 />
+              </div>
+
+              {/* To */}
+              <div>
+                <label className="block text-sm font-medium text-on-surface-secondary mb-1">To</label>
+                <input
+                  type="text"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="block w-full px-4 py-2.5 text-sm text-on-surface bg-surface border border-strong rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
+                  placeholder={supportEmail || 'support@example.com'}
+                />
+                <p className="mt-1 text-xs text-muted">Each learner gets their own email with their own certificate attached. With a To address here (for example your support mailbox), the email goes To it with the learner in Bcc; leave blank to send To the learner.</p>
               </div>
 
               {/* CC Recipients */}

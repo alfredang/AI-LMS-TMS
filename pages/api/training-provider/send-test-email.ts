@@ -29,7 +29,7 @@ function encodeMimeHeaderWord(value: string): string {
  * templateType: 'certificate' | 'course-confirmation' | 'final-course-confirmation' |
  *               'otp' | 'feedback' | 'password-reset' | 'trainer-invitation' |
  *               'courseware-attendance' | 'proforma-invoice' | 'welcome-signin' |
- *               'mms-access-learner' | 'mms-access-trainer'
+ *               'mms-access-learner' | 'mms-access-trainer' | 'trainer-welcome'
  */
 
 // Sample data per template type for variable replacement
@@ -176,6 +176,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       '{COMPANY_NAME}': companyName,
       '{COMPANY_SHORT_NAME}': companyShortName,
       '{COMPANY_WEBSITE}': companyWebsite,
+      '{COMPANY_PHONE}': tp.contactTel || '',
+      '{COMPANY_EMAIL}': tp.supportEmail || tp.companyEmail || '',
+      '{COMPANY_SUPPORT_EMAIL}': tp.supportEmail || tp.companyEmail || '',
+      '{COMPANY_WHATSAPP}': String(tp.contactTel || '').replace(/[^0-9]/g, ''),
       '{LOGIN_URL}': loginUrlFrom(req.headers.host, typeof req.headers['x-forwarded-proto'] === 'string' ? req.headers['x-forwarded-proto'].split(',')[0].trim() : undefined),
     };
 
@@ -199,6 +203,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }));
       sampleSubject = `[TEST: ${rendered.scenario}] ${rendered.subject}`;
       htmlBody = `${rendered.html}<p style="font:12px Arial;color:#666;">Mock email only. Course details are sample data. Do not submit attendance or assessment from this preview.</p>`;
+    } else if (templateType === 'trainer-welcome') {
+      // Trainer Welcome to TIA TMS: the sender's own renderer, with a sample class and trainer.
+      const kind = confirmationScenario === 'virtual' ? 'virtual' : 'physical';
+      const rendered = renderConfirmationEmail(subject || '', emailBody || '', {
+        ...confirmationSample(kind, {
+          companyName, companyShortName, companyWebsite, companyEmail: tp.supportEmail || tp.companyEmail, companyPhone: tp.contactTel,
+        }),
+        trainerName: 'Example Trainer', learnerCount: 12, siteUrl: tp.siteUrl,
+      });
+      sampleSubject = `[TEST: ${kind}] ${rendered.subject}`;
+      htmlBody = `${rendered.html}<p style="font:12px Arial;color:#999;">--- This is a test email sent from the Email Template editor. Class details are sample data. ---</p>`;
     } else if ((templateType === 'course-confirmation' || templateType === 'final-course-confirmation')
         && isConditionalConfirmationTemplate(subject || '', emailBody || '')) {
       // Templates with class sections go through the sender's own renderer (lib/email/confirmationEmailTemplate.ts).

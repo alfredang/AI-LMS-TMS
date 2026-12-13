@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classLearnerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
+  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
   isFundedCourseCode, isPlaceholderName, isStaffAddress, nameFromEmail, parseAddressList, toGmailRaw,
 } from '../lib/email/fundedClassEmailRule';
 
@@ -92,4 +92,20 @@ test('names: from an email when a guest has none, and placeholders give way to a
   assert.equal(isPlaceholderName('Jane Tan', ['jane.tan@x.com']), true);
   assert.equal(isPlaceholderName('TAN JANE MEI LING', ['jane.tan@x.com']), false);
   assert.equal(isPlaceholderName('Learner', []), true);
+});
+
+test('the trainer Welcome to TIA TMS email: 3 days ahead, its own template, replaces nothing', () => {
+  const job = fundedClassEmailJob('trainer_welcome');
+  assert.equal(job?.taskId, 'auto_send_funded_class_trainer_welcome');
+  assert.equal(job?.templatePrefix, 'trainer_welcome');
+  assert.equal(job?.daysAhead, 3);
+  assert.deepEqual(job?.replacesTaskIds, []);
+});
+
+test('trainer emails come from the junction and both legacy trainer fields', () => {
+  const sql = classTrainerEmailsSql();
+  assert.match(sql, /FROM course_run_trainer t/);
+  assert.match(sql, /assigned_trainer_id/);
+  assert.match(sql, /tpg_assigned_trainer_email/);
+  assert.match(sql, /GROUP BY email/);
 });

@@ -103,6 +103,7 @@ export async function ensureCertificateDeliveryTable(db: Pool = pool): Promise<v
       ON certificate_delivery_log (enrollment_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS certificate_delivery_status_idx
       ON certificate_delivery_log (status, updated_at DESC);
+    ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS certificate_email_to TEXT;
   `).then(() => undefined).catch((error) => {
     deliveryTableReady.delete(db);
     throw error;
@@ -349,7 +350,7 @@ async function sendIssuedCertificate(
   db: Pool,
 ): Promise<{ ok: boolean; messageId?: string; error?: string; uncertain?: boolean; retryable?: boolean }> {
   const settings = await db.query(`
-    SELECT certificate_email_subject, certificate_email_body, certificate_email_cc,
+    SELECT certificate_email_subject, certificate_email_body, certificate_email_cc, certificate_email_to,
            support_email, company_email
       FROM training_provider
      ORDER BY created_at ASC NULLS LAST
@@ -366,6 +367,10 @@ async function sendIssuedCertificate(
     '{COMPANY_SHORT_NAME}': tp.companyShortname || tp.name || 'Training Provider',
     '{COMPANY_WEBSITE}': tp.companyWebsite || '',
     '{CERTIFICATE_URL}': certificateUrl,
+    '{COMPANY_PHONE}': tp.contactTel || '',
+    '{COMPANY_EMAIL}': row.support_email || row.company_email || '',
+    '{COMPANY_SUPPORT_EMAIL}': row.support_email || row.company_email || '',
+    '{COMPANY_WHATSAPP}': String(tp.contactTel || '').replace(/[^0-9]/g, ''),
   };
   const replace = (text: string, html: boolean) => Object.entries(replacements).reduce(
     (value, [placeholder, replacement]) => value.split(placeholder).join(html ? escapeHtml(replacement) : replacement),
@@ -383,9 +388,18 @@ async function sendIssuedCertificate(
   const pdf = await downloadCertificatePdf(certificateUrl, db);
   const safeName = target.learnerName.replace(/[^a-zA-Z0-9\s-]/g, '').trim().replace(/\s+/g, '-') || 'Learner';
 
+  // With a To address on the template (e.g. the support mailbox) the learner is in Bcc, like the
+  // other class emails (user rule, 2026-12-13); one message per learner, so each gets only their
+  // own certificate. Without one, the learner is the To address as before.
+  const templateTo = String(row.certificate_email_to || '').split(/[,;\n]+/).map((e: string) => e.trim()).filter((e: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  const learner = target.learnerEmail!;
+  const toList = templateTo.length ? templateTo : [learner];
+  const ccList = String(row.certificate_email_cc || '').split(/[,;\n]+/).map((e: string) => e.trim())
+    .filter((e: string) => e && e.toLowerCase() !== learner.toLowerCase() && !toList.some(t => t.toLowerCase() === e.toLowerCase()));
   return sendViaGmailOAuth({
-    to: target.learnerEmail!,
-    cc: row.certificate_email_cc || undefined,
+    to: toList.join(', '),
+    ...(templateTo.length && !templateTo.some(t => t.toLowerCase() === learner.toLowerCase()) ? { bcc: [learner] } : {}),
+    cc: ccList.length ? ccList : undefined,
     replyTo: row.support_email || row.company_email || undefined,
     subject,
     html,

@@ -14,6 +14,11 @@ const SCHEDULER_SECRET =
   process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT ||
   globalThis.crypto.randomUUID();
 
+// Only learners the trainer assessed as Competent get the Congratulations and Certificate
+// email (user rule, 2026-12-13); a learner marked Competent later is picked up on a later
+// run while the class is inside the 7-day window. Staff can still issue one by hand.
+const COMPETENT_SQL = `LOWER(TRIM(COALESCE(e.assessment_status, ''))) IN ('competent', 'passed')`;
+
 // ── Global in-flight lock ─────────────────────────────────────────────────────
 // Prevents two concurrent runAutomation() calls (e.g. cron + manual "Run Now",
 // or two Turbopack module instances) from processing the same learners.
@@ -134,6 +139,7 @@ async function _runAutomationInner(targetDate?: string) {
                      WHERE e.course_run_id = cr.id
                        AND ${classMemberSql('e')}
                        AND (e.certificate IS NULL OR e.certificate = '')
+                       AND ${COMPETENT_SQL}
                  )`
             : `SELECT cr.id as db_uuid, cr.course_run_id, c.course_code, c.title as course_title,
                       TO_CHAR(cr.start_date AT TIME ZONE 'Asia/Singapore', 'DD Mon YYYY') || ' - ' || TO_CHAR(cr.end_date AT TIME ZONE 'Asia/Singapore', 'DD Mon YYYY') as course_dates
@@ -148,6 +154,7 @@ async function _runAutomationInner(targetDate?: string) {
                      WHERE e.course_run_id = cr.id
                        AND ${classMemberSql('e')}
                        AND (e.certificate IS NULL OR e.certificate = '')
+                       AND ${COMPETENT_SQL}
                  )`;
         
         const params = targetDate ? [targetDate] : [];
@@ -207,6 +214,7 @@ async function _runAutomationInner(targetDate?: string) {
                         WHERE e.course_run_id = $1
                           AND ${classMemberSql('e')}
                           AND (e.certificate IS NULL OR e.certificate = '')
+                          AND ${COMPETENT_SQL}
                         GROUP BY e.id, e.nric, au.full_name, au.email, e.email
                     `, [run.db_uuid]);
 

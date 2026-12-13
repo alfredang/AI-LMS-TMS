@@ -14,7 +14,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
     const { currentView, handleNavigation, selectedCourse, adminPage, setAdminPage } = useLms();
     const appVersion = useAppVersion();
 
-    const templateViews = [View.OtpEmailTemplate, View.CertificateEmailTemplate, View.FeedbackEmailTemplate, View.PasswordResetEmailTemplate, View.WelcomeSigninEmailTemplate, View.BriefingOnAssessmentTemplate, View.TrainerInvitationEmailTemplate, View.MmsAccessEmailTemplate, View.TrainerResponseEmailTemplates, View.FinalCourseConfirmationEmailTemplate, View.CourseConfirmationEmailTemplate, View.CoursewareAttendanceEmailTemplate, View.CourseCompletionEmailTemplate, View.ProformaInvoiceEmailTemplate, View.PrivacyPolicy, View.AcceptableUsePolicy];
+    const templateViews = [View.OtpEmailTemplate, View.CertificateEmailTemplate, View.FeedbackEmailTemplate, View.PasswordResetEmailTemplate, View.WelcomeSigninEmailTemplate, View.BriefingOnAssessmentTemplate, View.TrainerInvitationEmailTemplate, View.MmsAccessEmailTemplate, View.TrainerResponseEmailTemplates, View.FinalCourseConfirmationEmailTemplate, View.TrainerWelcomeEmailTemplate, View.CourseConfirmationEmailTemplate, View.CoursewareAttendanceEmailTemplate, View.CourseCompletionEmailTemplate, View.ProformaInvoiceEmailTemplate, View.PrivacyPolicy, View.AcceptableUsePolicy];
     const cronJobsViews = [View.Scheduler, View.SchedulerSummary, View.GoogleAutomations];
     const [templatesOpen, setTemplatesOpen] = useState(templateViews.includes(currentView));
     const [workflowsOpen, setWorkflowsOpen] = useState(currentView === View.WorkflowGuides);
@@ -68,7 +68,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
 
     const templateItems = [
         { view: View.OtpEmailTemplate, label: 'OTP Email', icon: IconName.Mail },
-        { view: View.CertificateEmailTemplate, label: 'Certificate Email', icon: IconName.Award },
+        { view: View.CertificateEmailTemplate, label: 'Congratulations and Certificate Email', icon: IconName.Award },
         { view: View.FeedbackEmailTemplate, label: 'Feedback Email', icon: IconName.Chat },
         { view: View.PasswordResetEmailTemplate, label: 'Password Reset Email', icon: IconName.Shield },
         { view: View.WelcomeSigninEmailTemplate, label: 'Learner Welcome Email', icon: IconName.Shield },
@@ -77,8 +77,9 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
         { view: View.MmsAccessEmailTemplate, label: 'MMS Class Access Email', icon: IconName.Mail },
         { view: View.TrainerResponseEmailTemplates, label: 'Trainer Accept/Decline Email', icon: IconName.Mail },
         { view: View.FinalCourseConfirmationEmailTemplate, label: 'Final Class Confirm Email', icon: IconName.Send },
+        { view: View.TrainerWelcomeEmailTemplate, label: 'Welcome to TIA TMS (Trainer)', icon: IconName.Send },
         { view: View.CourseConfirmationEmailTemplate, label: 'Class Confirm Email', icon: IconName.Send },
-        { view: View.CoursewareAttendanceEmailTemplate, label: 'Courseware and Attendance Taking', icon: IconName.Send },
+        { view: View.CoursewareAttendanceEmailTemplate, label: 'Welcome to TIA TMS (Learner)', icon: IconName.Send },
         { view: View.CourseCompletionEmailTemplate, label: 'Course Completion and Thank You', icon: IconName.Award },
         { view: View.ProformaInvoiceEmailTemplate, label: 'Proforma Invoice Email', icon: IconName.FileText },
         { view: View.PrivacyPolicy, label: 'Privacy Policy', icon: IconName.Shield },

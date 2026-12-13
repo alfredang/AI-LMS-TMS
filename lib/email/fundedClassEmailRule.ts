@@ -5,7 +5,11 @@
  *   - the Final Class Confirmation, 7 days before the class starts
  *     (template final_course_confirmation_*), and
  *   - the Welcome to TIA TMS email, 3 days before the class starts
- *     (template courseware_attendance_*).
+ *     (template courseware_attendance_*), and
+ *   - the trainers' Welcome to TIA TMS email, 3 days before the class starts
+ *     (template trainer_welcome_*): one message per confirmed trainer of the class,
+ *     To that trainer, Cc the template's CC list (user rule, 2026-12-13).
+ * The days ahead are each job's scheduler_config.days_in_advance (Scheduler).
  * Each goes only to a CONFIRMED class: status Confirmed, at least one learner
  * (public.course_run_has_learners) and a trainer assigned. It is one message per
  * class, From the tenant's sending account (training_provider.email_user), To the
@@ -23,7 +27,7 @@ import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { classMemberSql } from '../enrolment/classMembership';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 
-export type FundedClassEmailKind = 'confirmation' | 'welcome';
+export type FundedClassEmailKind = 'confirmation' | 'welcome' | 'trainer_welcome';
 
 export interface FundedClassEmailJob {
   kind: FundedClassEmailKind;
@@ -55,10 +59,18 @@ export const FUNDED_CLASS_EMAIL_JOBS: Record<FundedClassEmailKind, FundedClassEm
     replacesTaskIds: ['auto_send_courseware_attendance'],
     label: 'Welcome to TIA TMS',
   },
+  trainer_welcome: {
+    kind: 'trainer_welcome',
+    taskId: 'auto_send_funded_class_trainer_welcome',
+    templatePrefix: 'trainer_welcome',
+    daysAhead: 3,
+    replacesTaskIds: [],
+    label: 'Trainer Welcome to TIA TMS',
+  },
 };
 
 export function fundedClassEmailJob(kind: unknown): FundedClassEmailJob | null {
-  return kind === 'confirmation' || kind === 'welcome' ? FUNDED_CLASS_EMAIL_JOBS[kind] : null;
+  return kind === 'confirmation' || kind === 'welcome' || kind === 'trainer_welcome' ? FUNDED_CLASS_EMAIL_JOBS[kind] : null;
 }
 
 /** A funded (SWDA/TGS) course code. */
@@ -133,6 +145,33 @@ export function classLearnerEmailsSql(): string {
       FROM raw
      WHERE email ~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'
        AND email NOT IN (SELECT email FROM trainers WHERE email IS NOT NULL)
+     GROUP BY email
+     ORDER BY email`;
+}
+
+/**
+ * SQL returning (email, name) for every trainer assigned to class $1 (course_run uuid):
+ * the course_run_trainer junction and the two legacy scalars (writes keep them in step).
+ */
+export function classTrainerEmailsSql(): string {
+  return `
+    WITH raw AS (
+      SELECT LOWER(TRIM(COALESCE(NULLIF(TRIM(t.trainer_email), ''), au.email))) AS email,
+             COALESCE(NULLIF(TRIM(au.full_name), ''), t.trainer_name) AS name
+        FROM course_run_trainer t LEFT JOIN app_user au ON au.id = t.trainer_id
+       WHERE t.course_run_id = $1
+      UNION ALL
+      SELECT LOWER(TRIM(au.email)), au.full_name
+        FROM course_run cr JOIN app_user au ON au.id = cr.assigned_trainer_id
+       WHERE cr.id = $1
+      UNION ALL
+      SELECT LOWER(TRIM(cr.tpg_assigned_trainer_email)), NULL
+        FROM course_run cr
+       WHERE cr.id = $1
+    )
+    SELECT email, MAX(NULLIF(TRIM(name), '')) AS name
+      FROM raw
+     WHERE email ~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'
      GROUP BY email
      ORDER BY email`;
 }
