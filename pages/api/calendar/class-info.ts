@@ -103,25 +103,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ? trainersRes.rows.map((t) => ({ name: t.trainer_name, email: t.trainer_email || null }))
       : (run.assigned_trainer_name ? [{ name: run.assigned_trainer_name, email: null }] : []);
 
-    const sessionsRes = await pool.query(
-      `SELECT start_date, start_time, end_time, mode_of_training, title
-         FROM course_session
-        WHERE course_run_id::text = $1 AND deleted = false
-          AND start_date IS NOT NULL AND start_date <> ''
-        ORDER BY start_date, start_time`,
-      [runUuid]
-    );
-    const sessions = sessionsRes.rows.map((r) => ({
-      date: compactToIso(r.start_date),
-      startTime: r.start_time || '',
-      endTime: r.end_time || '',
-      modeOfTraining: r.mode_of_training ? getModeLabel(r.mode_of_training).replace(/^\d+\s*-\s*/, '') : '',
-      title: r.title || '',
-    }));
-
     await ensureClassMembershipTables();
     const learnersRes = view === 'learner' ? { rows: [] as any[] } : await pool.query(
       `SELECT DISTINCT ON (au.id)
+              au.id::text AS user_id,
+              UPPER(BTRIM(COALESCE(NULLIF(e.nric, ''), lp.nric, ''))) AS nric,
               au.full_name AS learner_name,
               au.email AS learner_email,
               COALESCE(NULLIF(e.enrolment_id, ''), ser.enrolment_reference, se.enrolment_id) AS enrolment_id,
@@ -161,8 +147,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ORDER BY au.id, (NULLIF(e.enrolment_id, '') IS NOT NULL) DESC`,
       [runUuid, String(run.course_run_id)]
     );
-    const learners = learnersRes.rows
+    const learnerRows = learnersRes.rows
       .map((r) => ({
+        userId: String(r.user_id || ''),
+        nric: String(r.nric || ''),
         name: r.learner_name || '',
         email: r.learner_email || '',
         enrolmentId: r.enrolment_id || '',
@@ -170,6 +158,89 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         phone: r.learner_tel || '',
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
+    const learners = learnerRows.map(({ userId: _u, nric: _n, ...rest }) => rest);
+
+    // Each session, and once it has started its attendance (user rule, 2026-12-14): per
+    // learner, read-only ticks for Present, SSG e-attendance (the mark the SSG sync set,
+    // marked_via 'ssg') and Manual Attendance (the learner's QR check-in or the trainer's
+    // mark), and the session's Trainer check-in (the trainer signature on the check-in
+    // form). A learner sees only their own row.
+    const sessionsRes = await pool.query(
+      `SELECT cs.id::text AS id, cs.start_date, cs.start_time, cs.end_time, cs.mode_of_training, cs.title,
+              to_timestamp(cs.start_date || COALESCE(NULLIF(BTRIM(cs.start_time), ''), '00:00'), 'YYYYMMDDHH24:MI')
+                <= (NOW() AT TIME ZONE 'Asia/Singapore') AS started
+         FROM course_session cs
+        WHERE cs.course_run_id::text = $1 AND cs.deleted = false
+          AND cs.start_date IS NOT NULL AND cs.start_date <> ''
+        ORDER BY cs.start_date, cs.start_time`,
+      [runUuid]
+    );
+    const attRes = await pool.query(
+      `SELECT a.session_id::text AS session_id, a.user_id::text AS user_id,
+              UPPER(BTRIM(COALESCE(NULLIF(a.nric, ''), lp.nric, ''))) AS nric,
+              a.is_present, a.marked_via, au.full_name
+         FROM course_attendance a
+         JOIN course_session s ON s.id = a.session_id
+         LEFT JOIN learner_profile lp ON lp.user_id = a.user_id
+         LEFT JOIN app_user au ON au.id = a.user_id
+        WHERE s.course_run_id::text = $1 AND s.deleted = false`,
+      [runUuid]
+    );
+    // Trainer check-in: the trainer signature per session (table made on first check-in).
+    const trainerSigRes = await pool.query(
+      `SELECT DISTINCT ON (session_id) session_id::text AS session_id, signer_name,
+              to_char(signed_at AT TIME ZONE 'Asia/Singapore', 'HH24:MI') AS signed_time
+         FROM course_attendance_signature
+        WHERE course_run_id::text = $1 AND signer_role = 'trainer'
+        ORDER BY session_id, signed_at DESC`,
+      [runUuid]
+    ).catch(() => ({ rows: [] as Array<{ session_id: string; signer_name: string | null; signed_time: string | null }> }));
+    const trainerSig = new Map(trainerSigRes.rows.map((r) => [r.session_id, r]));
+
+    // The people to tick: the class's learners (trainers and staff) or the caller (a learner).
+    const meRes = view === 'learner' ? await pool.query(
+      `SELECT au.full_name, UPPER(BTRIM(COALESCE(lp.nric, ''))) AS nric
+         FROM app_user au LEFT JOIN learner_profile lp ON lp.user_id = au.id WHERE au.id::text = $1`,
+      [user.id]
+    ) : { rows: [] as any[] };
+    const people: Array<{ userId: string; nric: string; name: string }> = view === 'learner'
+      ? [{ userId: String(user.id), nric: String(meRes.rows[0]?.nric || ''), name: meRes.rows[0]?.full_name || 'You' }]
+      : learnerRows.map((l) => ({ userId: l.userId, nric: l.nric, name: l.name }));
+    const sameNric = (a: string, b: string) => !!a && !!b && a === b;
+    const sessions = sessionsRes.rows.map((r) => {
+      const sig = trainerSig.get(r.id);
+      const rows = attRes.rows.filter((x) => x.session_id === r.id);
+      const tick = (x: any) => ({
+        present: x?.is_present === true,
+        ssg: x?.is_present === true && x?.marked_via === 'ssg',
+        manual: x?.is_present === true && (x?.marked_via === 'checkin' || x?.marked_via === 'trainer'),
+      });
+      const used = new Set<any>();
+      const ticks = people.map((p) => {
+        const mine = rows.filter((x) => (x.user_id && x.user_id === p.userId) || sameNric(x.nric, p.nric));
+        mine.forEach((x) => used.add(x));
+        const best = mine.find((x) => x.is_present) || mine[0];
+        return { name: p.name, ...tick(best) };
+      });
+      // Present marks of people not on the learner list (walk-ins) are shown too, for staff and trainers.
+      if (view !== 'learner') {
+        for (const x of rows) {
+          if (used.has(x) || !x.is_present) continue;
+          ticks.push({ name: x.full_name || (x.nric ? `NRIC ****${String(x.nric).slice(-4)}` : 'Unknown learner'), ...tick(x) });
+        }
+      }
+      return {
+        date: compactToIso(r.start_date),
+        startTime: r.start_time || '',
+        endTime: r.end_time || '',
+        modeOfTraining: r.mode_of_training ? getModeLabel(r.mode_of_training).replace(/^\d+\s*-\s*/, '') : '',
+        title: r.title || '',
+        attendance: r.started !== true ? null : {
+          learners: ticks,
+          trainerCheckIn: sig ? { name: sig.signer_name || '', time: sig.signed_time || '' } : null,
+        },
+      };
+    });
 
     const isVirtual = /virtual/i.test(run.class_type);
     return res.status(200).json({

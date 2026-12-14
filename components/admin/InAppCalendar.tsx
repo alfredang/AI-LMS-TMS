@@ -35,6 +35,7 @@ import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myC
 import {
   CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, type CalendarViewKey,
   classEventClassNames, classEventTitle, classStatusClass, to24h, viewKeyOf,
+  type SessionAttendance, SessionAttendancePanel,
 } from '@components/calendar/ClassCalendarKit';
 import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
 import CalendarAttendeesPanel from './CalendarAttendeesPanel';
@@ -44,7 +45,8 @@ interface ClassDayEvent {
   courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string;
   classStatus: string; sessionDate: string; startTime: string; endTime: string;
   dayNumber: number; allSessionDates: string[]; numLearners: number;
-  hasLearners?: boolean; // the class has a learner (runHasLearnersSql)
+  hasLearners?: boolean; // shown: a learner, and once ended Cancelled or attendance taken (adminCalendarClassShownSql)
+  classEnded?: boolean; // the class has ended (SGT): Confirmed or Cancelled only, never Pending
   storedStatus?: string; // course_run.class_status (classStatus is the Admin Calendar status)
   tpgTrainerName?: string; localTrainerName?: string; localTrainers?: Array<{ name: string; email: string }>;
   taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
@@ -68,14 +70,22 @@ const factsFrom = (d: any): ClassFacts | undefined => {
   return { classType: o.classType || 'Physical', mode: o.mode || null, venue: o.venue || null, meetLink: o.virtualMeetingLink || null };
 };
 interface EventModalState {
-  run: { courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string; classStatus: string; storedStatus?: string; startDate?: string; endDate?: string };
+  run: { courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string; classStatus: string; storedStatus?: string; startDate?: string; endDate?: string; classEnded?: boolean };
   loading: boolean;
   taggedTrainers: TaggedTrainer[]; learners: Learner[];
   sessions: DrillSession[];
   facts?: ClassFacts;
   trainerInfo?: Record<string, TrainerInfo>;
   tpgSyncStatus?: string | null;
+  /** Attendance per started session, keyed `<YYYY-MM-DD>|<HH:mm start>` (/api/calendar/class-info). */
+  attendance?: Record<string, SessionAttendance>;
 }
+/** class-info sessions → attendance keyed by date and start time. */
+const attendanceByKey = (info: any): Record<string, SessionAttendance> => {
+  const out: Record<string, SessionAttendance> = {};
+  for (const x of (info?.sessions || [])) if (x?.attendance) out[`${x.date}|${to24h(x.startTime)}`] = x.attendance;
+  return out;
+};
 type PopupType = 'confirm' | 'success' | 'error';
 interface PopupState { open: boolean; type: PopupType; title: string; message: string; confirmText: string; cancelText: string; onConfirm?: () => void; onCancel?: () => void; }
 
@@ -251,12 +261,15 @@ const InAppCalendar: React.FC = () => {
 
   // Admin Calendar status (user rule, 2026-12-14; lib/calendar/myCalendarRule.ts): a class with
   // no learner is not shown; Cancelled = red, a trainer assigned = green Confirmed, otherwise
-  // orange Pending. classStatus becomes that status; the stored one stays in storedStatus.
+  // orange Pending; a past class (shown only when Cancelled or attendance was taken) is
+  // Confirmed or Cancelled, never Pending. classStatus becomes that status; the stored one
+  // stays in storedStatus.
   const calendarRows = useMemo<ClassDayEvent[]>(() => rawEvents.flatMap((r) => {
     const status = adminCalendarStatus({
       classStatus: r.classStatus,
       hasLearners: r.hasLearners ?? (r.numLearners || 0) > 0,
       hasTrainer: assignedTrainersOf(r.taggedTrainers).length > 0,
+      ended: r.classEnded === true,
     });
     return status ? [{ ...r, storedStatus: r.classStatus, classStatus: status }] : [];
   }), [rawEvents]);
@@ -276,7 +289,7 @@ const InAppCalendar: React.FC = () => {
   // assigned trainer has another class at overlapping times that day are marked
   // (red dashed chip, "Clash" line). Cancelled classes never count.
   const clashes = useMemo(() => trainerClashes(calendarRows
-    .filter((r) => !r.noSessions && r.classStatus !== 'Cancelled')
+    .filter((r) => !r.noSessions && r.classStatus !== 'Cancelled' && r.hasLearners !== false)
     .map((r) => ({
       key: `${r.courseRunUuid}|${r.sessionDate}`,
       runId: r.courseRunId,
@@ -347,11 +360,13 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
-    setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
+    setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
     try {
-      const [detRes, sesRes] = await Promise.all([
+      const [detRes, sesRes, infoRes] = await Promise.all([
         fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
         fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
+        // Session attendance (SSG e-attendance, Manual Attendance, trainer check-in; user rule 2026-12-14).
+        fetch(getApiUrl(`/api/calendar/class-info?courseRunUuid=${encodeURIComponent(ev.courseRunUuid)}`)).then((r) => r.json()).catch(() => null),
       ]);
       const d = detRes?.data;
       setEventModal((prev) => prev && {
@@ -364,6 +379,7 @@ const InAppCalendar: React.FC = () => {
         facts: factsFrom(d),
         run: { ...prev.run, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
         sessions: sesRes?.sessions || [],
+        attendance: attendanceByKey(infoRes?.data),
       });
     } catch {
       setEventModal((prev) => prev && { ...prev, loading: false });
@@ -560,7 +576,7 @@ const InAppCalendar: React.FC = () => {
       const r = await fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(m.run.courseRunId)}`));
       const d = (await r.json())?.data;
       setEventModal((prev) => (prev && prev.run.courseRunId === m.run.courseRunId)
-        ? { ...prev, run: { ...prev.run, ...(d?.classStatus ? { storedStatus: d.classStatus, classStatus: adminCalendarStatus({ classStatus: d.classStatus, hasLearners: true, hasTrainer: assignedTrainersOf(d?.taggedTrainers || prev.taggedTrainers).length > 0 }) || prev.run.classStatus } : {}) }, taggedTrainers: d?.taggedTrainers || prev.taggedTrainers, learners: d?.enrolledLearners || prev.learners, trainerInfo: d?.trainerInfo || prev.trainerInfo, tpgSyncStatus: d ? (d.tpgSyncStatus ?? null) : prev.tpgSyncStatus, facts: factsFrom(d) || prev.facts }
+        ? { ...prev, run: { ...prev.run, ...(d?.classStatus ? { storedStatus: d.classStatus, classStatus: adminCalendarStatus({ classStatus: d.classStatus, hasLearners: true, hasTrainer: assignedTrainersOf(d?.taggedTrainers || prev.taggedTrainers).length > 0, ended: prev.run.classEnded === true }) || prev.run.classStatus } : {}) }, taggedTrainers: d?.taggedTrainers || prev.taggedTrainers, learners: d?.enrolledLearners || prev.learners, trainerInfo: d?.trainerInfo || prev.trainerInfo, tpgSyncStatus: d ? (d.tpgSyncStatus ?? null) : prev.tpgSyncStatus, facts: factsFrom(d) || prev.facts }
         : prev);
     } catch { /* keep */ }
   }, []);
@@ -1156,8 +1172,12 @@ const InAppCalendar: React.FC = () => {
                               {g.items.map((s, i) => {
                                 const sid = String(s.ssgSessionId || s.id || i);
                                 const label = `${eventModal.run.courseTitle} · Session ${s.sessionNumber ?? i + 1}`;
+                                // Once the session has started: Trainer check-in and the learners'
+                                // Present / SSG e-Attendance / Manual Attendance ticks (user rule, 2026-12-14).
+                                const att = eventModal.attendance?.[`${g.date}|${to24h(s.startTime)}`];
                                 return (
-                                  <li key={sid} className="flex items-center justify-between px-3 py-2 text-sm border-t border-default">
+                                  <React.Fragment key={sid}>
+                                  <li className="flex items-center justify-between px-3 py-2 text-sm border-t border-default">
                                     {/* Only this label is the draggable item, so the drag mirror shows just the session info. */}
                                     <span className="fc-ext-session flex-1 min-w-0 rounded px-1 -mx-1 cursor-grab active:cursor-grabbing hover:bg-blue-50 dark:hover:bg-blue-900/20 text-on-surface"
                                       data-session-id={sid} data-title={label} title="Drag onto a day to reschedule">
@@ -1171,6 +1191,12 @@ const InAppCalendar: React.FC = () => {
                                       <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => cancelOneSession(s)} className="text-xs text-danger hover:bg-red-50 dark:hover:bg-red-900/20 rounded px-1.5 py-0.5 w-32 text-left whitespace-nowrap" title="Cancel this session">✕ Cancel session</button>
                                     </span>
                                   </li>
+                                  {att && (
+                                    <li className="px-3 pb-2 pt-1">
+                                      <SessionAttendancePanel attendance={att} />
+                                    </li>
+                                  )}
+                                  </React.Fragment>
                                 );
                               })}
                             </ul>

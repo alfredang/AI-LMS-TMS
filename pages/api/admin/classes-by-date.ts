@@ -6,7 +6,7 @@ import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
 import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
 import { mergeTaggedTrainers, type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
 import { collectRunTaggedTrainers } from '@/lib/trainers/collectRunTrainers';
-import { runHasLearnersSql } from '@/lib/class/confirmedClassRule';
+import { adminCalendarClassShownSql, classEndedSql } from '@/lib/calendar/myCalendarRule';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -27,8 +27,11 @@ interface CalendarEvent {
   // with the current row's date highlighted.
   allSessionDates: string[];
   numLearners: number;
-  /** The class has a learner (runHasLearnersSql); the Admin Calendar hides a class without one. */
+  /** The class has a learner (runHasLearnersSql) and, once ended, is Cancelled or really ran
+   *  (attendance taken): adminCalendarClassShownSql. The Admin Calendar hides it otherwise. */
   hasLearners: boolean;
+  /** The class has ended (SGT): the Admin Calendar shows a past class only Confirmed or Cancelled. */
+  classEnded?: boolean;
   tpgTrainerName: string;
   tpgTrainerEmail: string;
   // Preferred local trainer name for the collapsed row header. If TPG trainer
@@ -207,7 +210,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         r.day_number,
         r.session_numbers,
         (SELECT COUNT(*) FROM enrollment e WHERE e.course_run_id = cr.id) AS num_learners,
-        ${runHasLearnersSql('cr')} AS has_learners
+        ${adminCalendarClassShownSql('cr')} AS has_learners,
+        ${classEndedSql('cr')} AS class_ended
       FROM ranked r
       JOIN course_run cr ON cr.id = r.course_run_id
       JOIN course c ON c.id = cr.course_id
@@ -510,6 +514,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         allSessionDates: allDatesMap.get(row.course_run_uuid) || [],
         numLearners: parseInt(row.num_learners || '0', 10),
         hasLearners: row.has_learners === true,
+        classEnded: row.class_ended === true,
         tpgTrainerName: row.tpg_assigned_trainer_name || '',
         tpgTrainerEmail: row.tpg_assigned_trainer_email || '',
         localTrainerName: displayLocal.name || effectiveLegacyTrainer,
@@ -545,7 +550,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         cr.assigned_trainer_name AS legacy_assigned_trainer_name,
         cr.assigned_trainer_email AS legacy_assigned_trainer_email,
         (SELECT COUNT(*) FROM enrollment e WHERE e.course_run_id = cr.id) AS num_learners,
-        ${runHasLearnersSql('cr')} AS has_learners,
+        ${adminCalendarClassShownSql('cr')} AS has_learners,
+        ${classEndedSql('cr')} AS class_ended,
         (SELECT COUNT(*) FROM course_session cs
          WHERE cs.course_run_id = cr.id AND cs.deleted = false
            AND cs.start_date IS NOT NULL AND cs.start_date <> '') AS total_sessions,
@@ -592,6 +598,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         localTrainerEmail: row.legacy_assigned_trainer_email || '',
         numLearners: parseInt(row.num_learners || '0', 10),
         hasLearners: row.has_learners === true,
+        classEnded: row.class_ended === true,
         totalSessions: parseInt(row.total_sessions || '0', 10),
         sessionDates: (row.session_dates || []).map((d: string) => compactToIso(d)).filter(Boolean),
         inCalendar,
@@ -618,7 +625,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseRunUuid: row.course_run_uuid, courseRunId: row.course_run_id, courseTitle: row.course_title || '', courseCode: row.course_code || '',
         classStatus: derivedStatus, classType: row.class_type || 'Physical', invitationPaused: false, invitationRepliesBlocked: false,
         sessionDate: String(row.start_date || '').slice(0, 10), startTime: '', endTime: '', dayNumber: 1, sessionNumbers: [],
-        allSessionDates: [], numLearners, hasLearners: row.has_learners === true,
+        allSessionDates: [], numLearners, hasLearners: row.has_learners === true, classEnded: row.class_ended === true,
         tpgTrainerName: row.tpg_assigned_trainer_name || '', tpgTrainerEmail: row.tpg_assigned_trainer_email || '',
         localTrainerName: row.legacy_assigned_trainer_name || '', localTrainerEmail: row.legacy_assigned_trainer_email || '',
         localTrainers: [], nextAvailableTrainer: '', nextAvailableTrainerEmail: '', latestInvitationStatus: '',

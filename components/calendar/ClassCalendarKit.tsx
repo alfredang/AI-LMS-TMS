@@ -112,6 +112,78 @@ export function to24h(t?: string | null): string {
   return `${String(h).padStart(2, '0')}:${m[2]}`;
 }
 
+// ── Session attendance (user rule, 2026-12-14) ───────────────────────────────
+/** One learner's attendance in one session: read-only ticks. */
+export interface SessionLearnerTick {
+  name: string;
+  /** Marked present by any source. */
+  present: boolean;
+  /** Present by SSG e-attendance (the mark the SSG sync set). */
+  ssg: boolean;
+  /** Present by Manual Attendance (the learner's QR check-in or the trainer's mark). */
+  manual: boolean;
+}
+
+/**
+ * A session's attendance once it has started (/api/calendar/class-info): a tick per
+ * learner for Present, SSG e-Attendance and Manual Attendance, and the session's
+ * Trainer check-in. A learner gets only their own row. null before the session starts.
+ */
+export interface SessionAttendance {
+  learners: SessionLearnerTick[];
+  trainerCheckIn: { name: string; time: string } | null;
+}
+
+/** A read-only checkbox, like the Admin Calendar's trainer set-up ticks. */
+export const ReadOnlyTick: React.FC<{ done: boolean; label: string }> = ({ done, label }) => (
+  <input
+    type="checkbox" checked={done} readOnly aria-readonly="true" aria-label={`${label}: ${done ? 'yes' : 'no'}`} title={`${label}: ${done ? 'yes' : 'no'}`}
+    onClick={(e) => e.preventDefault()}
+    className="h-4 w-4 accent-primary cursor-default align-middle"
+  />
+);
+
+/** The session's Trainer check-in tick and the learners' attendance ticks. */
+export const SessionAttendancePanel: React.FC<{ attendance: SessionAttendance; asLearner?: boolean }> = ({ attendance, asLearner = false }) => {
+  const t = attendance.trainerCheckIn;
+  const n = attendance.learners.filter((l) => l.present).length;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2 text-xs text-on-surface-secondary">
+        <ReadOnlyTick done={!!t} label="Trainer check-in" />
+        <span>
+          Trainer check-in{t ? <> at <strong className="text-on-surface">{t.time}</strong>{t.name && !asLearner ? ` · ${t.name}` : ''}</> : <span className="text-warning"> not taken</span>}
+        </span>
+        {!asLearner && <span className="ml-auto text-muted">{n} of {attendance.learners.length} present</span>}
+      </div>
+      {attendance.learners.length === 0 ? (
+        <p className="text-xs text-muted">No learners on this class.</p>
+      ) : (
+        <table className="table w-full text-xs">
+          <thead>
+            <tr>
+              <th className="text-left px-2 py-1">{asLearner ? 'You' : 'Learner'}</th>
+              <th className="text-center px-2 py-1">Present</th>
+              <th className="text-center px-2 py-1" title="Marked present by SSG e-attendance">SSG e-Attendance</th>
+              <th className="text-center px-2 py-1" title="Marked present by QR check-in or the trainer">Manual Attendance</th>
+            </tr>
+          </thead>
+          <tbody>
+            {attendance.learners.map((l, i) => (
+              <tr key={`${l.name}|${i}`} className="border-t border-default">
+                <td className="px-2 py-1 text-on-surface">{l.name || '—'}</td>
+                <td className="px-2 py-1 text-center"><ReadOnlyTick done={l.present} label="Present" /></td>
+                <td className="px-2 py-1 text-center"><ReadOnlyTick done={l.ssg} label="SSG e-Attendance" /></td>
+                <td className="px-2 py-1 text-center"><ReadOnlyTick done={l.manual} label="Manual Attendance" /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+};
+
 // ── Header + toolbar ─────────────────────────────────────────────────────────
 
 export const CalendarPageHeader: React.FC<{ title: string; loading?: boolean; right?: React.ReactNode }> = ({ title, loading, right }) => (

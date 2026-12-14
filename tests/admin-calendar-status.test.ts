@@ -26,3 +26,14 @@ test('learner + Cancelled = Cancelled (red), with or without a trainer', () => {
   assert.equal(adminCalendarStatus({ classStatus: 'Cancelled', hasLearners: true, hasTrainer: true }), 'Cancelled');
   assert.equal(adminCalendarStatus({ classStatus: ' Cancelled ', hasLearners: true, hasTrainer: false }), 'Cancelled');
 });
+
+// User rule 2026-12-14: a past class is only Confirmed (trainer assigned) or Cancelled; a
+// past class with learners and no trainer most likely did not run and shows Cancelled.
+test('past class: trainer = Confirmed, Cancelled or no trainer = Cancelled, never Pending', () => {
+  assert.equal(adminCalendarStatus({ classStatus: 'Confirmed', hasLearners: true, hasTrainer: true, ended: true }), 'Confirmed');
+  assert.equal(adminCalendarStatus({ classStatus: 'Cancelled', hasLearners: true, hasTrainer: false, ended: true }), 'Cancelled');
+  assert.equal(adminCalendarStatus({ classStatus: 'Confirmed', hasLearners: true, hasTrainer: false, ended: true }), 'Cancelled');
+  assert.equal(adminCalendarStatus({ classStatus: 'Pending', hasLearners: true, hasTrainer: false, ended: true }), 'Cancelled');
+  assert.equal(adminCalendarStatus({ classStatus: 'Pending', hasLearners: true, hasTrainer: false, ended: false }), 'Pending');
+  assert.equal(adminCalendarStatus({ classStatus: 'Confirmed', hasLearners: false, hasTrainer: true, ended: true }), null);
+});

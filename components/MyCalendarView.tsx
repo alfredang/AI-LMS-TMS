@@ -53,6 +53,8 @@ import {
   classEventClassNames,
   classEventTitle,
   classStatusClass,
+  type SessionAttendance,
+  SessionAttendancePanel,
   to24h,
   viewKeyOf,
 } from './calendar/ClassCalendarKit';
@@ -98,6 +100,8 @@ interface ClassSession {
   endTime: string;
   modeOfTraining: string;
   title: string;
+  /** Once the session has started: SSG e-attendance, Manual Attendance, trainer check-in. */
+  attendance?: SessionAttendance | null;
 }
 
 /** /api/calendar/class-info: one class for the calendar popups. */
@@ -131,12 +135,17 @@ const dayLine = (ev: MyClassEvent): string =>
   + (to24h(ev.startTime) ? ` · ${to24h(ev.startTime)}–${to24h(ev.endTime)}` : '')
   + (ev.sessionCount > 1 ? ` · ${ev.sessionCount} sessions` : '');
 
-/** The class's sessions, one row each, the clicked day's rows highlighted. */
-const SessionsTable: React.FC<{ sessions: ClassSession[]; highlightDate: string }> = ({ sessions, highlightDate }) => {
+/**
+ * The class's sessions, one row each, the clicked day's rows highlighted. Under each session
+ * that has started, its attendance (user rule, 2026-12-14): the Trainer check-in tick and,
+ * per learner, Present / SSG e-Attendance / Manual Attendance ticks (a learner sees only
+ * their own row).
+ */
+const SessionsTable: React.FC<{ sessions: ClassSession[]; highlightDate: string; asLearner?: boolean }> = ({ sessions, highlightDate, asLearner = false }) => {
   if (sessions.length === 0) return <p className="text-xs text-muted">No sessions added yet.</p>;
   const days = Array.from(new Set(sessions.map((x) => x.date)));
   return (
-    <div className="overflow-auto max-h-56 border border-default rounded-md">
+    <div className="overflow-auto max-h-96 border border-default rounded-md">
       <table className="table w-full text-xs">
         <thead>
           <tr>
@@ -150,16 +159,26 @@ const SessionsTable: React.FC<{ sessions: ClassSession[]; highlightDate: string 
           {sessions.map((x, i) => {
             const today = x.date === highlightDate;
             return (
-              <tr key={`${x.date}|${x.startTime}|${i}`} className={`border-t border-default ${today ? 'bg-primary/10 font-medium' : ''}`}>
-                <td className="px-2 py-1.5 text-muted">{days.indexOf(x.date) + 1}</td>
-                <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
-                  {new Date(`${x.date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}
-                </td>
-                <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
-                  {to24h(x.startTime) ? `${to24h(x.startTime)}–${to24h(x.endTime)}` : '—'}
-                </td>
-                <td className="px-2 py-1.5 text-on-surface-secondary">{x.modeOfTraining || '—'}</td>
-              </tr>
+              <React.Fragment key={`${x.date}|${x.startTime}|${i}`}>
+                <tr className={`border-t border-default ${today ? 'bg-primary/10 font-medium' : ''}`}>
+                  <td className="px-2 py-1.5 text-muted">{days.indexOf(x.date) + 1}</td>
+                  <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
+                    {new Date(`${x.date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}
+                  </td>
+                  <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
+                    {to24h(x.startTime) ? `${to24h(x.startTime)}–${to24h(x.endTime)}` : '—'}
+                  </td>
+                  <td className="px-2 py-1.5 text-on-surface-secondary">{x.modeOfTraining || '—'}</td>
+                </tr>
+                {x.attendance && (
+                  <tr className={today ? 'bg-primary/5' : ''}>
+                    <td />
+                    <td colSpan={3} className="px-2 pb-2">
+                      <SessionAttendancePanel attendance={x.attendance} asLearner={asLearner} />
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
             );
           })}
         </tbody>
@@ -445,7 +464,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                           </dl>
                           <div>
                             <p className="text-xs font-semibold text-on-surface mb-1">Sessions{info ? ` (${info.sessions.length})` : ''}</p>
-                            {info ? <SessionsTable sessions={info.sessions} highlightDate={ev.date} /> : <p className="text-xs text-muted">Loading sessions…</p>}
+                            {info ? <SessionsTable sessions={info.sessions} highlightDate={ev.date} asLearner={role === 'learner'} /> : <p className="text-xs text-muted">Loading sessions…</p>}
                           </div>
                           {role === 'trainer' && (
                             <div>
@@ -533,7 +552,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                   Sessions{classInfo ? ` (${classInfo.sessions.length})` : ''}
                 </h4>
                 {classInfoError ? null
-                  : classInfo ? <SessionsTable sessions={classInfo.sessions} highlightDate={classModal.date} />
+                  : classInfo ? <SessionsTable sessions={classInfo.sessions} highlightDate={classModal.date} asLearner={role === 'learner'} />
                   : <p className="text-sm text-muted">Loading sessions…</p>}
               </div>
 

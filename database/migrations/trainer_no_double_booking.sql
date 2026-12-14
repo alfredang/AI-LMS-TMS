@@ -7,7 +7,8 @@
 -- public.trainer_run_clashes(run, trainer id, trainer email) lists the trainer's
 -- other classes that clash with `run`. "The trainer's classes" are the ones they are
 -- assigned to on the TMS (course_run_trainer, assigned_trainer_*) or on TPGateway
--- (tpg_assigned_trainer_*), by id or email, that are not Cancelled and not deleted.
+-- (tpg_assigned_trainer_*), by id or email, that are not Cancelled, not deleted and
+-- have a learner (public.course_run_has_learners, from confirmed_class_needs_learners.sql).
 --
 -- Used by:
 --   - apply_course_default_trainer_to_run: the course's default trainer is not
@@ -44,6 +45,8 @@ RETURNS TABLE (course_run_uuid uuid, course_run_id text, course_title text, sess
          WHERE cr.id <> p_run
            AND COALESCE(cr.is_deleted, false) = false
            AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+           -- Only a class that really has learners counts (an empty class may never run).
+           AND public.course_run_has_learners(cr.id, cr.course_run_id)
            AND (
                 (p_trainer IS NOT NULL AND (cr.assigned_trainer_id = p_trainer OR cr.tpg_assigned_trainer_id = p_trainer))
              OR (me.email IS NOT NULL AND (LOWER(BTRIM(cr.assigned_trainer_email)) = me.email
@@ -72,7 +75,7 @@ RETURNS TABLE (course_run_uuid uuid, course_run_id text, course_title text, sess
 $$;
 
 COMMENT ON FUNCTION public.trainer_run_clashes(uuid, uuid, text) IS
-    'The trainer''s other (not Cancelled, not deleted) classes whose sessions overlap p_run''s sessions in date and time. A trainer teaches one class at a time (user rule 2026-12-14).';
+    'The trainer''s other (not Cancelled, not deleted, with a learner) classes whose sessions overlap p_run''s sessions in date and time. A trainer teaches one class at a time (user rule 2026-12-14).';
 
 -- Default trainer: unchanged except the clash check before assigning.
 CREATE OR REPLACE FUNCTION public.apply_course_default_trainer_to_run(p_run uuid) RETURNS boolean

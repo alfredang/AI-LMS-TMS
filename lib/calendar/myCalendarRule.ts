@@ -19,8 +19,21 @@
  * Pending class on its future days; 2026-12-14 they show Confirmed classes only,
  * because a Pending class has no learners and may never run.
  *
+ * Only WSQ courses, CASL and IBF included, show on the calendars (calendarWsqCourseSql).
+ * No class with zero learners shows on any calendar, past, present or upcoming (user
+ * rule, 2026-12-14; calendarHasLearnersSql: for a TGS course, a learner enrolled on SSG). Past classes (ended, SGT) show only when real:
+ *   - Learner and Trainer Calendars: a learner was marked present in one of its sessions
+ *     (SSG e-attendance, QR check-in or the trainer's mark): calendarClassRanSql;
+ *   - Admin Calendar: green Confirmed (a trainer assigned and attendance taken) or red
+ *     Cancelled (stored Cancelled, or no trainer on record: most likely it did not run;
+ *     display only, the stored status is not changed), each with learners; a past class
+ *     with a trainer but no attendance is not shown, and none is orange Pending:
+ *     adminCalendarClassShownSql + adminCalendarStatus({ ended }).
+ *
  * Pure module (no DB import): safe for API routes and client components.
  */
+import { runHasLearnersSql } from '../class/confirmedClassRule';
+import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 
 /** SGT "today" as compact YYYYMMDD text, the format of course_session.start_date. */
 export const SGT_TODAY_COMPACT_SQL = `to_char((NOW() AT TIME ZONE 'Asia/Singapore')::date, 'YYYYMMDD')`;
@@ -46,10 +59,16 @@ export function adminCalendarStatus(input: {
   classStatus: string | null | undefined;
   hasLearners: boolean;
   hasTrainer: boolean;
+  /** The class has ended (SGT): Confirmed (trainer assigned) or Cancelled (stored, or no trainer), never Pending. */
+  ended?: boolean;
 }): AdminCalendarStatus | null {
   if (!input.hasLearners) return null;
   if ((input.classStatus || '').trim() === 'Cancelled') return 'Cancelled';
-  return input.hasTrainer ? 'Confirmed' : 'Pending';
+  if (input.hasTrainer) return 'Confirmed';
+  // A past class with learners but no trainer most likely did not run (user rule,
+  // 2026-12-14): it shows red Cancelled, kept on the calendar. Display only: the stored
+  // status is never changed (a stored Cancelled blocks certificates and SOAs).
+  return input.ended ? 'Cancelled' : 'Pending';
 }
 
 /**
@@ -64,4 +83,100 @@ export function myCalendarClassVisibleSql(statusExpr: string): string {
 /** TS form of myCalendarClassVisibleSql. */
 export function myCalendarClassVisible(status: string | null | undefined): boolean {
   return (status || '').trim() === 'Confirmed';
+}
+
+function checkAlias(alias: string): void {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error(`Invalid SQL alias: ${alias}`);
+}
+
+/** SQL boolean: the class (course_run `alias`) has ended, SGT. */
+export function classEndedSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `(${alias}.end_date IS NOT NULL AND ${alias}.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date)`;
+}
+
+/** SQL boolean: a learner was marked present in one of the class's (not deleted) sessions. */
+export function classAttendanceTakenSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `EXISTS (
+        SELECT 1 FROM course_attendance cal_a
+        JOIN course_session cal_s ON cal_s.id = cal_a.session_id
+        WHERE cal_s.course_run_id = ${alias}.id
+          AND NOT COALESCE(cal_s.deleted, false)
+          AND cal_a.is_present
+      )`;
+}
+
+/**
+ * SQL boolean: the class belongs to a WSQ course, CASL and IBF included (user rule,
+ * 2026-12-14: "keep only the WSQ courses, including CASL and IBF in the Learner, Trainer
+ * and Admin calendar"). course_type WSQ / CASL / IBF, or a current course code (the renewed
+ * code when there is one) that is a TGS code, since some TGS courses are tagged Non-WSQ.
+ * A calendar filter only: Non-WSQ courses stay everywhere else.
+ */
+export function calendarWsqCourseSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `EXISTS (
+      SELECT 1 FROM course cal_w
+       WHERE cal_w.id = ${alias}.course_id
+         AND (COALESCE(cal_w.course_type::text, '') IN ('WSQ', 'CASL', 'IBF')
+              OR ${currentCourseCodeSql('cal_w')} ILIKE 'TGS-%')
+    )`;
+}
+
+/**
+ * SQL boolean: the class has learners, as the calendars count them (user rule, 2026-12-14:
+ * "remove all the classes with ZERO learners enrolled to SSG"). For a course with a TGS code
+ * (current code) it needs an SSG enrolment for the run (ssg_enrolments or
+ * ssg_enrolment_record) that is not Cancelled / Withdrawn / Admin Removed; for a class stored
+ * Cancelled any SSG enrolment counts, so a cancelled class with learners stays on record. A
+ * course without a TGS code (IBF) uses the class learner rule, runHasLearnersSql.
+ */
+export function calendarHasLearnersSql(alias = 'cr'): string {
+  checkAlias(alias);
+  const r = alias;
+  const active = (col: string) => `(${r}.class_status::text = 'Cancelled' OR COALESCE(${col}, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed'))`;
+  return `(CASE WHEN EXISTS (
+      SELECT 1 FROM course cal_c
+       WHERE cal_c.id = ${r}.course_id
+         AND ${currentCourseCodeSql('cal_c')} ILIKE 'TGS-%'
+    ) THEN (
+      EXISTS (SELECT 1 FROM ssg_enrolments cal_se
+               WHERE cal_se.course_run_id = ${r}.course_run_id::text AND ${active('cal_se.enrolment_status')})
+      OR EXISTS (SELECT 1 FROM ssg_enrolment_record cal_sr
+                  WHERE cal_sr.course_run_id = ${r}.course_run_id::text AND ${active('cal_sr.status')})
+    ) ELSE ${runHasLearnersSql(r)} END)`;
+}
+
+/**
+ * SQL boolean for the Learner and Trainer calendars (user rule, 2026-12-14): the class has
+ * learners (`calendarHasLearnersSql`: an SSG enrolment for a TGS course), and once it has ended, a learner was marked present in
+ * one of its sessions (it really ran). `alias` is a course_run alias, server-defined only.
+ */
+export function calendarClassRanSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `(${calendarWsqCourseSql(alias)} AND ${calendarHasLearnersSql(alias)} AND (NOT ${classEndedSql(alias)} OR ${classAttendanceTakenSql(alias)}))`;
+}
+
+/** SQL boolean: no trainer on record for the class (TMS junction, assigned or TPGateway trainer). */
+export function classHasNoTrainerSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `(${alias}.assigned_trainer_id IS NULL AND NULLIF(BTRIM(COALESCE(${alias}.assigned_trainer_email, '')), '') IS NULL
+      AND NULLIF(BTRIM(COALESCE(${alias}.assigned_trainer_name, '')), '') IS NULL
+      AND ${alias}.tpg_assigned_trainer_id IS NULL AND NULLIF(BTRIM(COALESCE(${alias}.tpg_assigned_trainer_email, '')), '') IS NULL
+      AND NULLIF(BTRIM(COALESCE(${alias}.tpg_assigned_trainer_name, '')), '') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM course_run_trainer cal_t WHERE cal_t.course_run_id = ${alias}.id))`;
+}
+
+/**
+ * SQL boolean for the Admin Calendar (user rule, 2026-12-14): the class has a learner, and
+ * once it has ended it is Cancelled, or has no trainer on record (both shown red Cancelled
+ * by adminCalendarStatus({ ended: true })), or really ran (attendance taken; green).
+ */
+export function adminCalendarClassShownSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `(${calendarWsqCourseSql(alias)} AND ${calendarHasLearnersSql(alias)} AND (NOT ${classEndedSql(alias)}
+      OR COALESCE(${alias}.class_status::text, '') = 'Cancelled'
+      OR ${classHasNoTrainerSql(alias)}
+      OR ${classAttendanceTakenSql(alias)}))`;
 }

@@ -1,7 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { myCalendarClassVisibleSql } from '../../../lib/calendar/myCalendarRule';
+import { calendarClassRanSql, myCalendarClassVisibleSql } from '../../../lib/calendar/myCalendarRule';
 import { classMemberSql } from '../../../lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
@@ -19,7 +19,7 @@ import { getModeLabel } from '../../../lib/ssg/sessionEditHelpers';
  *     "who is in this class" rule)
  *
  * Both roles follow lib/calendar/myCalendarRule.ts: Confirmed classes only, past,
- * current and upcoming. Each event carries the venue, Google Meet link and mode of
+ * current and upcoming; a past class only when it really ran (calendarClassRanSql). Each event carries the venue, Google Meet link and mode of
  * training as well as the course run ID, title and code.
  */
 
@@ -116,8 +116,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         FROM course_run cr
         JOIN my_run_ids mri ON mri.run_id = cr.id
         JOIN course c ON c.id = cr.course_id
-        -- A deleted run never shows, whatever its stored status.
+        -- A deleted run never shows, whatever its stored status; a past class shows only
+        -- when it really ran (a learner and attendance taken: calendarClassRanSql).
         WHERE COALESCE(cr.is_deleted, false) = false
+          AND ${calendarClassRanSql('cr')}
       ),
       day_agg AS (
         SELECT
