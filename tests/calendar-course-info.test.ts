@@ -150,7 +150,7 @@ test('without sessions, all observed recurring dates must agree with run boundar
   assert.equal((await refreshExistingCalendarCourseInfo(conflictingSeries.deps, { now })).updated, 0);
 });
 
-test('checks fresh remote and source identity before writing and handles a 412 without retrying', async () => {
+test('checks fresh remote and source identity before writing and never retries the same version', async () => {
   const f = fixture([run()], [event()]);
   f.remote.set('event-one', event({ description: 'Course Run ID: 9999999', etag: 'changed' }));
   assert.equal((await refreshExistingCalendarCourseInfo(f.deps, { now })).conflicts, 1); assert.equal(f.patches.length, 0);
@@ -314,6 +314,50 @@ test('MMS fresh source/event changes, ownership and conditional write conflicts 
     const f = mmsFixture(); let attempts = 0; f.deps.patch = async () => { attempts++; throw error; };
     const result = await refreshExistingCalendarCourseInfo(f.deps, { now: mmsNow });
     assert.equal(result.updated, 0); assert.equal(attempts, 2);
+  }
+});
+
+test('MMS enrichment retries one stale description write and preserves the concurrent edit', async () => {
+  const f = mmsFixture();
+  const patch = f.deps.patch;
+  const versions: string[] = [];
+  f.deps.patch = async (id, description, etag) => {
+    if (id === 'mms-27') {
+      versions.push(etag);
+      if (etag === 'v1') {
+        const current = f.remote.get(id)!;
+        f.remote.set(id, { ...current, etag: 'staff-edit', description: 'C1097\nStaff note' });
+        throw Object.assign(new Error('version'), { code: 412 });
+      }
+    }
+    await patch(id, description, etag);
+  };
+  const result = await refreshExistingCalendarCourseInfo(f.deps, { now: mmsNow });
+  assert.deepEqual(versions, ['v1', 'staff-edit']);
+  assert.equal(result.updated, 2);
+  assert.equal(f.reads(), 3);
+  assert.match(f.remote.get('mms-27')!.description!, /Staff note/);
+  assert.match(f.remote.get('mms-27')!.description!, /MMS Class ID: C004124/);
+  assert.deepEqual(f.remote.get('mms-27')!.attendees, event().attendees);
+});
+
+test('MMS enrichment stops when a newer event changes identity or the retry also loses its version', async () => {
+  for (const changedIdentity of [true, false]) {
+    const f = mmsFixture();
+    let attempts = 0;
+    f.deps.patch = async (id, _description, _etag) => {
+      if (id === 'mms-27') {
+        const current = f.remote.get(id)!;
+        f.remote.set(id, { ...current, etag: `edit-${++attempts}`,
+          description: changedIdentity ? 'C1097\nMMS Class ID: C999999' : current.description });
+        throw Object.assign(new Error('version'), { code: 412 });
+      }
+      throw Object.assign(new Error('version'), { code: 412 });
+    };
+    const result = await refreshExistingCalendarCourseInfo(f.deps, { now: mmsNow });
+    assert.equal(attempts, changedIdentity ? 1 : 2);
+    assert.equal(result.updated, 0);
+    assert.equal(result.details.find(d => d.eventId === 'mms-27')?.reason, 'event_changed');
   }
 });
 

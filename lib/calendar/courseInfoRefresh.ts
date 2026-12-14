@@ -348,12 +348,16 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
       && !(await sharePlan(event, match.run))) {
       count('unchanged'); if (isMms) record(event, 'unchanged', match.reason, match.run); continue;
     }
+    const identifyCurrent = (entry: Event, source: CourseInfoRun[]) => {
+      const inventory = events.map(e => e.id === entry.id ? entry : e);
+      return isMms ? identifyMms(entry, source, inventory, mmsCode) : identify(entry, source, inventory);
+    };
+    const reloadSource = async () => isMms ? mmsRuns(mmsCode, await deps.mmsCourse!(mmsCode)) : deps.runs();
     try {
       await deps.lock(isMms ? `mms:${mmsCode}` : match.run.id, async () => {
         // Do not patch stale list data or trust a mapping that changed during this pass.
         let [fresh, currentRuns] = await Promise.all([deps.get(event.id!), isMms ? loadMms(mmsCode, true) : deps.runs()]);
-        const inventory = events.map(e => e.id === fresh.id ? fresh : e);
-        const current = isMms ? identifyMms(fresh, currentRuns, inventory, mmsCode) : identify(fresh, currentRuns, inventory);
+        const current = identifyCurrent(fresh, currentRuns);
         if (fresh.id !== event.id || fresh.status === 'cancelled' || !current.run || current.run.id !== match.run!.id || current.conflict) {
           count('conflicts'); record(event, 'conflict', current.conflict || 'identity_changed', match.run); return;
         }
@@ -408,10 +412,7 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
             if (sharedStatus) meeting.meetStatus = sharedStatus;
             // Conference creation can finish asynchronously; validate source and
             // identity again before stamping or changing any description.
-            const latestInventory = events.map(e => e.id === fresh.id ? fresh : e);
-            const latest = isMms
-              ? identifyMms(fresh, mmsRuns(mmsCode, await deps.mmsCourse!(mmsCode)), latestInventory, mmsCode)
-              : identify(fresh, await deps.runs(), latestInventory);
+            const latest = identifyCurrent(fresh, await reloadSource());
             if (latest.conflict || !latest.run || latest.run.id !== current.run.id
               || latest.run.mmsClassId !== current.run.mmsClassId) {
               count('conflicts'); record(event, 'conflict', 'identity_changed_after_meet', current.run, undefined, meeting); return;
@@ -436,7 +437,30 @@ export async function refreshExistingCalendarCourseInfo(deps: CourseInfoRefreshD
         }
         if (options.dryRun) { count('skipped'); record(event, 'would_update', match.reason, current.run, update.description); return; }
         if (!fresh.etag) { count('conflicts'); record(event, 'conflict', 'missing_event_version', current.run); return; }
-        await deps.patch(event.id!, update.description, fresh.etag);
+        try {
+          await deps.patch(event.id!, update.description, fresh.etag);
+        } catch (error) {
+          if ((error as { code?: number }).code !== 412) throw error;
+          // A failed precondition means Google rejected the write. Rebuild only the
+          // description from the newest event and source, with a new version check.
+          const source = await reloadSource();
+          const newer = await deps.get(event.id!);
+          const latest = identifyCurrent(newer, source);
+          if (!newer.etag || newer.etag === fresh.etag || newer.id !== event.id || newer.status === 'cancelled'
+            || latest.conflict || latest.run?.id !== current.run.id || latest.run.mmsClassId !== current.run.mmsClassId
+            || (checksMeet(current.run) && (eventMeetState(newer) !== 'ready'
+              || eventGoogleMeet(newer) !== eventGoogleMeet(fresh)
+              || eventNativeGoogleMeet(newer) !== eventNativeGoogleMeet(fresh)))) throw error;
+          fresh = newer;
+          update = await describe(fresh, latest.run);
+          if (update.status === 'conflict') { count('conflicts'); record(event, 'conflict', update.reason, latest.run, undefined, meeting); return; }
+          if (update.status === 'unchanged') {
+            if (sharedStatus) { count('updated'); record(event, 'updated', match.reason, latest.run, undefined, meeting); }
+            else count('unchanged');
+            return;
+          }
+          await deps.patch(event.id!, update.description, newer.etag);
+        }
         const verified = await deps.get(event.id!);
         if (verified.id !== event.id || verified.status === 'cancelled' || verified.description !== update.description
           || (checksMeet(current.run) && (eventMeetState(verified) !== 'ready'
