@@ -6,7 +6,7 @@ import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { basicHash, type BasicCalendarClass } from './basicClassCalendar';
 import { mmsBookingClass, currentMmsBooking } from './mmsCalendarResolution';
 import { calendarCourseTitle } from './ssgCalendarSchedule';
-import { readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
+import { readMmsFeed, mmsCalendarStartsOnOrAfter, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
 import { mmsCalendarConfig } from './mmsCalendarConfig';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -21,6 +21,7 @@ export interface MmsCalendarReport {
   attendeesAdded: number; reviews: number; errors: number; enrichment?: unknown;
   auxiliaryOutput?: unknown; reviewDetails?: { itemId: number; reason: string }[];
   alert?: unknown;
+  catchUp?: { status: 'in_progress' | 'complete' | 'review'; read?: number; reason?: string };
 }
 export interface MmsCalendarResolutionContext { classes:Map<string,Promise<BasicCalendarClass | null>>;ssgUnavailable?:boolean }
 export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string, context?:MmsCalendarResolutionContext): Promise<BasicCalendarClass> {
@@ -76,7 +77,7 @@ async function persistPage(scope: string, page: FeedPage, cursorScope = scope) {
       [scope, receipt.orderItemId, receipt.orderId, receipt.modifiedAt, basicHash(receipt), JSON.stringify(receipt)]);
     }
     const next = page.hasMore ? { scan: page.scan, after: page.next, through: page.through, throughItemId: page.throughItemId }
-      : page.scan === 'snapshot' ? { scan:'snapshot', after:{modifiedAt:'1970-01-01 00:00:00',itemId:0}, completedDay:singaporeDay() }
+      : page.scan === 'upcoming' ? { completedDay: singaporeDay() }
         : { scan: 'changes', after: { modifiedAt: page.through, itemId: 0 }, completedAt: new Date().toISOString() };
     await db.query(`INSERT INTO mms_calendar_cursor(scope,scan) VALUES($1,$2::jsonb)
       ON CONFLICT(scope) DO UPDATE SET scan=EXCLUDED.scan,updated_at=now()`, [cursorScope, JSON.stringify(next)]);
@@ -115,19 +116,32 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
       scan = { scan: page.scan, after: page.next, through: page.through, throughItemId: page.throughItemId };
       if (!page.hasMore) break;
     }
-    // Independently bounded daily item sweep catches old/native changes that did not
-    // advance a sales modified timestamp. It never displaces the incremental cursor.
+    // The upcoming feed filters before paging. Keep its cursor separate from the old full sweep.
     if (!dryRun) {
-      const snapshotScope = scope + ':snapshot';
-      const sweep = (await pool.query('SELECT scan FROM mms_calendar_cursor WHERE scope=$1', [snapshotScope])).rows[0]?.scan;
-      if (!sweep || sweep.completedDay !== singaporeDay()) {
-        const snapshot = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion:1,mode:'feed',purpose:'calendar',target:config.target,limit:100,
-          scan:'snapshot',after:{modifiedAt:'1970-01-01 00:00:00',itemId:0},...sweep });
-        // Advance across the complete validated page while persisting only the cutover/current scope.
-        // Current assignments can move an old booking into a future class without changing sales timestamps.
-        await persistPage(scope,{...snapshot,receipts:snapshot.receipts.filter(receipt=>
-          mmsCalendarSnapshotInScope(currentMmsBooking(receipt),config.since,singaporeDay()))},snapshotScope);
-        report.read += snapshot.receipts.length;
+      const upcomingScope = scope + ':upcoming';
+      const sweep = (await pool.query('SELECT scan FROM mms_calendar_cursor WHERE scope=$1', [upcomingScope])).rows[0]?.scan;
+      const today = singaporeDay();
+      if (sweep?.completedDay === today) {
+        report.catchUp = { status: 'complete', read: 0 };
+      } else {
+        let page: FeedPage | undefined;
+        try {
+          page = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion: 1, mode: 'feed', purpose: 'calendar',
+            target: config.target, scan: 'upcoming', classStartFrom: today, limit: 100,
+            after: sweep?.after || { modifiedAt: '1970-01-01 00:00:00', itemId: 0 },
+            through: sweep?.through, throughItemId: sweep?.throughItemId });
+        } catch {
+          // A missing or rebuilding MMS index must not block new/changed registrations.
+          report.catchUp = { status: 'review', reason: 'upcoming_mms_feed_unavailable' };
+          report.reviews++;
+        }
+        if (page) {
+          const asOf = singaporeDay();
+          await persistPage(scope, { ...page, receipts: page.receipts.filter(receipt =>
+            mmsCalendarStartsOnOrAfter(currentMmsBooking(receipt), asOf)) }, upcomingScope);
+          report.read += page.receipts.length;
+          report.catchUp = { status: page.hasMore ? 'in_progress' : 'complete', read: page.receipts.length };
+        }
       }
     }
     const queued = dryRun ? preview.slice(0,100).map(receipt=>({ receipt, source_hash: basicHash(receipt), result: null }))

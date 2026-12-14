@@ -112,16 +112,22 @@ Illustrative structure only; do not commit a filled copy:
 }
 ```
 
-`since` is a UTC sales-change timestamp, not the course start date. Set it from
-the reviewed cutover/backfill scope. The incremental scan has fixed page bounds;
-an independent, bounded daily item sweep catches changes to old/native facts.
-Receipts are committed before their cursor advances.
+`since` is the UTC sales-change cursor's starting point. The incremental scan
+still has fixed page bounds. Receipts commit before their cursor advances.
 
-The daily item sweep advances through historical rows without newly inviting
-expired bookings outside `since`. It includes source changes since the cutover
-and current/future course runs, including an old booking's current transfer
-assignment. Historical rows outside that scope do not enter the invitation or
-auxiliary-email queues.
+The separate catch-up sweep requests the MMS Calendar feed's `upcoming` scan.
+MMS filters its indexed booking dates before paging. It includes class starts
+today or later in Asia/Singapore, using a verified current transfer assignment
+when present. TMS checks the effective date again before queuing the page.
+The sweep reads one page of at most 100 items per run and uses its own cursor.
+The run report includes its status and page count under `catchUp`.
+
+Deploy the MMS feed and booking-date migration first. Its worker backfills
+existing bookings once and refreshes dates when order or assignment records
+change. Check that an authenticated read-only `upcoming` request returns HTTP 200
+before deploying TMS. While the index is unavailable, TMS reports catch-up for
+review and continues the regular new/changed-booking feed. The old full-sweep
+cursor is left unused.
 
 `legacyWritersRetired=false` permits preview but blocks execution. Change it only
 after recording the actual old-writer cutover for the exact Calendar scope.

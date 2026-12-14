@@ -10,13 +10,14 @@ export interface MmsCalendarReceipt {
   nativeClass?: { runId: number; classId: string; eventId: string | null } | null;
   issues: string[];
 }
-export interface FeedRequest { schemaVersion: 1; mode: 'feed'; purpose?: 'calendar'; target: FeedTarget; scan: 'changes' | 'snapshot';
-  limit: number; after: FeedCursor; through?: string; throughItemId?: number }
+export interface FeedRequest { schemaVersion: 1; mode: 'feed'; purpose?: 'calendar'; target: FeedTarget; scan: 'changes' | 'snapshot' | 'upcoming';
+  limit: number; after: FeedCursor; through?: string; throughItemId?: number; classStartFrom?: string }
 export interface FeedPage { schemaVersion: 1; mode: 'feed'; target: FeedTarget; scan: FeedRequest['scan'];
-  through: string; throughItemId: number; complete: true; hasMore: boolean; next: FeedCursor; receipts: MmsCalendarReceipt[] }
-/** Catch-up may revisit old sales rows, but must not send fresh invitations for expired historical bookings. */
-export function mmsCalendarSnapshotInScope(receipt: MmsCalendarReceipt, since: string, today: string): boolean {
-  return receipt.modifiedAt >= since || (receipt.endDate || receipt.startDate || '') >= today;
+  through: string; throughItemId: number; classStartFrom?: string; complete: true; hasMore: boolean; next: FeedCursor; receipts: MmsCalendarReceipt[] }
+/** Pass the booking's effective dates after resolving any transfer. */
+export function mmsCalendarStartsOnOrAfter(receipt: MmsCalendarReceipt, today: string): boolean {
+  const start = receipt.startDate;
+  return typeof start === 'string' && start >= today && timestamp(start + ' 00:00:00');
 }
 const timestamp = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
   && Number.isFinite(Date.parse(s.replace(' ', 'T') + 'Z')) && new Date(s.replace(' ', 'T') + 'Z').toISOString().slice(0,19).replace('T',' ') === s;
@@ -28,7 +29,9 @@ const compare = (a: FeedCursor, b: FeedCursor) => a.modifiedAt.localeCompare(b.m
 export function validateMmsFeedPage(raw: unknown, request: FeedRequest): FeedPage {
   const page = raw as FeedPage;
   if (!page || page.schemaVersion !== 1 || page.mode !== 'feed' || page.scan !== request.scan || page.complete !== true
-    || !sameTarget(page.target, request.target) || !timestamp(page.through) || !Number.isSafeInteger(page.throughItemId) || page.throughItemId < 0
+    || !sameTarget(page.target, request.target)
+    || request.scan === 'upcoming' && (!request.classStartFrom || page.classStartFrom !== request.classStartFrom)
+    || !timestamp(page.through) || !Number.isSafeInteger(page.throughItemId) || page.throughItemId < 0
     || request.through && page.through !== request.through || request.throughItemId !== undefined && page.throughItemId !== request.throughItemId
     || typeof page.hasMore !== 'boolean' || !Array.isArray(page.receipts) || page.receipts.length > request.limit
     || !page.next || !timestamp(page.next.modifiedAt) || !Number.isSafeInteger(page.next.itemId) || page.next.itemId < 0) throw new Error('invalid_mms_feed_page');
@@ -42,7 +45,7 @@ export function validateMmsFeedPage(raw: unknown, request: FeedRequest): FeedPag
       || !receipt.person || typeof receipt.person.name !== 'string' || typeof receipt.person.email !== 'string' && receipt.person.email !== null
       || !receipt.facts || typeof receipt.facts.quantity !== 'string') throw new Error('invalid_mms_feed_receipt');
     const next = { modifiedAt: receipt.modifiedAt, itemId: receipt.orderItemId };
-    if (request.scan === 'snapshot' ? next.itemId <= previous.itemId : compare(next, previous) <= 0) throw new Error('unordered_mms_feed');
+    if (request.scan === 'changes' ? compare(next, previous) <= 0 : next.itemId <= previous.itemId) throw new Error('unordered_mms_feed');
     previous = next;
   }
   if (page.hasMore && page.receipts.length === 0 || page.next.itemId !== previous.itemId || page.next.modifiedAt !== previous.modifiedAt) throw new Error('nonprogressing_mms_feed');

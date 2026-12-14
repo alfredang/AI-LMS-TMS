@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicCalendarDependencies } from '../lib/calendar/basicClassCalendar';
-import { validateMmsFeedPage, readMmsFeed, mmsCalendarSnapshotInScope, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
-import { mmsBookingClass } from '../lib/calendar/mmsCalendarResolution';
+import { validateMmsFeedPage, readMmsFeed, mmsCalendarStartsOnOrAfter, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
+import { currentMmsBooking, mmsBookingClass } from '../lib/calendar/mmsCalendarResolution';
 import { ssgCalendarSessions } from '../lib/calendar/ssgCalendarSchedule';
 
 const base: BasicCalendarClass = { key: 'mms:fixture', courseCode: 'C1097', title: 'Power Query', mmsClassId: 'C004124',
@@ -28,13 +28,18 @@ function fixture() {
 function existing(id='manual') { return { id, etag:'manual-v1', summary:'Operator title', description:'C1097\nBring laptop', status:'confirmed',
   start:{dateTime:'2026-12-09T10:00:00+08:00'},end:{dateTime:'2026-12-09T16:30:00+08:00'},
   attendees:[{email:'trainer@example.test',responseStatus:'accepted'},{email:'external@example.test',responseStatus:'declined'}] }; }
-test('catch-up excludes expired history but includes current classes and source changes since cutover',()=>{
-  const scope=(dates:Partial<MmsCalendarReceipt>)=>mmsCalendarSnapshotInScope({modifiedAt:'2015-01-01 00:00:00',startDate:'2015-01-24',endDate:'2015-01-24',...dates} as MmsCalendarReceipt,'2026-12-01 16:00:00','2026-12-04');
-  assert.equal(scope({}),false);
-  assert.equal(scope({startDate:null,endDate:null}),false);
-  assert.equal(scope({startDate:'2026-12-03',endDate:'2026-12-04'}),true);
-  assert.equal(scope({startDate:'2099-01-01',endDate:null}),true);
-  assert.equal(scope({modifiedAt:'2026-12-01 16:00:00'}),true);
+test('catch-up uses the effective class start date, including transfers, independently of the booking date',()=>{
+  const scope = (values: Partial<MmsCalendarReceipt>) => mmsCalendarStartsOnOrAfter(currentMmsBooking({
+    modifiedAt: '2015-01-01 00:00:00', startDate: '2015-01-24', endDate: '2015-01-24', facts: { quantity: '1' }, ...values,
+  } as MmsCalendarReceipt), '2026-12-04');
+  assert.equal(scope({}), false);
+  assert.equal(scope({ startDate: null }), false);
+  assert.equal(scope({ startDate: '2026-12-03', endDate: '2026-12-05' }), false);
+  assert.equal(scope({ startDate: '2026-12-04' }), true);
+  assert.equal(scope({ startDate: '2099-01-01' }), true);
+  assert.equal(scope({ startDate: '2026-12-03', modifiedAt: '2026-12-04 01:30:00' }), false);
+  assert.equal(scope({ facts: { quantity: '1', currentAssignment: { schedule: { startDate: '2026-12-10' } } } }), true);
+  assert.equal(scope({ startDate: '2026-12-10', facts: { quantity: '1', currentAssignment: { schedule: { startDate: '2026-12-03' } } } }), false);
 });
 test('MMS event uses actual session times; basic stage does not generate Meet or enrichment footer', async()=>{
   const f=fixture(); const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});
@@ -200,6 +205,13 @@ const receipt: MmsCalendarReceipt = {orderId:1,orderItemId:2,productId:3,registr
 const request: FeedRequest={schemaVersion:1,mode:'feed',target:{providerId:'fixture',siteKey:'sg',storeId:1,countryCode:'SG'},scan:'changes',limit:100,after:{modifiedAt:'2026-12-01 00:00:00',itemId:0}};
 const page=()=>({schemaVersion:1,mode:'feed',target:request.target,scan:'changes',complete:true,hasMore:false,through:'2026-12-02 02:00:00',throughItemId:3,next:{modifiedAt:receipt.modifiedAt,itemId:2},receipts:[structuredClone(receipt)]});
 test('valid complete feed page retains raw registration/payment stage',()=>{assert.equal(validateMmsFeedPage(page(),request).receipts[0].sourceStatus,'Received');});
+test('upcoming feed confirms the same start-date cutoff on every page', () => {
+  const upcoming: FeedRequest = { ...request, scan: 'upcoming', classStartFrom: '2026-12-04' };
+  const response = { ...page(), scan: 'upcoming', classStartFrom: '2026-12-04' };
+  assert.equal(validateMmsFeedPage(response, upcoming).classStartFrom, upcoming.classStartFrom);
+  assert.throws(() => validateMmsFeedPage({ ...response, classStartFrom: undefined }, upcoming), /invalid_mms_feed_page/);
+  assert.throws(() => validateMmsFeedPage({ ...response, classStartFrom: '2026-12-05' }, upcoming), /invalid_mms_feed_page/);
+});
 const badFeedCases: Record<string,(p:any)=>void> = {scope:(p:any):void=>{p.target={...request.target,storeId:2};},complete:(p:any):void=>{p.complete=false;},
   cutoff:(p:any):void=>{p.through='2026-12-01 00:00:00';},cursor:(p:any):void=>{p.next.itemId=9;},order:(p:any):void=>{p.receipts.push({...receipt});},
   identity:(p:any):void=>{p.receipts[0].orderItemId=0;}};
