@@ -68,7 +68,7 @@ const ADMIN_ITEMS: AdminItem[] = [
   { id: AdminPage.SearchGrant, page: AdminPage.SearchGrant, label: 'Search Grant', section: 'TPG Management → Grant' },
   { id: AdminPage.ViewGrantStatus, page: AdminPage.ViewGrantStatus, label: 'View Grant Status', section: 'TPG Management → Grant' },
 
-  { id: AdminPage.Calendar, page: AdminPage.Calendar, label: 'View Calendar', section: 'Tools' },
+  { id: AdminPage.Calendar, page: AdminPage.Calendar, label: 'Admin Calendar', section: 'Tools' },
   { id: AdminPage.Scheduler, page: AdminPage.Scheduler, label: 'Task Scheduler', section: 'Tools' },
   { id: AdminPage.GoogleAutomations, page: AdminPage.GoogleAutomations, label: 'Google Automations', section: 'Tools', keywords: ['Apps Script', 'Google scripts', 'automation registry'] },
   { id: AdminPage.SchedulerSummary, page: AdminPage.SchedulerSummary, label: 'Schedule Summary', section: 'Tools' },

@@ -2,6 +2,7 @@ import pool from '../db';
 import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
 import { patchRunAttendee } from '../calendar/runAttendees';
 import { autoShareCourseResourcesWithTrainerByRun } from '../google-drive/drive-helpers';
+import { setUpClassTrainersSoon } from './classTrainerSetup';
 
 export interface AssignTrainerOptions {
   runUuid: string;
@@ -95,6 +96,10 @@ export async function assignTrainerToRun(opts: AssignTrainerOptions): Promise<As
   if (syncCalendar) {
     calendar = await patchRunAttendee(runUuid, resolvedEmail, 'add');
   }
+
+  // Step 4: a Confirmed class sets its trainers up (TMS account on the class, Google Calendar
+  // invitation, Meet co-host; lib/trainers/classTrainerSetupRule.ts). Background, best effort.
+  setUpClassTrainersSoon(runUuid);
 
   return { lms, tpg, calendar, ...(warning ? { warning } : {}) };
 }

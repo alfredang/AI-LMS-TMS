@@ -1,7 +1,11 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { myCalendarDayVisibleSql } from '../../../lib/calendar/myCalendarRule';
+import { myCalendarClassVisibleSql } from '../../../lib/calendar/myCalendarRule';
+import { classMemberSql } from '../../../lib/enrolment/classMembership';
+import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
+import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
+import { getModeLabel } from '../../../lib/ssg/sessionEditHelpers';
 
 /**
  * GET /api/calendar/my-events?role=trainer|learner&start=YYYY-MM-DD&end=YYYY-MM-DD
@@ -11,10 +15,12 @@ import { myCalendarDayVisibleSql } from '../../../lib/calendar/myCalendarRule';
  * but scoped to the caller:
  *   - trainer: runs assigned via course_run_trainer, the legacy scalars, or a
  *     per-session trainer override
- *   - learner: runs the user is enrolled in (cancelled enrolments excluded)
+ *   - learner: runs the user is a member of (classMemberSql, the one
+ *     "who is in this class" rule)
  *
- * Both roles follow lib/calendar/myCalendarRule.ts: no Cancelled class; past and
- * current days only for Confirmed classes; future days for any class not Cancelled.
+ * Both roles follow lib/calendar/myCalendarRule.ts: Confirmed classes only, past,
+ * current and upcoming. Each event carries the venue, Google Meet link and mode of
+ * training as well as the course run ID, title and code.
  */
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -63,7 +69,7 @@ const TRAINER_RUN_IDS = `
 const LEARNER_RUN_IDS = `
   SELECT e.course_run_id AS run_id FROM enrollment e
   WHERE e.user_id::text = $3
-    AND (e.enrolment_status IS NULL OR e.enrolment_status NOT ILIKE 'cancel%')`;
+    AND ${classMemberSql('e')}`;
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -89,6 +95,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    if (role === 'learner') await ensureClassMembershipTables();
     const result = await pool.query(
       `
       WITH me AS (
@@ -101,7 +108,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ${role === 'trainer' ? TRAINER_RUN_IDS : LEARNER_RUN_IDS}
       ),
       my_runs AS (
-        SELECT cr.id, cr.course_run_id, cr.class_status, c.title AS course_title, c.course_code
+        SELECT cr.id, cr.course_run_id, cr.class_status, c.title AS course_title, c.course_code,
+               COALESCE(NULLIF(BTRIM(cr.class_type), ''), 'Physical') AS class_type,
+               cr.virtual_meeting_link,
+               cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor,
+               cr.venue_unit, cr.venue_postal_code
         FROM course_run cr
         JOIN my_run_ids mri ON mri.run_id = cr.id
         JOIN course c ON c.id = cr.course_id
@@ -112,7 +123,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           cs.start_date AS session_date,
           MIN(cs.start_time) AS earliest_start,
           MAX(cs.end_time)   AS latest_end,
-          COUNT(*)           AS session_count
+          COUNT(*)           AS session_count,
+          ARRAY_REMOVE(ARRAY_AGG(DISTINCT NULLIF(BTRIM(cs.mode_of_training), '')), NULL) AS modes
         FROM course_session cs
         JOIN my_runs mr ON mr.id = cs.course_run_id
         WHERE cs.deleted = false
@@ -133,6 +145,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         mr.course_title,
         mr.course_code,
         mr.class_status,
+        mr.class_type,
+        mr.virtual_meeting_link,
+        mr.venue_block, mr.venue_street, mr.venue_building, mr.venue_floor,
+        mr.venue_unit, mr.venue_postal_code,
+        r.modes,
         r.session_date,
         r.earliest_start AS start_time,
         r.latest_end AS end_time,
@@ -142,12 +159,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       FROM ranked r
       JOIN my_runs mr ON mr.id = r.course_run_id
       WHERE r.session_date >= $1 AND r.session_date <= $2
-        AND ${myCalendarDayVisibleSql('mr.class_status', 'r.session_date')}
+        AND ${myCalendarClassVisibleSql('mr.class_status')}
       ORDER BY r.session_date ASC, r.earliest_start ASC, mr.course_run_id ASC
       `,
       [isoToCompact(start), isoToCompact(end), userId]
     );
 
+    const tenantVenue = result.rows.length > 0 ? await getTenantDefaultClassVenue() : '';
     const events = result.rows.map((row: any) => ({
       courseRunUuid: row.course_run_uuid,
       courseRunId: row.course_run_id,
@@ -160,6 +178,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       dayNumber: Number(row.day_number),
       totalDays: Number(row.total_days),
       sessionCount: Number(row.session_count),
+      classType: row.class_type,
+      modesOfTraining: (row.modes || []).map((m: string) => getModeLabel(m).replace(/^\d+\s*-\s*/, '')),
+      // A Virtual class has no venue; Physical and Hybrid show the run's venue
+      // (the tenant's default class venue when the run is at its own premises).
+      venue: /virtual/i.test(row.class_type) ? 'Online' : (formatClassVenue(row, tenantVenue) || null),
+      virtualMeetingLink: row.virtual_meeting_link || null,
     }));
 
     return res.status(200).json({ success: true, data: { events } });

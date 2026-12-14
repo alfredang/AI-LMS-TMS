@@ -244,7 +244,7 @@ const PAGE_LABELS: Partial<Record<AdminPage, string>> = {
   [AdminPage.SendCertificateSG]: 'Send Certificate (SG)',
   [AdminPage.SendCertificateGH]: 'Send Certificate (GH)',
   [AdminPage.MicrosoftCertificate]: 'Microsoft Certificate',
-  [AdminPage.Calendar]: 'Calendar',
+  [AdminPage.Calendar]: 'Admin Calendar',
   [AdminPage.Scheduler]: 'Task Scheduler',
   [AdminPage.GoogleAutomations]: 'Google Automations',
   [AdminPage.SchedulerSummary]: 'Schedule Summary',

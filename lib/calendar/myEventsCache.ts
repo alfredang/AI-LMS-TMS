@@ -26,6 +26,10 @@ export interface MyClassEvent {
   dayNumber: number;
   totalDays: number;
   sessionCount: number;
+  classType: string; // Physical | Virtual | Hybrid
+  modesOfTraining: string[]; // SSG mode of training of the day's sessions
+  venue: string | null; // 'Online' for a Virtual class
+  virtualMeetingLink: string | null; // the class's Google Meet link
 }
 
 interface CacheEntry {
@@ -40,7 +44,8 @@ const MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 // v2 (2026-12-10): the API stopped returning Cancelled / unconfirmed past days
 // (myCalendarRule.ts); a new prefix drops ranges cached before that.
-const SESSION_PREFIX = 'lms.myCalendar.v2:';
+// v3 (2026-12-14): events carry venue, Meet link and mode; Confirmed classes only.
+const SESSION_PREFIX = 'lms.myCalendar.v3:';
 
 const memory = new Map<string, CacheEntry>();
 /** In-flight requests, so two mounts racing the same range share one fetch. */

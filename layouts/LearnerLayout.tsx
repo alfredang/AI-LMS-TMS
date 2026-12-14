@@ -69,7 +69,7 @@ interface NavItem {
 
 const sidebarItems: NavItem[] = [
   { view: View.Courses, label: 'My Classes', icon: IconName.Courses },
-  { view: View.Calendar, label: 'My Calendar', icon: IconName.Calendar },
+  { view: View.Calendar, label: 'Learner Calendar', icon: IconName.Calendar },
   // My Profile stays in the header's profile menu.
   { view: View.BrowseCourses, label: 'Browse Courses', icon: IconName.Search },
   { view: View.GrantCalculator, label: 'Grant Calculator', icon: IconName.Calculator },

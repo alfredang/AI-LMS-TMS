@@ -1,10 +1,13 @@
 /**
- * MyCalendarView — "My Calendar" for the Trainer and Learner roles.
+ * MyCalendarView — the Trainer Calendar and the Learner Calendar (renamed from
+ * "My Calendar", 2026-12-14).
  *
- * Read-only month/day/year calendar of the CURRENT user's own classes
- * (trainer: assigned runs; learner: enrolled runs), one chip per
- * (course run, session day). Data: /api/calendar/my-events.
- * Clicking a chip or a day opens a details popup for that day.
+ * Read-only month/day/year calendar of the CURRENT user's own CONFIRMED classes
+ * (trainer: assigned runs; learner: classes they are a member of), past, current
+ * and upcoming, one chip per (course run, session day). Data:
+ * /api/calendar/my-events (rule: lib/calendar/myCalendarRule.ts). Clicking a chip
+ * or a day opens a details popup for that day: course code and title, course run
+ * ID, time, mode of training, venue and the Google Meet link.
  *
  * This view is rendered from a switch in TrainerLayout/LearnerLayout, so it
  * unmounts on every navigation away. Fetched ranges therefore go through
@@ -171,11 +174,32 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
         : 'border-gray-300 dark:border-slate-500 text-on-surface-secondary bg-surface hover:bg-surface-hover'
     }`;
 
+  /** Mode of training, venue and Google Meet link of one class day. */
+  const ClassFacts: React.FC<{ ev: MyClassEvent }> = ({ ev }) => {
+    const modes = (ev.modesOfTraining || []).join(', ');
+    return (
+      <dl className="mt-1.5 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+        <dt className="text-muted">Mode</dt>
+        <dd className="text-on-surface-secondary">{ev.classType || 'Physical'}{modes ? ` (${modes})` : ''}</dd>
+        <dt className="text-muted">Venue</dt>
+        <dd className="text-on-surface-secondary break-words">{ev.venue || '—'}</dd>
+        <dt className="text-muted">Google Meet</dt>
+        <dd className="min-w-0">
+          {ev.virtualMeetingLink ? (
+            <a href={ev.virtualMeetingLink} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline break-all">
+              {ev.virtualMeetingLink.replace(/^https?:\/\//, '')}
+            </a>
+          ) : <span className="text-muted">Not added yet</span>}
+        </dd>
+      </dl>
+    );
+  };
+
   const EventChip: React.FC<{ ev: MyClassEvent }> = ({ ev }) => (
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); setDayModal(ev.date); }}
-      title={`${ev.courseCode} · ${ev.courseTitle}\nDay ${ev.dayNumber}/${ev.totalDays}${ev.startTime ? ` · ${fmtTime(ev.startTime)}–${fmtTime(ev.endTime)}` : ''} · ${ev.classStatus}`}
+      title={`${ev.courseCode} · ${ev.courseTitle}\nRun ${ev.courseRunId} · Day ${ev.dayNumber}/${ev.totalDays}${ev.startTime ? ` · ${fmtTime(ev.startTime)}–${fmtTime(ev.endTime)}` : ''}\n${ev.classType || 'Physical'}${ev.venue ? ` · ${ev.venue}` : ''}`}
       className={`w-full text-left truncate text-xs px-1.5 py-0.5 rounded border ${styleFor(ev.classStatus).chip} transition-colors`}
     >
       {ev.courseRunId} · {ev.courseTitle}
@@ -254,6 +278,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                     {ev.startTime ? ` · ${fmtTime(ev.startTime)}–${fmtTime(ev.endTime)}` : ''}
                     {` · Run ${ev.courseRunId}`}
                   </p>
+                  <ClassFacts ev={ev} />
                 </div>
                 <span className={`shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full ${styleFor(ev.classStatus).badge}`}>{ev.classStatus}</span>
               </li>
@@ -320,7 +345,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <Icon name={IconName.Calendar} className="w-6 h-6 text-primary" />
-        <h1 className="text-2xl font-bold text-on-surface">My Calendar</h1>
+        <h1 className="text-2xl font-bold text-on-surface">{role === 'trainer' ? 'Trainer Calendar' : 'Learner Calendar'}</h1>
         {loading && <span className="ml-2 animate-spin rounded-full h-4 w-4 border-b-2 border-blue-500" aria-label="Loading" />}
       </div>
 
@@ -374,6 +399,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                       {ev.sessionCount > 1 ? ` · ${ev.sessionCount} sessions` : ''}
                       {` · Run ${ev.courseRunId}`}
                     </p>
+                    <ClassFacts ev={ev} />
                   </li>
                 ))}
               </ul>

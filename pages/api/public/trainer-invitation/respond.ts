@@ -17,6 +17,7 @@ import { sendNextTrainerInvitationForCourseRun, sendExhaustedListAlert } from '@
 import { pushTrainerToTpgForRun } from '@/lib/ssg/pushTrainerToTpgForRun';
 import { autoShareCourseResourcesWithTrainerByRun } from '@/lib/google-drive/drive-helpers';
 import { confirmTrainerOnCalendar } from '@/lib/calendar/confirmTrainerOnCalendar';
+import { setUpClassTrainersSoon } from '@/lib/trainers/classTrainerSetup';
 import { patchRunAttendee } from '@/lib/calendar/runAttendees';
 import { prepareClassAccess } from '@/lib/mmsSync/accessContext';
 import { accessInstruction } from '@/lib/mmsSync/accessPolicy';
@@ -384,7 +385,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       try {
         // Prefer an account with a trainer_profile, but fall back to any user
         // account matching the email — trainer_id must be set whenever possible
-        // because the trainer's My Calendar scopes classes by trainer_id.
+        // because the Trainer Calendar scopes classes by trainer_id.
         const trainerLookup = await pool.query(
           `SELECT au.id FROM app_user au
            LEFT JOIN trainer_profile tp ON tp.user_id = au.id
@@ -508,6 +509,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `meet=${calResult.meetLink || 'n/a'}`
         );
         if (calResult.meetLink) acceptMeetLink = calResult.meetLink;
+        // TMS account on the class and Meet co-host (the calendar invitation was just sent).
+        setUpClassTrainersSoon(invitation.course_run_id, calResult.trainerAddedTo > 0 ? { calendarDoneFor: invitation.trainer_email } : {});
       } catch (calErr) {
         console.error(`❌ [trainer-invitation/respond] Calendar add failed:`, calErr);
       }

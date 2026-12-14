@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 
 /**
- * GoogleCalendarEmbed — the original "View Calendar" experience: a Google Calendar
+ * GoogleCalendarEmbed — the original Admin Calendar (formerly "View Calendar") experience: a Google Calendar
  * iframe embed (AGENDA mode) plus a Google-events search box. Kept as the alternate
  * toggle inside AdminCalendarView (the in-app TMS calendar is now the default).
  * Extracted verbatim from the previous AdminCalendarView.

@@ -12,13 +12,20 @@ import { CONFIRMATION_CONDITION_HELP, confirmationSample, renderConfirmationEmai
  * Each goes to every trainer assigned to a confirmed funded class (Scheduler → Days before class),
  * To the trainer, CC the list below. Rendered by lib/email/confirmationEmailTemplate.ts.
  */
-const WELCOME_SUBJECT = 'Welcome to TIA TMS - {COURSE_NAME}';
+// Distinct from the learners' "Welcome to TIA TMS - {COURSE_NAME}" (user rule, 2026-12-14).
+const WELCOME_SUBJECT = 'Trainer Welcome to TIA TMS: {COURSE_NAME} ({COURSE_RUN_CODE}) on {COURSE_START_DATE}';
 
 const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Thank you for training {COURSE_NAME} with {COMPANY_SHORT_NAME}. Your class starts on {COURSE_START_DATE}.</p>
 <p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
-<p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records.</p>
+<p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records. The class is on your Trainer Calendar in the TMS, and you will receive a Google Calendar invitation for it.</p>
+<p><strong>Attendance for every session (AM and PM)</strong></p>
+<ul>
+<li>Your SWDA e-attendance: scan the class's SWDA e-attendance QR code and take your attendance as <strong>Trainer</strong> with the Singpass app. Like the learners', your e-attendance is required for every session.</li>
+<li>Check in as Trainer on the TMS: on the class page, open E-Attendance and tap <strong>Trainer Check In</strong>, or scan the session's attendance QR code with your phone and choose <strong>Trainer</strong>. You register yourself as the class's trainer and sign the session.</li>
+<li>Your learners: show the E-Attendance QR code so learners check in on the TMS, and remind them to take their SWDA e-attendance with the Singpass app.</li>
+</ul>
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;
 

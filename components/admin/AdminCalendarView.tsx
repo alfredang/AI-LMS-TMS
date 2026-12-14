@@ -1,5 +1,6 @@
 /**
- * AdminCalendarView — Admin → View Calendar.
+ * AdminCalendarView — Admin → Admin Calendar (renamed from "View Calendar", 2026-12-14).
+ * Shows every class, Confirmed, Pending and Cancelled (lib/calendar/myCalendarRule.ts).
  *
  * Container with a view toggle:
  *   - "Calendar" (in-app TMS calendar, FullCalendar) — DEFAULT
@@ -31,7 +32,7 @@ const AdminCalendarView: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-2xl font-bold text-on-surface">Calendar</h1>
+        <h1 className="text-2xl font-bold text-on-surface">Admin Calendar</h1>
         <div className="flex gap-1 p-1 bg-surface-elevated rounded-lg">
           <button type="button" onClick={() => choose('inapp')}
             className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${view === 'inapp' ? 'bg-surface text-primary shadow-sm' : 'text-muted hover:text-on-surface'}`}>

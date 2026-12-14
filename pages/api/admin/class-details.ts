@@ -3,6 +3,9 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
 import { mergeTaggedTrainers } from '../../../lib/trainers/taggedTrainers';
+import { classMemberSql } from '../../../lib/enrolment/classMembership';
+import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
+import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
 
 interface ClassDetailsResponse {
   success: boolean;
@@ -14,6 +17,7 @@ interface ClassDetailsResponse {
       endDate: string;
       classType: string;
       mode: string;
+      venue: string | null;
       overallAssessment: string;
       tgsRef: string;
       courseRunId: string;
@@ -29,6 +33,8 @@ interface ClassDetailsResponse {
     enrolledLearners: Array<{
       learnerName: string;
       learnerEmail: string;
+      enrolmentId: string;
+      enrolmentStatus: string;
       learnerTel: string;
       company: string;
       sponsorship: string;
@@ -79,6 +85,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
           cr.virtual_meeting_host_link,
           cr.virtual_meeting_provider,
           cr.mode_of_learning AS mode,
+          cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor,
+          cr.venue_unit, cr.venue_postal_code,
           cr.tpg_assigned_trainer_name,
           cr.tpg_assigned_trainer_email,
           public.course_code_at(c.id, COALESCE(cr.created_at, cr.start_date::timestamptz, now())) AS tgs_ref,
@@ -176,6 +184,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
       SELECT
         au.full_name AS learner_name,
         au.email AS learner_email,
+        e.enrolment_id AS enrolment_id,
+        e.enrolment_status AS enrolment_status,
         lp.tel AS learner_tel,
         lp.company AS company,
         e.course_sponsorship AS sponsorship,
@@ -194,10 +204,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
       LEFT JOIN learner_profile lp
         ON e.user_id = lp.user_id
       WHERE e.course_run_id = $1
-        AND LOWER(COALESCE(e.enrolment_status, '')) NOT IN ('admin removed', 'cancelled', 'withdrawn')
+        AND ${classMemberSql('e')}
       ORDER BY au.full_name
     `;
 
+    await ensureClassMembershipTables();
     const learnersResult = await pool.query(learnersQuery, [basicData.course_run_uuid]);
     console.log('✅ Learners query completed, found:', learnersResult.rows.length, 'learners');
 
@@ -257,6 +268,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
           virtualMeetingJoinLink: basicData.virtual_meeting_link || null,
           virtualMeetingProvider: basicData.virtual_meeting_provider || null,
           mode: basicData.mode,
+          venue: formatClassVenue(basicData, await getTenantDefaultClassVenue()) || null,
           overallAssessment,
           tgsRef: basicData.tgs_ref,
           courseRunId: basicData.course_run_id,
@@ -286,6 +298,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
         enrolledLearners: learnersResult.rows.map(row => ({
           learnerName: row.learner_name,
           learnerEmail: row.learner_email,
+          enrolmentId: row.enrolment_id || '',
+          enrolmentStatus: row.enrolment_status || '',
           learnerTel: row.learner_tel,
           company: row.company,
           sponsorship: row.sponsorship,

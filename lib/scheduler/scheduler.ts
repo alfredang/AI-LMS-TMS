@@ -196,6 +196,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'setup_class_trainers',
+            name: 'Set Up Trainers on Confirmed Classes',
+            description: 'Hourly, 7 AM to 10 PM SGT, and right after a trainer is assigned: for every Confirmed class that has not ended, each trainer assigned on the TMS gets their TMS account on the class (created when the email has none, with the Trainer role), so the class shows in My Classes and on the Trainer Calendar; a place on every Google Calendar event of the class, with a Google invitation to accept; and co-host of the class\'s Google Meet, so they can admit learners, manage the meeting and record. Each step is done once per trainer and class; the co-host is redone when the class gets a new Meet room. Co-host needs the Google Meet permission on the Google sign-in (Company Settings → Integration → Google). Off by default; enable per tenant.',
+            cron_expression: '25 7-22 * * *', // hourly at :25, 7 AM – 10 PM SGT
+            api_endpoint: '/api/external/class-trainer-setup',
+            // Tenant opt-in: it creates accounts and sends Google Calendar invitations (user rule for Tertiary, 2026-12-14).
+            default_enabled: false,
+        },
+        {
             id: 'auto_merge_duplicate_learners',
             name: 'Merge Duplicate Learner Accounts',
             description: 'Hourly: in every class running now, starting tomorrow or ended in the last 14 days, a learner\'s second account (made when they checked in, filled the Course Feedback form or self-registered with another or mistyped email) is merged into the account to keep, normally the SSG-enrolled one: attendance, signatures, assessments, feedback and TRAQOM move over, the other email still signs in, and the grading roster shows the learner once. Same person = same NRIC, same name, same email before the @, or one name inside the other. A pair with a conflict a person must settle (two signed ASRs, different grades, two SSG enrolments) is left alone. Off by default; enable per tenant.',
@@ -564,6 +573,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
+            return runAutomation();
+        });
+        directHandlers.set('setup_class_trainers', async () => {
+            const { runAutomation } = await import('../../pages/api/external/class-trainer-setup');
             return runAutomation();
         });
         directHandlers.set('auto_merge_duplicate_learners', async () => {

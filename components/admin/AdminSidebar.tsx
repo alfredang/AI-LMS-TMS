@@ -275,7 +275,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
         <nav className="space-y-6 p-4 bg-surface text-on-surface h-full">
             <NavItem page={AdminPage.Dashboard} label="Admin Dashboard" icon={IconName.Dashboard} />
 
-            <NavItem page={AdminPage.Calendar} label="View Calendar" icon={IconName.Calendar} />
+            <NavItem page={AdminPage.Calendar} label="Admin Calendar" icon={IconName.Calendar} />
 
             <NavSection title="Class Management" icon={IconName.Briefcase} collapsed={collapsed} isOpen={openSections.classManagement} onToggle={() => toggleSection('classManagement')} onSelect={openClassManagementHub} active={isClassManagementHub}>
                 <SubSection title="Classes" isOpen={openSections.cmClasses} onToggle={() => toggleSection('cmClasses')} onSelect={openClassManagementHub} active={isClassManagementHub}>
