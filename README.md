@@ -162,7 +162,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   - **Voice Agents**: ElevenLabs, Retell AI, Vapi
   - **Video Agents**: HeyGen, Synthesia
 - **Virtual Tools** — Google Meet, Microsoft Teams, Zoom (integrated for virtual class delivery — meeting links auto-generated and attached to course runs)
-- **Meet link matches the calendar** — for a Virtual or Hybrid class the Google Meet link shown on the class is the one on the class's own Google Calendar event; a hand-typed Meet link that differs is rejected with the correct link shown, the calendar sync reports any class whose Meet link is not on its event, and deleted course runs no longer appear in a trainer's class list
+- **Meet link matches the calendar** — for a Virtual or Hybrid class the Google Meet link shown on the class is the one on the class's own Google Calendar event; a hand-typed Meet link that differs is rejected with the correct link shown, the calendar sync reports any class whose calendar event differs from the class without changing the class (Google Calendar is one way: the TMS writes it and never reads it back, `lib/calendar/oneWayCalendarRule.ts`), and deleted course runs no longer appear in a trainer's class list
 
 ### Admin Features
 - **Admin Dashboard** — KPI cards: Ongoing Classes, Upcoming Classes, Completed Classes, Assigned Trainers (Local), Missing Trainers (Local/TPG)
@@ -292,7 +292,8 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 - **No double booking** — a trainer teaches one class at a time (a day class and a night class on the same day are fine): the course default trainer, Assign Trainer, the external assign-trainer API, trainer invitations and invitation accept all refuse a trainer who already has an overlapping class (`public.trainer_run_clashes`, `lib/trainers/trainerClashRule.ts`; migration `database/migrations/trainer_no_double_booking.sql`), and the Trainer and Admin Calendars mark existing clashes with a red dashed chip and a "⚠ Clash" note (`lib/trainers/trainerClashOverlap.ts`); existing clashes are shown, never changed automatically.
 - **Trainer set-up on Confirmed classes** — hourly (tenant opt-in) and right after a trainer is assigned: each assigned trainer of a Confirmed class that has not ended gets their TMS account on the class (created when missing; the class shows in My Classes and the Trainer Calendar), a Google Calendar invitation for every session, and co-host of the class's Google Meet (`lib/trainers/classTrainerSetupRule.ts`). Co-host needs the Google Meet permission on the Google sign-in.
 - **Congratulations and Certificate email** — 6:30 PM SGT, for TGS classes ended in the last 30 days (so a learner graded Competent late still gets it): each learner the trainer assessed Competent (and who meets the attendance minimum) gets their Certificate of Achievement attached, one email per learner, To the learner's own registered email (TMS, plus SSG when different), greeting them by their SSG-registered name (the name on the certificate)
-- **Google Calendar guests → learners** — before the class emails (and daily 9:30 AM, `import_calendar_learners`), guests on a funded class's calendar event who are not staff are registered on the TMS, or linked to the learner already on the class whose name fits (`lib/calendar/importCalendarLearners.ts`); a learner's QR check-in also keeps their name, email and phone on their account and creates the account for an SSG-only learner (`lib/learner/captureLearnerDetails.ts`)
+- **Google Calendar is one way** — the Admin Calendar creates and edits Google Calendar events; nothing is synced from Google Calendar into the TMS (`lib/calendar/oneWayCalendarRule.ts`). `CALENDAR_PULL_FROM_GOOGLE=true` restores the old two-way behaviour for a tenant; `MMS_CALENDAR_SKIP_NON_WSQ=true` leaves non-WSQ (C-code) storefront orders to the storefront's own calendar
+- **Google Calendar guests → learners** (off by default, needs `CALENDAR_PULL_FROM_GOOGLE=true`) — before the class emails (and daily 9:30 AM, `import_calendar_learners`), guests on a funded class's calendar event who are not staff are registered on the TMS, or linked to the learner already on the class whose name fits (`lib/calendar/importCalendarLearners.ts`); a learner's QR check-in also keeps their name, email and phone on their account and creates the account for an SSG-only learner (`lib/learner/captureLearnerDetails.ts`)
 - **Auto-Send Emails** — Configurable auto-send for proforma invoices, confirmation emails, invoices, receipts, certificates, and thank-you emails
 
 ### Singapore-Specific Features
@@ -366,7 +367,7 @@ GET  /api/external/wsq-schedule-gap       # What course runs are missing, and wh
 GET  /api/external/wsq-sync-status        # Outcome of the last schedule sync
 POST /api/external/sync-myskillsfuture-listings  # Refresh course funding tags: SSG + PSEA / Free AI Sub (dryRun, forceInitiatives)
 POST /api/external/funded-class-emails   # Funded class confirmation / welcome emails (kind, dryRun default true, courseRunId, previewTo)
-POST /api/external/import-calendar-learners  # Register a funded class's calendar guests as learners (dryRun default true, courseRunId, days)
+POST /api/external/import-calendar-learners  # Register a funded class's calendar guests as learners (only with CALENDAR_PULL_FROM_GOOGLE=true; dryRun default true, courseRunId, days)
 POST /api/external/create-course-run      # BROKEN (27 Aug 2026) — SSG rejects the payload shape. Use wsq-submit-runs.
 ```
 

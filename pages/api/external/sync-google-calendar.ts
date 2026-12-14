@@ -6,12 +6,18 @@ import { collectRunCalendarEvents, isGoogleMeetLink, meetLinkOfEvent, storeRunMe
 import { eventDateIso, extractEventRunId } from '@lib/calendar/eventMatch';
 import { ensureMeetAutoRecording, meetAccessToken } from '@lib/calendar/meetRecording';
 import { autoRecordingOk, roomsNeedingAutoRecording, type AutoRecordingResult } from '@lib/calendar/meetRecordingRule';
+import { googleToTmsSyncAllowed } from '@lib/calendar/oneWayCalendarRule';
 import { getGoogleCredentials } from '@lib/google-auth/googleAuth';
 import { getLocalYMD } from '../../../lib/dateHelpers';
 import { emailService } from '../../../lib/services/emailService';
 
 /**
  * POST /api/external/sync-google-calendar
+ *
+ * Since 2026-12-14 Google Calendar is one way, TMS to Google (lib/calendar/oneWayCalendarRule.ts):
+ * this job only turns auto-recording ON for class Meet rooms and REPORTS where the calendar
+ * differs from the class (`calendar_differs_not_applied`). It writes class_type and the Meet
+ * link below only when CALENDAR_PULL_FROM_GOOGLE=true (the old behaviour):
  *
  * Reads events from the training provider's Google Calendar (configurable days ahead, default 21).
  * For events with [VIRTUAL] or [HYBRID] in the title:
@@ -178,6 +184,7 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
     linkOwner.get(link)!.add(owner);
   }
 
+  const pullFromGoogle = googleToTmsSyncAllowed();
   let updated = 0;
   let skipped = 0;
   const results: any[] = [];
@@ -277,6 +284,15 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
     await ensureRecording(run, classType, own.meetLinks.length > 0 ? own.meetLinks : [finalLink]);
 
     if (changes.length === 0) { skipped++; results.push({ courseRunId: run.course_run_id, status: 'no_changes' }); continue; }
+
+    // One way, TMS to Google (user rule, 2026-12-14; lib/calendar/oneWayCalendarRule.ts):
+    // a title tag or a different room on Google Calendar never changes the class. The
+    // difference is reported for staff; auto-recording above is still set (TMS to Google).
+    if (!pullFromGoogle) {
+      skipped++;
+      results.push({ courseRunId: run.course_run_id, courseTitle: run.course_title, status: 'calendar_differs_not_applied', changes });
+      continue;
+    }
 
     if (!dryRun && nextLink !== undefined) await storeRunMeetLink(run.id, nextLink);
     if (!dryRun && classType && run.class_type !== classType) {

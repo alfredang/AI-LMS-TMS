@@ -1,6 +1,7 @@
 import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { googleToTmsSyncAllowed } from '../../../lib/calendar/oneWayCalendarRule';
 import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../../../lib/calendar/importCalendarLearners';
 import { classHasTrainerSql, fundedCourseSql } from '../../../lib/email/fundedClassEmailRule';
 
@@ -20,6 +21,11 @@ import { classHasTrainerSql, fundedCourseSql } from '../../../lib/email/fundedCl
  */
 
 export async function runImport(opts: { dryRun?: boolean; courseRunId?: string; days?: number } = {}) {
+  // One way, TMS to Google (user rule, 2026-12-14): nothing is read from the calendar.
+  if (!googleToTmsSyncAllowed()) {
+    return { dryRun: !!opts.dryRun, classesChecked: 0, enrolled: 0, linked: 0, classes: [] as CalendarImportResult[],
+      skipped: 'Google Calendar is one way (TMS to Google): guests are not imported' };
+  }
   const days = Math.min(60, Math.max(0, Number(opts.days ?? 14) || 14));
   const runs = (await pool.query(
     `SELECT cr.id FROM course_run cr JOIN course c ON c.id = cr.course_id

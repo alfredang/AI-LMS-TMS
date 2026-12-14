@@ -19,6 +19,7 @@ import { coursewareDates, renderCoursewareEmail } from '../learner/coursewareEma
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
+import { googleToTmsSyncAllowed } from '../calendar/oneWayCalendarRule';
 import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../calendar/importCalendarLearners';
 import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
 import {
@@ -202,8 +203,9 @@ export async function runFundedClassEmails(
       confirmed: false, learners: 0, newRecipients: 0, sent: 0, status: 'not_confirmed',
     };
     try {
-      // Guests on the class's calendar event join the class first (they can also confirm it).
-      if (run.has_trainer && run.has_event && !preview && !forTrainers) {
+      // Only when the old two-way sync is switched back on (oneWayCalendarRule.ts): guests on the
+      // class's calendar event join the class first.
+      if (googleToTmsSyncAllowed() && run.has_trainer && run.has_event && !preview && !forTrainers) {
         const imp = await importCalendarLearners(run.id, { dryRun, staff });
         if (imp.status !== 'ok' || imp.enrolled.length || imp.linked.length) {
           cls.calendar = { status: imp.status, reason: imp.reason, enrolled: imp.enrolled, linked: imp.linked };

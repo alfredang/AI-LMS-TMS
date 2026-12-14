@@ -12,12 +12,16 @@
  * or an account with a staff role), the class's trainers, and a learner taken off the
  * class (enrolLearner leaves a removed/withdrawn/cancelled enrolment as it is).
  * Reads the calendar only; it never writes to it.
+ *
+ * OFF since 2026-12-14 (user rule: Google Calendar is one way, TMS to Google; see
+ * oneWayCalendarRule.ts). It returns `skipped` unless CALENDAR_PULL_FROM_GOOGLE=true.
  */
 import pool from '../db';
 import { listRunAttendees } from './runAttendees';
 import { enrolLearner, logEnrolmentAttempt } from '../learner/selfEnrolment';
 import { loadRoster, findRosterPersonByName } from '../attendance/checkin';
 import { captureLearnerDetails } from '../learner/captureLearnerDetails';
+import { googleToTmsSyncAllowed } from './oneWayCalendarRule';
 import { emailDomain, isEmailAddress, isStaffAddress, nameFromEmail, parseAddressList } from '../email/fundedClassEmailRule';
 
 export interface CalendarImportResult {
@@ -51,6 +55,9 @@ export async function importCalendarLearners(
   runUuid: string,
   opts: { dryRun?: boolean; staff?: { domains: Set<string>; emails: Set<string> } } = {},
 ): Promise<CalendarImportResult> {
+  if (!googleToTmsSyncAllowed()) {
+    return { courseRunId: runUuid, status: 'skipped', reason: 'Google Calendar is one way (TMS to Google): guests are not imported', enrolled: [], linked: [], skipped: [] };
+  }
   const run = (await pool.query(
     `SELECT cr.id, cr.course_id, cr.course_run_id, cr.start_date, cr.end_date, c.title
        FROM course_run cr JOIN course c ON c.id = cr.course_id WHERE cr.id = $1`,

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { lmsHandlesStorefrontOrder } from './oneWayCalendarRule';
 import pool from '../db';
 import { ensureMmsCalendarSchema, loadBasicLmsClass } from './basicCalendarRuntime';
 import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
@@ -23,6 +24,8 @@ export interface MmsCalendarReport {
   alert?: unknown;
   catchUp?: { status: 'in_progress' | 'complete' | 'review'; read?: number; reason?: string };
   suppressed?: number;
+  /** Non-WSQ orders left to the storefront's own calendar (oneWayCalendarRule.ts). */
+  notHandledHere?: number;
 }
 export interface MmsCalendarResolutionContext { classes:Map<string,Promise<BasicCalendarClass | null>>;ssgUnavailable?:boolean }
 export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string, context?:MmsCalendarResolutionContext): Promise<BasicCalendarClass> {
@@ -307,6 +310,14 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
             if (native) throw new Error('native_membership_retains_participation');
           }
           resolved = { ...previous.class, attendees: [], removeAttendees: [address] };
+        } else if (!lmsHandlesStorefrontOrder(receipt.courseCode)) {
+          // A non-WSQ order is put on the storefront's own calendar, not this one (user rule,
+          // 2026-12-14; oneWayCalendarRule.ts). No event, no guest; the receipt is closed.
+          report.processed++; report.unchanged++;
+          report.notHandledHere = (report.notHandledHere || 0) + 1;
+          if (!dryRun) await pool.query(`UPDATE mms_calendar_receipt SET state='cancelled',result=COALESCE(result,'{}'::jsonb)||$1::jsonb,updated_at=now()
+            WHERE scope=$2 AND item_id=$3 AND source_hash=$4`, [JSON.stringify({ notHandledHere:'non_wsq_order_belongs_to_storefront_calendar' }),scope,receipt.orderItemId,item.source_hash]);
+          continue;
         } else {
           resolved = await resolveMmsCalendarClass(receipt, scope, config.venueOverrides?.[receipt.courseCode] || config.physicalVenue,resolutionContext);
           if (previous?.class && previous.class.key !== resolved.key) {
