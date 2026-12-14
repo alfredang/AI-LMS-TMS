@@ -7,6 +7,14 @@ import { classMemberSql } from '../../../lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
 
+interface TrainerInfo {
+  tel: string | null;
+  invitationStatus: string | null;
+  calendarStatus: string | null;
+  cohostStatus: string | null;
+  cohostMessage: string | null;
+}
+
 interface ClassDetailsResponse {
   success: boolean;
   data?: {
@@ -30,6 +38,8 @@ interface ClassDetailsResponse {
       trainerName: string;
       trainerEmail: string | null;
     }>;
+    tpgSyncStatus?: string | null;
+    trainerInfo?: Record<string, TrainerInfo>;
     enrolledLearners: Array<{
       learnerName: string;
       learnerEmail: string;
@@ -89,6 +99,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
           cr.venue_unit, cr.venue_postal_code,
           cr.tpg_assigned_trainer_name,
           cr.tpg_assigned_trainer_email,
+          cr.tpg_sync_status,
           public.course_code_at(c.id, COALESCE(cr.created_at, cr.start_date::timestamptz, now())) AS tgs_ref,
           cr.class_status AS class_status,
           cr.course_run_id AS course_run_id,
@@ -271,6 +282,57 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
       // trainer_invitation table may not exist yet — leave empty
     }
 
+    // Per-trainer facts for the Admin Calendar's Trainer table, keyed by lower-case email:
+    // phone (trainer profile, else learner profile; any of the account's emails), the latest
+    // invitation for this class, and the class trainer set-up (calendar invitation + Meet co-host).
+    const trainerInfo: Record<string, TrainerInfo> = {};
+    const trainerEmails = Array.from(new Set(
+      [...trainersRows.map(t => t.trainer_email), ...acceptedTrainersRows.map(t => t.trainer_email), basicData.tpg_assigned_trainer_email]
+        .map(e => String(e || '').trim().toLowerCase()).filter(e => e.includes('@'))
+    ));
+    if (trainerEmails.length) {
+      for (const e of trainerEmails) trainerInfo[e] = { tel: null, invitationStatus: null, calendarStatus: null, cohostStatus: null, cohostMessage: null };
+      try {
+        const phones = await pool.query(
+          `SELECT DISTINCT ON (k.e) k.e AS email, COALESCE(NULLIF(TRIM(tp.tel), ''), NULLIF(TRIM(lp.tel), '')) AS tel
+             FROM unnest($1::text[]) AS k(e)
+             JOIN app_user au
+               ON k.e = ANY (SELECT LOWER(TRIM(x)) FROM unnest(ARRAY[au.email, au.secondary_email] || COALESCE(au.additional_emails, '{}')) AS x WHERE x IS NOT NULL)
+             LEFT JOIN trainer_profile tp ON tp.user_id = au.id
+             LEFT JOIN learner_profile lp ON lp.user_id = au.id
+            WHERE COALESCE(NULLIF(TRIM(tp.tel), ''), NULLIF(TRIM(lp.tel), '')) IS NOT NULL
+            ORDER BY k.e, (LOWER(au.email) = k.e) DESC, (tp.user_id IS NOT NULL) DESC`,
+          [trainerEmails]
+        );
+        for (const r of phones.rows) trainerInfo[r.email].tel = r.tel;
+      } catch { /* phone is optional */ }
+      try {
+        const inv = await pool.query(
+          `SELECT DISTINCT ON (LOWER(trainer_email)) LOWER(trainer_email) AS email, status
+             FROM trainer_invitation
+            WHERE course_run_id = $1 AND LOWER(trainer_email) = ANY($2::text[])
+            ORDER BY LOWER(trainer_email), (status = 'accepted') DESC, created_at DESC`,
+          [basicData.course_run_uuid, trainerEmails]
+        );
+        for (const r of inv.rows) trainerInfo[r.email].invitationStatus = r.status;
+      } catch { /* trainer_invitation may not exist yet */ }
+      try {
+        const setup = await pool.query(
+          `SELECT LOWER(trainer_email) AS email, calendar_status, cohost_status, cohost_message
+             FROM class_trainer_setup
+            WHERE to_regclass('public.class_trainer_setup') IS NOT NULL
+              AND course_run_uuid = $1 AND LOWER(trainer_email) = ANY($2::text[])`,
+          [basicData.course_run_uuid, trainerEmails]
+        );
+        for (const r of setup.rows) {
+          if (!trainerInfo[r.email]) continue;
+          trainerInfo[r.email].calendarStatus = r.calendar_status || null;
+          trainerInfo[r.email].cohostStatus = r.cohost_status || null;
+          trainerInfo[r.email].cohostMessage = r.cohost_message || null;
+        }
+      } catch { /* class_trainer_setup is created by the set-up job */ }
+    }
+
     // Build trainer display string
     let trainerDisplay = 'Not Assigned';
     if (trainersRows.length > 0) {
@@ -323,6 +385,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
           accepted: acceptedTrainersRows.map(t => ({ name: t.trainer_name, email: t.trainer_email })),
           tpg: (basicData.tpg_assigned_trainer_name || '').trim() ? [{ name: basicData.tpg_assigned_trainer_name, email: basicData.tpg_assigned_trainer_email }] : [],
         }),
+        tpgSyncStatus: basicData.tpg_sync_status || null,
+        trainerInfo,
         enrolledLearners: learnersResult.rows.map(row => ({
           learnerName: row.learner_name,
           learnerEmail: row.learner_email,

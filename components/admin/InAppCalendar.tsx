@@ -24,17 +24,18 @@ import { HelpTip } from '@components/ui/HelpTip';
 import type { EventClickArg, EventInput, DatesSetArg } from '@fullcalendar/core';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
+import { AdminPage } from '@app-types/index';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import MoveClassModal from './MoveClassModal';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
-import { ADMIN_CALENDAR_STATUSES } from '@/lib/calendar/myCalendarRule';
+import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
 import {
   CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, type CalendarViewKey,
   classEventClassNames, classEventTitle, classStatusClass, to24h, viewKeyOf,
 } from '@components/calendar/ClassCalendarKit';
-import { type TaggedTrainer, type TrainerTag } from '@/lib/trainers/taggedTrainers';
+import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
 import CalendarAttendeesPanel from './CalendarAttendeesPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
 
@@ -42,6 +43,8 @@ interface ClassDayEvent {
   courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string;
   classStatus: string; sessionDate: string; startTime: string; endTime: string;
   dayNumber: number; allSessionDates: string[]; numLearners: number;
+  hasLearners?: boolean; // the class has a learner (runHasLearnersSql)
+  storedStatus?: string; // course_run.class_status (classStatus is the Admin Calendar status)
   tpgTrainerName?: string; localTrainerName?: string; localTrainers?: Array<{ name: string; email: string }>;
   taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
   noSessions?: boolean; // run has no scheduled sessions (all-day block on its start date)
@@ -64,11 +67,13 @@ const factsFrom = (d: any): ClassFacts | undefined => {
   return { classType: o.classType || 'Physical', mode: o.mode || null, venue: o.venue || null, meetLink: o.virtualMeetingLink || null };
 };
 interface EventModalState {
-  run: { courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string; classStatus: string; startDate?: string; endDate?: string };
+  run: { courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string; classStatus: string; storedStatus?: string; startDate?: string; endDate?: string };
   loading: boolean;
   taggedTrainers: TaggedTrainer[]; learners: Learner[];
   sessions: DrillSession[];
   facts?: ClassFacts;
+  trainerInfo?: Record<string, TrainerInfo>;
+  tpgSyncStatus?: string | null;
 }
 type PopupType = 'confirm' | 'success' | 'error';
 interface PopupState { open: boolean; type: PopupType; title: string; message: string; confirmText: string; cancelText: string; onConfirm?: () => void; onCancel?: () => void; }
@@ -99,12 +104,32 @@ const assignedTrainersOf = (ts: TaggedTrainer[] | undefined): TaggedTrainer[] =>
   return tms.length ? tms : list.filter((t) => t.tags.includes('tpg'));
 };
 // Where each trainer comes from, in words (popup).
-const TRAINER_SOURCE: Record<TrainerTag, string> = { lms: 'Assigned on TMS', tpg: 'On TPGateway', accepted: 'Accepted invitation' };
+// Per-trainer facts from /api/admin/class-details (keyed by lower-case email).
+interface TrainerInfo { tel: string | null; invitationStatus: string | null; calendarStatus: string | null; cohostStatus: string | null; cohostMessage: string | null; }
+// The trainer's place on the class, in words.
+const trainerStatusOf = (t: TaggedTrainer): string =>
+  t.tags.includes('lms') ? 'Assigned' : t.tags.includes('tpg') ? 'TPGateway only' : 'Accepted, not assigned';
+// What each co-host state means (class_trainer_setup.cohost_status, lib/trainers/classTrainerSetupRule.ts).
+const COHOST_WORDS: Record<string, string> = {
+  cohost: 'Co-host of the class Google Meet',
+  added: 'Co-host of the class Google Meet',
+  would_add: 'Not a co-host yet',
+  no_meet: 'The class has no Google Meet yet',
+  scope_missing: 'Not a co-host: the Google sign-in lacks the Meet permission (renew it in Company Settings)',
+  api_unavailable: 'Not a co-host: the Google Meet API is not available',
+  not_owner: "Not a co-host: the app's Google account does not own the Meet",
+  not_found: 'Not a co-host: Google Meet does not know the room',
+  error: 'Not a co-host: Google Meet returned an error',
+};
 
 const InAppCalendar: React.FC = () => {
   const calRef = useRef<FullCalendar>(null);
-  const { currentUser } = useLms();
+  const { currentUser, setEditingCourseRun, setSelectedCourseRunId, setClassListReturnTo, setAdminPage } = useLms();
   const currentUserEmail = currentUser?.email || '';
+  // Go to Class: open the class in Admin → Class Detail, as the class lists do
+  // (user request, 2026-12-14); its Back button returns to the Admin Calendar.
+  const [goingToClass, setGoingToClass] = useState(false);
+  const [goToClassError, setGoToClassError] = useState('');
 
   const [rawEvents, setRawEvents] = useState<ClassDayEvent[]>([]);
   const [loading, setLoading] = useState(false);
@@ -136,7 +161,6 @@ const InAppCalendar: React.FC = () => {
   // "Show all" also adds runs with no sessions and any other status.
   const [enabledStatuses, setEnabledStatuses] = useState<Set<string>>(new Set(STATUS_TABS));
   const [trainerAssign, setTrainerAssign] = useState<'all' | 'assigned' | 'none'>('all');
-  const [learnerFilter, setLearnerFilter] = useState<'all' | 'with' | 'none'>('all');
   const [includeNoSessions, setIncludeNoSessions] = useState(false);
   const [trainerFilter, setTrainerFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -224,6 +248,18 @@ const InAppCalendar: React.FC = () => {
     return d.getFullYear() === viewYM.y && d.getMonth() === viewYM.m;
   }, [viewYM]);
 
+  // Admin Calendar status (user rule, 2026-12-14; lib/calendar/myCalendarRule.ts): a class with
+  // no learner is not shown; Cancelled = red, a trainer assigned = green Confirmed, otherwise
+  // orange Pending. classStatus becomes that status; the stored one stays in storedStatus.
+  const calendarRows = useMemo<ClassDayEvent[]>(() => rawEvents.flatMap((r) => {
+    const status = adminCalendarStatus({
+      classStatus: r.classStatus,
+      hasLearners: r.hasLearners ?? (r.numLearners || 0) > 0,
+      hasTrainer: assignedTrainersOf(r.taggedTrainers).length > 0,
+    });
+    return status ? [{ ...r, storedStatus: r.classStatus, classStatus: status }] : [];
+  }), [rawEvents]);
+
   const isGcalUnmatched = useCallback((r: ClassDayEvent): boolean => (
     !!gcalMatches && !r.noSessions && !isNonWsq(r.courseCode) && r.classStatus !== 'Cancelled' &&
     isInViewedMonth(r.sessionDate) &&
@@ -231,25 +267,20 @@ const InAppCalendar: React.FC = () => {
   ), [gcalMatches, isInViewedMonth]);
 
   const unmatchedCount = useMemo(
-    () => rawEvents.filter(isGcalUnmatched).length,
-    [rawEvents, isGcalUnmatched]
+    () => calendarRows.filter(isGcalUnmatched).length,
+    [calendarRows, isGcalUnmatched]
   );
 
   const allEvents = useMemo<EventInput[]>(() => {
     const q = search.trim().toLowerCase();
     // Each facet NARROWS; an empty facet imposes no constraint. A run shows iff it passes all.
-    const evs = rawEvents
+    const evs = calendarRows
       .filter((r) => !onlyUnmatched || isGcalUnmatched(r))
       .filter((r) => enabledStatuses.size === 0 || enabledStatuses.has(r.classStatus))
       .filter((r) => {
         if (trainerAssign === 'all') return true;
         const has = assignedTrainersOf(r.taggedTrainers).length > 0;
         return trainerAssign === 'assigned' ? has : !has;
-      })
-      .filter((r) => {
-        if (learnerFilter === 'all') return true;
-        const has = (r.numLearners || 0) > 0;
-        return learnerFilter === 'with' ? has : !has;
       })
       .filter((r) => includeNoSessions || !r.noSessions)
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
@@ -296,11 +327,11 @@ const InAppCalendar: React.FC = () => {
       } as EventInput);
     }
     return evs;
-  }, [rawEvents, enabledStatuses, trainerAssign, learnerFilter, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched]);
+  }, [calendarRows, enabledStatuses, trainerAssign, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched]);
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
-    setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
+    setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
     try {
       const [detRes, sesRes] = await Promise.all([
         fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
@@ -312,6 +343,8 @@ const InAppCalendar: React.FC = () => {
         loading: false,
         taggedTrainers: d?.taggedTrainers || ev.taggedTrainers || [],
         learners: d?.enrolledLearners || [],
+        trainerInfo: d?.trainerInfo || {},
+        tpgSyncStatus: d?.tpgSyncStatus ?? null,
         facts: factsFrom(d),
         run: { ...prev.run, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
         sessions: sesRes?.sessions || [],
@@ -468,6 +501,41 @@ const InAppCalendar: React.FC = () => {
     }
   }, [bulkFrom, bulkTo, resolveUnmatchedForRange, processBulkList]);
 
+  const goToClass = useCallback(async () => {
+    const m = eventModalRef.current;
+    if (!m) return;
+    setGoingToClass(true);
+    setGoToClassError('');
+    try {
+      // Same class object as the Class Detail deep link (LmsContext restoreStateFromURL).
+      const r = await fetch(getApiUrl(`/api/admin/lookup-course-run?courseRunCode=${encodeURIComponent(m.run.courseRunId)}`));
+      const j = await r.json().catch(() => null);
+      const cr = j?.success ? j.data : null;
+      setEditingCourseRun({
+        id: cr?.courseRunId || m.run.courseRunUuid,
+        courseRunId: cr?.courseRunCode || m.run.courseRunId,
+        courseTitle: cr?.title || m.run.courseTitle,
+        courseCode: cr?.courseCode || m.run.courseCode,
+        startDate: cr?.startDate,
+        endDate: cr?.endDate,
+        classType: cr?.classType,
+        virtualMeetingLink: cr?.virtualMeetingLink,
+        virtualMeetingProvider: cr?.virtualMeetingProvider,
+        virtualMeetingExternalId: cr?.virtualMeetingExternalId,
+        virtualMeetingStatus: cr?.virtualMeetingStatus,
+        virtualMeetingSyncedAt: cr?.virtualMeetingSyncedAt,
+      } as any);
+      setSelectedCourseRunId(m.run.courseRunId);
+      setClassListReturnTo(AdminPage.Calendar);
+      setEventModal(null);
+      setAdminPage(AdminPage.ClassDetail);
+    } catch {
+      setGoToClassError('Could not open the class. Please try again.');
+    } finally {
+      setGoingToClass(false);
+    }
+  }, [setEditingCourseRun, setSelectedCourseRunId, setClassListReturnTo, setAdminPage]);
+
   // Re-pull the open modal's learners + trainers (e.g. after the attendee reconcile changes the LMS roster).
   const refreshModalDetails = useCallback(async () => {
     const m = eventModalRef.current;
@@ -476,7 +544,7 @@ const InAppCalendar: React.FC = () => {
       const r = await fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(m.run.courseRunId)}`));
       const d = (await r.json())?.data;
       setEventModal((prev) => (prev && prev.run.courseRunId === m.run.courseRunId)
-        ? { ...prev, run: { ...prev.run, classStatus: d?.classStatus || prev.run.classStatus }, taggedTrainers: d?.taggedTrainers || prev.taggedTrainers, learners: d?.enrolledLearners || prev.learners, facts: factsFrom(d) || prev.facts }
+        ? { ...prev, run: { ...prev.run, ...(d?.classStatus ? { storedStatus: d.classStatus, classStatus: adminCalendarStatus({ classStatus: d.classStatus, hasLearners: true, hasTrainer: assignedTrainersOf(d?.taggedTrainers || prev.taggedTrainers).length > 0 }) || prev.run.classStatus } : {}) }, taggedTrainers: d?.taggedTrainers || prev.taggedTrainers, learners: d?.enrolledLearners || prev.learners, trainerInfo: d?.trainerInfo || prev.trainerInfo, tpgSyncStatus: d ? (d.tpgSyncStatus ?? null) : prev.tpgSyncStatus, facts: factsFrom(d) || prev.facts }
         : prev);
     } catch { /* keep */ }
   }, []);
@@ -638,8 +706,8 @@ const InAppCalendar: React.FC = () => {
 
   const toggleStatus = (s: string) => setEnabledStatuses((prev) => { const n = new Set(prev); if (n.has(s)) n.delete(s); else n.add(s); return n; });
   // Reset = the default view: every scheduled class (Confirmed, Pending, Cancelled), no other filter.
-  const resetFilters = () => { setEnabledStatuses(new Set(STATUS_TABS)); setTrainerAssign('all'); setLearnerFilter('all'); setIncludeNoSessions(false); setTrainerFilter(''); setSearch(''); setOnlyUnmatched(false); };
-  const filtersAreDefault = enabledStatuses.size === STATUS_TABS.length && trainerAssign === 'all' && learnerFilter === 'all' && !includeNoSessions && !trainerFilter && !search && !onlyUnmatched;
+  const resetFilters = () => { setEnabledStatuses(new Set(STATUS_TABS)); setTrainerAssign('all'); setIncludeNoSessions(false); setTrainerFilter(''); setSearch(''); setOnlyUnmatched(false); };
+  const filtersAreDefault = enabledStatuses.size === STATUS_TABS.length && trainerAssign === 'all' && !includeNoSessions && !trainerFilter && !search && !onlyUnmatched;
   const inputCls = 'input py-1.5 text-sm';
   const labelCls = 'text-xs font-medium text-on-surface-secondary';
 
@@ -701,14 +769,6 @@ const InAppCalendar: React.FC = () => {
               <option value="all">All classes</option>
               <option value="assigned">Trainer assigned</option>
               <option value="none">No trainer yet</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelCls}>Learners</span>
-            <select value={learnerFilter} onChange={(e) => setLearnerFilter(e.target.value as typeof learnerFilter)} className={inputCls}>
-              <option value="all">All classes</option>
-              <option value="with">With learners</option>
-              <option value="none">No learners yet</option>
             </select>
           </label>
           <div className="flex flex-col gap-1">
@@ -845,7 +905,7 @@ const InAppCalendar: React.FC = () => {
       </CalendarCard>
       <p className="text-xs text-muted flex items-center gap-1">
         How to use this calendar
-        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). By default this shows <strong>every scheduled class</strong>: Confirmed (green), Pending (amber) and Cancelled (red); a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
+        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows <strong>every class that has a learner</strong> (a class with no learner is not shown): <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
       </p>
       <p className="text-xs text-muted leading-relaxed">
         <span className="font-medium text-muted">Sync Google Calendar</span>: also move/remove the matching Google Calendar event when you apply a change (off = SSG/LMS only).{' '}
@@ -870,9 +930,13 @@ const InAppCalendar: React.FC = () => {
                   {eventModal.run.courseCode} · run {eventModal.run.courseRunId}
                   {eventModal.run.startDate ? ` · ${sgtDate(eventModal.run.startDate)}${eventModal.run.endDate ? ` – ${sgtDate(eventModal.run.endDate)}` : ''}` : ''}
                   {' · '}<span className={`${classStatusClass(eventModal.run.classStatus)} text-[11px] font-medium px-1.5 py-0.5 rounded-full border`}>{eventModal.run.classStatus}</span>
+                  {eventModal.run.storedStatus && eventModal.run.storedStatus !== eventModal.run.classStatus ? <span className="text-muted"> (TMS class status: {eventModal.run.storedStatus})</span> : null}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {goToClassError && <span className="text-xs text-danger">{goToClassError}</span>}
+                <button type="button" onClick={() => void goToClass()} disabled={goingToClass}
+                  className="btn btn-primary px-2 py-1 text-xs">{goingToClass ? 'Opening…' : 'Go to Class'}</button>
                 <button type="button" onClick={() => setMoveTarget({ id: eventModal.run.courseRunUuid, courseRunId: eventModal.run.courseRunId, courseTitle: eventModal.run.courseTitle, courseCode: eventModal.run.courseCode })}
                   className="px-2 py-1 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700">Move class to another course run</button>
                 <button type="button" onClick={() => setEventModal(null)} className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-xl leading-none">×</button>
@@ -918,28 +982,66 @@ const InAppCalendar: React.FC = () => {
                     </dl>
                   </div>
 
-                  {/* Trainers — assigned trainer(s) first; others (TPGateway only, invitation accepted) in words */}
+                  {/* Trainer — same layout as Learners: assigned trainer(s) first, then TPGateway-only /
+                      accepted-only trainers; three read-only ticks show the trainer's set-up on the class. */}
                   {(() => {
                     const assigned = assignedTrainersOf(eventModal.taggedTrainers);
-                    const others = eventModal.taggedTrainers.filter((t) => !assigned.includes(t));
-                    const row = (t: TaggedTrainer, i: number, muted = false) => (
-                      <tr key={i}>
-                        <td className={`px-3 py-1.5 ${muted ? 'text-on-surface-secondary' : 'text-on-surface font-medium'}`}>{t.name || '—'}</td>
-                        <td className="px-3 py-1.5 break-all">{t.email ? <a href={`mailto:${t.email}`} className="text-primary hover:underline">{t.email}</a> : <span className="text-muted">—</span>}</td>
-                        <td className="px-3 py-1.5 text-xs text-muted">{t.tags.map((tag) => TRAINER_SOURCE[tag]).join(' · ')}</td>
-                      </tr>
+                    const rows = [...assigned, ...eventModal.taggedTrainers.filter((t) => !assigned.includes(t))];
+                    const info = (t: TaggedTrainer): TrainerInfo | undefined => (t.email ? eventModal.trainerInfo?.[t.email.trim().toLowerCase()] : undefined);
+                    const tick = (done: boolean, note: string, label: string) => (
+                      <input
+                        type="checkbox" checked={done} readOnly aria-readonly="true" aria-label={`${label}: ${note}`} title={note}
+                        onClick={(e) => e.preventDefault()}
+                        className="h-4 w-4 accent-primary cursor-default align-middle"
+                      />
                     );
                     return (
                       <div>
-                        <h4 className="text-sm font-semibold text-on-surface mb-1">Assigned trainer{assigned.length === 1 ? '' : 's'}</h4>
-                        {eventModal.taggedTrainers.length > 0 ? (
-                          <div className="border border-default rounded-md overflow-hidden">
+                        <h4 className="text-sm font-semibold text-on-surface mb-1">Trainer{rows.length > 1 ? `s (${rows.length})` : ''}</h4>
+                        {rows.length > 0 ? (
+                          <div className="overflow-auto border border-default rounded-md">
                             <table className="w-full text-sm">
+                              <thead className="bg-surface-elevated">
+                                <tr className="text-left text-xs text-on-surface-secondary">
+                                  <th className="px-3 py-1.5 font-medium">Name</th>
+                                  <th className="px-3 py-1.5 font-medium">Status</th>
+                                  <th className="px-3 py-1.5 font-medium">Contact</th>
+                                  <th className="px-3 py-1.5 font-medium">Email</th>
+                                  <th className="px-3 py-1.5 font-medium text-center">Accept Invite</th>
+                                  <th className="px-3 py-1.5 font-medium text-center">TPG Sync</th>
+                                  <th className="px-3 py-1.5 font-medium text-center">Co-host Google Calendar</th>
+                                </tr>
+                              </thead>
                               <tbody className="divide-y divide-default">
-                                {assigned.length ? assigned.map((t, i) => row(t, i)) : (
-                                  <tr><td colSpan={3} className="px-3 py-1.5 text-muted">No trainer assigned yet.</td></tr>
-                                )}
-                                {others.map((t, i) => row(t, 1000 + i, true))}
+                                {rows.map((t, i) => {
+                                  const f = info(t);
+                                  const isAssigned = assigned.includes(t);
+                                  const accepted = t.tags.includes('accepted') || f?.invitationStatus === 'accepted';
+                                  const inviteNote = accepted ? 'Accepted the invitation'
+                                    : f?.invitationStatus ? `Invitation ${f.invitationStatus}` : 'No invitation sent for this class';
+                                  const onTpg = t.tags.includes('tpg');
+                                  const syncErr = eventModal.tpgSyncStatus && eventModal.tpgSyncStatus !== 'synced' ? eventModal.tpgSyncStatus : null;
+                                  const tpgNote = onTpg ? 'The trainer on TPGateway for this run'
+                                    : syncErr ? `Not on TPGateway (last push: ${syncErr})` : 'Not on TPGateway';
+                                  const cohost = f?.cohostStatus === 'cohost' || f?.cohostStatus === 'added';
+                                  const calNote = f?.calendarStatus === 'ok' ? 'On the Google Calendar events' : f?.calendarStatus ? `Google Calendar: ${f.calendarStatus.replace(/_/g, ' ')}` : null;
+                                  const cohostNote = [f?.cohostStatus ? (COHOST_WORDS[f.cohostStatus] || f.cohostStatus) : 'Not set up yet (the hourly trainer set-up does it for a Confirmed class)', calNote].filter(Boolean).join('; ');
+                                  return (
+                                    <tr key={`${t.email || t.name}-${i}`} className="align-top">
+                                      <td className={`px-3 py-1.5 ${isAssigned ? 'text-on-surface' : 'text-on-surface-secondary'}`}>{t.name || '—'}</td>
+                                      <td className="px-3 py-1.5 text-on-surface-secondary whitespace-nowrap">{trainerStatusOf(t)}</td>
+                                      <td className="px-3 py-1.5 whitespace-nowrap">
+                                        {f?.tel ? <a href={`tel:${String(f.tel).replace(/\s+/g, '')}`} className="text-primary hover:underline">{f.tel}</a> : <span className="text-muted">—</span>}
+                                      </td>
+                                      <td className="px-3 py-1.5 break-all">
+                                        {t.email ? <a href={`mailto:${t.email}`} className="text-primary hover:underline">{t.email}</a> : <span className="text-muted">—</span>}
+                                      </td>
+                                      <td className="px-3 py-1.5 text-center">{tick(accepted, inviteNote, 'Accept Invite')}</td>
+                                      <td className="px-3 py-1.5 text-center">{tick(onTpg, tpgNote, 'TPG Sync')}</td>
+                                      <td className="px-3 py-1.5 text-center">{tick(cohost, cohostNote, 'Co-host Google Calendar')}</td>
+                                    </tr>
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>
