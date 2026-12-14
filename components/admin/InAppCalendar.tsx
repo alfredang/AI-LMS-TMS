@@ -29,6 +29,10 @@ import MoveClassModal from './MoveClassModal';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
 import { ADMIN_CALENDAR_STATUSES } from '@/lib/calendar/myCalendarRule';
+import {
+  CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, type CalendarViewKey,
+  classEventClassNames, classEventTitle, classStatusClass, to24h, viewKeyOf,
+} from '@components/calendar/ClassCalendarKit';
 import { type TaggedTrainer, type TrainerTag, TAG_SHORT, TAG_LABELS, hasAnyTag } from '@/lib/trainers/taggedTrainers';
 import CalendarAttendeesPanel from './CalendarAttendeesPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
@@ -68,23 +72,9 @@ interface EventModalState {
 type PopupType = 'confirm' | 'success' | 'error';
 interface PopupState { open: boolean; type: PopupType; title: string; message: string; confirmText: string; cancelText: string; onConfirm?: () => void; onCancel?: () => void; }
 
-const STATUS_COLORS: Record<string, string> = { Confirmed: '#16a34a', Pending: '#d97706', Cancelled: '#dc2626' };
-const colorFor = (s: string) => STATUS_COLORS[s] || '#2563eb';
-// Non-WSQ courses (no TGS- prefix) never go through TPGateway/SSG, so they're visually
-// flagged yellow regardless of status — distinct from Pending's amber/orange — so staff can
-// spot them at a glance rather than assume every block on this calendar is WSQ.
-const NON_WSQ_COLOR = '#eab308';
+// Non-WSQ courses (no TGS- prefix) never go through TPGateway/SSG, so their chip carries
+// a yellow left edge (.tms-ev-nonwsq) on top of the status colour, so staff can spot them.
 const isNonWsq = (courseCode: string) => !/^TGS-/i.test((courseCode || '').trim());
-const to24h = (t?: string | null): string => {
-  if (!t) return '';
-  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?$/i);
-  if (!m) return '';
-  let h = parseInt(m[1], 10);
-  const ap = m[3]?.toLowerCase();
-  if (ap === 'pm' && h < 12) h += 12;
-  if (ap === 'am' && h === 12) h = 0;
-  return `${String(h).padStart(2, '0')}:${m[2]}:00`;
-};
 const pad = (n: number) => String(n).padStart(2, '0');
 const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -128,6 +118,8 @@ const InAppCalendar: React.FC = () => {
 
   // Click-the-title month/year quick-jump.
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [calTitle, setCalTitle] = useState('');
+  const [calView, setCalView] = useState<CalendarViewKey>('month');
   const [viewYM, setViewYM] = useState<{ y: number; m: number }>(() => { const n = new Date(); return { y: n.getFullYear(), m: n.getMonth() }; });
   const jumpTo = (y: number, m: number) => { calRef.current?.getApi().gotoDate(new Date(y, m, 1)); setPickerOpen(false); };
   const pickerYears = useMemo(() => {
@@ -162,7 +154,7 @@ const InAppCalendar: React.FC = () => {
   const [moveTarget, setMoveTarget] = useState<{ id: string; courseRunId: string; courseTitle: string; courseCode: string } | null>(null);
   // A translucent "where it's trying to go" preview shown while a reschedule is pending
   // (through the confirmation modals). The original event stays put until applied.
-  const [pendingGhost, setPendingGhost] = useState<{ date: string; title: string; color: string } | null>(null);
+  const [pendingGhost, setPendingGhost] = useState<{ date: string; title: string; status: string } | null>(null);
 
   const [popup, setPopup] = useState<PopupState>({ open: false, type: 'success', title: '', message: '', confirmText: 'OK', cancelText: '' });
   const closePopup = () => setPopup((p) => ({ ...p, open: false }));
@@ -208,6 +200,8 @@ const InAppCalendar: React.FC = () => {
     setRange({ start, end });
     const cur = arg.view.currentStart;
     setViewYM({ y: cur.getFullYear(), m: cur.getMonth() });
+    setCalTitle(arg.view.title);
+    setCalView(viewKeyOf(arg.view.type));
     void fetchRange(start, end);
   }, [fetchRange]);
 
@@ -267,24 +261,21 @@ const InAppCalendar: React.FC = () => {
         if (r.noSessions) {
           return {
             id: `${r.courseRunUuid}|nosession`,
-            title: `${r.courseTitle} · (no sessions)`,
+            title: classEventTitle(r.courseRunId, r.courseTitle, ' · (no sessions)'),
             start: r.sessionDate, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
-            classNames: ['fc-nosession'],
-            backgroundColor: 'transparent', borderColor: '#94a3b8', textColor: '#94a3b8',
+            classNames: ['tms-ev', 'fc-nosession'],
             extendedProps: { kind: 'runDay', ...r },
           } as EventInput;
         }
         const unmatched = isGcalUnmatched(r);
         return {
           id: `${r.courseRunUuid}|${r.sessionDate}`,
-          title: `${unmatched ? '⚠ ' : ''}${r.courseTitle} · Day ${r.dayNumber}/${r.allSessionDates?.length || 1}`,
+          title: `${unmatched ? '⚠ ' : ''}${classEventTitle(r.courseRunId, r.courseTitle, ` · Day ${r.dayNumber}/${r.allSessionDates?.length || 1}`)}`,
           start: t ? `${r.sessionDate}T${t}` : r.sessionDate,
           end: te ? `${r.sessionDate}T${te}` : undefined,
           allDay: !t,
-          classNames: unmatched ? ['fc-gcal-unmatched'] : [],
-          backgroundColor: isNonWsq(r.courseCode) ? NON_WSQ_COLOR : colorFor(r.classStatus),
-          borderColor: unmatched ? '#dc2626' : (isNonWsq(r.courseCode) ? NON_WSQ_COLOR : colorFor(r.classStatus)),
+          classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : ''),
           extendedProps: { kind: 'runDay', ...r },
         } as EventInput;
       });
@@ -299,10 +290,7 @@ const InAppCalendar: React.FC = () => {
         editable: false,
         startEditable: false,
         durationEditable: false,
-        classNames: ['fc-ghost-pending'],
-        backgroundColor: 'transparent',
-        borderColor: pendingGhost.color,
-        textColor: pendingGhost.color,
+        classNames: classEventClassNames(pendingGhost.status, 'fc-ghost-pending'),
         extendedProps: { kind: 'ghost' },
       } as EventInput);
     }
@@ -512,7 +500,7 @@ const InAppCalendar: React.FC = () => {
       const sessions: DrillSession[] = data?.sessions || [];
       const onDay = sessions.filter((s) => convertSsgDateToHtml(s.startDate || '') === oldDate);
       if (onDay.length === 0) { showErrorPopup('No sessions found on that day to move.'); return; }
-      setPendingGhost({ date: newDate, title: `${p.courseTitle} · Day move`, color: colorFor(p.classStatus) });
+      setPendingGhost({ date: newDate, title: `${p.courseTitle} · Day move`, status: p.classStatus });
       await rescheduleDay({
         courseRunId: p.courseRunId, courseReferenceNumber: p.courseCode, currentUserEmail, oldDate, newDate,
         sessionsOnDay: onDay.map((s) => ({ id: s.ssgSessionId || s.id, startDate: convertSsgDateToHtml(s.startDate || ''), endDate: convertSsgDateToHtml(s.endDate || s.startDate || ''), startTime: s.startTime || '', endTime: s.endTime || '', modeOfTraining: s.modeOfTraining ?? '', venue: s.venue })),
@@ -548,7 +536,7 @@ const InAppCalendar: React.FC = () => {
       if (dayDate === newDate) return;
       const onDay = m.sessions.filter((x) => convertSsgDateToHtml(x.startDate || '') === dayDate);
       if (!onDay.length) return;
-      setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Day move`, color: colorFor(m.run.classStatus) });
+      setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Day move`, status: m.run.classStatus });
       await rescheduleDay({
         courseRunId: m.run.courseRunId, courseReferenceNumber: m.run.courseCode, currentUserEmail, oldDate: dayDate, newDate,
         sessionsOnDay: onDay.map((s) => ({ id: s.ssgSessionId || s.id, startDate: convertSsgDateToHtml(s.startDate || ''), endDate: convertSsgDateToHtml(s.endDate || s.startDate || ''), startTime: s.startTime || '', endTime: s.endTime || '', modeOfTraining: s.modeOfTraining ?? '', venue: s.venue })),
@@ -564,7 +552,7 @@ const InAppCalendar: React.FC = () => {
     if (!sid) return;
     const s = m.sessions.find((x) => String(x.ssgSessionId || x.id) === sid);
     if (!s) return;
-    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Session ${s.sessionNumber ?? ''}`.trim(), color: colorFor(m.run.classStatus) });
+    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Session ${s.sessionNumber ?? ''}`.trim(), status: m.run.classStatus });
     await rescheduleSession({
       courseRunId: m.run.courseRunId, courseReferenceNumber: m.run.courseCode, currentUserEmail,
       session: { id: s.ssgSessionId || s.id, startDate: newDate, endDate: newDate, startTime: s.startTime || '', endTime: s.endTime || '', modeOfTraining: s.modeOfTraining ?? '', venue: s.venue },
@@ -585,7 +573,7 @@ const InAppCalendar: React.FC = () => {
     if (!m || !newDate) return;
     const cur = convertSsgDateToHtml(s.startDate || '');
     if (cur === newDate) return;
-    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Session ${s.sessionNumber ?? ''}`.trim(), color: colorFor(m.run.classStatus) });
+    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Session ${s.sessionNumber ?? ''}`.trim(), status: m.run.classStatus });
     await rescheduleSession({
       courseRunId: m.run.courseRunId, courseReferenceNumber: m.run.courseCode, currentUserEmail,
       session: { id: s.ssgSessionId || s.id, startDate: newDate, endDate: newDate, startTime: s.startTime || '', endTime: s.endTime || '', modeOfTraining: s.modeOfTraining ?? '', venue: s.venue },
@@ -603,7 +591,7 @@ const InAppCalendar: React.FC = () => {
   const rescheduleDayToDate = useCallback(async (oldDate: string, items: DrillSession[], newDate: string) => {
     const m = eventModalRef.current;
     if (!m || !newDate || newDate === oldDate || !items.length) return;
-    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Day move`, color: colorFor(m.run.classStatus) });
+    setPendingGhost({ date: newDate, title: `${m.run.courseTitle} · Day move`, status: m.run.classStatus });
     await rescheduleDay({
       courseRunId: m.run.courseRunId, courseReferenceNumber: m.run.courseCode, currentUserEmail, oldDate, newDate,
       sessionsOnDay: items.map((s) => ({ id: s.ssgSessionId || s.id, startDate: convertSsgDateToHtml(s.startDate || ''), endDate: convertSsgDateToHtml(s.endDate || s.startDate || ''), startTime: s.startTime || '', endTime: s.endTime || '', modeOfTraining: s.modeOfTraining ?? '', venue: s.venue })),
@@ -655,7 +643,7 @@ const InAppCalendar: React.FC = () => {
   const showAll = () => { setEnabledStatuses(new Set()); setTrainerTags(new Set()); setLearnerStates(new Set()); setScheduleStates(new Set()); setTrainerFilter(''); setSearch(''); setOnlyUnmatched(false); };
   const resetDefault = () => { setEnabledStatuses(new Set(STATUS_TABS)); setTrainerTags(new Set<TrainerTag | 'none'>()); setLearnerStates(new Set<'has' | 'none'>()); setScheduleStates(new Set<'scheduled' | 'nosession'>(['scheduled'])); setOnlyUnmatched(false); };
   const inputCls = 'border border-strong rounded-md px-2 py-1 text-sm dark:bg-gray-700 dark:text-white';
-  const chipCls = (active: boolean) => `px-2 py-1 rounded-md text-xs font-medium border transition-colors ${active ? 'bg-blue-600 text-white border-blue-600' : 'border-strong text-on-surface-secondary opacity-70'}`;
+  const chipCls = (active: boolean) => `px-2 py-1 rounded-md text-xs font-medium border transition-colors ${active ? 'bg-primary text-on-primary border-primary' : 'border-strong text-on-surface-secondary opacity-70'}`;
 
   // Group modal sessions by day.
   const sessionGroups = useMemo(() => {
@@ -670,53 +658,28 @@ const InAppCalendar: React.FC = () => {
 
   return (
     <div className="space-y-3">
+      <CalendarTheme />
       <style jsx global>{`
-        .fc-tms .fc-col-header-cell-cushion, .fc-tms .fc-daygrid-day-number { color: #374151; text-decoration: none; }
-        .fc-tms .fc-daygrid-more-link { color: #2563eb; }
+        /* Admin-only markers on top of the shared calendar theme (ClassCalendarKit). */
         .fc-tms.is-dragging .fc-popover { display: none !important; }
-        /* Title is a clickable month/year quick-jump. */
-        .fc-tms .fc-toolbar-title { cursor: pointer; }
-        .fc-tms .fc-toolbar-title:hover { text-decoration: underline; }
-        .fc-tms .fc-toolbar-title::after { content: ' ▾'; font-size: 0.7em; opacity: 0.55; vertical-align: middle; }
         /* Make adjacent-month days clearly droppable (Google-style cross-month drop). */
         .fc-tms .fc-day-other .fc-daygrid-day-top { opacity: 0.75; }
+        /* Non-WSQ course: yellow left edge on the status chip. */
+        .fc-tms .tms-ev.tms-ev-nonwsq { border-left-color: #eab308 !important; border-left-width: 4px !important; }
 
         /* Pending-move preview block (translucent + dashed, non-interactive). */
         .fc-tms .fc-ghost-pending { opacity: 0.85; pointer-events: none; border-style: dashed !important; border-width: 2px !important;
-          background: repeating-linear-gradient(45deg, rgba(148,163,184,0.18), rgba(148,163,184,0.18) 5px, transparent 5px, transparent 10px) !important; }
+          background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.18), rgb(var(--c-muted) / 0.18) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-ghost-pending .fc-event-title { font-style: italic; }
 
         /* WSQ run-day with NO matching Google Calendar event — drift from the source of truth. */
-        .fc-tms .fc-gcal-unmatched { outline: 2px dashed #dc2626; outline-offset: 1px; }
+        .fc-tms .fc-gcal-unmatched { outline: 2px dashed rgb(var(--c-danger)); outline-offset: 1px; }
         .fc-tms .fc-gcal-unmatched .fc-event-title { font-weight: 600; }
 
         /* No-session run block (dashed grey all-day marker). */
-        .fc-tms .fc-nosession { border-style: dashed !important; opacity: 0.9;
-          background: repeating-linear-gradient(45deg, rgba(148,163,184,0.10), rgba(148,163,184,0.10) 5px, transparent 5px, transparent 10px) !important; }
+        .fc-tms .tms-ev.fc-nosession { border-style: dashed !important; border-color: rgb(var(--c-muted)) !important; color: rgb(var(--c-muted)) !important;
+          background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.10), rgb(var(--c-muted) / 0.10) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-nosession .fc-event-title { font-style: italic; }
-
-        /* Grid dark theme (scoped to the calendar container). Duplicate selectors
-           instead of :is() — styled-jsx is unreliable with :is() in some builds. */
-        [data-theme='dark'] .fc-tms, .dark .fc-tms {
-          --fc-border-color: #334155; --fc-page-bg-color: #1e293b; --fc-neutral-bg-color: #0f172a;
-          --fc-today-bg-color: rgba(59,130,246,0.14); --fc-list-event-hover-bg-color: #334155; color: #e5e7eb;
-        }
-        [data-theme='dark'] .fc-tms .fc-col-header-cell, .dark .fc-tms .fc-col-header-cell { background: #0f172a; }
-        [data-theme='dark'] .fc-tms .fc-col-header-cell-cushion, .dark .fc-tms .fc-col-header-cell-cushion { color: #e5e7eb; }
-        [data-theme='dark'] .fc-tms .fc-daygrid-day-number, .dark .fc-tms .fc-daygrid-day-number { color: #cbd5e1; }
-        [data-theme='dark'] .fc-tms .fc-toolbar-title, .dark .fc-tms .fc-toolbar-title { color: #f1f5f9; }
-        [data-theme='dark'] .fc-tms .fc-daygrid-more-link, .dark .fc-tms .fc-daygrid-more-link { color: #93c5fd; }
-
-        /* "+ N more" day popover — FullCalendar renders it OUTSIDE .fc-tms, so it
-           never inherits the dark --fc vars above. Target it globally + !important. */
-        [data-theme='dark'] .fc-popover, .dark .fc-popover { background: #1e293b !important; border-color: #334155 !important; color: #e5e7eb !important; box-shadow: 0 12px 28px rgba(0,0,0,0.55); }
-        [data-theme='dark'] .fc-popover .fc-popover-body, .dark .fc-popover .fc-popover-body { background: #1e293b !important; }
-        [data-theme='dark'] .fc-popover .fc-popover-header, .dark .fc-popover .fc-popover-header { background: #0f172a !important; }
-        [data-theme='dark'] .fc-popover .fc-popover-title, .dark .fc-popover .fc-popover-title { color: #f1f5f9 !important; }
-        [data-theme='dark'] .fc-popover .fc-icon, .dark .fc-popover .fc-icon { color: #e5e7eb !important; }
-        [data-theme='dark'] .fc-popover .fc-event-title, .dark .fc-popover .fc-event-title,
-        [data-theme='dark'] .fc-popover .fc-event-time, .dark .fc-popover .fc-event-time,
-        [data-theme='dark'] .fc-popover a, .dark .fc-popover a { color: #e5e7eb !important; }
       `}</style>
 
       {/* Filters — every facet NARROWS; an empty facet = no limit. "Show all" clears everything. */}
@@ -725,8 +688,7 @@ const InAppCalendar: React.FC = () => {
           <span className="text-xs text-muted">Status:</span>
           {STATUS_TABS.map((s) => (
             <button key={s} type="button" onClick={() => toggleStatus(s)}
-              className={`px-2 py-1 rounded-md text-xs font-medium border transition-colors ${enabledStatuses.has(s) ? 'bg-surface border-strong shadow-sm' : 'border-transparent opacity-50'}`}
-              style={enabledStatuses.has(s) ? { color: colorFor(s) } : undefined}>{s}</button>
+              className={`px-2 py-1 rounded-md text-xs font-medium border transition-colors ${enabledStatuses.has(s) ? classStatusClass(s) : 'border-default text-muted opacity-60'}`}>{s}</button>
           ))}
         </div>
         <div className="flex items-center gap-1" title="Show runs whose trainer carries a selected tag. 'None' = runs with no trainer.">
@@ -824,13 +786,13 @@ const InAppCalendar: React.FC = () => {
         {(loading || busy) && <span className="text-xs text-primary flex items-center gap-1"><span className="animate-spin rounded-full h-3 w-3 border-b-2 border-blue-500" /> {busy ? 'working…' : 'loading…'}</span>}
       </div>
 
-      <div className={`relative bg-surface rounded-lg border border-default p-3 fc-tms ${dragging ? 'is-dragging' : ''}`}
-        onClick={(e) => { if ((e.target as HTMLElement).closest('.fc-toolbar-title')) setPickerOpen((o) => !o); }}>
+      <CalendarCard className={`fc-tms ${dragging ? 'is-dragging' : ''}`}>
+        <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} />
         {/* Month/year quick-jump (click the title) */}
         {pickerOpen && (
           <>
             <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
-            <div className="absolute z-30 left-1/2 -translate-x-1/2 top-14 bg-surface border border-default rounded-lg shadow-xl p-3 flex items-center gap-2">
+            <div className="absolute z-30 left-3 top-14 bg-surface border border-default rounded-lg shadow-xl p-3 flex items-center gap-2">
               <select value={viewYM.m} onChange={(e) => jumpTo(viewYM.y, Number(e.target.value))} className={inputCls}>
                 {MONTHS.map((mn, i) => <option key={mn} value={i}>{mn}</option>)}
               </select>
@@ -844,9 +806,9 @@ const InAppCalendar: React.FC = () => {
         )}
         <FullCalendar
           ref={calRef}
+          {...CALENDAR_DEFAULTS}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
           initialView="dayGridMonth"
-          headerToolbar={{ left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek' }}
           events={allEvents}
           eventClick={handleEventClick}
           datesSet={handleDatesSet}
@@ -859,18 +821,11 @@ const InAppCalendar: React.FC = () => {
           eventDrop={handleRunDayDrop}
           drop={handleExternalDrop}
           eventReceive={(info) => info.event.remove()}
-          height="auto"
-          timeZone="local"
-          nowIndicator
-          fixedWeekCount={false}
-          showNonCurrentDates
-          dayMaxEvents={4}
-          eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hour12: false }}
         />
-      </div>
+      </CalendarCard>
       <p className="text-xs text-muted flex items-center gap-1">
         How to use this calendar
-        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). By default this shows <strong>every scheduled class</strong>: Confirmed (green), Pending (amber) and Cancelled (red). Each filter narrows the view; <strong>Show all</strong> shows everything. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
+        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). By default this shows <strong>every scheduled class</strong>: Confirmed (green), Pending (amber) and Cancelled (red); a <strong>yellow left edge</strong> marks a non-WSQ course. Each filter narrows the view; <strong>Show all</strong> shows everything. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
       </p>
       <p className="text-xs text-muted leading-relaxed">
         <span className="font-medium text-muted">Sync Google Calendar</span>: also move/remove the matching Google Calendar event when you apply a change (off = SSG/LMS only).{' '}
@@ -894,7 +849,7 @@ const InAppCalendar: React.FC = () => {
                 <p className="text-xs text-muted">
                   {eventModal.run.courseCode} · run {eventModal.run.courseRunId}
                   {eventModal.run.startDate ? ` · ${sgtDate(eventModal.run.startDate)}${eventModal.run.endDate ? ` – ${sgtDate(eventModal.run.endDate)}` : ''}` : ''}
-                  {' · '}<span style={{ color: colorFor(eventModal.run.classStatus) }}>{eventModal.run.classStatus}</span>
+                  {' · '}<span className={`${classStatusClass(eventModal.run.classStatus)} text-[11px] font-medium px-1.5 py-0.5 rounded-full border`}>{eventModal.run.classStatus}</span>
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

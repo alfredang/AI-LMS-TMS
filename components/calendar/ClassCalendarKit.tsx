@@ -1,0 +1,224 @@
+/**
+ * ClassCalendarKit — the one design system for the three class calendars
+ * (Learner Calendar, Trainer Calendar, Admin Calendar; user rule 2026-12-14:
+ * "make the design system of the 3 calendars consistent").
+ *
+ * Every calendar is a FullCalendar grid wrapped in `.tms-cal` and built from:
+ *   - <CalendarPageHeader>  calendar icon + page title (+ optional right side)
+ *   - <CalendarToolbar>     Prev / Today / Next, the period title, Month/Week/Day/List
+ *   - <CalendarTheme>       grid colours from the design tokens (light + dark)
+ *   - classEventClassNames  one event chip per class day, coloured by class status
+ *   - CALENDAR_DEFAULTS     en-GB dates, Monday first, 24-hour times, block events
+ *
+ * Calendar-specific behaviour (admin drag-and-drop, filters, popups) stays in each
+ * calendar; how a calendar LOOKS belongs here, so change it here only.
+ */
+import React from 'react';
+import type FullCalendar from '@fullcalendar/react';
+import enGbLocale from '@fullcalendar/core/locales/en-gb';
+import { Icon, IconName } from '@components/ui/Icon';
+
+// ── Views ────────────────────────────────────────────────────────────────────
+
+export type CalendarViewKey = 'month' | 'week' | 'day' | 'list';
+
+export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
+  month: { fc: 'dayGridMonth', label: 'Month' },
+  week: { fc: 'timeGridWeek', label: 'Week' },
+  day: { fc: 'timeGridDay', label: 'Day' },
+  list: { fc: 'listMonth', label: 'List' },
+};
+
+export const viewKeyOf = (fcView: string): CalendarViewKey =>
+  (Object.keys(CALENDAR_VIEWS) as CalendarViewKey[]).find((k) => CALENDAR_VIEWS[k].fc === fcView) || 'month';
+
+/** FullCalendar options every class calendar shares. */
+export const CALENDAR_DEFAULTS = {
+  headerToolbar: false as const,
+  locale: enGbLocale, // Singapore: day-month dates, Monday first
+  firstDay: 1,
+  height: 'auto' as const,
+  fixedWeekCount: false,
+  showNonCurrentDates: true,
+  dayMaxEvents: 4,
+  eventDisplay: 'block',
+  displayEventEnd: false,
+  eventTimeFormat: { hour: '2-digit' as const, minute: '2-digit' as const, hour12: false },
+  slotLabelFormat: { hour: '2-digit' as const, minute: '2-digit' as const, hour12: false },
+  slotMinTime: '07:00:00',
+  slotMaxTime: '23:00:00',
+  allDayText: 'All day',
+  nowIndicator: true,
+  timeZone: 'local',
+};
+
+// ── Event chips ──────────────────────────────────────────────────────────────
+
+/** Class status → chip colour class (Confirmed green, Pending amber, Cancelled red, other blue). */
+export function classStatusClass(status: string | null | undefined): string {
+  const s = (status || '').trim().toLowerCase();
+  if (s === 'confirmed') return 'tms-ev-confirmed';
+  if (s === 'pending') return 'tms-ev-pending';
+  if (s === 'cancelled') return 'tms-ev-cancelled';
+  return 'tms-ev-other';
+}
+
+/** classNames for a class-day event. `extra` adds calendar-specific markers. */
+export const classEventClassNames = (status: string | null | undefined, ...extra: string[]): string[] =>
+  ['tms-ev', classStatusClass(status), ...extra.filter(Boolean)];
+
+/** The chip label every calendar uses: "<run ID> · <course title>". */
+export const classEventTitle = (courseRunId: string, courseTitle: string, suffix = ''): string =>
+  `${courseRunId} · ${courseTitle}${suffix}`;
+
+/** Free-text session times ("9:30 am", "09:30", "09:30:00") → "HH:mm", or '' when unreadable. */
+export function to24h(t?: string | null): string {
+  if (!t) return '';
+  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?$/i);
+  if (!m) return '';
+  let h = parseInt(m[1], 10);
+  const ap = m[3]?.toLowerCase();
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+}
+
+// ── Header + toolbar ─────────────────────────────────────────────────────────
+
+export const CalendarPageHeader: React.FC<{ title: string; loading?: boolean; right?: React.ReactNode }> = ({ title, loading, right }) => (
+  <div className="flex items-center justify-between gap-3 flex-wrap">
+    <div className="flex items-center gap-2">
+      <Icon name={IconName.Calendar} className="w-6 h-6 text-primary" />
+      <h1 className="page-title">{title}</h1>
+      {loading && <span className="ml-2 animate-spin rounded-full h-4 w-4 border-b-2 border-primary" aria-label="Loading" />}
+    </div>
+    {right}
+  </div>
+);
+
+/** Segmented control in the shared style (also used for Admin's Calendar / Google Calendar switch). */
+export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="tabs">
+      {options.map((o) => (
+        <button key={o.key} type="button" onClick={() => onChange(o.key)} className={`tab ${value === o.key ? 'tab-active' : ''}`}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+
+interface CalendarToolbarProps {
+  calRef: React.RefObject<FullCalendar | null>;
+  title: string;
+  view: CalendarViewKey;
+  /** Click on the period title (Admin: month/year quick-jump). */
+  onTitleClick?: () => void;
+  views?: CalendarViewKey[];
+}
+
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['month', 'week', 'day', 'list'] }) => {
+  const api = () => calRef.current?.getApi();
+  return (
+    <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={() => api()?.prev()} className="btn btn-secondary btn-sm" aria-label="Previous">← Prev</button>
+        <button type="button" onClick={() => api()?.today()} className="btn btn-secondary btn-sm">Today</button>
+        <button type="button" onClick={() => api()?.next()} className="btn btn-secondary btn-sm" aria-label="Next">Next →</button>
+        {onTitleClick ? (
+          <button type="button" onClick={onTitleClick} className="ml-2 text-lg font-bold text-on-surface hover:underline" title="Jump to a month">
+            {title} <span className="text-xs text-muted align-middle">▾</span>
+          </button>
+        ) : (
+          <h2 className="ml-2 text-lg font-bold text-on-surface">{title}</h2>
+        )}
+      </div>
+      <Segmented
+        value={view}
+        options={views.map((k) => ({ key: k, label: CALENDAR_VIEWS[k].label }))}
+        onChange={(k) => api()?.changeView(CALENDAR_VIEWS[k].fc)}
+      />
+    </div>
+  );
+};
+
+// ── Grid theme ───────────────────────────────────────────────────────────────
+
+/**
+ * FullCalendar themed from the design tokens (styles/globals.css), so light and
+ * dark follow the app theme with no per-calendar colours. The "+N more" popover
+ * renders outside `.tms-cal`, so it is themed globally.
+ */
+export const CalendarTheme: React.FC = () => (
+  <style jsx global>{`
+    .tms-cal {
+      --fc-border-color: rgb(var(--c-border));
+      --fc-page-bg-color: rgb(var(--c-surface));
+      --fc-neutral-bg-color: rgb(var(--c-surface-elevated));
+      --fc-today-bg-color: rgb(var(--c-primary) / 0.07);
+      --fc-list-event-hover-bg-color: rgb(var(--c-surface-hover));
+      --fc-now-indicator-color: rgb(var(--c-danger));
+      color: rgb(var(--c-text));
+      font-size: 0.875rem;
+    }
+    .tms-cal .fc-scrollgrid { border-radius: 0.5rem; overflow: hidden; }
+    .tms-cal .fc-col-header-cell { background: rgb(var(--c-surface-elevated)); }
+    .tms-cal .fc-col-header-cell-cushion {
+      color: rgb(var(--c-muted)); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.05em;
+      text-transform: uppercase; text-decoration: none; padding: 8px 4px;
+    }
+    .tms-cal .fc-daygrid-day-frame { min-height: 104px; }
+    .tms-cal .fc-daygrid-day-top { flex-direction: row; }
+    .tms-cal .fc-daygrid-day-number {
+      color: rgb(var(--c-text)); text-decoration: none; font-size: 0.8125rem;
+      min-width: 1.6rem; height: 1.6rem; margin: 4px; padding: 0 6px;
+      display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px;
+    }
+    .tms-cal .fc-day-other .fc-daygrid-day-number { color: rgb(var(--c-muted)); }
+    .tms-cal .fc-day-other { background: rgb(var(--c-surface-elevated) / 0.6); }
+    .tms-cal .fc-day-today { background: rgb(var(--c-primary) / 0.07) !important; }
+    .tms-cal .fc-day-today .fc-daygrid-day-number { background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); font-weight: 700; }
+    .tms-cal .fc-daygrid-more-link { color: rgb(var(--c-primary-text)); font-size: 0.75rem; font-weight: 500; }
+    .tms-cal .fc-timegrid-slot-label-cushion, .tms-cal .fc-timegrid-axis-cushion { color: rgb(var(--c-muted)); font-size: 0.75rem; }
+    .tms-cal .fc-list-day-cushion { background: rgb(var(--c-surface-elevated)) !important; }
+    .tms-cal .fc-list-day-text, .tms-cal .fc-list-day-side-text { color: rgb(var(--c-text)); text-decoration: none; font-weight: 600; }
+    .tms-cal .fc-list-event td { color: rgb(var(--c-text)); }
+    .tms-cal .fc-list-empty { background: rgb(var(--c-surface)); color: rgb(var(--c-muted)); }
+
+    /* One chip per class day, coloured by class status. */
+    .tms-cal .fc-daygrid-event.tms-ev, .tms-cal .fc-timegrid-event.tms-ev, .fc-popover .fc-daygrid-event.tms-ev {
+      border-width: 1px 1px 1px 3px; border-style: solid; border-radius: 4px;
+      padding: 1px 4px; margin-top: 2px; font-size: 0.75rem; line-height: 1.35; cursor: pointer;
+    }
+    .tms-ev .fc-event-main { color: inherit !important; }
+    .tms-ev .fc-event-main-frame { display: flex; min-width: 0; }
+    .tms-ev .fc-event-time { font-weight: 600; margin-right: 4px; flex: none; overflow: visible; }
+    .tms-ev .fc-event-title-container { min-width: 0; flex: 1 1 auto; }
+    .tms-ev .fc-event-title { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tms-cal .fc-timegrid-event.tms-ev .fc-event-main-frame { flex-direction: column; }
+    .tms-cal .fc-timegrid-event.tms-ev .fc-event-title { white-space: normal; }
+    .tms-ev-confirmed { background: rgb(var(--c-success-bg)) !important; border-color: rgb(var(--c-success)) !important; color: rgb(var(--c-success)) !important; }
+    .tms-ev-pending   { background: rgb(var(--c-warning-bg)) !important; border-color: rgb(var(--c-warning)) !important; color: rgb(var(--c-warning)) !important; }
+    .tms-ev-cancelled { background: rgb(var(--c-danger-bg)) !important;  border-color: rgb(var(--c-danger)) !important;  color: rgb(var(--c-danger)) !important; }
+    .tms-ev-other     { background: rgb(var(--c-info-bg)) !important;    border-color: rgb(var(--c-info)) !important;    color: rgb(var(--c-info)) !important; }
+    .tms-cal .tms-ev:hover { filter: brightness(0.97); }
+    /* List view: a status dot instead of a filled chip. */
+    .tms-cal .fc-list-event.tms-ev { background: transparent !important; color: rgb(var(--c-text)) !important; }
+    .tms-cal .fc-list-event.tms-ev-confirmed .fc-list-event-dot { border-color: rgb(var(--c-success)); }
+    .tms-cal .fc-list-event.tms-ev-pending .fc-list-event-dot { border-color: rgb(var(--c-warning)); }
+    .tms-cal .fc-list-event.tms-ev-cancelled .fc-list-event-dot { border-color: rgb(var(--c-danger)); }
+    .tms-cal .fc-list-event.tms-ev-other .fc-list-event-dot { border-color: rgb(var(--c-info)); }
+
+    /* "+N more" popover (rendered outside .tms-cal). */
+    .fc-popover { background: rgb(var(--c-surface)) !important; border-color: rgb(var(--c-border)) !important; color: rgb(var(--c-text)) !important; border-radius: 0.5rem; overflow: hidden; box-shadow: 0 12px 28px rgb(0 0 0 / 0.18); }
+    .fc-popover .fc-popover-header { background: rgb(var(--c-surface-elevated)) !important; color: rgb(var(--c-text)) !important; }
+    .fc-popover .fc-popover-body { background: rgb(var(--c-surface)) !important; }
+    .fc-popover .fc-icon { color: rgb(var(--c-muted)) !important; }
+  `}</style>
+);
+
+/** Card that holds the grid: same surface, border and padding on every calendar. */
+export const CalendarCard: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ className = '', children, ...rest }) => (
+  <div className={`tms-cal relative bg-surface rounded-lg border border-default p-3 ${className}`} {...rest}>
+    {children}
+  </div>
+);

@@ -105,7 +105,7 @@
   "components/LearnerGrantCalculatorView.tsx": 2,
   "components/LoginScreen.tsx": 167,
   "components/MultiRoleProfileCard.tsx": 10,
-  "components/MyCalendarView.tsx": 28,
+  "components/MyCalendarView.tsx": 1,
   "components/NavBox.tsx": 2,
   "components/payroll/BillListView.tsx": 15,
   "components/payroll/ManualClassDialog.tsx": 8,
