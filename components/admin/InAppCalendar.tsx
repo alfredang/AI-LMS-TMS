@@ -24,6 +24,7 @@ import { HelpTip } from '@components/ui/HelpTip';
 import type { EventClickArg, EventInput, DatesSetArg } from '@fullcalendar/core';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
+import { trainerClashes } from '@/lib/trainers/trainerClashOverlap';
 import { AdminPage } from '@app-types/index';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import SessionRescheduleModal from './SessionRescheduleModal';
@@ -271,6 +272,20 @@ const InAppCalendar: React.FC = () => {
     [calendarRows, isGcalUnmatched]
   );
 
+  // A trainer teaches one class at a time (user rule, 2026-12-14): class days whose
+  // assigned trainer has another class at overlapping times that day are marked
+  // (red dashed chip, "Clash" line). Cancelled classes never count.
+  const clashes = useMemo(() => trainerClashes(calendarRows
+    .filter((r) => !r.noSessions && r.classStatus !== 'Cancelled')
+    .map((r) => ({
+      key: `${r.courseRunUuid}|${r.sessionDate}`,
+      runId: r.courseRunId,
+      date: r.sessionDate,
+      startTime: to24h(r.startTime) || '',
+      endTime: to24h(r.endTime) || '',
+      trainers: assignedTrainersOf(r.taggedTrainers).map((x) => (x.email || x.name || '').trim().toLowerCase()).filter(Boolean),
+    }))), [calendarRows]);
+
   const allEvents = useMemo<EventInput[]>(() => {
     const q = search.trim().toLowerCase();
     // Each facet NARROWS; an empty facet imposes no constraint. A run shows iff it passes all.
@@ -287,7 +302,8 @@ const InAppCalendar: React.FC = () => {
       .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
       .map((r) => {
         const assigned = assignedTrainersOf(r.taggedTrainers).map((x) => x.name).filter(Boolean);
-        const subtitle = assigned.length ? assigned.join(', ') : 'No trainer assigned';
+        const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
+        const subtitle = `${clashWith ? `⚠ Clash with run ${clashWith.join(', ')} · ` : ''}${assigned.length ? assigned.join(', ') : 'No trainer assigned'}`;
         const t = to24h(r.startTime);
         const te = to24h(r.endTime);
         if (r.noSessions) {
@@ -307,7 +323,7 @@ const InAppCalendar: React.FC = () => {
           start: t ? `${r.sessionDate}T${t}` : r.sessionDate,
           end: te ? `${r.sessionDate}T${te}` : undefined,
           allDay: !t,
-          classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : ''),
+          classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : '', clashWith ? 'tms-ev-clash' : ''),
           extendedProps: { kind: 'runDay', ...r, subtitle },
         } as EventInput;
       });
@@ -327,7 +343,7 @@ const InAppCalendar: React.FC = () => {
       } as EventInput);
     }
     return evs;
-  }, [calendarRows, enabledStatuses, trainerAssign, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched]);
+  }, [calendarRows, enabledStatuses, trainerAssign, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched, clashes]);
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {

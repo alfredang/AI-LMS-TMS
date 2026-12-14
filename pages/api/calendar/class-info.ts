@@ -5,21 +5,26 @@ import { isAssignedTrainer, isStaff } from '../../../lib/auth/courseRunAccess';
 import { classMemberSql } from '../../../lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
+import { getModeLabel } from '../../../lib/ssg/sessionEditHelpers';
 
 /**
  * GET /api/calendar/class-info?courseRunUuid=<course_run.id>
  *
- * The Trainer Calendar's class popup (user request, 2026-12-14): the course and
- * class facts, the class's trainers and its learners (name, enrolment ID, status,
- * contact, email). Learners follow classMemberSql, the one "who is in this class"
- * rule; enrolment ID and phone fall back to the learner's SSG enrolment record for
- * the run, as on the Admin Calendar.
+ * The Trainer and Learner Calendar popups (user requests, 2026-12-14): the course
+ * and class facts, the class's trainers, its sessions, and (trainers and staff
+ * only) its learners (name, enrolment ID, status, contact, email). Learners follow
+ * classMemberSql, the one "who is in this class" rule; enrolment ID and phone fall
+ * back to the learner's SSG enrolment record for the run, as on the Admin Calendar.
  *
- * Trainer-scoped: a trainer may open only a class they are assigned to (course_run
- * trainer columns, the course_run_trainer junction, or a per-session trainer, the
- * same ways /api/calendar/my-events finds their classes). Staff may open any. It
- * returns no payment, grant, claim, NRIC or date-of-birth data
- * (those stay on the staff-only /api/admin/class-details).
+ * Who may open a class:
+ *   - staff: any class, everything;
+ *   - a trainer assigned to it (course_run trainer columns, the course_run_trainer
+ *     junction, or a per-session trainer, the same ways /api/calendar/my-events
+ *     finds their classes): everything;
+ *   - a learner who is a member of it (classMemberSql): the facts, the trainers'
+ *     names and the sessions, never the other learners or the trainers' emails.
+ * It returns no payment, grant, claim, NRIC or date-of-birth data (those stay on
+ * the staff-only /api/admin/class-details).
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +37,21 @@ async function isSessionTrainer(userId: string, runUuid: string): Promise<boolea
   return (r.rowCount ?? 0) > 0;
 }
 
+async function isClassMember(userId: string, runUuid: string): Promise<boolean> {
+  await ensureClassMembershipTables();
+  const r = await pool.query(
+    `SELECT 1 FROM enrollment e
+      WHERE e.course_run_id::text = $2 AND e.user_id::text = $1 AND ${classMemberSql('e')}
+      LIMIT 1`,
+    [userId, runUuid]
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** course_session.start_date is compact YYYYMMDD text. */
+const compactToIso = (v: string | null): string =>
+  v && /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : (v || '');
+
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -42,11 +62,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   const user = (req as AuthedApiRequest).authUser!;
+  let view: 'full' | 'learner' = 'full';
   if (!isStaff(user)) {
-    const allowed = user.roles.has('trainer')
+    const asTrainer = user.roles.has('trainer')
       && ((await isAssignedTrainer(user.id, runUuid)) || (await isSessionTrainer(user.id, runUuid)));
-    if (!allowed) {
-      return res.status(403).json({ success: false, error: 'You are not an assigned trainer of this class' });
+    if (!asTrainer) {
+      if (!(await isClassMember(user.id, runUuid))) {
+        return res.status(403).json({ success: false, error: 'You are not a trainer or learner of this class' });
+      }
+      view = 'learner';
     }
   }
 
@@ -79,8 +103,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ? trainersRes.rows.map((t) => ({ name: t.trainer_name, email: t.trainer_email || null }))
       : (run.assigned_trainer_name ? [{ name: run.assigned_trainer_name, email: null }] : []);
 
+    const sessionsRes = await pool.query(
+      `SELECT start_date, start_time, end_time, mode_of_training, title
+         FROM course_session
+        WHERE course_run_id::text = $1 AND deleted = false
+          AND start_date IS NOT NULL AND start_date <> ''
+        ORDER BY start_date, start_time`,
+      [runUuid]
+    );
+    const sessions = sessionsRes.rows.map((r) => ({
+      date: compactToIso(r.start_date),
+      startTime: r.start_time || '',
+      endTime: r.end_time || '',
+      modeOfTraining: r.mode_of_training ? getModeLabel(r.mode_of_training).replace(/^\d+\s*-\s*/, '') : '',
+      title: r.title || '',
+    }));
+
     await ensureClassMembershipTables();
-    const learnersRes = await pool.query(
+    const learnersRes = view === 'learner' ? { rows: [] as any[] } : await pool.query(
       `SELECT DISTINCT ON (au.id)
               au.full_name AS learner_name,
               au.email AS learner_email,
@@ -146,7 +186,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         classType: run.class_type,
         venue: isVirtual ? 'Online' : (formatClassVenue(run, await getTenantDefaultClassVenue()) || null),
         virtualMeetingLink: run.virtual_meeting_link || null,
-        trainers,
+        // A learner sees the trainers' names only.
+        trainers: view === 'learner' ? trainers.map((t) => ({ name: t.name, email: null })) : trainers,
+        sessions,
         learners,
       },
     });

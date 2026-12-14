@@ -18,6 +18,7 @@
 import { google } from 'googleapis';
 import pool from './db';
 import { runHasLearnersSql } from './class/confirmedClassRule';
+import { findTrainerClashes, trainerClashMessage } from './trainers/trainerClashRule';
 import { invitationAccess } from './mmsSync/accessContext';
 import { normalOperationsEnabled } from './mmsSync/operationPolicy';
 import { accessInstruction } from './mmsSync/accessPolicy';
@@ -63,6 +64,7 @@ export type TrainerInvitationSendStatus =
   | 'skipped_all_invited'
   | 'skipped_already_assigned'
   | 'skipped_no_email'
+  | 'skipped_trainer_clash'
   | 'skipped_already_pending'
   | 'skipped_class_not_found'
   | 'skipped_paused'
@@ -403,6 +405,12 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — no app_user/email on file`);
         continue;
       }
+      // A trainer teaches one class at a time (user rule, 2026-12-14): never invite
+      // a trainer who already teaches a class at the same time.
+      if ((await findTrainerClashes(courseRunUuid, { id: resolved.id, email: resolved.email })).length > 0) {
+        console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — already teaches a class at the same time`);
+        continue;
+      }
       nextTrainerName = name;
       trainer = resolved;
       break;
@@ -416,6 +424,21 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
       courseRunUuid,
       message: 'All approved trainers already invited, declined, assigned, or missing from user table',
     };
+  }
+
+  // A manually chosen trainer (override) who already teaches at the same time is
+  // not invited either; the auto-escalation above already walks past them.
+  if (trainer?.email && overrideTrainerName?.trim()) {
+    const clashes = await findTrainerClashes(courseRunUuid, { id: trainer.id, email: trainer.email });
+    if (clashes.length > 0) {
+      return {
+        ...baseResult,
+        status: 'skipped_trainer_clash',
+        courseRunUuid,
+        trainerName: nextTrainerName,
+        message: trainerClashMessage(nextTrainerName, clashes),
+      };
+    }
   }
 
   if (!trainer?.email) {

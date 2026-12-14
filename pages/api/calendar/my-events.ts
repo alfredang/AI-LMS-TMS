@@ -116,6 +116,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         FROM course_run cr
         JOIN my_run_ids mri ON mri.run_id = cr.id
         JOIN course c ON c.id = cr.course_id
+        -- A deleted run never shows, whatever its stored status.
+        WHERE COALESCE(cr.is_deleted, false) = false
       ),
       day_agg AS (
         SELECT

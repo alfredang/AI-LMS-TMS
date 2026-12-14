@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { findTrainerClashes, trainerClashMessage } from '../../../lib/trainers/trainerClashRule';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureTpgTrainerColumns } from '@/lib/trainerInvitations';
@@ -164,6 +165,13 @@ async function handler(
         resolvedTrainerId = newUserId;
         console.log(`✅ Created trainer account: ${trainerEmail} (${newUserId})`);
       }
+    }
+
+    // A trainer teaches one class at a time (user rule, 2026-12-14): refuse a
+    // trainer who already teaches a class whose sessions overlap this one's.
+    const clashes = await findTrainerClashes(courseRunUuid, { id: resolvedTrainerId, email: trainerEmail || null });
+    if (clashes.length > 0) {
+      return res.status(409).json({ success: false, error: trainerClashMessage(trainerName, clashes) });
     }
 
     // ── Backfill: migrate existing legacy trainer into junction table if not already there ──

@@ -252,6 +252,8 @@ export const CalendarTheme: React.FC = () => (
     .tms-ev-pending   { background: rgb(var(--c-warning-bg)) !important; border-color: rgb(var(--c-warning)) !important; color: rgb(var(--c-warning)) !important; }
     .tms-ev-cancelled { background: rgb(var(--c-danger-bg)) !important;  border-color: rgb(var(--c-danger)) !important;  color: rgb(var(--c-danger)) !important; }
     .tms-ev-other     { background: rgb(var(--c-info-bg)) !important;    border-color: rgb(var(--c-info)) !important;    color: rgb(var(--c-info)) !important; }
+    /* Trainer clash (user rule 2026-12-14): the trainer has another class at the same time. */
+    .tms-ev-clash { box-shadow: inset 4px 0 0 rgb(var(--c-danger)); outline: 2px dashed rgb(var(--c-danger)); outline-offset: -1px; }
     .tms-cal .tms-ev:hover { filter: brightness(0.97); }
     /* List view: a status dot instead of a filled chip. */
     .tms-cal .fc-list-event.tms-ev { background: transparent !important; color: rgb(var(--c-text)) !important; }

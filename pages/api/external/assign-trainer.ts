@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { TrainerClashError } from '../../../lib/trainers/trainerClashRule';
 import pool from '../../../lib/db';
 import { clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { assignTrainerToRun } from '../../../lib/trainers/assignTrainerToRun';
@@ -114,6 +115,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return await handleUnassign({ runUuid, emailNorm, syncTpg, syncCalendar, notes, res });
     }
   } catch (err: any) {
+    if (err instanceof TrainerClashError) {
+      return res.status(409).json({ success: false, error: err.message, clashes: err.clashes });
+    }
     console.error('[external/assign-trainer] error:', err);
     return res.status(500).json({ success: false, error: err?.message || 'Unexpected error' });
   }

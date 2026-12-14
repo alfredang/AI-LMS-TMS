@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { findTrainerClashes } from '../../../../lib/trainers/trainerClashRule';
 import { google } from 'googleapis';
 import pool from '@lib/db';
 import {
@@ -241,6 +242,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     //   3. another accepted invitation
     // A successful accept below overwrites the scalar with the accepting trainer.
     if (action === 'accept') {
+      // A trainer teaches one class at a time (user rule, 2026-12-14): an accept for a
+      // class that clashes with one this trainer already teaches is refused, and the
+      // invitation is declined so the cycle moves on to the next trainer.
+      const clashes = await findTrainerClashes(invitation.course_run_id, { id: invitation.trainer_id || null, email: invitation.trainer_email || null });
+      if (clashes.length > 0) {
+        await pool.query(
+          `UPDATE trainer_invitation SET status = 'declined', responded_at = NOW(), updated_at = NOW() WHERE id = $1`,
+          [invitation.id]
+        );
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(renderPage(
+          'Class at the Same Time',
+          `Thank you, ${invitation.trainer_name}. You already teach a class at the same time (${clashes.slice(0, 2).map((c) => `course run ${c.courseRunId} on ${c.date}, ${c.startTime}–${c.endTime}`).join('; ')}), so this class cannot be assigned to you. We will offer it to another trainer.`,
+          'gray'
+        ));
+      }
+
       // Check junction table for any assigned trainer (not this trainer)
       const junctionAssigned = await pool.query(
         `SELECT trainer_name, trainer_email FROM course_run_trainer

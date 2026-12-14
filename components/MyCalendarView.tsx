@@ -6,13 +6,15 @@
  * runs; learner: classes they are a member of), past, current and upcoming, one
  * chip per (course run, session day). Data: /api/calendar/my-events (rule:
  * lib/calendar/myCalendarRule.ts). Clicking a day opens a details popup for that
- * day: course code and title, course run ID, time, mode of training, venue and the
- * Google Meet link. On the Trainer Calendar, clicking a class (its chip, or its row
- * in the day popup) opens the class popup: course and class facts, trainers, the
+ * day: for each class, the course code and title, course run ID, time, mode of
+ * training, venue, Google Meet link, trainers, sessions, (Trainer Calendar) learners
+ * and Go to Class. On the Trainer Calendar, clicking a class chip opens the class popup: course and class facts, trainers, the
  * learner table (/api/calendar/class-info) and a Go to Class button that opens the
  * class page, as from My Classes (user request, 2026-12-14). The Learner Calendar
- * keeps the day popup for both clicks, with a Go to Class button on each class
- * that opens the learner's class page (user request, 2026-12-14).
+ * keeps the day popup for both clicks, with each class's trainers, its sessions
+ * and a Go to Class button that opens the learner's class page (user requests,
+ * 2026-12-14). Both popups read /api/calendar/class-info, which gives a learner the
+ * trainers' names and the sessions but never the other learners.
  *
  * Looks the same as the Admin Calendar: both are built from
  * components/calendar/ClassCalendarKit (header, toolbar, grid theme, event chips).
@@ -32,6 +34,7 @@ import type { DatesSetArg, EventClickArg, EventInput } from '@fullcalendar/core'
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
 import { courseService } from '@lib/services/courseService';
+import { trainerClashes } from '@lib/trainers/trainerClashOverlap';
 import type { Course } from '@app-types/index';
 import {
   type MyClassEvent,
@@ -89,7 +92,15 @@ const ClassFacts: React.FC<{ ev: MyClassEvent }> = ({ ev }) => {
   );
 };
 
-/** /api/calendar/class-info: one class for the Trainer Calendar's class popup. */
+interface ClassSession {
+  date: string; // YYYY-MM-DD
+  startTime: string;
+  endTime: string;
+  modeOfTraining: string;
+  title: string;
+}
+
+/** /api/calendar/class-info: one class for the calendar popups. */
 interface ClassInfo {
   courseRunUuid: string;
   courseRunId: string;
@@ -103,6 +114,7 @@ interface ClassInfo {
   venue: string | null;
   virtualMeetingLink: string | null;
   trainers: Array<{ name: string; email: string | null }>;
+  sessions: ClassSession[];
   learners: Array<{ name: string; email: string; enrolmentId: string; enrolmentStatus: string; phone: string }>;
 }
 
@@ -118,6 +130,91 @@ const dayLine = (ev: MyClassEvent): string =>
   `Day ${ev.dayNumber}/${ev.totalDays}`
   + (to24h(ev.startTime) ? ` · ${to24h(ev.startTime)}–${to24h(ev.endTime)}` : '')
   + (ev.sessionCount > 1 ? ` · ${ev.sessionCount} sessions` : '');
+
+/** The class's sessions, one row each, the clicked day's rows highlighted. */
+const SessionsTable: React.FC<{ sessions: ClassSession[]; highlightDate: string }> = ({ sessions, highlightDate }) => {
+  if (sessions.length === 0) return <p className="text-xs text-muted">No sessions added yet.</p>;
+  const days = Array.from(new Set(sessions.map((x) => x.date)));
+  return (
+    <div className="overflow-auto max-h-56 border border-default rounded-md">
+      <table className="table w-full text-xs">
+        <thead>
+          <tr>
+            <th className="text-left px-2 py-1.5">Day</th>
+            <th className="text-left px-2 py-1.5">Date</th>
+            <th className="text-left px-2 py-1.5">Time</th>
+            <th className="text-left px-2 py-1.5">Mode</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sessions.map((x, i) => {
+            const today = x.date === highlightDate;
+            return (
+              <tr key={`${x.date}|${x.startTime}|${i}`} className={`border-t border-default ${today ? 'bg-primary/10 font-medium' : ''}`}>
+                <td className="px-2 py-1.5 text-muted">{days.indexOf(x.date) + 1}</td>
+                <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
+                  {new Date(`${x.date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}
+                </td>
+                <td className="px-2 py-1.5 text-on-surface whitespace-nowrap">
+                  {to24h(x.startTime) ? `${to24h(x.startTime)}–${to24h(x.endTime)}` : '—'}
+                </td>
+                <td className="px-2 py-1.5 text-on-surface-secondary">{x.modeOfTraining || '—'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+/** The class's learners (trainers and staff only): name, enrolment ID, status, tel, email. */
+const LearnersTable: React.FC<{ learners: ClassInfo['learners'] }> = ({ learners }) => (
+  <div className="overflow-x-auto border border-default rounded-md">
+    <table className="table w-full text-xs">
+      <thead>
+        <tr>
+          <th className="text-left px-2 py-1.5">#</th>
+          <th className="text-left px-2 py-1.5">Name</th>
+          <th className="text-left px-2 py-1.5">Enrolment ID</th>
+          <th className="text-left px-2 py-1.5">Status</th>
+          <th className="text-left px-2 py-1.5">Tel</th>
+          <th className="text-left px-2 py-1.5">Email</th>
+        </tr>
+      </thead>
+      <tbody>
+        {learners.map((l, i) => (
+          <tr key={`${l.email}|${i}`} className="border-t border-default">
+            <td className="px-2 py-1.5 text-muted">{i + 1}</td>
+            <td className="px-2 py-1.5 text-on-surface">{l.name || '—'}</td>
+            <td className="px-2 py-1.5 font-mono text-on-surface-secondary">{l.enrolmentId || '—'}</td>
+            <td className="px-2 py-1.5 text-on-surface-secondary">{l.enrolmentStatus || '—'}</td>
+            <td className="px-2 py-1.5 text-on-surface-secondary whitespace-nowrap">
+              {l.phone ? <a href={`tel:${l.phone.replace(/\s+/g, '')}`} className="hover:underline">{l.phone}</a> : '—'}
+            </td>
+            <td className="px-2 py-1.5 break-all">
+              {l.email ? <a href={`mailto:${l.email}`} className="text-primary hover:underline">{l.email}</a> : '—'}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
+
+/** Red note on a class day that clashes with another of the trainer's classes. */
+const ClashNote: React.FC<{ runIds: string[] | undefined }> = ({ runIds }) =>
+  runIds && runIds.length ? (
+    <p className="mt-1.5 text-xs text-danger bg-danger-bg border border-danger rounded px-2 py-1">
+      ⚠ Clash: you have another class at the same time (run {runIds.join(', run ')}). A trainer teaches one class at a time; ask the admin to reassign one of them.
+    </p>
+  ) : null;
+
+/** Trainer names of a class, or a plain note when it has none. */
+const trainerNames = (info: ClassInfo | undefined | null): React.ReactNode =>
+  !info ? <span className="text-muted">…</span>
+    : info.trainers.length ? info.trainers.map((t) => t.name).join(', ')
+    : <span className="text-muted">No trainer assigned</span>;
 
 interface MyCalendarViewProps {
   role: 'trainer' | 'learner';
@@ -144,6 +241,8 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
   const [goingToClass, setGoingToClass] = useState<string | null>(null);
   const [goToClassError, setGoToClassError] = useState<{ runUuid: string; message: string } | null>(null);
   const classInfoReq = useRef(0);
+  // Learner Calendar: class-info per run for the day popup (trainers, sessions).
+  const [infoByRun, setInfoByRun] = useState<Record<string, ClassInfo | 'error'>>({});
 
   const handleDatesSet = useCallback((arg: DatesSetArg) => {
     // FullCalendar's end is exclusive; the API takes an inclusive end date.
@@ -190,6 +289,18 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
     return map;
   }, [events]);
 
+  // Trainer Calendar: the trainer's own classes that meet at the same time on one
+  // day (user rule, 2026-12-14: a trainer teaches one class at a time), keyed
+  // `${runUuid}|${date}` → the other run IDs.
+  const clashes = useMemo(() => (role !== 'trainer' ? new Map<string, string[]>() : trainerClashes(events.map((ev) => ({
+    key: `${ev.courseRunUuid}|${ev.date}`,
+    runId: ev.courseRunId,
+    date: ev.date,
+    startTime: to24h(ev.startTime) || '',
+    endTime: to24h(ev.endTime) || '',
+    trainers: ['me'],
+  })))), [role, events]);
+
   const fcEvents = useMemo<EventInput[]>(() => events.map((ev) => {
     const t = to24h(ev.startTime);
     const te = to24h(ev.endTime);
@@ -199,10 +310,10 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
       start: t ? `${ev.date}T${t}` : ev.date,
       end: t && te ? `${ev.date}T${te}` : undefined,
       allDay: !t,
-      classNames: classEventClassNames(ev.classStatus),
+      classNames: classEventClassNames(ev.classStatus, clashes.has(`${ev.courseRunUuid}|${ev.date}`) ? 'tms-ev-clash' : ''),
       extendedProps: { date: ev.date, ev },
     };
-  }), [events]);
+  }), [events, clashes]);
 
   const openClass = useCallback((ev: MyClassEvent) => {
     const req = ++classInfoReq.current;
@@ -265,6 +376,18 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
 
   const modalEvents = dayModal ? (eventsByDate.get(dayModal) || []) : [];
 
+  useEffect(() => {
+    if (!dayModal) return;
+    for (const ev of eventsByDate.get(dayModal) || []) {
+      const id = ev.courseRunUuid;
+      if (infoByRun[id]) continue;
+      fetch(getApiUrl(`/api/calendar/class-info?courseRunUuid=${encodeURIComponent(id)}`))
+        .then((r) => r.json())
+        .then((d) => setInfoByRun((prev) => ({ ...prev, [id]: d?.success ? (d.data as ClassInfo) : 'error' })))
+        .catch(() => setInfoByRun((prev) => ({ ...prev, [id]: 'error' })));
+    }
+  }, [role, dayModal, eventsByDate, infoByRun]);
+
   return (
     <div className="space-y-4">
       <CalendarTheme />
@@ -288,7 +411,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
       {/* Day details popup */}
       {dayModal && (
         <div className={BACKDROP} onClick={() => setDayModal(null)}>
-          <div className="bg-surface rounded-lg shadow-xl w-full max-w-lg border border-default max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+          <div className={`bg-surface rounded-lg shadow-xl w-full max-w-3xl border border-default max-h-[85vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
             <div className="px-4 py-3 border-b border-default flex items-center justify-between gap-3">
               <h3 className="text-base font-semibold text-on-surface">
                 {new Date(dayModal + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
@@ -300,10 +423,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
             ) : (
               <ul className="divide-y divide-default">
                 {modalEvents.map((ev) => (
-                  <li key={`${ev.courseRunUuid}|${ev.date}`}
-                    className={`px-4 py-3 ${role === 'trainer' ? 'cursor-pointer hover:bg-surface-hover' : ''}`}
-                    onClick={role === 'trainer' ? () => openClass(ev) : undefined}
-                    title={role === 'trainer' ? 'Show the class details and learners' : undefined}>
+                  <li key={`${ev.courseRunUuid}|${ev.date}`} className="px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <p className="text-sm font-medium text-on-surface">{ev.courseCode} · {ev.courseTitle}</p>
                       <StatusPill status={ev.classStatus} />
@@ -312,8 +432,33 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                       {dayLine(ev)}
                       {` · Run ${ev.courseRunId}`}
                     </p>
+                    <ClashNote runIds={clashes.get(`${ev.courseRunUuid}|${ev.date}`)} />
                     <ClassFacts ev={ev} />
-                    {role === 'learner' && (
+                    {(() => {
+                      const info = infoByRun[ev.courseRunUuid];
+                      if (info === 'error') return <p className="mt-2 text-xs text-muted">The trainer and session details could not be loaded.</p>;
+                      return (
+                        <div className="mt-2 space-y-2">
+                          <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 text-xs">
+                            <dt className="text-muted">Trainer{info && info.trainers.length > 1 ? 's' : ''}</dt>
+                            <dd className="text-on-surface-secondary">{trainerNames(info)}</dd>
+                          </dl>
+                          <div>
+                            <p className="text-xs font-semibold text-on-surface mb-1">Sessions{info ? ` (${info.sessions.length})` : ''}</p>
+                            {info ? <SessionsTable sessions={info.sessions} highlightDate={ev.date} /> : <p className="text-xs text-muted">Loading sessions…</p>}
+                          </div>
+                          {role === 'trainer' && (
+                            <div>
+                              <p className="text-xs font-semibold text-on-surface mb-1">Learners{info ? ` (${info.learners.length})` : ''}</p>
+                              {!info ? <p className="text-xs text-muted">Loading learners…</p>
+                                : info.learners.length ? <LearnersTable learners={info.learners} />
+                                : <p className="text-xs text-muted">No learners in this class yet.</p>}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    {(
                       <div className="mt-2 flex items-center justify-end gap-3 flex-wrap">
                         {goToClassError?.runUuid === ev.courseRunUuid && <p className="text-xs text-danger mr-auto">{goToClassError.message}</p>}
                         <button type="button" className="btn btn-primary" onClick={() => void goToClass(ev)} disabled={!!goingToClass}>
@@ -347,6 +492,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                   <StatusPill status={classModal.classStatus} />
                 </div>
                 <p className="text-xs text-muted mt-1">{dayLine(classModal)}</p>
+                <ClashNote runIds={clashes.get(`${classModal.courseRunUuid}|${classModal.date}`)} />
               </div>
 
               <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
@@ -379,12 +525,17 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                   ) : <span className="text-muted">Not added yet</span>}
                 </dd>
                 <dt className="text-muted">Trainers</dt>
-                <dd className="text-on-surface">
-                  {classInfo
-                    ? (classInfo.trainers.length ? classInfo.trainers.map((t) => t.name).join(', ') : <span className="text-muted">No trainer assigned</span>)
-                    : <span className="text-muted">…</span>}
-                </dd>
+                <dd className="text-on-surface">{trainerNames(classInfo)}</dd>
               </dl>
+
+              <div>
+                <h4 className="text-sm font-semibold text-on-surface mb-1.5">
+                  Sessions{classInfo ? ` (${classInfo.sessions.length})` : ''}
+                </h4>
+                {classInfoError ? null
+                  : classInfo ? <SessionsTable sessions={classInfo.sessions} highlightDate={classModal.date} />
+                  : <p className="text-sm text-muted">Loading sessions…</p>}
+              </div>
 
               <div>
                 <h4 className="text-sm font-semibold text-on-surface mb-1.5">
@@ -397,36 +548,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
                 ) : classInfo.learners.length === 0 ? (
                   <p className="text-sm text-muted">No learners in this class yet.</p>
                 ) : (
-                  <div className="overflow-x-auto border border-default rounded-md">
-                    <table className="table w-full text-xs">
-                      <thead>
-                        <tr>
-                          <th className="text-left px-2 py-1.5">#</th>
-                          <th className="text-left px-2 py-1.5">Name</th>
-                          <th className="text-left px-2 py-1.5">Enrolment ID</th>
-                          <th className="text-left px-2 py-1.5">Status</th>
-                          <th className="text-left px-2 py-1.5">Contact</th>
-                          <th className="text-left px-2 py-1.5">Email</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {classInfo.learners.map((l, i) => (
-                          <tr key={`${l.email}|${i}`} className="border-t border-default">
-                            <td className="px-2 py-1.5 text-muted">{i + 1}</td>
-                            <td className="px-2 py-1.5 text-on-surface">{l.name || '—'}</td>
-                            <td className="px-2 py-1.5 font-mono text-on-surface-secondary">{l.enrolmentId || '—'}</td>
-                            <td className="px-2 py-1.5 text-on-surface-secondary">{l.enrolmentStatus || '—'}</td>
-                            <td className="px-2 py-1.5 text-on-surface-secondary whitespace-nowrap">
-                              {l.phone ? <a href={`tel:${l.phone.replace(/\s+/g, '')}`} className="hover:underline">{l.phone}</a> : '—'}
-                            </td>
-                            <td className="px-2 py-1.5 break-all">
-                              {l.email ? <a href={`mailto:${l.email}`} className="text-primary hover:underline">{l.email}</a> : '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <LearnersTable learners={classInfo.learners} />
                 )}
               </div>
             </div>

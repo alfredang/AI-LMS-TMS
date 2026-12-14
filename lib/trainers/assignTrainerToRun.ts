@@ -3,6 +3,7 @@ import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
 import { patchRunAttendee } from '../calendar/runAttendees';
 import { autoShareCourseResourcesWithTrainerByRun } from '../google-drive/drive-helpers';
 import { setUpClassTrainersSoon } from './classTrainerSetup';
+import { assertNoTrainerClash } from './trainerClashRule';
 
 export interface AssignTrainerOptions {
   runUuid: string;
@@ -18,6 +19,8 @@ export interface AssignTrainerOptions {
   syncCalendar?: boolean;
   /** Free-text reason, logged only. */
   notes?: string;
+  /** Assign even when the trainer already teaches a class at the same time. Default false. */
+  allowClash?: boolean;
 }
 
 export interface AssignTrainerResult {
@@ -34,7 +37,9 @@ export interface AssignTrainerResult {
  *   2. SSG/TPGateway push (official trainer only, when syncTpg);
  *   3. calendar attendee add (best effort, when syncCalendar).
  * Shared by POST /api/external/assign-trainer and the course Default Trainer setting.
- * Throws when the trainer has no LMS account and no trainerName was given.
+ * Throws when the trainer has no LMS account and no trainerName was given, and
+ * TrainerClashError when the trainer already teaches a class at the same time
+ * (lib/trainers/trainerClashRule.ts) unless allowClash.
  */
 export async function assignTrainerToRun(opts: AssignTrainerOptions): Promise<AssignTrainerResult> {
   const { runUuid, emailNorm, trainerName, notes } = opts;
@@ -57,6 +62,11 @@ export async function assignTrainerToRun(opts: AssignTrainerOptions): Promise<As
   const warning = userRow?.is_learner
     ? `${emailNorm} has the 'Learner' role in the LMS. Verify this is the correct account before proceeding.`
     : undefined;
+
+  // A trainer teaches one class at a time (user rule, 2026-12-14).
+  if (!opts.allowClash) {
+    await assertNoTrainerClash(runUuid, { id: trainerId, email: resolvedEmail, name: resolvedName });
+  }
 
   console.log(`[assignTrainerToRun] ASSIGN ${emailNorm} to run ${runUuid}${notes ? ` (${notes})` : ''}`);
 
