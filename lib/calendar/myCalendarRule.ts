@@ -34,6 +34,7 @@
  */
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
+import { classMemberSql } from '../enrolment/classMembership';
 
 /** SGT "today" as compact YYYYMMDD text, the format of course_session.start_date. */
 export const SGT_TODAY_COMPACT_SQL = `to_char((NOW() AT TIME ZONE 'Asia/Singapore')::date, 'YYYYMMDD')`;
@@ -146,6 +147,38 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
       OR EXISTS (SELECT 1 FROM ssg_enrolment_record cal_sr
                   WHERE cal_sr.course_run_id = ${r}.course_run_id::text AND ${active('cal_sr.status')})
     ) ELSE ${runHasLearnersSql(r)} END)`;
+}
+
+/**
+ * SQL integer: the number of learners shown on a calendar chip ("No of Learners", user request
+ * 2026-12-14). The largest of the class members on the TMS (`classMemberSql`; call
+ * `ensureClassMembershipTables()` first) and the active SSG enrolments for the run, since a
+ * class can hold SSG learners who have no TMS enrolment yet, and the two lists overlap.
+ */
+export function calendarLearnerCountSql(alias = 'cr'): string {
+  checkAlias(alias);
+  const r = alias;
+  const active = (col: string) => `COALESCE(${col}, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed')`;
+  return `GREATEST(
+      (SELECT COUNT(*) FROM enrollment cal_e WHERE cal_e.course_run_id = ${r}.id AND ${classMemberSql('cal_e')}),
+      (SELECT COUNT(*) FROM ssg_enrolments cal_n1 WHERE cal_n1.course_run_id = ${r}.course_run_id::text AND ${active('cal_n1.enrolment_status')}),
+      (SELECT COUNT(*) FROM ssg_enrolment_record cal_n2 WHERE cal_n2.course_run_id = ${r}.course_run_id::text AND ${active('cal_n2.status')})
+    )::int`;
+}
+
+/**
+ * SQL text: the class's trainer names for a calendar chip, each once: the trainers assigned on
+ * the TMS (junction + assigned trainer), else the TPGateway trainer, else NULL.
+ */
+export function calendarTrainerNamesSql(alias = 'cr'): string {
+  checkAlias(alias);
+  const r = alias;
+  return `COALESCE(
+      (SELECT string_agg(DISTINCT cal_tn.n, ', ') FROM (
+         SELECT NULLIF(BTRIM(cal_j.trainer_name), '') AS n FROM course_run_trainer cal_j WHERE cal_j.course_run_id = ${r}.id
+         UNION SELECT NULLIF(BTRIM(${r}.assigned_trainer_name), '')
+       ) cal_tn WHERE cal_tn.n IS NOT NULL),
+      NULLIF(BTRIM(${r}.tpg_assigned_trainer_name), ''))`;
 }
 
 /**

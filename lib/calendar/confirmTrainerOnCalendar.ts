@@ -136,6 +136,9 @@ export async function confirmTrainerOnCalendar(
           requestBody: {
             attendees: [...attendees, { email: trainerEmail, responseStatus: 'needsAction' }],
           },
+          // The ONLY calendar write that notifies (user rule, 2026-12-14: learners are never
+          // notified). The patch changes nothing but the guest list, so Google emails just the
+          // newly added trainer; never add another field to this request.
           // 'all' so the TRAINER receives the Google Calendar invitation email
           // and can accept the RSVP (the confirmation email asks them to).
           sendUpdates: 'all',

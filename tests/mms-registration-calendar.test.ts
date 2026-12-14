@@ -43,11 +43,11 @@ test('catch-up uses the effective class start date, including transfers, indepen
 });
 test('MMS event uses actual session times; basic stage does not generate Meet or enrichment footer', async()=>{
   const f=fixture(); const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});
-  assert.equal(out.created,1); assert.equal(out.attendeesAdded,1); assert.equal(out.notificationRequests,1);
+  assert.equal(out.created,1); assert.equal(out.attendeesAdded,1); assert.equal(out.notificationRequests,0); // learners are never notified (rule 2026-12-14)
   const event=[...f.remote.values()][0]; assert.match(event.start.dateTime,/T10:00:00/); assert.match(event.end.dateTime,/T16:30:00/);
   assert.equal(event.description,'Course Title: Power Query\nCourse Code: C1097\nMMS Class ID: C004124');
   assert.equal(event.conferenceData,undefined); assert.doesNotMatch(event.description,/Auto-generated/);
-  assert.equal(f.writes[0].request.sendUpdates,'none'); assert.equal(f.writes[1].request.sendUpdates,'all');
+  assert.equal(f.writes[0].request.sendUpdates,'none'); assert.equal(f.writes[1].request.sendUpdates,'none');
 });
 test('C-course registrations write one MMS class ID and keep joining details', async () => {
   const f = fixture();

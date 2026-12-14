@@ -1,7 +1,7 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { calendarClassRanSql, myCalendarClassVisibleSql } from '../../../lib/calendar/myCalendarRule';
+import { calendarClassRanSql, myCalendarClassVisibleSql, calendarLearnerCountSql, calendarTrainerNamesSql } from '../../../lib/calendar/myCalendarRule';
 import { classMemberSql } from '../../../lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '../../../lib/enrolment/classMembershipTables';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
@@ -95,7 +95,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    if (role === 'learner') await ensureClassMembershipTables();
+    await ensureClassMembershipTables(); // classMemberSql: the learner's classes and the learner count
     const result = await pool.query(
       `
       WITH me AS (
@@ -111,6 +111,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         SELECT cr.id, cr.course_run_id, cr.class_status, c.title AS course_title, c.course_code,
                COALESCE(NULLIF(BTRIM(cr.class_type), ''), 'Physical') AS class_type,
                cr.virtual_meeting_link,
+               ${calendarTrainerNamesSql('cr')} AS trainer_names,
+               ${calendarLearnerCountSql('cr')} AS learner_count,
                cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor,
                cr.venue_unit, cr.venue_postal_code
         FROM course_run cr
@@ -151,6 +153,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         mr.class_status,
         mr.class_type,
         mr.virtual_meeting_link,
+        mr.trainer_names,
+        mr.learner_count,
         mr.venue_block, mr.venue_street, mr.venue_building, mr.venue_floor,
         mr.venue_unit, mr.venue_postal_code,
         r.modes,
@@ -188,6 +192,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // (the tenant's default class venue when the run is at its own premises).
       venue: /virtual/i.test(row.class_type) ? 'Online' : (formatClassVenue(row, tenantVenue) || null),
       virtualMeetingLink: row.virtual_meeting_link || null,
+      trainerNames: row.trainer_names || '',
+      learnerCount: Number(row.learner_count) || 0,
     }));
 
     return res.status(200).json({ success: true, data: { events } });

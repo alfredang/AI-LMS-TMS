@@ -30,6 +30,8 @@ export interface MyClassEvent {
   modesOfTraining: string[]; // SSG mode of training of the day's sessions
   venue: string | null; // 'Online' for a Virtual class
   virtualMeetingLink: string | null; // the class's Google Meet link
+  trainerNames?: string; // assigned trainers (TMS, else TPGateway), comma separated
+  learnerCount?: number; // calendarLearnerCountSql
 }
 
 interface CacheEntry {

@@ -10,6 +10,7 @@
  *   - <CalendarTheme>       grid colours from the design tokens (light + dark)
  *   - classEventClassNames  one event chip per class day, coloured by class status
  *   - CALENDAR_DEFAULTS     en-GB dates, Monday first, 24-hour times, block events
+ *   - withPublicHolidays    the public holidays as a tinted, labelled day (lib/calendar/publicHolidays.ts)
  *
  * Calendar-specific behaviour (admin drag-and-drop, filters, popups) stays in each
  * calendar; how a calendar LOOKS belongs here, so change it here only.
@@ -17,6 +18,7 @@
 import React from 'react';
 import type FullCalendar from '@fullcalendar/react';
 import enGbLocale from '@fullcalendar/core/locales/en-gb';
+import { PUBLIC_HOLIDAYS, publicHolidayLabel } from '@lib/calendar/publicHolidays';
 import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
@@ -33,6 +35,30 @@ export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string
 
 export const viewKeyOf = (fcView: string): CalendarViewKey =>
   (Object.keys(CALENDAR_VIEWS) as CalendarViewKey[]).find((k) => CALENDAR_VIEWS[k].fc === fcView) || 'month';
+
+/**
+ * Public holidays (user request, 2026-12-14): one background event per holiday, so the day is
+ * tinted and labelled in Month, Week, Day and Year views. Every calendar passes its events
+ * through `withPublicHolidays` (memoised). They are merged into `events`, not given as a second
+ * event source, because FullCalendar drops every other source whenever the `events` prop changes.
+ * A holiday takes no clicks (`pointer-events: none` in the theme): a click on the day still
+ * reaches the day cell.
+ */
+export const PUBLIC_HOLIDAY_EVENTS = PUBLIC_HOLIDAYS.SG.map((h) => ({
+  id: `public-holiday-${h.date}`,
+  title: publicHolidayLabel(h),
+  start: h.date,
+  allDay: true,
+  display: 'background' as const,
+  classNames: ['tms-holiday'],
+  editable: false,
+  extendedProps: { publicHoliday: true },
+}));
+
+/** A calendar's class events plus the public holidays. */
+export function withPublicHolidays<T>(events: T[]): Array<T | (typeof PUBLIC_HOLIDAY_EVENTS)[number]> {
+  return [...events, ...PUBLIC_HOLIDAY_EVENTS];
+}
 
 /** FullCalendar options every class calendar shares. */
 export const CALENDAR_DEFAULTS = {
@@ -78,24 +104,60 @@ export function classStatusClass(status: string | null | undefined): string {
 export const classEventClassNames = (status: string | null | undefined, ...extra: string[]): string[] =>
   ['tms-ev', classStatusClass(status), ...extra.filter(Boolean)];
 
-/** The chip label every calendar uses: "<run ID> · <course title>". */
+/** The chip's first line on every calendar: "<run ID> <course title>" (the day goes in `dayLabel`). */
 export const classEventTitle = (courseRunId: string, courseTitle: string, suffix = ''): string =>
-  `${courseRunId} · ${courseTitle}${suffix}`;
+  `${courseRunId} ${courseTitle}${suffix}`;
+
+/** "Day 2/3" for a class day; '' when the day is unknown. */
+export const classDayLabel = (dayNumber?: number | null, totalDays?: number | null): string =>
+  dayNumber && dayNumber > 0 ? `Day ${dayNumber}/${Math.max(totalDays || 0, dayNumber)}` : '';
+
+/** Trainer names, each once (the same trainer can be on the TMS and on TPGateway). */
+export const uniqueTrainerNames = (names: Array<string | null | undefined>): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const n = (raw || '').trim();
+    const k = n.toLowerCase();
+    if (n && !seen.has(k)) { seen.add(k); out.push(n); }
+  }
+  return out;
+};
+
+/** The chip's second line on every calendar: "Trainer: <names>" and "No of Learners: <n>". */
+export const classEventSubtitle = (trainers: Array<string | null | undefined>, learners?: number | null): string[] => {
+  const names = uniqueTrainerNames(trainers);
+  return [`Trainer: ${names.length ? names.join(', ') : 'Not assigned'}`, ...(learners == null ? [] : [`No of Learners: ${learners}`])];
+};
+
+/** Plain-words note for a trainer clash (the red dashed chip). */
+export const classClashNote = (runIds: string[] | undefined): string =>
+  runIds && runIds.length ? `⚠ Same trainer also on run ${runIds.join(', ')} at this time` : '';
 
 /**
- * Chip content shared by the calendars: time, "<run ID> · <title>", and, when the event's
- * extendedProps carry `subtitle` (Admin Calendar: the assigned trainer), a second muted line.
+ * Chip content shared by the calendars (user request, 2026-12-14), from the event's extendedProps:
+ *   line 1  "<run ID> <course title>", then `dayLabel` ("Day 1/2", never cut off); the time is
+ *           in the tooltip (and is the chip's position in Week / Day, its own column in List)
+ *   line 2  `subtitle`: "Trainer: <names>" and "No of Learners: <n>", which wrap onto two
+ *           lines in a narrow Month cell so neither is cut off
+ *   line 3  `clashNote`, only when the trainer has another class at the same time
  * Pass as FullCalendar's `eventContent`.
  */
 export const renderClassEventContent = (arg: { timeText: string; event: { title: string; extendedProps: Record<string, any> } }) => {
-  const sub = arg.event.extendedProps?.subtitle as string | undefined;
+  if (arg.event.extendedProps?.publicHoliday) return <div className="fc-event-title">{arg.event.title}</div>;
+  const rawSub = arg.event.extendedProps?.subtitle as string[] | string | undefined;
+  const sub = (Array.isArray(rawSub) ? rawSub : rawSub ? [rawSub] : []).filter(Boolean);
+  const day = arg.event.extendedProps?.dayLabel as string | undefined;
+  const clash = arg.event.extendedProps?.clashNote as string | undefined;
+  const tip = [`${arg.timeText ? `${arg.timeText}  ` : ''}${arg.event.title}${day ? `  ${day}` : ''}`, sub.join('  '), clash].filter(Boolean).join('\n');
   return (
-    <div className="tms-ev-body" title={sub ? `${arg.event.title}\n${sub}` : arg.event.title}>
+    <div className="tms-ev-body" title={tip}>
       <div className="tms-ev-line">
-        {arg.timeText ? <span className="fc-event-time">{arg.timeText}</span> : null}
         <span className="fc-event-title">{arg.event.title}</span>
+        {day ? <span className="tms-ev-day">{day}</span> : null}
       </div>
-      {sub ? <div className="tms-ev-sub">{sub}</div> : null}
+      {sub.length ? <div className="tms-ev-sub tms-ev-facts">{sub.map((x) => <span key={x}>{x}</span>)}</div> : null}
+      {clash ? <div className="tms-ev-sub tms-ev-clash-note">{clash}</div> : null}
     </div>
   );
 };
@@ -300,6 +362,12 @@ export const CalendarTheme: React.FC = () => (
     .tms-ev-body { min-width: 0; overflow: hidden; }
     .tms-ev-line { display: flex; min-width: 0; }
     .tms-ev-line .fc-event-title { flex: 1 1 auto; min-width: 0; }
+    .tms-ev-facts { display: flex; flex-wrap: wrap; column-gap: 10px; white-space: normal; }
+    .tms-ev-facts > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tms-cal .fc-list-event .tms-ev-facts { display: inline-flex; }
+    .tms-ev-day { flex: none; margin-left: 6px; font-weight: 600; white-space: nowrap; }
+    .tms-ev-clash-note { color: rgb(var(--c-danger)); font-weight: 600; opacity: 1; }
+    .tms-cal .fc-list-event .tms-ev-clash-note { color: rgb(var(--c-danger)); }
     .tms-ev-sub { font-size: 0.6875rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tms-cal .fc-timegrid-event.tms-ev .tms-ev-line { flex-direction: column; }
     .tms-cal .fc-timegrid-event.tms-ev .tms-ev-line .fc-event-title, .tms-cal .fc-timegrid-event.tms-ev .tms-ev-sub { white-space: normal; }
@@ -333,6 +401,18 @@ export const CalendarTheme: React.FC = () => (
     .tms-cal .fc-list-event.tms-ev-pending .fc-list-event-dot { border-color: rgb(var(--c-warning)); }
     .tms-cal .fc-list-event.tms-ev-cancelled .fc-list-event-dot { border-color: rgb(var(--c-danger)); }
     .tms-cal .fc-list-event.tms-ev-other .fc-list-event-dot { border-color: rgb(var(--c-info)); }
+
+    /* Public holiday: tinted day, name at the top right (beside the day number). */
+    .tms-cal .fc-bg-event.tms-holiday { background: rgb(var(--c-danger) / 0.07) !important; opacity: 1; pointer-events: none; }
+    .tms-cal .fc-bg-event.tms-holiday .fc-event-title {
+      position: absolute; top: 4px; right: 6px; margin: 0; max-width: calc(100% - 2.8rem);
+      font-style: normal; font-size: 0.6875rem; font-weight: 600; line-height: 1.6rem;
+      color: rgb(var(--c-danger)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    /* Week / Day: the name sits in the all-day row; the time columns are only tinted. */
+    .tms-cal .fc-timegrid .fc-daygrid-body .fc-bg-event.tms-holiday .fc-event-title { position: static; display: block; max-width: none; line-height: 1.3; padding: 2px 6px; }
+    .tms-cal .fc-timegrid-col .fc-bg-event.tms-holiday .fc-event-title { display: none; }
+    .tms-cal .fc-multimonth .fc-bg-event.tms-holiday .fc-event-title { display: none; }
 
     /* "+N more" popover (rendered outside .tms-cal). */
     .fc-popover { background: rgb(var(--c-surface)) !important; border-color: rgb(var(--c-border)) !important; color: rgb(var(--c-text)) !important; border-radius: 0.5rem; overflow: hidden; box-shadow: 0 12px 28px rgb(0 0 0 / 0.18); }

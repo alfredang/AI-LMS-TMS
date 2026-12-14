@@ -50,14 +50,20 @@ import {
   CalendarTheme,
   CalendarToolbar,
   type CalendarViewKey,
+  classClashNote,
+  classDayLabel,
   classEventClassNames,
+  classEventSubtitle,
   classEventTitle,
+  renderClassEventContent,
   classStatusClass,
   type SessionAttendance,
   SessionAttendancePanel,
   to24h,
   viewKeyOf,
+  withPublicHolidays,
 } from './calendar/ClassCalendarKit';
+import { publicHolidayOn, publicHolidayLabel } from '@lib/calendar/publicHolidays';
 
 const addDays = (iso: string, n: number): string => {
   const d = new Date(`${iso}T00:00:00`);
@@ -330,9 +336,15 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
       end: t && te ? `${ev.date}T${te}` : undefined,
       allDay: !t,
       classNames: classEventClassNames(ev.classStatus, clashes.has(`${ev.courseRunUuid}|${ev.date}`) ? 'tms-ev-clash' : ''),
-      extendedProps: { date: ev.date, ev },
+      extendedProps: {
+        date: ev.date, ev,
+        dayLabel: classDayLabel(ev.dayNumber, ev.totalDays),
+        subtitle: classEventSubtitle((ev.trainerNames || '').split(','), ev.learnerCount),
+        clashNote: classClashNote(clashes.get(`${ev.courseRunUuid}|${ev.date}`)),
+      },
     };
   }), [events, clashes]);
+  const calendarEvents = useMemo(() => withPublicHolidays(fcEvents), [fcEvents]);
 
   const openClass = useCallback((ev: MyClassEvent) => {
     const req = ++classInfoReq.current;
@@ -384,6 +396,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
 
   const onEventClick = useCallback((arg: EventClickArg) => {
     arg.jsEvent.preventDefault();
+    if (arg.event.extendedProps.publicHoliday) return;
     const ev = arg.event.extendedProps.ev as MyClassEvent | undefined;
     if (role === 'trainer' && ev) { openClass(ev); return; }
     setDayModal(String(arg.event.extendedProps.date || arg.event.startStr.slice(0, 10)));
@@ -394,6 +407,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
   }, [eventsByDate]);
 
   const modalEvents = dayModal ? (eventsByDate.get(dayModal) || []) : [];
+  const dayHoliday = dayModal ? publicHolidayOn(dayModal) : undefined;
 
   useEffect(() => {
     if (!dayModal) return;
@@ -419,7 +433,8 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
           {...CALENDAR_DEFAULTS}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
           initialView="dayGridMonth"
-          events={fcEvents}
+          events={calendarEvents}
+          eventContent={renderClassEventContent}
           datesSet={handleDatesSet}
           eventClick={onEventClick}
           dateClick={onDateClick}
@@ -434,6 +449,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
             <div className="px-4 py-3 border-b border-default flex items-center justify-between gap-3">
               <h3 className="text-base font-semibold text-on-surface">
                 {new Date(dayModal + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                {dayHoliday ? <span className="ml-2 text-sm font-medium text-danger">· {publicHolidayLabel(dayHoliday)} (public holiday)</span> : null}
               </h3>
               <button type="button" onClick={() => setDayModal(null)} className="text-muted hover:text-on-surface text-xl leading-none" aria-label="Close">×</button>
             </div>

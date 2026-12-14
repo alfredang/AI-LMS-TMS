@@ -33,8 +33,8 @@ import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
 import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
 import {
-  CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, type CalendarViewKey,
-  classEventClassNames, classEventTitle, classStatusClass, to24h, viewKeyOf,
+  CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, withPublicHolidays, type CalendarViewKey,
+  classClashNote, classDayLabel, classEventClassNames, classEventSubtitle, classEventTitle, classStatusClass, to24h, viewKeyOf,
   type SessionAttendance, SessionAttendancePanel,
 } from '@components/calendar/ClassCalendarKit';
 import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
@@ -44,7 +44,7 @@ import ProcessingOverlay from '../ui/ProcessingOverlay';
 interface ClassDayEvent {
   courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string;
   classStatus: string; sessionDate: string; startTime: string; endTime: string;
-  dayNumber: number; allSessionDates: string[]; numLearners: number;
+  dayNumber: number; allSessionDates: string[]; numLearners: number; calendarLearners?: number;
   hasLearners?: boolean; // shown: a learner, and once ended Cancelled or attendance taken (adminCalendarClassShownSql)
   classEnded?: boolean; // the class has ended (SGT): Confirmed or Cancelled only, never Pending
   storedStatus?: string; // course_run.class_status (classStatus is the Admin Calendar status)
@@ -314,15 +314,15 @@ const InAppCalendar: React.FC = () => {
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
       .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
       .map((r) => {
-        const assigned = assignedTrainersOf(r.taggedTrainers).map((x) => x.name).filter(Boolean);
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
-        const subtitle = `${clashWith ? `⚠ Clash with run ${clashWith.join(', ')} · ` : ''}${assigned.length ? assigned.join(', ') : 'No trainer assigned'}`;
+        const subtitle = classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
+        const clashNote = classClashNote(clashWith);
         const t = to24h(r.startTime);
         const te = to24h(r.endTime);
         if (r.noSessions) {
           return {
             id: `${r.courseRunUuid}|nosession`,
-            title: classEventTitle(r.courseRunId, r.courseTitle, ' · (no sessions)'),
+            title: classEventTitle(r.courseRunId, r.courseTitle, ' (no sessions)'),
             start: r.sessionDate, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
             classNames: ['tms-ev', 'fc-nosession'],
@@ -332,12 +332,12 @@ const InAppCalendar: React.FC = () => {
         const unmatched = isGcalUnmatched(r);
         return {
           id: `${r.courseRunUuid}|${r.sessionDate}`,
-          title: `${unmatched ? '⚠ ' : ''}${classEventTitle(r.courseRunId, r.courseTitle, ` · Day ${r.dayNumber}/${r.allSessionDates?.length || 1}`)}`,
+          title: `${unmatched ? '⚠ ' : ''}${classEventTitle(r.courseRunId, r.courseTitle)}`,
           start: t ? `${r.sessionDate}T${t}` : r.sessionDate,
           end: te ? `${r.sessionDate}T${te}` : undefined,
           allDay: !t,
           classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : '', clashWith ? 'tms-ev-clash' : ''),
-          extendedProps: { kind: 'runDay', ...r, subtitle },
+          extendedProps: { kind: 'runDay', ...r, subtitle, clashNote, dayLabel: classDayLabel(r.dayNumber, r.allSessionDates?.length) },
         } as EventInput;
       });
     // Pending-move preview: translucent dashed block at the target while the
@@ -357,6 +357,7 @@ const InAppCalendar: React.FC = () => {
     }
     return evs;
   }, [calendarRows, enabledStatuses, trainerAssign, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched, clashes]);
+  const calendarEvents = useMemo(() => withPublicHolidays(allEvents), [allEvents]);
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
@@ -920,7 +921,7 @@ const InAppCalendar: React.FC = () => {
           {...CALENDAR_DEFAULTS}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, multiMonthPlugin, interactionPlugin]}
           initialView="dayGridMonth"
-          events={allEvents}
+          events={calendarEvents}
           eventClick={handleEventClick}
           eventContent={renderClassEventContent}
           datesSet={handleDatesSet}

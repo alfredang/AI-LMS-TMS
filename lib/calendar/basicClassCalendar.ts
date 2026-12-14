@@ -290,7 +290,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       if (missing.length || removed) update.attendees = [...kept, ...missing.map(value => ({ email: value, responseStatus: 'needsAction' }))];
       if ((missing.length || removed || update.start) && !options.dryRun) {
         if (!event.etag) throw new Error('missing_calendar_version');
-        await deps.events.patch({ calendarId: deps.calendarId, eventId: event.id, sendUpdates: options.notify ? 'all' : 'none', requestBody: update }, { headers: { 'If-Match': event.etag } });
+        await deps.events.patch({ calendarId: deps.calendarId, eventId: event.id, sendUpdates: 'none', requestBody: update }, { headers: { 'If-Match': event.etag } });
         const verified = (await deps.events.get({ calendarId: deps.calendarId, eventId: event.id })).data;
         if (verified.status === 'cancelled' || !missing.every(value => verified.attendees?.some(a => a.email?.toLowerCase() === value))
           || kept.some(a => !verified.attendees?.some(v=>v.email?.toLowerCase()===a.email?.toLowerCase() && v.responseStatus===a.responseStatus))
@@ -300,7 +300,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           await deps.save(session, { ...binding, scheduleHash: scheduleHash(session),
             snapshot: correctSsgTime && binding.snapshot ? { ...binding.snapshot,start:desired.start,end:desired.end } : binding.snapshot ? desired : undefined });
         }
-        if (options.notify) out.notificationRequests++;
+        // Learners are never notified of a calendar change (user rule, 2026-12-14): options.notify is ignored.
       }
       out.attendeesAdded += missing.length;
       out.attendeesRemoved += removed;
