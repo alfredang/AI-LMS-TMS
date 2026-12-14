@@ -6,7 +6,7 @@ import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { basicHash, type BasicCalendarClass } from './basicClassCalendar';
 import { mmsBookingClass, currentMmsBooking } from './mmsCalendarResolution';
 import { calendarCourseTitle } from './ssgCalendarSchedule';
-import { readMmsFeed, mmsCalendarStartsOnOrAfter, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
+import { readMmsFeed, mmsCalendarStartsOnOrAfter, type FeedCursor, type FeedRequest, type FeedPage, type MmsCalendarReceipt } from './mmsRegistrationFeed';
 import { mmsCalendarConfig } from './mmsCalendarConfig';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -136,6 +136,89 @@ export async function markManualMmsCalendarCancellation(eventIds: string[]) {
     await db.query('ROLLBACK');
     throw error;
   } finally {
+    db.release();
+  }
+}
+
+/** Confirm historical Calendar effects without creating events, managing guests or advancing intake. */
+export async function confirmExistingMmsCalendarApplications(options: {
+  placedBefore: string; after: FeedCursor; through?: string; throughItemId?: number; applyItemIds?: number[];
+}) {
+  const config = await mmsCalendarConfig();
+  if (!config?.legacyWritersRetired) return { success: false, reason: 'mms_calendar_cutover_required' };
+  const { venueOverrides, physicalVenue } = config;
+  const calendar = await getCalendarReadClient();
+  if (!calendar || calendar.calendarId !== config.calendarId) return { success: false, reason: 'calendar_scope_not_verified' };
+  const scope = basicHash([config.baseUrl, config.target, calendar.calendarId]);
+  const today = singaporeDay();
+  const page = await readMmsFeed(config.baseUrl, config.apiKey, { schemaVersion: 1, mode: 'feed', purpose: 'calendar',
+    target: config.target, scan: 'upcoming', classStartFrom: today, includePlacementDates: true, limit: 20, after: options.after,
+    through: options.through, throughItemId: options.throughItemId });
+  const db = await pool.connect();
+  const lockKey = `mms-calendar:${scope}`;
+  let locked = false;
+  try {
+    locked = (await db.query('SELECT pg_try_advisory_lock(hashtext($1)) AS locked', [lockKey])).rows[0]?.locked;
+    if (!locked) return { success: false, reason: 'mms_calendar_already_running' };
+    const context: MmsCalendarResolutionContext = { classes: new Map() };
+    const results: { itemId: number; registrationNumber: string; modifiedAt: string; placedAt?: string; outcome: string }[] = [];
+    for (const receipt of page.receipts) {
+      if (options.applyItemIds && !options.applyItemIds.includes(receipt.orderItemId)) continue;
+      const placedAt = page.placedAtByItem?.[receipt.orderItemId];
+      const item = { itemId: receipt.orderItemId, registrationNumber: receipt.registrationNumber, modifiedAt: receipt.modifiedAt, placedAt };
+      let outcome: string;
+      try {
+        outcome = await confirm(receipt, placedAt);
+      } catch {
+        outcome = 'verification_unavailable';
+      }
+      results.push({ ...item, outcome });
+    }
+    return { success: true, results, hasMore: page.hasMore, next: page.next, through: page.through, throughItemId: page.throughItemId };
+
+    async function confirm(receipt: MmsCalendarReceipt, placedAt?: string) {
+      const booking = currentMmsBooking(receipt);
+      if (receipt.sourceStatus !== 'Received') return 'cancelled';
+      if (!mmsCalendarStartsOnOrAfter(booking, today)) return 'class_already_started';
+      // An earlier change also establishes an older booking if a legacy placement date is missing.
+      if (placedAt && placedAt >= options.placedBefore) return 'placed_after_cutover';
+      if (!placedAt && receipt.modifiedAt >= options.placedBefore) return 'placement_before_cutover_unverified';
+      const sourceHash = basicHash(receipt);
+      const prior = (await db.query(`SELECT state,source_hash,result FROM mms_calendar_receipt
+        WHERE scope=$1 AND item_id=$2`, [scope, receipt.orderItemId])).rows[0];
+      if (prior?.state === 'cancelled' || prior?.result?.manualCalendarCancellation?.length) return 'cancelled';
+      if (prior?.source_hash && prior.source_hash !== sourceHash) return 'source_changed_since_intake';
+      const resolved = await resolveMmsCalendarClass(receipt, scope, venueOverrides?.[receipt.courseCode] || physicalVenue, context);
+      const starts = resolved.sessions.map(session => Date.parse(`${session.date}T${session.allDay ? '00:00' : session.startTime}:00+08:00`));
+      const isUpcoming = () => starts.length > 0 && starts.every(start => Number.isFinite(start) && start > Date.now());
+      if (!isUpcoming()) return 'class_already_started';
+      if (prior?.state === 'applied') return 'already_applied';
+      const previous = prior?.result?.class as BasicCalendarClass | undefined;
+      if (previous && previous.key !== resolved.key) return 'class_changed_since_intake';
+      if (resolved.attendees?.length !== 1) return 'guest_unverified';
+      const result = await ensureClassCalendarEvent(resolved, { dryRun: true, notify: false });
+      const warnings: string[] = 'warnings' in result && Array.isArray(result.warnings) ? result.warnings : [];
+      if (result.suppressedSessionKeys?.length) return 'cancelled';
+      if (result.status !== 'ok' || result.errors || result.reviews) return 'calendar_match_unverified';
+      if (result.created || result.eventIds?.length !== resolved.sessions.length) return 'class_event_missing';
+      if (result.attendeesAdded) return 'guest_missing';
+      if (warnings.some(warning => /duplicate|identity|series_start/.test(warning))
+        || resolved.sessions[0]?.date === today && (result.updated || warnings.includes('event_schedule_for_human_review'))) return 'calendar_match_unverified';
+      if (!isUpcoming()) return 'class_already_started';
+      if (!options.applyItemIds) return 'verified';
+      const outcome = { ...result, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails: prior?.result?.managedEmails || [],
+        appliedFromExistingCalendar: true };
+      const saved = await db.query(`INSERT INTO mms_calendar_receipt AS old
+        (scope,item_id,order_id,source_modified_at,source_hash,receipt,state,result)
+        VALUES($1,$2,$3,$4,$5,$6::jsonb,'applied',$7::jsonb)
+        ON CONFLICT(scope,item_id) DO UPDATE SET state='applied',result=EXCLUDED.result,updated_at=now()
+        WHERE old.source_hash=EXCLUDED.source_hash AND old.state IN ('pending','review','error')
+          AND NOT (COALESCE(old.result,'{}'::jsonb) ? 'manualCalendarCancellation')
+        RETURNING state`, [scope, receipt.orderItemId, receipt.orderId, receipt.modifiedAt, sourceHash, JSON.stringify(receipt), JSON.stringify(outcome)]);
+      return saved.rows[0]?.state === 'applied' ? 'marked_applied' : 'receipt_changed';
+    }
+  } finally {
+    if (locked) await db.query('SELECT pg_advisory_unlock(hashtext($1))', [lockKey]).catch(() => {});
     db.release();
   }
 }

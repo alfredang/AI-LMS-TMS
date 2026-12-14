@@ -29,6 +29,7 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
   const alerts:any[]=[];let ssgEnd='16:30',bookingEmail='fixture@example.test',quantity='1',enrichmentFails=false,upcomingScopeProbe=false,upcomingFeedUnavailable=false;
   const requests: { scan: string; classStartFrom?: string; after: { itemId: number } }[] = [];
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
+  let confirmationRows: ReturnType<typeof receipt>[] | undefined;
   const receipt=()=>({orderId:1,orderItemId:2,productId:3,registrationNumber:'FIXTURE-10001',modifiedAt,courseCode:'C1097',courseTitle:'Power Query',
     sourceStatus,startDate:'2026-12-09',endDate:'2026-12-09',externalRunId:null,person:{email:bookingEmail,name:'Synthetic Learner'},
     sessions:[{startAt:'2026-12-09T10:00:00+08:00',endAt:'2026-12-09T16:30:00+08:00',deliveryMode:'Physical',venue:'Fixture Room'}],facts:{quantity,courseDateLabel:'9 Dec 2026'},issues:[]});
@@ -47,9 +48,9 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
       {...receipt(),orderItemId:403,startDate:'2015-01-01',endDate:'2099-02-03',sessions:[],facts:{quantity:'1'},person:{email:'already-started@example.test',name:'Already Started'}},
       {...receipt(),orderItemId:404,startDate:'2015-01-01',sessions:[],facts:{quantity:'1',currentAssignment:{schedule:{startDate:'2099-02-01',endDate:'2099-02-01',startTime:'10:00',endTime:'12:00'}}}}
     ];
-    const receipts = input.scan === 'upcoming' ? upcomingScopeProbe ? probeRows.filter(r => r.orderItemId > input.after.itemId) : [] : rows;
+    const receipts = input.scan === 'upcoming' ? (confirmationRows || (upcomingScopeProbe ? probeRows : [])).filter(r => r.orderItemId > input.after.itemId) : rows;
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({schemaVersion:1,mode:'feed',target:{...input.target,...(malformed?{storeId:99}:{})},scan:input.scan,
-      through:input.through || '2026-12-02 03:00:00',throughItemId:upcomingScopeProbe?404:2,complete:true,hasMore:input.scan==='upcoming'&&upcomingScopeProbe&&receipts.length>0,
+      through:input.through || '2026-12-02 03:00:00',throughItemId:confirmationRows ? 406 : upcomingScopeProbe ? 404 : 2,complete:true,hasMore:input.scan==='upcoming'&&upcomingScopeProbe&&receipts.length>0,
       classStartFrom:input.classStartFrom,
       next:receipts.length?{modifiedAt:receipts[receipts.length-1].modifiedAt,itemId:receipts[receipts.length-1].orderItemId}:input.after,receipts}));
   });
@@ -220,6 +221,32 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
     assert.equal(effects.filter(value=>value!=='enrich').length,writesBeforeCancellationReplay);
     assert.equal((await db.query('SELECT state FROM mms_calendar_receipt WHERE item_id=406')).rows[0].state,'cancelled');
     assert.equal(events.has(cancelledId),false);
+    const historic = { ...receipt(), orderItemId: 400, modifiedAt: '2026-12-02 01:00:00', startDate: '2099-07-01', endDate: '2099-07-01',
+      facts: { quantity: '1', courseDateLabel: '1 Jul 2099' }, sessions: [{ ...receipt().sessions[0], startAt: '2099-07-01T10:00:00+08:00', endAt: '2099-07-01T16:30:00+08:00' }] };
+    const historicClass = await service.resolveMmsCalendarClass(historic, scope, config.physicalVenue);
+    const [historicEvent] = (await runtime.writeBasicCalendar(historicClass, client)).eventIds;
+    confirmationRows = [historic, { ...historic, orderItemId: 401, person: { email: 'missing-guest@example.test', name: 'Missing Guest' } },
+      { ...historic, orderItemId: 402, courseTitle: 'Different Course' },
+      { ...historic, orderItemId: 403, modifiedAt: '2026-12-02 02:15:00' },
+      { ...cancelledBooking, modifiedAt: '2026-12-02 01:00:00' }];
+    const confirmation = { placedBefore: '2026-12-02 02:00:00', after: { modifiedAt: '1970-01-01 00:00:00', itemId: 0 } };
+    const effectsBeforeConfirmation = [...effects];
+    const outputCount = async () => (await db.query('SELECT count(*)::int n FROM mms_calendar_email_output')).rows[0].n;
+    const outputsBeforeConfirmation = await outputCount();
+    const preview = await service.confirmExistingMmsCalendarApplications(confirmation);
+    assert.deepEqual(preview.results.map((row:any) => row.outcome), ['verified','guest_missing','class_event_missing','placement_before_cutover_unverified','cancelled']);
+    assert.equal((await db.query('SELECT 1 FROM mms_calendar_receipt WHERE item_id=400')).rowCount, 0);
+    const selection = { ...confirmation, through: preview.through, throughItemId: preview.throughItemId, applyItemIds: [400,401,402,403,406] };
+    const confirmed = await service.confirmExistingMmsCalendarApplications(selection);
+    assert.deepEqual(confirmed.results.map((row:any) => row.outcome), ['marked_applied','guest_missing','class_event_missing','placement_before_cutover_unverified','cancelled']);
+    const readback = (await db.query('SELECT state,result FROM mms_calendar_receipt WHERE item_id=400')).rows[0];
+    assert.equal(readback.state, 'applied');
+    assert.deepEqual(readback.result.eventIds, [historicEvent]);
+    assert.deepEqual(readback.result.managedEmails, []);
+    assert.equal((await service.confirmExistingMmsCalendarApplications(selection)).results[0].outcome, 'already_applied');
+    assert.deepEqual(effects, effectsBeforeConfirmation);
+    assert.equal(await outputCount(), outputsBeforeConfirmation);
+    confirmationRows = undefined;
     // Real PHP controller + real MySQL sales rows -> HTTP client -> real PostgreSQL -> shared writer.
     if(process.env.MMS_CALENDAR_HTTP_TEST==='1') {
       config.legacyWritersRetired=true;config.baseUrl='http://127.0.0.1:18097';config.since='2026-11-30 00:00:00';

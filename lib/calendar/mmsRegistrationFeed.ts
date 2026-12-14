@@ -10,10 +10,11 @@ export interface MmsCalendarReceipt {
   nativeClass?: { runId: number; classId: string; eventId: string | null } | null;
   issues: string[];
 }
-export interface FeedRequest { schemaVersion: 1; mode: 'feed'; purpose?: 'calendar'; target: FeedTarget; scan: 'changes' | 'snapshot' | 'upcoming';
+export interface FeedRequest { schemaVersion: 1; mode: 'feed'; purpose?: 'calendar'; target: FeedTarget; scan: 'changes' | 'snapshot' | 'upcoming'; includePlacementDates?: true;
   limit: number; after: FeedCursor; through?: string; throughItemId?: number; classStartFrom?: string }
 export interface FeedPage { schemaVersion: 1; mode: 'feed'; target: FeedTarget; scan: FeedRequest['scan'];
-  through: string; throughItemId: number; classStartFrom?: string; complete: true; hasMore: boolean; next: FeedCursor; receipts: MmsCalendarReceipt[] }
+  through: string; throughItemId: number; classStartFrom?: string; complete: true; hasMore: boolean; next: FeedCursor; receipts: MmsCalendarReceipt[];
+  placedAtByItem?: Record<string, string> }
 /** Pass the booking's effective dates after resolving any transfer. */
 export function mmsCalendarStartsOnOrAfter(receipt: MmsCalendarReceipt, today: string): boolean {
   const start = receipt.startDate;
@@ -49,6 +50,14 @@ export function validateMmsFeedPage(raw: unknown, request: FeedRequest): FeedPag
     previous = next;
   }
   if (page.hasMore && page.receipts.length === 0 || page.next.itemId !== previous.itemId || page.next.modifiedAt !== previous.modifiedAt) throw new Error('nonprogressing_mms_feed');
+  if (page.placedAtByItem !== undefined) {
+    if (!request.includePlacementDates || !page.placedAtByItem || typeof page.placedAtByItem !== 'object' || Array.isArray(page.placedAtByItem)) throw new Error('invalid_mms_placement_dates');
+    const modifications = new Map(page.receipts.map(receipt => [String(receipt.orderItemId), receipt.modifiedAt]));
+    for (const [itemId, placedAt] of Object.entries(page.placedAtByItem)) {
+      const modifiedAt = modifications.get(itemId);
+      if (!timestamp(placedAt) || !modifiedAt || placedAt > modifiedAt) throw new Error('invalid_mms_placement_dates');
+    }
+  }
   return page;
 }
 
