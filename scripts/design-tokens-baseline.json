@@ -31,7 +31,7 @@
   "components/admin/GoogleAutomationTriggers.tsx": 18,
   "components/admin/GoogleCalendarEmbed.tsx": 5,
   "components/admin/GrantManagementViews.tsx": 99,
-  "components/admin/InAppCalendar.tsx": 14,
+  "components/admin/InAppCalendar.tsx": 13,
   "components/admin/MasterListView.tsx": 25,
   "components/admin/MicrosoftCertificate.tsx": 2,
   "components/admin/MoveClassModal.tsx": 6,

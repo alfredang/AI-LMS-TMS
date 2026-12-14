@@ -5,7 +5,8 @@
  *
  * Every calendar is a FullCalendar grid wrapped in `.tms-cal` and built from:
  *   - <CalendarPageHeader>  calendar icon + page title (+ optional right side)
- *   - <CalendarToolbar>     Prev / Today / Next, the period title, Month/Week/Day/List
+ *   - <CalendarToolbar>     Prev / Today / Next, the period title, Day/Week/Month/Year/List
+ *   - renderClassEventContent  chip = time + "<run ID> · <title>", optional 2nd line (e.g. trainer)
  *   - <CalendarTheme>       grid colours from the design tokens (light + dark)
  *   - classEventClassNames  one event chip per class day, coloured by class status
  *   - CALENDAR_DEFAULTS     en-GB dates, Monday first, 24-hour times, block events
@@ -20,12 +21,13 @@ import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
-export type CalendarViewKey = 'month' | 'week' | 'day' | 'list';
+export type CalendarViewKey = 'day' | 'week' | 'month' | 'year' | 'list';
 
 export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
-  month: { fc: 'dayGridMonth', label: 'Month' },
-  week: { fc: 'timeGridWeek', label: 'Week' },
   day: { fc: 'timeGridDay', label: 'Day' },
+  week: { fc: 'timeGridWeek', label: 'Week' },
+  month: { fc: 'dayGridMonth', label: 'Month' },
+  year: { fc: 'multiMonthYear', label: 'Year' }, // needs @fullcalendar/multimonth in the calendar's plugins
   list: { fc: 'listMonth', label: 'List' },
 };
 
@@ -50,6 +52,15 @@ export const CALENDAR_DEFAULTS = {
   allDayText: 'All day',
   nowIndicator: true,
   timeZone: 'local',
+  multiMonthMaxColumns: 3,
+  // Year view: each day shows only its number of classes; clicking it lists them.
+  views: {
+    multiMonthYear: {
+      dayMaxEvents: 0,
+      moreLinkContent: (arg: { num: number }) => String(arg.num),
+      moreLinkHint: (num: number) => `${num} class day${num === 1 ? '' : 's'}`,
+    },
+  },
 };
 
 // ── Event chips ──────────────────────────────────────────────────────────────
@@ -70,6 +81,24 @@ export const classEventClassNames = (status: string | null | undefined, ...extra
 /** The chip label every calendar uses: "<run ID> · <course title>". */
 export const classEventTitle = (courseRunId: string, courseTitle: string, suffix = ''): string =>
   `${courseRunId} · ${courseTitle}${suffix}`;
+
+/**
+ * Chip content shared by the calendars: time, "<run ID> · <title>", and, when the event's
+ * extendedProps carry `subtitle` (Admin Calendar: the assigned trainer), a second muted line.
+ * Pass as FullCalendar's `eventContent`.
+ */
+export const renderClassEventContent = (arg: { timeText: string; event: { title: string; extendedProps: Record<string, any> } }) => {
+  const sub = arg.event.extendedProps?.subtitle as string | undefined;
+  return (
+    <div className="tms-ev-body" title={sub ? `${arg.event.title}\n${sub}` : arg.event.title}>
+      <div className="tms-ev-line">
+        {arg.timeText ? <span className="fc-event-time">{arg.timeText}</span> : null}
+        <span className="fc-event-title">{arg.event.title}</span>
+      </div>
+      {sub ? <div className="tms-ev-sub">{sub}</div> : null}
+    </div>
+  );
+};
 
 /** Free-text session times ("9:30 am", "09:30", "09:30:00") → "HH:mm", or '' when unreadable. */
 export function to24h(t?: string | null): string {
@@ -116,7 +145,7 @@ interface CalendarToolbarProps {
   views?: CalendarViewKey[];
 }
 
-export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['month', 'week', 'day', 'list'] }) => {
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['day', 'week', 'month', 'list'] }) => {
   const api = () => calRef.current?.getApi();
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -132,11 +161,12 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title,
           <h2 className="ml-2 text-lg font-bold text-on-surface">{title}</h2>
         )}
       </div>
-      <Segmented
-        value={view}
-        options={views.map((k) => ({ key: k, label: CALENDAR_VIEWS[k].label }))}
-        onChange={(k) => api()?.changeView(CALENDAR_VIEWS[k].fc)}
-      />
+      <div className="flex items-center gap-2" role="group" aria-label="Calendar view">
+        {views.map((k) => (
+          <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
+            className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{CALENDAR_VIEWS[k].label}</button>
+        ))}
+      </div>
     </div>
   );
 };
@@ -195,6 +225,28 @@ export const CalendarTheme: React.FC = () => (
     .tms-ev .fc-event-title-container { min-width: 0; flex: 1 1 auto; }
     .tms-ev .fc-event-title { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tms-cal .fc-timegrid-event.tms-ev .fc-event-main-frame { flex-direction: column; }
+    .tms-ev-body { min-width: 0; overflow: hidden; }
+    .tms-ev-line { display: flex; min-width: 0; }
+    .tms-ev-line .fc-event-title { flex: 1 1 auto; min-width: 0; }
+    .tms-ev-sub { font-size: 0.6875rem; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tms-cal .fc-timegrid-event.tms-ev .tms-ev-line { flex-direction: column; }
+    .tms-cal .fc-timegrid-event.tms-ev .tms-ev-line .fc-event-title, .tms-cal .fc-timegrid-event.tms-ev .tms-ev-sub { white-space: normal; }
+    .tms-cal .fc-list-event .tms-ev-line { display: inline; }
+    .tms-cal .fc-list-event .tms-ev-line .fc-event-time { display: none; }
+    .tms-cal .fc-list-event .tms-ev-sub { display: inline; margin-left: 8px; color: rgb(var(--c-muted)); }
+    /* Year view */
+    .tms-cal .fc-multimonth { border-color: rgb(var(--c-border)); }
+    .tms-cal .fc-multimonth-title { color: rgb(var(--c-text)); font-size: 0.95rem; font-weight: 700; padding: 8px 0; }
+    .tms-cal .fc-multimonth-header { background: rgb(var(--c-surface-elevated)); }
+    .tms-cal .fc-multimonth-daygrid { background: rgb(var(--c-surface)); }
+    .tms-cal .fc-multimonth .fc-daygrid-day-frame { min-height: 0; }
+    .tms-cal .fc-multimonth .fc-daygrid-day-bottom { display: flex; justify-content: center; margin: 0 0 3px; }
+    .tms-cal .fc-multimonth .fc-daygrid-more-link {
+      display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; padding: 0 5px;
+      border-radius: 9999px; background: rgb(var(--c-primary) / 0.12); color: rgb(var(--c-primary-text));
+      font-size: 0.6875rem; font-weight: 600; line-height: 1.1rem; border: none;
+    }
+    .tms-cal .fc-multimonth .fc-daygrid-more-link:hover { background: rgb(var(--c-primary) / 0.22); }
     .tms-cal .fc-timegrid-event.tms-ev .fc-event-title { white-space: normal; }
     .tms-ev-confirmed { background: rgb(var(--c-success-bg)) !important; border-color: rgb(var(--c-success)) !important; color: rgb(var(--c-success)) !important; }
     .tms-ev-pending   { background: rgb(var(--c-warning-bg)) !important; border-color: rgb(var(--c-warning)) !important; color: rgb(var(--c-warning)) !important; }

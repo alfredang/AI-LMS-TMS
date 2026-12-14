@@ -40,6 +40,7 @@ function getCalendarEmbedUrl(input: string): string {
     try {
       const url = new URL(input);
       url.searchParams.set('mode', 'AGENDA');
+      url.searchParams.set('wkst', '2'); // week starts Monday, like the in-app calendars
       return url.toString();
     } catch { return input; }
   }
@@ -49,14 +50,14 @@ function getCalendarEmbedUrl(input: string): string {
       const cid = url.searchParams.get('cid');
       if (cid) {
         const calendarId = encodeURIComponent(atob(cid));
-        return `https://calendar.google.com/calendar/embed?src=${calendarId}&mode=AGENDA&showTitle=1&showNav=1&showDate=1&showPrint=0&showTabs=1&showCalendars=0&showTz=1`;
+        return `https://calendar.google.com/calendar/embed?src=${calendarId}&mode=AGENDA&showTitle=1&showNav=1&showDate=1&showPrint=0&showTabs=1&showCalendars=0&showTz=1&wkst=2`;
       }
     } catch { /* fall through */ }
   }
   if (input.includes('outlook.office365.com') || input.includes('outlook.live.com')) return input;
   if (input.startsWith('http://') || input.startsWith('https://')) return input;
   const calendarId = encodeURIComponent(input.trim());
-  return `https://calendar.google.com/calendar/embed?src=${calendarId}&mode=AGENDA&showTitle=1&showNav=1&showDate=1&showPrint=0&showTabs=1&showCalendars=0&showTz=1`;
+  return `https://calendar.google.com/calendar/embed?src=${calendarId}&mode=AGENDA&showTitle=1&showNav=1&showDate=1&showPrint=0&showTabs=1&showCalendars=0&showTz=1&wkst=2`;
 }
 
 const statusColors: Record<string, string> = {

@@ -184,9 +184,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
       SELECT
         au.full_name AS learner_name,
         au.email AS learner_email,
-        e.enrolment_id AS enrolment_id,
+        -- The TMS enrolment ID and phone, else the learner's SSG (TPGateway) enrolment record
+        -- for this run, matched on NRIC or email, so the Admin Calendar always shows them.
+        COALESCE(NULLIF(e.enrolment_id, ''), ser.enrolment_reference, se.enrolment_id) AS enrolment_id,
         e.enrolment_status AS enrolment_status,
-        lp.tel AS learner_tel,
+        COALESCE(
+          NULLIF(lp.tel, ''),
+          NULLIF(CONCAT_WS(' ',
+            NULLIF(ser.raw_data #>> '{enrolment,trainee,contactNumber,countryCode}', ''),
+            NULLIF(ser.raw_data #>> '{enrolment,trainee,contactNumber,phoneNumber}', '')
+          ), '')
+        ) AS learner_tel,
         lp.company AS company,
         e.course_sponsorship AS sponsorship,
         lp.nationality AS nationality,
@@ -203,13 +211,33 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
         ON e.user_id = au.id
       LEFT JOIN learner_profile lp
         ON e.user_id = lp.user_id
+      LEFT JOIN LATERAL (
+        SELECT r.enrolment_reference, r.raw_data
+        FROM ssg_enrolment_record r
+        WHERE r.course_run_id::text = $2
+          AND (
+            (NULLIF(COALESCE(e.nric, lp.nric), '') IS NOT NULL AND UPPER(r.learner_nric) = UPPER(COALESCE(e.nric, lp.nric)))
+            OR LOWER(r.learner_email) IN (LOWER(au.email), LOWER(COALESCE(e.email, '')))
+          )
+        ORDER BY (UPPER(r.learner_nric) = UPPER(COALESCE(e.nric, lp.nric, ''))) DESC, r.updated_at DESC NULLS LAST
+        LIMIT 1
+      ) ser ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT x.enrolment_id
+        FROM ssg_enrolments x
+        WHERE x.course_run_id::text = $2
+          AND NULLIF(COALESCE(e.nric, lp.nric), '') IS NOT NULL
+          AND UPPER(x.trainee_nric) = UPPER(COALESCE(e.nric, lp.nric))
+        ORDER BY (LOWER(x.enrolment_status) = 'confirmed') DESC, x.imported_at DESC NULLS LAST
+        LIMIT 1
+      ) se ON TRUE
       WHERE e.course_run_id = $1
         AND ${classMemberSql('e')}
       ORDER BY au.full_name
     `;
 
     await ensureClassMembershipTables();
-    const learnersResult = await pool.query(learnersQuery, [basicData.course_run_uuid]);
+    const learnersResult = await pool.query(learnersQuery, [basicData.course_run_uuid, String(basicData.course_run_id)]);
     console.log('✅ Learners query completed, found:', learnersResult.rows.length, 'learners');
 
     // 6. Get all assigned trainers from junction table
