@@ -338,6 +338,15 @@ export const CalendarTheme: React.FC = () => (
       display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px;
     }
     .tms-cal .fc-day-other .fc-daygrid-day-number { color: rgb(var(--c-muted)); }
+    /* Admin Calendar: "<confirmed>/<total>" classes at the bottom right of a month day box. The
+       day number is made static so the count positions against the day frame. */
+    .tms-cal .fc-dayGridMonth-view .fc-daygrid-day-number { position: static; }
+    .tms-cal .fc-dayGridMonth-view .fc-daygrid-day-events { padding-bottom: 1.1rem; }
+    .tms-day-count {
+      position: absolute; right: 6px; bottom: 3px; z-index: 4; pointer-events: none;
+      font-size: 0.6875rem; font-weight: 600; line-height: 1; color: rgb(var(--c-muted));
+      background: rgb(var(--c-surface)); border: 1px solid rgb(var(--c-border)); border-radius: 9999px; padding: 2px 6px;
+    }
     .tms-cal .fc-day-other { background: rgb(var(--c-surface-elevated) / 0.6); }
     .tms-cal .fc-day-today { background: rgb(var(--c-primary) / 0.07) !important; }
     .tms-cal .fc-day-today .fc-daygrid-day-number { background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); font-weight: 700; }

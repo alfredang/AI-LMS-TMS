@@ -172,7 +172,6 @@ const InAppCalendar: React.FC = () => {
   // "Show all" also adds runs with no sessions and any other status.
   const [enabledStatuses, setEnabledStatuses] = useState<Set<string>>(new Set(STATUS_TABS));
   const [trainerAssign, setTrainerAssign] = useState<'all' | 'assigned' | 'none'>('all');
-  const [includeNoSessions, setIncludeNoSessions] = useState(false);
   const [trainerFilter, setTrainerFilter] = useState('');
   const [search, setSearch] = useState('');
   const [trainers, setTrainers] = useState<{ trainer_name: string }[]>([]);
@@ -310,7 +309,6 @@ const InAppCalendar: React.FC = () => {
         const has = assignedTrainersOf(r.taggedTrainers).length > 0;
         return trainerAssign === 'assigned' ? has : !has;
       })
-      .filter((r) => includeNoSessions || !r.noSessions)
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
       .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
       .map((r) => {
@@ -356,8 +354,38 @@ const InAppCalendar: React.FC = () => {
       } as EventInput);
     }
     return evs;
-  }, [calendarRows, enabledStatuses, trainerAssign, includeNoSessions, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched, clashes]);
+  }, [calendarRows, enabledStatuses, trainerAssign, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched, clashes]);
   const calendarEvents = useMemo(() => withPublicHolidays(allEvents), [allEvents]);
+
+  // Confirmed / total classes of each day, shown at the bottom right of the day box (user
+  // request, 2026-12-14). Counted from the classes on screen, so the filters apply.
+  const dayCounts = useMemo(() => {
+    const m = new Map<string, { confirmed: number; total: number }>();
+    for (const e of allEvents) {
+      const x = e.extendedProps as { kind?: string; sessionDate?: string; classStatus?: string } | undefined;
+      if (x?.kind !== 'runDay' || !x.sessionDate) continue;
+      const c = m.get(x.sessionDate) || { confirmed: 0, total: 0 };
+      c.total += 1;
+      if (x.classStatus === 'Confirmed') c.confirmed += 1;
+      m.set(x.sessionDate, c);
+    }
+    return m;
+  }, [allEvents]);
+  const renderDayCell = useCallback((arg: { date: Date; dayNumberText: string; view: { type: string } }) => {
+    const d = arg.date;
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const c = arg.view.type === 'dayGridMonth' ? dayCounts.get(key) : undefined;
+    return (
+      <>
+        {arg.dayNumberText}
+        {c ? (
+          <span className="tms-day-count" title={`${c.confirmed} Confirmed of ${c.total} class${c.total === 1 ? '' : 'es'} on screen`}>
+            {c.confirmed}/{c.total}
+          </span>
+        ) : null}
+      </>
+    );
+  }, [dayCounts]);
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
@@ -739,8 +767,8 @@ const InAppCalendar: React.FC = () => {
 
   const toggleStatus = (s: string) => setEnabledStatuses((prev) => { const n = new Set(prev); if (n.has(s)) n.delete(s); else n.add(s); return n; });
   // Reset = the default view: every scheduled class (Confirmed, Pending, Cancelled), no other filter.
-  const resetFilters = () => { setEnabledStatuses(new Set(STATUS_TABS)); setTrainerAssign('all'); setIncludeNoSessions(false); setTrainerFilter(''); setSearch(''); setOnlyUnmatched(false); };
-  const filtersAreDefault = enabledStatuses.size === STATUS_TABS.length && trainerAssign === 'all' && !includeNoSessions && !trainerFilter && !search && !onlyUnmatched;
+  const resetFilters = () => { setEnabledStatuses(new Set(STATUS_TABS)); setTrainerAssign('all'); setTrainerFilter(''); setSearch(''); setOnlyUnmatched(false); };
+  const filtersAreDefault = enabledStatuses.size === STATUS_TABS.length && trainerAssign === 'all' && !trainerFilter && !search && !onlyUnmatched;
   const inputCls = 'input py-1.5 text-sm';
   const labelCls = 'text-xs font-medium text-on-surface-secondary';
 
@@ -816,11 +844,6 @@ const InAppCalendar: React.FC = () => {
         </div>
         <div className="flex items-center justify-between gap-3 flex-wrap border-t border-default pt-3">
           <div className="flex items-center gap-4 flex-wrap">
-            <label className="flex items-center gap-1.5 text-xs text-on-surface-secondary cursor-pointer select-none"
-              title="Also show course runs that have no sessions scheduled yet (on their start date, dashed)">
-              <input type="checkbox" checked={includeNoSessions} onChange={(e) => setIncludeNoSessions(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary" />
-              Include classes with no sessions yet
-            </label>
             {!filtersAreDefault && (
               <button type="button" onClick={resetFilters} className="text-xs text-primary hover:underline">Reset filters</button>
             )}
@@ -924,6 +947,7 @@ const InAppCalendar: React.FC = () => {
           events={calendarEvents}
           eventClick={handleEventClick}
           eventContent={renderClassEventContent}
+          dayCellContent={renderDayCell}
           datesSet={handleDatesSet}
           editable
           eventStartEditable
