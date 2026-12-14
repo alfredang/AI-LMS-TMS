@@ -22,6 +22,7 @@ export interface MmsCalendarReport {
   auxiliaryOutput?: unknown; reviewDetails?: { itemId: number; reason: string }[];
   alert?: unknown;
   catchUp?: { status: 'in_progress' | 'complete' | 'review'; read?: number; reason?: string };
+  suppressed?: number;
 }
 export interface MmsCalendarResolutionContext { classes:Map<string,Promise<BasicCalendarClass | null>>;ssgUnavailable?:boolean }
 export async function resolveMmsCalendarClass(receipt: MmsCalendarReceipt, scope: string, venue: string, context?:MmsCalendarResolutionContext): Promise<BasicCalendarClass> {
@@ -84,6 +85,59 @@ async function persistPage(scope: string, page: FeedPage, cursorScope = scope) {
     await db.query('COMMIT');
   } catch (error) { await db.query('ROLLBACK'); throw error; }
   finally { db.release(); }
+}
+
+/** Record a staff cancellation before the corresponding Google events are removed. */
+export async function markManualMmsCalendarCancellation(eventIds: string[]) {
+  const config = await mmsCalendarConfig();
+  if (!config) return { success: false, reason: 'mms_calendar_disabled' };
+  const calendar = await getCalendarReadClient();
+  if (!calendar || calendar.calendarId !== config.calendarId) return { success: false, reason: 'calendar_scope_not_verified' };
+  await ensureMmsCalendarSchema();
+  const scope = basicHash([config.baseUrl, config.target, calendar.calendarId]);
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const lock = await db.query('SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked', [`mms-calendar:${scope}`]);
+    if (!lock.rows[0]?.locked) {
+      await db.query('ROLLBACK');
+      return { success: false, reason: 'mms_calendar_already_running' };
+    }
+    const rows = await db.query<{ event_id: string; class_key: string; session_key: string; manual_cancelled_at: Date }>(
+      `UPDATE calendar_class_event
+       SET manual_cancelled_at = COALESCE(manual_cancelled_at, now())
+       WHERE calendar_id=$1 AND owned AND event_id=ANY($2::text[])
+       RETURNING event_id,class_key,session_key,manual_cancelled_at`,
+      [calendar.calendarId, eventIds]);
+    if (rows.rowCount !== eventIds.length) {
+      await db.query('ROLLBACK');
+      return { success: false, reason: 'manual_cancellation_mapping_not_verified' };
+    }
+    const registrations = await db.query(
+      `WITH held AS (
+         SELECT class_key, array_agg(session_key ORDER BY session_key) AS session_keys
+         FROM calendar_class_event
+         WHERE calendar_id=$1 AND class_key=ANY($2::text[]) AND manual_cancelled_at IS NOT NULL
+         GROUP BY class_key
+       )
+       UPDATE mms_calendar_receipt AS r
+       SET result=jsonb_set(r.result, '{manualCalendarCancellation}', to_jsonb(held.session_keys)),
+           state=CASE WHEN r.state IN ('applied','review') THEN 'cancelled' ELSE r.state END,
+           updated_at=now()
+       FROM held
+       WHERE r.scope=$3 AND r.result#>>'{class,key}'=held.class_key
+       RETURNING r.receipt->>'registrationNumber' AS registration_number, r.state,
+                 r.result->'manualCalendarCancellation' AS sessions`,
+      [calendar.calendarId, rows.rows.map(row => row.class_key), scope]);
+    await db.query('COMMIT');
+    return { success: true, events: rows.rows.map(({ event_id, session_key, manual_cancelled_at }) =>
+      ({ event_id, session_key, manual_cancelled_at })), registrations: registrations.rows };
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally {
+    db.release();
+  }
 }
 
 /** This entry point is scheduler/manual shared. No Gmail, order creation or formal enrolment. */
@@ -183,6 +237,8 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
         const managedEmails = [...new Set([...(previous?.managedEmails || []), ...(resultData.addedEmails || [])])];
         report.processed++; report.created += result.created; report.adopted += result.adopted;
         report.updated += result.updated || 0; report.unchanged += result.unchanged || 0; report.attendeesAdded += result.attendeesAdded || 0;
+        const suppressedSessions = result.suppressedSessionKeys || [];
+        if (suppressedSessions.length) report.suppressed = (report.suppressed || 0) + suppressedSessions.length;
         report.errors += result.errors; report.reviews += (result.reviews || 0) + (result.status === 'skipped' ? 1 : 0);
         const warnings=[...new Set([...(resolved.warnings || []),...(resultData.warnings || [])])];
         report.reviews+=warnings.length;
@@ -190,9 +246,12 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
         if ((result.errors || result.reviews || result.status==='skipped') && (report.reviewDetails ||= []).length<100) {
           report.reviewDetails.push({itemId:receipt.orderItemId,reason:result.reason || result.reasons?.[0] || 'calendar_requires_review'});
         }
-        const outcome = { ...result, warnings, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails };
+        const outcome = { ...result, warnings, class: resolved, lmsRunId: resolved.lmsRunId, managedEmails,
+          ...(suppressedSessions.length ? { manualCalendarCancellation: suppressedSessions } : {}) };
         if (!dryRun) {
-          const state = result.errors ? 'error' : result.status === 'skipped' || result.reviews ? 'review' : receipt.sourceStatus === 'Cancelled' ? 'cancelled' : 'applied';
+          const fullySuppressed = suppressedSessions.length === resolved.sessions.length;
+          const state = result.errors ? 'error' : result.status === 'skipped' || result.reviews ? 'review'
+            : receipt.sourceStatus === 'Cancelled' || fullySuppressed ? 'cancelled' : 'applied';
           await pool.query(`UPDATE mms_calendar_receipt SET state=$1,result=$2::jsonb,updated_at=now()
             WHERE scope=$3 AND item_id=$4 AND source_hash=$5`, [state,JSON.stringify(outcome),scope,receipt.orderItemId,item.source_hash]);
           if (state==='applied' && resolved.attendees?.[0]) await pool.query(`INSERT INTO mms_calendar_email_output(scope,email,source_item_id)

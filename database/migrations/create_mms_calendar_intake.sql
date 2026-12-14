@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS calendar_class_event (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(calendar_id,class_key,session_key), UNIQUE(calendar_id,event_id)
 );
+ALTER TABLE calendar_class_event ADD COLUMN IF NOT EXISTS manual_cancelled_at timestamptz;
 CREATE TABLE IF NOT EXISTS mms_calendar_cursor (
   scope text PRIMARY KEY, scan jsonb NOT NULL DEFAULT '{}'::jsonb, updated_at timestamptz NOT NULL DEFAULT now()
 );

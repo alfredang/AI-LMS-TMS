@@ -133,6 +133,13 @@ cursor is left unused.
 after recording the actual old-writer cutover for the exact Calendar scope.
 The existing environment Calendar-write guard and provider sync toggle also apply.
 
+For a staff-cancelled class, mark its exact mapped event IDs before removing the
+events. The authenticated staff `PUT {"eventIds":[...]}` on the Calendar intake
+endpoint records the cancellation on the event bindings and changes the
+associated processed registrations to `cancelled`. Calendar intake skips the
+cancelled class even if MMS sends an updated booking or the schedule gains
+additional sessions. Each class is scoped by its booking identity and start date.
+
 ## API and reports
 
 Authenticated Admin/Developer sessions or the existing authorized service-key

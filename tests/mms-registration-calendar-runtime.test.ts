@@ -186,6 +186,40 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
     assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM mms_calendar_cursor WHERE scope LIKE '%:upcoming'")).rows[0].n, 0);
     upcomingFeedUnavailable = false;
     await db.query('DELETE FROM mms_calendar_receipt WHERE item_id=405');
+    const cancelledBooking = {...receipt(), orderItemId:406, startDate:'2099-04-01', endDate:'2099-04-01', sessions:[],
+      person:{email:'cancelled-calendar-fixture@example.test',name:'Synthetic Learner'}};
+    const putCancellationReceipt = (hash:string)=>db.query(`INSERT INTO mms_calendar_receipt
+      (scope,item_id,order_id,source_modified_at,source_hash,receipt,state) VALUES($1,406,1,$2,$3,$4::jsonb,'pending')
+      ON CONFLICT(scope,item_id) DO UPDATE SET source_hash=EXCLUDED.source_hash,state='pending'`,
+      [scope,cancelledBooking.modifiedAt,hash,JSON.stringify(cancelledBooking)]);
+    await putCancellationReceipt('before-manual-cancellation');
+    await service.runMmsRegistrationCalendar({dryRun:false});
+    const beforeCancellation=(await db.query('SELECT result FROM mms_calendar_receipt WHERE item_id=406')).rows[0].result;
+    const [cancelledId]=beforeCancellation.eventIds;
+    assert.ok(events.has(cancelledId));
+    const mixed=await service.markManualMmsCalendarCancellation([cancelledId,'f'.repeat(64)]);
+    assert.equal(mixed.success,false);
+    const binding=()=>db.query('SELECT manual_cancelled_at FROM calendar_class_event WHERE event_id=$1',[cancelledId]);
+    assert.equal((await binding()).rows[0].manual_cancelled_at,null);
+    const marked=await service.markManualMmsCalendarCancellation([cancelledId]);
+    assert.equal(marked.success,true);
+    assert.deepEqual(marked.registrations, [{registration_number:cancelledBooking.registrationNumber,state:'cancelled',sessions:['2099-04-01']}]);
+    assert.ok((await binding()).rows[0].manual_cancelled_at);
+    events.delete(cancelledId);
+    const writesBeforeCancellationReplay=effects.filter(value=>value!=='enrich').length;
+    const originalClass=beforeCancellation.class;
+    const withAddedSession={...originalClass,sessions:[...originalClass.sessions,
+      {...originalClass.sessions[0],key:'2099-04-02',date:'2099-04-02'}]};
+    const addedSession=await runtime.writeBasicCalendar(withAddedSession,client);
+    assert.deepEqual(addedSession.suppressedSessionKeys,['2099-04-01','2099-04-02']);
+    assert.equal(addedSession.created,0);
+    await putCancellationReceipt('changed-after-manual-cancellation');
+    const replay=await service.runMmsRegistrationCalendar({dryRun:false});
+    assert.equal(replay.suppressed,1);
+    assert.equal(replay.errors,0);
+    assert.equal(effects.filter(value=>value!=='enrich').length,writesBeforeCancellationReplay);
+    assert.equal((await db.query('SELECT state FROM mms_calendar_receipt WHERE item_id=406')).rows[0].state,'cancelled');
+    assert.equal(events.has(cancelledId),false);
     // Real PHP controller + real MySQL sales rows -> HTTP client -> real PostgreSQL -> shared writer.
     if(process.env.MMS_CALENDAR_HTTP_TEST==='1') {
       config.legacyWritersRetired=true;config.baseUrl='http://127.0.0.1:18097';config.since='2026-11-30 00:00:00';

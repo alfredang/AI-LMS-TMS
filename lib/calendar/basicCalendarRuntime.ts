@@ -3,7 +3,7 @@ import path from 'node:path';
 import pool from '../db';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import type { CalendarClient } from './calendarClient';
-import { basicHash, ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicSession } from './basicClassCalendar';
+import { basicHash, emptyBasicResult, ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicSession } from './basicClassCalendar';
 import { fetchSsgSessions } from '../ssg/syncRunSessions';
 import { ssgCalendarSessions, calendarCourseTitle } from './ssgCalendarSchedule';
 
@@ -22,6 +22,9 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
   const warnings:string[]=[];
   try {
     await db.query('SELECT pg_advisory_lock(hashtext($1))', [lock]);
+    const cancelled = await db.query(`SELECT 1 FROM calendar_class_event
+      WHERE calendar_id=$1 AND class_key=$2 AND manual_cancelled_at IS NOT NULL LIMIT 1`, [client.calendarId, input.key]);
+    if (cancelled.rowCount) return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(session => session.key) };
     const checkSource=async()=>{
       if (!input.lmsRunId || input.registrationFirst) return true;
       const fresh=await loadBasicLmsClass(input.lmsRunId);
@@ -32,15 +35,16 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
       calendarId: client.calendarId, events: client.calendar.events,
       binding: async session => {
         // Dry-run requires the migration to have been applied by deployment; it performs no DDL.
-        const bound = (await db.query('SELECT event_id,owned,schedule_hash,basic_snapshot,class_key FROM calendar_class_event WHERE calendar_id=$1 AND class_key=$2 AND session_key=$3',
+        const bound = (await db.query('SELECT event_id,owned,schedule_hash,basic_snapshot,class_key,manual_cancelled_at FROM calendar_class_event WHERE calendar_id=$1 AND class_key=$2 AND session_key=$3',
           [client.calendarId, input.key, session.key])).rows[0];
-        if (bound) return { eventId: bound.event_id, owned: bound.owned, scheduleHash: bound.schedule_hash, snapshot: bound.basic_snapshot || undefined,owner:basicHash([client.calendarId,bound.class_key]) };
+        if (bound) return { eventId: bound.event_id, owned: bound.owned, scheduleHash: bound.schedule_hash, snapshot: bound.basic_snapshot || undefined,
+          owner:basicHash([client.calendarId,bound.class_key]),manuallyCancelled:!!bound.manual_cancelled_at };
         if (!input.lmsRunId) return null;
-        const old = (await db.query(`SELECT ce.google_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot FROM course_run_calendar_event ce
+        const old = (await db.query(`SELECT ce.google_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
           LEFT JOIN calendar_class_event be ON be.calendar_id=$3 AND be.event_id=ce.google_event_id
           WHERE ce.course_run_id=$1 AND ce.event_date=$2::date`, [input.lmsRunId, session.date,client.calendarId])).rows[0];
         return old ? { eventId: old.google_event_id, owned:!!old.owned, scheduleHash:old.schedule_hash || '',snapshot:old.basic_snapshot || undefined,
-          owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined } : null;
+          owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined,manuallyCancelled:!!old.manual_cancelled_at } : null;
       },
       save: async (session: BasicSession, binding: BasicBinding) => {
         await db.query('BEGIN');

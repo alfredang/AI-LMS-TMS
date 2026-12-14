@@ -100,7 +100,7 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
  * Callers run syncExistingCalendarCourseInfo for description/Meet enrichment.
  */
 export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
-  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[] }> {
+  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; suppressedSessionKeys?: string[] }> {
   const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
   const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
   if (!client) return { ...empty, reason: 'calendar sync disabled' };

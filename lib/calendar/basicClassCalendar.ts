@@ -11,7 +11,7 @@ export interface BasicCalendarClass {
   registrationFirst?: boolean; classStartDate?: string; warnings?: string[]; bookingDetails?: string;
 }
 export interface BasicSnapshot { start: string; end: string; summary: string; location: string; colorId: string }
-export interface BasicBinding { eventId: string; owned: boolean; scheduleHash: string; snapshot?: BasicSnapshot; owner?: string }
+export interface BasicBinding { eventId: string; owned: boolean; scheduleHash: string; snapshot?: BasicSnapshot; owner?: string; manuallyCancelled?: boolean }
 export interface BasicCalendarDependencies {
   calendarId: string;
   events: Pick<calendar_v3.Resource$Events, 'get' | 'list' | 'insert' | 'patch'>;
@@ -22,6 +22,7 @@ export interface BasicCalendarResult {
   status: 'ok'; created: number; adopted: number; kept: number; updated: number; attendeesAdded: number;
   notificationRequests: number; errors: number; reviews: number; eventIds: string[]; reasons: string[]; addedEmails: string[]; attendeesRemoved: number; unchanged: number;
   warnings: string[];
+  suppressedSessionKeys?: string[];
 }
 export const emptyBasicResult = (): BasicCalendarResult => ({ status: 'ok', created: 0, adopted: 0, kept: 0, updated: 0,
   attendeesAdded: 0, notificationRequests: 0, errors: 0, reviews: 0, eventIds: [], reasons: [], addedEmails: [], attendeesRemoved: 0, unchanged:0, warnings:[] });
@@ -166,6 +167,10 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       let createdHere = false;
       const desired = desiredSnapshot(input, session, index);
       let binding = await deps.binding(session);
+      if (binding?.manuallyCancelled) {
+        (out.suppressedSessionKeys ||= []).push(session.key);
+        continue;
+      }
       const inheritedBinding = !binding && !!input.existingEventId && input.sessions.length === 1;
       if (inheritedBinding) binding = { eventId: input.existingEventId!, owned: false, scheduleHash: '' };
       let event: calendar_v3.Schema$Event | undefined;
