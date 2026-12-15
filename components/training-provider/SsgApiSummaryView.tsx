@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import SsgReferenceLookups from './SsgReferenceLookups';
 
 interface ApiRow {
   id: number;
@@ -209,6 +210,8 @@ const SsgApiSummaryView: React.FC = () => {
           </span>
         </p>
       </div>
+
+      <SsgReferenceLookups />
 
       {/* Toast */}
       {toast && (

@@ -36,7 +36,11 @@ export class SSGCredentialsService {
    * @param trainingProviderId Optional ID to get specific training provider's credentials
    * @returns SSG credentials including file contents
    */
-  async getSSGCredentials(trainingProviderId?: number, appOverride?: string): Promise<SSGCredentials | null> {
+  async getSSGCredentials(
+    trainingProviderId?: number,
+    appOverride?: string,
+    { filesOnly = false } = {},
+  ): Promise<SSGCredentials | null> {
     try {
       let query = `
         SELECT
@@ -147,6 +151,13 @@ export class SSGCredentialsService {
         privateKeyPath: convertToAbsolutePath(keyFile),
         ssgApiBaseUrl: row.ssg_api_base_url || process.env.SSG_API_BASE_URL || process.env.SSG_API_URL || 'https://api.ssg-wsg.sg'
       };
+
+      if (filesOnly) {
+        if (!credentials.certificatePath || !credentials.privateKeyPath) return null;
+        credentials.certificateContent = fs.readFileSync(credentials.certificatePath, 'utf8');
+        credentials.privateKeyContent = fs.readFileSync(credentials.privateKeyPath, 'utf8');
+        return credentials;
+      }
 
       // Normalize PEM from env var — handles base64-encoded PEM, literal \n, Windows \r\n
       const resolvePem = (val: string): string => {
