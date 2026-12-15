@@ -16,8 +16,9 @@ test('WSQ, CASL and IBF courses carry a TGS code; a C code is non-WSQ', () => {
   assert.equal(isFundedCourseCode(null), false);
 });
 
-test('a non-WSQ storefront order is left to the storefront only once the switch is on', () => {
-  assert.equal(lmsHandlesStorefrontOrder('C1468', {}), true);
-  assert.equal(lmsHandlesStorefrontOrder('C1468', { MMS_CALENDAR_SKIP_NON_WSQ: 'true' }), false);
-  assert.equal(lmsHandlesStorefrontOrder('TGS-2026067702', { MMS_CALENDAR_SKIP_NON_WSQ: 'true' }), true);
+test('a non-WSQ storefront order is left to the storefront unless a tenant hands it back', () => {
+  assert.equal(lmsHandlesStorefrontOrder('C1468', {}), false);
+  assert.equal(lmsHandlesStorefrontOrder('TGS-2026067702', {}), true);
+  assert.equal(lmsHandlesStorefrontOrder('C1468', { MMS_CALENDAR_HANDLE_NON_WSQ: 'true' }), true);
+  assert.equal(lmsHandlesStorefrontOrder('TGS-2026067702', { MMS_CALENDAR_HANDLE_NON_WSQ: 'false' }), true);
 });

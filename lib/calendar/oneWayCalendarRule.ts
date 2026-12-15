@@ -15,8 +15,8 @@
  *     CALENDAR_PULL_FROM_GOOGLE=true brings the old two-way behaviour back for a tenant.
  *   - lmsHandlesStorefrontOrder(code): only TGS- course codes get a calendar event from a
  *     storefront order here. A non-WSQ (C-code) order is the storefront's to put on its
- *     own calendar. It takes effect when MMS_CALENDAR_SKIP_NON_WSQ=true, so the TMS keeps
- *     inviting non-WSQ buyers until the storefront's own calendar is live.
+ *     own calendar (it creates those events itself since 2026-12-14), so the TMS skips it
+ *     by default; MMS_CALENDAR_HANDLE_NON_WSQ=true hands such orders back to the TMS.
  *
  * Pure module (no DB import).
  */
@@ -32,6 +32,8 @@ export function isFundedCourseCode(code: string | null | undefined): boolean {
 }
 
 export function lmsHandlesStorefrontOrder(code: string | null | undefined, env: Env = process.env): boolean {
-  if ((env.MMS_CALENDAR_SKIP_NON_WSQ || '').trim().toLowerCase() !== 'true') return true;
-  return isFundedCourseCode(code);
+  if (isFundedCourseCode(code)) return true;
+  // Non-WSQ orders belong to the storefront's calendar, which creates their events itself since
+  // 2026-12-14. A tenant whose storefront does not can hand them back to the TMS.
+  return (env.MMS_CALENDAR_HANDLE_NON_WSQ || '').trim().toLowerCase() === 'true';
 }

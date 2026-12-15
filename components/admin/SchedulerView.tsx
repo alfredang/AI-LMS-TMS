@@ -27,13 +27,13 @@ const EMAIL_TEMPLATE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_
 
 // Tasks that support days-in-advance setting
 const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class_confirmation', 'sync_google_calendar', 'auto_send_trainer_invitations',
-    'auto_send_funded_class_confirmation', 'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_confirmation', 'auto_send_funded_class_trainer_welcome'];
+    'auto_send_funded_class_confirmation', 'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_confirmation', 'auto_send_funded_class_trainer_welcome', 'daily_trainer_gap_reminder'];
 
 // Default "days before class" for tasks whose default is not 3 (the funded class emails: lib/email/fundedClassEmailRule.ts).
-const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7, auto_send_funded_class_trainer_confirmation: 7 };
+const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7, auto_send_funded_class_trainer_confirmation: 7, daily_trainer_gap_reminder: 14 };
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
-const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor'];
+const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'daily_trainer_gap_reminder'];
 
 // Per-task wording for that list; tasks not named here use the alert wording.
 const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string; saved: string; cleared: string }> = {
@@ -48,6 +48,12 @@ const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string;
         placeholder: 'Copied on every Assessment Summary Record email. Blank = company mailbox. Separate with commas.',
         saved: 'Assessment Summary Record emails will be copied to',
         cleared: 'CC recipients cleared - Assessment Summary Record emails copy the company mailbox',
+    },
+    daily_trainer_gap_reminder: {
+        label: 'Recipients',
+        placeholder: 'First address is To, the others are Cc. Blank = no email. Separate with commas.',
+        saved: 'The daily trainer reminder will go to',
+        cleared: 'Recipients cleared - the daily trainer reminder is not sent',
     },
 };
 const DEFAULT_RECIPIENT_FIELD_COPY = {
@@ -764,7 +770,7 @@ export const SchedulerView: React.FC = () => {
                                                             <span className="w-8 text-center text-sm font-bold text-on-surface">{task.days_in_advance ?? defaultDays}</span>
                                                             <button onClick={() => handleDaysChange(1)} className="w-7 h-7 flex items-center justify-center rounded-md bg-surface text-on-surface-secondary hover:bg-surface-hover font-bold transition-colors">+</button>
                                                         </div>
-                                                        <span className="text-xs text-muted">day{(task.days_in_advance ?? defaultDays) !== 1 ? 's' : ''} {isCalendarSync ? 'ahead' : 'before class'}</span>
+                                                        <span className="text-xs text-muted">day{(task.days_in_advance ?? defaultDays) !== 1 ? 's' : ''} {isCalendarSync || task.id === 'daily_trainer_gap_reminder' ? 'ahead' : 'before class'}</span>
                                                     </div>
                                                 </div>
                                             )}
