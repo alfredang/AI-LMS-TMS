@@ -215,6 +215,24 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'da_flow_status_check',
+            name: 'Direct Application Flow Status Check',
+            description: 'Every hour: checks whether the Direct Application flow (Fetch & Enrol Direct Applications) is Active, Inactive or Stopped. Stopped = the last run failed, TPGateway could not be read, a run has hung for over an hour, or no run has finished for 26 hours. When it is Stopped, one alert email goes to the To and Cc lists of Training Provider → Templates → Order Enrolment Emails → Flow stopped alert (while that To list is empty: the Escalation Recipients of Fetch & Enrol Direct Applications), once a day for the same cause. The same status shows on SOP → Admin → Direct Application Workflow. Reports only; it changes nothing. Off by default; enable per tenant.',
+            cron_expression: '40 * * * *', // hourly at :40
+            api_endpoint: '/api/external/da-flow-status',
+            // Tenant opt-in: it emails staff (user rule for Tertiary, 2026-12-16).
+            default_enabled: false,
+        },
+        {
+            id: 'sop_flow_status_check',
+            name: 'Workflow Status Check',
+            description: 'Every hour: checks whether each SOP workflow (website orders, class emails, attendance, trainer invitations, certificates, proforma invoices) is Active, Inactive or Stopped. Stopped = one of its scheduled jobs failed on its last run or started over 60 minutes ago and has not finished. A Stopped workflow is emailed to the admin once a day for the same cause (template: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert). Changes nothing.',
+            cron_expression: '45 * * * *', // hourly at :45
+            api_endpoint: '/api/external/sop-flow-status',
+            // Tenant opt-in: it emails staff (user rule for Tertiary, 2026-12-16).
+            default_enabled: false,
+        },
+        {
             id: 'process_storefront_orders',
             name: 'Storefront Orders → Class and SWDA Enrolment',
             description: 'Every 10 minutes, 7 AM to 11 PM SGT (the storefront also calls it when an order is placed): a new website order for a funded (TGS) course is matched to its class; when the course run is not in the TMS it is imported from TPGateway, or created there when it does not exist. A self-sponsored buyer joins the class (Admin Calendar, then Google Calendar) and is emailed the SWDA form; when it comes back the learner is enrolled on TPGateway. A company-sponsored order emails the company its online form (company, learners, supporting documents, saved to Google Drive); the learners are enrolled after staff verify the documents. Every submitted form is emailed to staff with the documents. Non-WSQ (C-code) orders are left to the storefront. Emails, To/Cc lists and the on/off switch: Training Provider → Order Enrolment Emails. Off by default; enable per tenant.',
@@ -600,6 +618,14 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('daily_trainer_gap_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/trainer-gap-reminder');
+            return runAutomation();
+        });
+        directHandlers.set('da_flow_status_check', async () => {
+            const { runAutomation } = await import('../../pages/api/external/da-flow-status');
+            return runAutomation();
+        });
+        directHandlers.set('sop_flow_status_check', async () => {
+            const { runAutomation } = await import('../../pages/api/external/sop-flow-status');
             return runAutomation();
         });
         directHandlers.set('process_storefront_orders', async () => {

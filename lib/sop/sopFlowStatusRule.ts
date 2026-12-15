@@ -1,0 +1,90 @@
+/**
+ * Every SOP workflow shows a status: Active, Inactive or Stopped (user rule, 2026-12-16), read from
+ * the scheduled jobs that run it. Pure (no database): lib/sop/sopFlowStatus.ts loads the jobs and
+ * sends the hourly "Stopped" alert. The Direct Application flow keeps its own, deeper rule
+ * (lib/directApplicationFlowStatusRule.ts) and its own hourly check.
+ *
+ *   Inactive  every job of the workflow is switched off in Scheduler, or the scheduler does not run here.
+ *   Stopped   a switched-on job failed on its last run, or started over 60 minutes ago and has not finished.
+ *   Active    otherwise. A workflow with no scheduled job runs when staff act: Active, "no scheduled job".
+ */
+export type SopFlowState = 'active' | 'inactive' | 'stopped';
+export type SopFlowReason = 'ok' | 'manual' | 'job_off' | 'scheduler_off' | 'job_failed' | 'job_hung';
+
+/** The Scheduler jobs each workflow depends on. Add the job here when a workflow gains one. */
+export const SOP_FLOW_JOBS: Record<string, string[]> = {
+  'storefront-order': ['process_storefront_orders'],
+  'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
+    'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates'],
+  'lesson-delivery': ['sync_ssg_attendance_live', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],
+  'trainer-invitation': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
+  certificate: ['auto_create_certificates'],
+  'proforma-invoice': ['auto_generate_proforma_invoices'],
+  'company-application': [], 'support-ticketing': [], 'ssg-process-steps': [],
+  'personal-invoice': [], 'company-invoice': [], receipt: [], 'billing-history': [],
+};
+
+export const SOP_FLOW_HUNG_MINUTES = 60;
+export const SOP_FLOW_LABELS: Record<SopFlowState, string> = { active: 'Active', inactive: 'Inactive', stopped: 'Stopped' };
+
+export interface SopFlowJob {
+  id: string;
+  name?: string | null;
+  enabled?: boolean | null;
+  last_status?: string | null;
+  last_run_at?: string | Date | null;
+  last_started_at?: string | Date | null;
+}
+export interface SopFlowStatus {
+  state: SopFlowState;
+  reason: SopFlowReason;
+  label: string;
+  /** One plain sentence for the page and the alert email. */
+  detail: string;
+  lastRunAt: string | null;
+  /** The job behind a Stopped status. */
+  jobId?: string;
+}
+
+const ms = (v?: string | Date | null): number | null => {
+  if (!v) return null;
+  const t = v instanceof Date ? v.getTime() : Date.parse(v);
+  return Number.isNaN(t) ? null : t;
+};
+const jobName = (j: SopFlowJob) => `"${j.name || j.id}"`;
+
+export function sopFlowStatus(input: { workflowId: string; jobs: SopFlowJob[]; runtimeEnabled: boolean; now?: Date }): SopFlowStatus {
+  const now = (input.now ?? new Date()).getTime();
+  const wanted = SOP_FLOW_JOBS[input.workflowId] ?? [];
+  const jobs = input.jobs.filter((j) => wanted.includes(j.id));
+  const last = Math.max(0, ...jobs.map((j) => ms(j.last_run_at) ?? 0));
+  const lastRunAt = last ? new Date(last).toISOString() : null;
+  const make = (state: SopFlowState, reason: SopFlowReason, detail: string, jobId?: string): SopFlowStatus =>
+    ({ state, reason, label: SOP_FLOW_LABELS[state], detail, lastRunAt, jobId });
+
+  if (!wanted.length) return make('active', 'manual', 'This workflow runs when staff or users act. It has no scheduled job.');
+  const on = jobs.filter((j) => j.enabled === true);
+  if (!on.length) {
+    return make('inactive', 'job_off', wanted.length === 1
+      ? 'Its scheduled job is switched off in Scheduler.' : 'All its scheduled jobs are switched off in Scheduler.');
+  }
+  if (!input.runtimeEnabled) return make('inactive', 'scheduler_off', 'The scheduler is not running on this server.');
+
+  const hung = on.find((j) => {
+    const started = ms(j.last_started_at);
+    return !!started && started > (ms(j.last_run_at) ?? 0) && now - started > SOP_FLOW_HUNG_MINUTES * 60_000;
+  });
+  if (hung) return make('stopped', 'job_hung', `The job ${jobName(hung)} started more than ${SOP_FLOW_HUNG_MINUTES} minutes ago and has not finished.`, hung.id);
+  const failed = on.find((j) => /^(error|failed)/i.test(String(j.last_status ?? '')));
+  if (failed) {
+    const why = String(failed.last_status).replace(/^(error|failed)\s*:?\s*/i, '').slice(0, 250);
+    return make('stopped', 'job_failed', `The job ${jobName(failed)} failed on its last run${why ? `: ${why}` : '.'}`, failed.id);
+  }
+  const off = wanted.length - on.length;
+  return make('active', 'ok', off > 0
+    ? `Running: ${on.length} of ${wanted.length} scheduled jobs are switched on; the last runs finished.`
+    : 'Running. The last run of every scheduled job finished.');
+}
+
+export const sopFlowAlertKey = (workflowId: string, status: SopFlowStatus): string =>
+  `sop_flow_stopped:${workflowId}:${status.jobId ?? ''}:${status.reason}`;

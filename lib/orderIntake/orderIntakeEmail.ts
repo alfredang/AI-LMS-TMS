@@ -23,7 +23,7 @@ export function siteUrl(): string {
   return (process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
 }
 
-async function baseVars(ctx: OrderEmailContext): Promise<Record<string, string>> {
+export async function baseVars(ctx: OrderEmailContext): Promise<Record<string, string>> {
   const tp = await getTrainingPartnerIdentifiers();
   return {
     ORDER_NUMBER: ctx.orderNumber || '-',

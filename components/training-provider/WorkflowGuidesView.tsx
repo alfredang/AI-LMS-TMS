@@ -1,8 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/router';
 import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
 import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
+import { SopEmailsPanel, SopStatusBar, useSopFacts } from './SopEmailsPanel';
+import TrainingDeliveryFlowChart, { CLASS_PROCESS_PHASES } from './TrainingDeliveryFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
 
@@ -13,12 +16,12 @@ interface WorkflowStep {
   url?: string;
 }
 
-type SopCategoryId = 'training' | 'admin' | 'finance';
+export type SopCategoryId = 'training' | 'admin' | 'finance';
 
 /** The three SOP categories, in the order the landing page and the sidebars show them. */
 const SOP_CATEGORIES: { id: SopCategoryId; title: string; icon: string; accent: string; description: string }[] = [
-  { id: 'training', title: 'Training', icon: '🎓', accent: 'border-t-info', description: 'Running the class: lesson delivery and assessment.' },
-  { id: 'admin', title: 'Admin', icon: '🗂️', accent: 'border-t-primary', description: 'SSG process, applications, certificates, trainers and support.' },
+  { id: 'admin', title: 'Admin', icon: '🗂️', accent: 'border-t-primary', description: 'Direct, website and company applications, class processes, support and the SSG process.' },
+  { id: 'training', title: 'Training', icon: '🎓', accent: 'border-t-info', description: 'Running the class: lesson delivery and assessment, trainers and certificates.' },
   { id: 'finance', title: 'Finance', icon: '💰', accent: 'border-t-success', description: 'Invoices, receipts and billing history.' },
 ];
 
@@ -35,15 +38,24 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'direct-application' | 'storefront-order';
+  flowChart?: 'direct-application' | 'storefront-order' | 'training-delivery' | 'class-processes';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
 
+/** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
+const SOP_CARD_ORDER = [
+  // Admin
+  'direct-application', 'storefront-order', 'company-application', 'class-processes', 'support-ticketing', 'ssg-process-steps',
+  // Training
+  'lesson-delivery', 'trainer-invitation', 'certificate',
+];
+const sopCardRank = (id: string) => { const i = SOP_CARD_ORDER.indexOf(id); return i === -1 ? SOP_CARD_ORDER.length : i; };
+
 const WORKFLOWS: Workflow[] = [
   {
     id: 'trainer-invitation',
-    category: 'admin',
+    category: 'training',
     title: 'Trainer Invitation Workflow',
     icon: '📨',
     color: 'border-blue-500 bg-info-bg',
@@ -74,7 +86,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'certificate',
-    category: 'admin',
+    category: 'training',
     title: 'Certificate Workflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
@@ -202,10 +214,12 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'lesson-delivery',
     category: 'training',
-    title: 'Lesson Delivery Workflow',
+    title: 'Lesson Delivery and Assessment',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'Trainer-led lesson delivery flow from class preparation to completion.',
+    description: 'One flow from class preparation and lesson delivery to assessment, grading and the assessment records.',
+    flowChart: 'training-delivery',
+    updated: '16 Dec 2026',
     steps: [
       { title: '1. Trainer Receives Class Assignment', detail: 'After accepting the trainer invitation (or being manually assigned), the trainer can see the class under "My Classes" in the TMS portal. The class card shows course title, dates, class type (Physical/Virtual/Hybrid), and Google Meet link if virtual.', type: 'action' },
       { title: '2. Access Courseware & Resources', detail: 'Trainer clicks "View Class" to access the Course Detail page. This includes: Courseware Link, Lesson Plan, Learner Guide, Facilitator Guide, Trainer Slides, and Assessment materials. All resources are linked from Google Drive.', type: 'action' },
@@ -214,24 +228,14 @@ const WORKFLOWS: Workflow[] = [
       { title: '5. Take E-Attendance', detail: 'For each session, the trainer takes digital attendance via the E-Attendance feature. This records: date, time, learner presence, and generates a digital attendance record linked to the SSG Digital Attendance ID.', type: 'action' },
       { title: '6. Virtual Class Delivery', detail: 'For Virtual or Hybrid classes, the Google Meet link is displayed in the Course Detail page under the Google Meet section. Trainer and learners can join directly from the portal.', type: 'logic' },
       { title: '7. Class Completion', detail: 'After the last session, the class end date passes and the status moves to "Completed". The trainer can then proceed to assessment grading. Training hours are automatically tracked in the Training Hours page.', type: 'success' },
-    ],
-  },
-  {
-    id: 'assessment',
-    category: 'training',
-    title: 'Assessment Workflow',
-    icon: '📝',
-    color: 'border-red-500 bg-danger-bg',
-    description: 'Assessment creation, grading, and result management for trainers.',
-    steps: [
-      { title: '1. Assessment Setup', detail: 'Course developer creates assessments for each course with: title, category (Written/Practical/Portfolio), method, passing criteria, and rubric. Assessments are linked to the course record.', type: 'action' },
-      { title: '2. Publish Assessments', detail: 'Admin or developer publishes assessments for a specific course run. This makes the assessments visible to the assigned trainer. Published assessment methods are stored per course run.', type: 'action' },
-      { title: '3. Review Assessment Guide', detail: 'Trainer opens the Assessment Guide from the sidebar to review: assessment criteria, marking rubrics, grading scales, and submission requirements before conducting assessments.', type: 'logic' },
-      { title: '4. Conduct Assessment', detail: 'During or after the class, the trainer conducts assessments. For written assessments, learners submit via the portal. For practical assessments, the trainer evaluates in-person and records results.', type: 'action' },
-      { title: '5. Grade Submissions', detail: 'From "Assessment Grading" in the sidebar, the trainer views all learner submissions for their assigned classes. The trainer marks each submission as: Competent (C), Not Yet Competent (NYC), or Absent.', type: 'action' },
-      { title: '6. Record Results', detail: 'Grading results are saved to the submission table. The system tracks: grade, comments, graded date, and grader. Results are visible to both the trainer and admin.', type: 'storage' },
-      { title: '7. View Past Assessments', detail: 'Trainer can review past assessment results from "Past Assessment" in the sidebar. Admin can view all assessment results from the class detail view and generate assessment summary reports.', type: 'success' },
-      { title: '8. Assessment Records in Google Drive', detail: 'The auto-create assessment records scheduler task creates Google Drive folders for each course run, organized by trainer. This provides a central repository for assessment documentation.', type: 'storage' },
+      { title: '8. Assessment Setup', detail: 'Course developer creates assessments for each course with: title, category (Written/Practical/Portfolio), method, passing criteria, and rubric. Assessments are linked to the course record.', type: 'action' },
+      { title: '9. Publish Assessments', detail: 'Admin or developer publishes assessments for a specific course run. This makes the assessments visible to the assigned trainer. Published assessment methods are stored per course run.', type: 'action' },
+      { title: '10. Review Assessment Guide', detail: 'Trainer opens the Assessment Guide from the sidebar to review: assessment criteria, marking rubrics, grading scales, and submission requirements before conducting assessments.', type: 'logic' },
+      { title: '11. Conduct Assessment', detail: 'During or after the class, the trainer conducts assessments. For written assessments, learners submit via the portal. For practical assessments, the trainer evaluates in-person and records results.', type: 'action' },
+      { title: '12. Grade Submissions', detail: 'From "Assessment Grading" in the sidebar, the trainer views all learner submissions for their assigned classes. The trainer marks each submission as: Competent (C), Not Yet Competent (NYC), or Absent.', type: 'action' },
+      { title: '13. Record Results', detail: 'Grading results are saved to the submission table. The system tracks: grade, comments, graded date, and grader. Results are visible to both the trainer and admin.', type: 'storage' },
+      { title: '14. View Past Assessments', detail: 'Trainer can review past assessment results from "Past Assessment" in the sidebar. Admin can view all assessment results from the class detail view and generate assessment summary reports.', type: 'success' },
+      { title: '15. Assessment Records in Google Drive', detail: 'The auto-create assessment records scheduler task creates Google Drive folders for each course run, organized by trainer. This provides a central repository for assessment documentation.', type: 'storage' },
     ],
     dbTables: [
       { name: 'assessment', description: 'Assessment definitions: title, category, method, criteria per course' },
@@ -287,6 +291,27 @@ const WORKFLOWS: Workflow[] = [
       { title: '11. Financial Transactions', detail: 'Viewing and managing financial transactions. Track grant disbursements, reconcile payments, and monitor financial records on the SSG portal.', type: 'logic', url: 'https://alfredang.github.io/ssgwsqprocess/steps.html#financial-transactions' },
       { title: '12. Refunds', detail: 'Processing refund requests and adjustments. Handle grant refunds, process overpayment returns, and manage financial adjustments with SSG.', type: 'warning', url: 'https://alfredang.github.io/ssgwsqprocess/steps.html#refunds' },
       { title: '13. Certificates', detail: 'Generating and issuing training certificates. Issue WSQ certificates to competent learners, manage certificate records, and handle re-issuance requests.', type: 'success', url: 'https://alfredang.github.io/ssgwsqprocess/steps.html#certificates' },
+    ],
+  },
+  {
+    id: 'class-processes',
+    category: 'admin',
+    title: 'Class Processes',
+    icon: '📅',
+    color: 'border-sky-500 bg-info-bg',
+    description: 'The scheduled emails of a Confirmed class: Class Confirmation 7 days ahead, Welcome to TMS 3 days ahead, Congratulations and Certificate of Achievement at 6:30 PM after the class.',
+    flowChart: 'class-processes',
+    updated: '16 Dec 2026',
+    steps: [
+      { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per Confirmed funded class, learners in Bcc; the assigned trainers get the Trainer Class Confirmation.', type: 'email' },
+      { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 10 AM. One email per class, learners in Bcc; the assigned trainers get the Trainer Welcome.', type: 'email' },
+      { title: '3. Congratulations and Certificate of Achievement, 6:30 PM after the class', detail: 'One email per learner marked Competent who met the attendance minimum, with their certificate.', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/funded-class-emails', description: 'Preview or send the confirmation and welcome emails (kind, dryRun default true, courseRunId, previewTo)' },
+    ],
+    dbTables: [
+      { name: 'funded_class_email_log', description: 'Which class email went to which learner or trainer, so nobody gets it twice' },
     ],
   },
   {
@@ -360,18 +385,21 @@ const WORKFLOWS: Workflow[] = [
     title: 'Direct Application Workflow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → auto-enrol on SSG → class on the Admin Calendar → Google event from the class → QuickBooks invoice, with escalation emails to the admin at every decision point.',
+    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoice (net fee, SkillsFuture claim ID and amount) emailed to the learner, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
     flowChart: 'direct-application',
-    updated: '15 Dec 2026',
+    updated: '16 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
       { title: 'Fetch & Enrol Direct Applications (9 AM, noon, 3 PM, 6 PM SGT)', detail: '', type: 'action' },
+      { title: 'No NRIC / ID: SWDA form emailed to the learner (link and QR code)', detail: '', type: 'email' },
       { title: 'Auto-enrol on SSG', detail: '', type: 'action' },
-      { title: 'Class on the Admin Calendar', detail: '', type: 'success' },
+      { title: 'Class found by course run ID, or created from TPGateway', detail: '', type: 'logic' },
+      { title: 'Learner on the Admin Calendar class', detail: '', type: 'success' },
       { title: 'Google Calendar event from the class', detail: '', type: 'action' },
-      { title: 'QuickBooks invoice', detail: '', type: 'email' },
+      { title: 'QuickBooks invoice with the SkillsFuture claim, emailed to the learner', detail: '', type: 'email' },
       { title: 'Escalation email to the admin', detail: '', type: 'warning' },
+      { title: 'Hourly flow status check: Active, Inactive or Stopped (alert when Stopped)', detail: '', type: 'warning' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/auto-retrieve-enrol-direct-applications', description: 'The scheduled job (x-api-key): pull from TPGateway, import, reconcile cancellations, enrol, then escalate' },
@@ -380,13 +408,16 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/admin/upload-da-applications', description: 'Manual alternative: upload the TPGateway Direct Application Excel' },
       { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Add one learner to the class\'s Google Calendar event' },
       { method: 'POST', url: '/api/external/da-escalation', description: 'Preview the escalation email (x-api-key; dryRun default true, previewTo)' },
+      { method: 'POST', url: '/api/external/da-flow-status', description: 'Hourly flow status check (x-api-key; dryRun default true, previewTo): emails the admin when the flow is Stopped' },
+      { method: 'POST', url: '/api/external/da-identity-forms', description: 'Email the SWDA form to learners whose application has no NRIC / ID (x-api-key; dryRun default true, applicationId)' },
     ],
     dbTables: [
-      { name: 'da_application', description: 'One row per TPGateway application: status, Enrolment ID, grant, calendar and invoice state' },
+      { name: 'da_application', description: 'One row per TPGateway application: status, payment status (Paid / Pending), SkillsFuture claim ID, Enrolment ID, grant, calendar and invoice state' },
       { name: 'da_automation_run', description: 'Report of every Fetch & Enrol run: fetched, imported, enrolled, cancelled, errors' },
       { name: 'ssg_enrolment_record', description: 'SSG enrolment of the learner; puts a TGS class on the Admin Calendar' },
       { name: 'enrollment', description: 'The learner\'s place in the TMS class' },
       { name: 'da_escalation_log', description: 'Which escalation items were emailed on which day (each at most once a day)' },
+      { name: 'da_identity_request', description: 'The SWDA form sent to a learner whose application has no NRIC / ID: link token, emails sent, when it was submitted' },
     ],
   },
 ];
@@ -401,24 +432,116 @@ const stepColors: Record<StepType, { bg: string; border: string; icon: string; l
   storage: { bg: 'bg-teal-50 dark:bg-teal-900/20', border: 'border-teal-200 dark:border-teal-800', icon: '💾', label: 'Storage' },
 };
 
+/**
+ * How a sidebar opens the SOP page. The SOP heading shows the three category cards; a category heading
+ * (Training, Admin, Finance) shows that category's SOP cards. A sidebar does both of these:
+ *   - passes `sopCategoryTarget(id)` (or '' for the three categories) as the page's `initialWorkflowId`,
+ *     which a page that is not open yet reads when it opens;
+ *   - calls `showSopHome(id?)`, which a page that is already open hears (its prop may not change).
+ */
+const SOP_HOME_EVENT = 'lms:sop-home';
+const SOP_CATEGORY_PREFIX = 'category:';
+export const sopCategoryTarget = (id: SopCategoryId) => `${SOP_CATEGORY_PREFIX}${id}`;
+const categoryOfTarget = (target?: string | null): SopCategoryId | null => {
+  if (!target || !target.startsWith(SOP_CATEGORY_PREFIX)) return null;
+  const id = target.slice(SOP_CATEGORY_PREFIX.length);
+  return SOP_CATEGORIES.some(c => c.id === id) ? (id as SopCategoryId) : null;
+};
+export const showSopHome = (category?: SopCategoryId) => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SOP_HOME_EVENT, { detail: category || null }));
+};
+
+/**
+ * Share link of one SOP: `/?view=workflowGuides&adminPage=workflowGuides&sop=<id>`. It opens the SOP page for a
+ * signed-in Admin or Training Provider (the app restores `view` / `adminPage` from the URL) and for Finance
+ * (FinanceLayout reads `sop`); anyone not signed in gets the sign-in screen first. Once the SOP is open the
+ * `sop` parameter is taken off the URL, so going back to the SOP list afterwards does not reopen it.
+ */
+const SOP_LINK_PARAM = 'sop';
+export const sopShareLink = (workflowId: string): string => {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/?view=workflowGuides&adminPage=workflowGuides&${SOP_LINK_PARAM}=${encodeURIComponent(workflowId)}`;
+};
+/** The SOP id in the page URL, if any. */
+export const sopIdInUrl = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get(SOP_LINK_PARAM);
+  // The Assessment SOP was merged into Lesson Delivery and Assessment (2026-12-16): old links still open it.
+  const id = raw === 'assessment' ? 'lesson-delivery' : raw;
+  return id && WORKFLOWS.some(w => w.id === id) ? id : null;
+};
+
 interface WorkflowGuidesViewProps {
   initialWorkflowId?: string;
   visibleWorkflows?: string[];
 }
 
 const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflowId, visibleWorkflows }) => {
-  const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(initialWorkflowId || null);
-  const [selectedCategory, setSelectedCategory] = useState<SopCategoryId | null>(null);
+  const targetCategory = categoryOfTarget(initialWorkflowId);
+  const targetWorkflow = targetCategory ? null : (initialWorkflowId === 'assessment' ? 'lesson-delivery' : initialWorkflowId || null);
+  const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(targetWorkflow);
+  const [selectedCategory, setSelectedCategory] = useState<SopCategoryId | null>(targetCategory);
+  const [linkCopied, setLinkCopied] = useState(false);
+  // Status bar and Email Alerts tab of the open workflow (the Direct Application chart has its own).
+  const ownAlerts = selectedWorkflow === 'direct-application';
+  const sopFacts = useSopFacts(selectedWorkflow && !ownAlerts ? selectedWorkflow : null);
+  const [sopTab, setSopTab] = useState<'flow' | 'alerts'>('flow');
+  useEffect(() => { setSopTab('flow'); }, [selectedWorkflow]);
+  const lastTarget = useRef(initialWorkflowId || '');
+  const router = useRouter();
 
   useEffect(() => {
-    // A sidebar SOP link opens that SOP; the sidebar's SOP heading (no id) goes back to the three categories.
-    setSelectedWorkflow(initialWorkflowId || null);
-    if (!initialWorkflowId) setSelectedCategory(null);
+    // A share link opens its SOP (read in an effect: the URL is not known while the server renders).
+    const shared = sopIdInUrl();
+    if (!shared) return;
+    setSelectedWorkflow(shared);
+    const { [SOP_LINK_PARAM]: _used, ...rest } = router.query;
+    router.replace({ pathname: router.pathname, query: rest }, undefined, { shallow: true }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const copyShareLink = async (workflowId: string) => {
+    const link = sopShareLink(workflowId);
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      // Clipboard API refused (older browser, not a secure page): copy through a hidden field.
+      const field = document.createElement('textarea');
+      field.value = link;
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      field.select();
+      document.execCommand('copy');
+      document.body.removeChild(field);
+    }
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 2500);
+  };
+
+  useEffect(() => {
+    // A sidebar SOP link opens that SOP; a category heading opens that category's cards;
+    // the sidebar's SOP heading (no id) goes back to the three categories.
+    // Only when the sidebar's choice changes: on first render the state already holds it (and a share link may have set the SOP).
+    if (lastTarget.current === (initialWorkflowId || '')) return;
+    lastTarget.current = initialWorkflowId || '';
+    setSelectedWorkflow(targetWorkflow);
+    if (!targetWorkflow) setSelectedCategory(targetCategory);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialWorkflowId]);
 
-  const filteredWorkflows = visibleWorkflows
+  useEffect(() => {
+    const goHome = (e: Event) => {
+      setSelectedWorkflow(null);
+      setSelectedCategory(((e as CustomEvent).detail as SopCategoryId | null) || null);
+    };
+    window.addEventListener(SOP_HOME_EVENT, goHome);
+    return () => window.removeEventListener(SOP_HOME_EVENT, goHome);
+  }, []);
+
+  const filteredWorkflows = (visibleWorkflows
     ? WORKFLOWS.filter(w => visibleWorkflows.includes(w.id))
-    : WORKFLOWS;
+    : WORKFLOWS).slice().sort((a, b) => sopCardRank(a.id) - sopCardRank(b.id));
 
   const workflow = filteredWorkflows.find(w => w.id === selectedWorkflow);
   const category = SOP_CATEGORIES.find(c => c.id === selectedCategory);
@@ -513,7 +636,20 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         <button onClick={() => { setSelectedCategory(workflow.category); setSelectedWorkflow(null); }} className="text-primary hover:underline text-sm font-medium">
           ← Back to {workflowCategory ? `${workflowCategory.title} SOP` : 'SOP'}
         </button>
+        <button
+          type="button"
+          onClick={() => copyShareLink(workflow.id)}
+          className="btn btn-outline ml-auto"
+          title="Copy a link to this SOP. It opens for staff who are signed in to the TMS."
+        >
+          {linkCopied ? '✓ Link copied' : '🔗 Share'}
+        </button>
       </div>
+      {linkCopied && (
+        <p className="text-xs text-success text-right -mt-4" role="status">
+          Link copied. It opens this SOP for staff signed in to the TMS (Admin, Training Provider or Finance).
+        </p>
+      )}
 
       <div className="flex items-center gap-3">
         <span className="text-3xl">{workflow.icon}</span>
@@ -533,7 +669,23 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       </div>
 
+      {!ownAlerts && (
+        <>
+          <SopStatusBar status={sopFacts.status} />
+          <div className="tabs" role="tablist" aria-label="Workflow views">
+            <button type="button" role="tab" aria-selected={sopTab === 'flow'} className={`tab ${sopTab === 'flow' ? 'tab-active' : ''}`} onClick={() => setSopTab('flow')}>
+              ▶ Workflow
+            </button>
+            <button type="button" role="tab" aria-selected={sopTab === 'alerts'} className={`tab ${sopTab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setSopTab('alerts')}>
+              ✉ Email Alerts and Escalation{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
+            </button>
+          </div>
+        </>
+      )}
+      {!ownAlerts && sopTab === 'alerts' && <SopEmailsPanel facts={sopFacts} />}
+
       {/* Steps */}
+      {(ownAlerts || sopTab === 'flow') && (<>
       {workflow.flowChart === 'storefront-order' ? (
         <div>
           <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
@@ -541,8 +693,18 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       ) : workflow.flowChart === 'direct-application' ? (
         <div>
-          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
           <DirectApplicationFlowChart />
+        </div>
+      ) : workflow.flowChart === 'class-processes' ? (
+        <div>
+          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
+          <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} />
+          <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists are the email templates in Training Provider → Templates.</p>
+        </div>
+      ) : workflow.flowChart === 'training-delivery' ? (
+        <div>
+          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
+          <TrainingDeliveryFlowChart />
         </div>
       ) : (
       <div>
@@ -571,6 +733,8 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       </div>
       )}
+
+      </>)}
 
       {/* API Endpoints */}
       {workflow.endpoints && workflow.endpoints.length > 0 && (

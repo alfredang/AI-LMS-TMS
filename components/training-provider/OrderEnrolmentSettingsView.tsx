@@ -9,7 +9,7 @@ import { renderOrderEmail, type OrderEmailKey } from '@lib/orderIntake/orderInta
  * The flow itself is drawn in SOP → Admin → Website Order to SWDA Enrolment.
  */
 interface Template { subject: string; body: string; to: string; cc: string; saved: boolean }
-interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string }
+interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean }
 interface Order {
   id: string; order_number: string | null; course_code: string; course_title: string | null; start_date: string | null;
   sponsorship: 'self' | 'company' | 'unknown'; buyer_name: string | null; buyer_email: string | null; quantity: number;
@@ -21,14 +21,23 @@ interface Overview {
   labels: Record<OrderEmailKey, { title: string; sentTo: string; when: string }>;
   variables: Record<OrderEmailKey, string[]>;
   defaults: Record<OrderEmailKey, { subject: string; body: string }>;
+  groups: Record<OrderEmailKey, 'order' | 'da' | 'all'>;
+  staffKeys: OrderEmailKey[];
+  daInvoiceEmail: { cc: string; autoSend: boolean; autoInvoice: boolean };
   supportingFolderName: string;
   warnings: string[];
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'workflow_stopped'];
+const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
+  { id: 'order', title: 'Website order flow' },
+  { id: 'da', title: 'Direct Application flow' },
+  { id: 'all', title: 'Every workflow' },
+];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
   swda_form_request: 'SWDA Form Request', company_form_request: 'Company Form Request', staff_form_data: 'Form Data to Staff',
+  da_swda_form_request: 'SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', workflow_stopped: 'Workflow Stopped Alert',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },
@@ -44,10 +53,14 @@ const SPONSOR: Record<Order['sponsorship'], string> = { self: 'Self', company: '
 const SAMPLE: Record<string, string> = {
   LEARNER_NAME: 'Tan Mei Ling', CONTACT_NAME: 'Jane Lim', COURSE_TITLE: 'Cyber Security Awareness Course', COURSE_CODE: 'TGS-2020503626',
   COURSE_DATES: '26 May 2027 – 27 May 2027', COURSE_RUN_ID: '1234567', ORDER_NUMBER: '100012345', FORM_LINK: '#',
+  APPLICATION_ID: 'APP-0000000001', FORM_QR: '<div style="width:200px;height:200px;border:1px dashed #9ca3af;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:12px;">QR code of the form</div>',
   COMPANY_NAME: 'Your company name', COMPANY_SHORT_NAME: 'Your company', COMPANY_EMAIL: 'enquiry@example.com', COMPANY_PHONE: '6000 0000',
   SPONSORSHIP: 'Company-sponsored', ENROLMENT_RESULT: 'Not enrolled yet: 2 learner(s) wait for document verification.',
   FORM_DATA: '<p><em>[The submitted company and learner details appear here as a table]</em></p>',
   DRIVE_FOLDER_LINK: '<em>[link to the Google Drive folder]</em>',
+  SUMMARY: '1 no nric / id; 2 ssg refused the enrolment', OPEN_COUNT: '3', SITE_LINK: '#', FLOW_LINK: '#',
+  ITEMS: '<p><em>[One section per decision point: what happened, what to do, and a table of the applications]</em></p>',
+  WORKFLOW: 'Class Processes', REASON: 'TPGateway could not be read on the last run: certificate expired', LAST_RUN: '16 Dec 2026, 12:00 (Singapore time)',
 };
 const fmtDate = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
@@ -63,12 +76,14 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   const [tab, setTab] = useState<OrderEmailKey>('swda_form_request');
   const [draft, setDraft] = useState<Record<OrderEmailKey, Template> | null>(null);
   const [folder, setFolder] = useState('');
+  const [invoiceCc, setInvoiceCc] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const apply = useCallback((d: Overview) => {
     setData(d);
     setDraft(d.templates);
+    setInvoiceCc(d.daInvoiceEmail?.cc ?? '');
     setFolder(d.settings.driveParentFolderId ? `https://drive.google.com/drive/folders/${d.settings.driveParentFolderId}` : '');
   }, []);
 
@@ -101,7 +116,8 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   const t = draft[tab];
   const setT = (field: keyof Template, value: string) => setDraft({ ...draft, [tab]: { ...t, [field]: value } });
   const preview = renderOrderEmail({ subject: t.subject, body: t.body }, SAMPLE);
-  const staff = tab === 'staff_form_data';
+  const staff = data.staffKeys.includes(tab);
+  const daAlert = staff && data.groups[tab] !== 'order';
 
   return (
     <div className="space-y-6">
@@ -109,7 +125,8 @@ const OrderEnrolmentSettingsView: React.FC = () => {
         <h2 className="page-title">Order Enrolment Emails</h2>
         <p className="mt-1 text-sm text-muted">
           When a website order for a funded (TGS) course arrives, the TMS finds or creates the class, emails the enrolment form, enrols the learners on
-          TPGateway and emails the form data to staff. The steps are drawn in SOP → Admin → Website Order to SWDA Enrolment.
+          TPGateway and emails the form data to staff. The steps are drawn in SOP → Admin → Website Order to SWDA Enrolment. Every email the
+          Direct Application flow sends is listed here too, with its To and Cc lists (SOP → Admin → Direct Application Workflow).
         </p>
       </div>
 
@@ -141,6 +158,9 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <Toggle label="Create the course run on TPGateway when the class has none" disabled={busy}
             hint="Off: an order whose class is not on TPGateway is marked Needs attention."
             checked={data.settings.autoCreateRun} onChange={(v) => send('PUT', { settings: { autoCreateRun: v } }, 'Saved.')} />
+          <Toggle label="Email the SWDA form when a Direct Application has no NRIC / ID" disabled={busy}
+            hint="After each Fetch & Enrol Direct Applications run the learner gets the form as a link and a QR code, and one reminder two days later. When they submit it the enrolment carries on by itself. Works on its own, also while website orders are off. Off: the admin is alerted only."
+            checked={data.settings.daIdFormEnabled} onChange={(v) => send('PUT', { settings: { daIdFormEnabled: v } }, 'Saved.')} />
           <div>
             <label htmlFor="oe-folder" className="mb-1 block text-sm font-semibold text-on-surface">Google Drive folder for supporting documents</label>
             <div className="flex flex-wrap gap-2">
@@ -158,11 +178,17 @@ const OrderEnrolmentSettingsView: React.FC = () => {
       <div className="card">
         <div className="card-header"><h3 className="text-lg font-semibold text-on-surface">Email templates</h3></div>
         <div className="card-body space-y-4">
-          <div className="tabs" role="tablist">
-            {KEYS.map((k) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'tab-active' : ''}`} onClick={() => setTab(k)}>{TAB_LABEL[k]}</button>
-            ))}
-          </div>
+          {GROUPS.map((g) => (
+            <div key={g.id}>
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">{g.title}</p>
+              <div className="tabs" role="tablist" aria-label={`${g.title} emails`}>
+                {KEYS.filter((k) => data.groups[k] === g.id).map((k) => (
+                  <button key={k} type="button" role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'tab-active' : ''}`} onClick={() => setTab(k)}>{TAB_LABEL[k]}</button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <h4 className="text-base font-semibold text-on-surface">{data.labels[tab].title}</h4>
           <div className="grid gap-2 text-sm text-on-surface-secondary sm:grid-cols-2">
             <p><span className="font-semibold text-on-surface">Sent to:</span> {data.labels[tab].sentTo}</p>
             <p><span className="font-semibold text-on-surface">When:</span> {data.labels[tab].when}</p>
@@ -171,13 +197,17 @@ const OrderEnrolmentSettingsView: React.FC = () => {
             <div>
               <label htmlFor="oe-to" className="mb-1 block text-sm font-semibold text-on-surface">To list</label>
               <input id="oe-to" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.to} onChange={(e) => setT('to', e.target.value)} />
-              <p className="mt-1 text-xs text-on-surface-secondary">Comma-separated. With no To address the staff email is not sent.</p>
+              <p className="mt-1 text-xs text-on-surface-secondary">
+                {daAlert
+                  ? 'Comma-separated. While this is empty the alert goes to the Escalation Recipients of the Scheduler job Fetch & Enrol Direct Applications (first address To, the others Cc).'
+                  : 'Comma-separated. With no To address the staff email is not sent.'}
+              </p>
             </div>
           )}
           <div>
             <label htmlFor="oe-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list <span className="font-normal text-muted">(optional)</span></label>
             <input id="oe-cc" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.cc} onChange={(e) => setT('cc', e.target.value)} />
-            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is the person who placed the order.</p>}
+            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {data.groups[tab] === 'da' ? 'the learner of the application' : 'the person who placed the order'}.</p>}
           </div>
           <div>
             <label htmlFor="oe-subject" className="mb-1 block text-sm font-semibold text-on-surface">Subject</label>
@@ -210,6 +240,33 @@ const OrderEnrolmentSettingsView: React.FC = () => {
               <p className="mb-3 text-sm font-bold text-on-surface">Subject: {preview.subject}</p>
               <div className="prose prose-sm max-w-none text-on-surface" dangerouslySetInnerHTML={{ __html: preview.html }} />
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h3 className="text-lg font-semibold text-on-surface">Invoice to the learner (Direct Application)</h3>
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${data.daInvoiceEmail.autoSend && data.daInvoiceEmail.autoInvoice ? 'bg-success-bg text-success' : 'bg-warning-bg text-warning'}`}>
+            {data.daInvoiceEmail.autoSend && data.daInvoiceEmail.autoInvoice ? 'ON' : 'OFF'}
+          </span>
+        </div>
+        <div className="card-body space-y-3">
+          <div className="grid gap-2 text-sm text-on-surface-secondary sm:grid-cols-2">
+            <p><span className="font-semibold text-on-surface">Sent to:</span> The learner of the application, with the QuickBooks invoice (net fee) attached</p>
+            <p><span className="font-semibold text-on-surface">When:</span> After the QuickBooks invoice is created, when Auto QuickBooks invoice and Auto-send invoice email are on (Admin → Direct Applications)</p>
+          </div>
+          <p className="text-xs text-on-surface-secondary">
+            QuickBooks sends this email, so its subject and wording are the QuickBooks invoice email (QuickBooks → Sales settings → Messages), not a template here.
+            {!data.daInvoiceEmail.autoInvoice && ' Auto QuickBooks invoice is off.'}{!data.daInvoiceEmail.autoSend && ' Auto-send invoice email is off, so no invoice is emailed now.'}
+          </p>
+          <div>
+            <label htmlFor="oe-inv-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list</label>
+            <div className="flex flex-wrap gap-2">
+              <input id="oe-inv-cc" className="input min-w-0 flex-1 font-mono text-sm" placeholder="name@company.com, name2@company.com" value={invoiceCc} onChange={(e) => setInvoiceCc(e.target.value)} />
+              <button type="button" className="btn btn-outline" disabled={busy} onClick={() => send('PUT', { daInvoiceEmail: { cc: invoiceCc } }, 'Invoice Cc list saved.')}>Save Cc list</button>
+            </div>
+            <p className="mt-1 text-xs text-on-surface-secondary">Comma-separated. Copied on every Direct Application invoice email.</p>
           </div>
         </div>
       </div>

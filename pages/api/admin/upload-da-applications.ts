@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { saveDaPaymentStatus } from '../../../lib/directApplicationPayment';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { searchEnrolment } from '../../../lib/ssg/services/enrolment-service';
@@ -41,6 +42,8 @@ const columnMapping: Record<string, string> = {
     'SkillsFuture subsidy': 'skillsfuture_subsidy',
     'SkillsFuture Subsidy': 'skillsfuture_subsidy',
     'SkillsFuture Credit': 'skillsfuture_credit',
+    // TPGateway paymentDetail.status (Paid / Pending); saved by saveDaPaymentStatus, not the main upsert.
+    'TPG Payment Status': 'tpg_payment_status',
     'SF Claim ID': 'skillsfuture_credit_claim_id',
     'SkillsFuture Credit claim ID': 'skillsfuture_credit_claim_id',
     'SkillsFuture Credit Claim ID': 'skillsfuture_credit_claim_id',
@@ -537,6 +540,7 @@ export async function importDirectApplications(data: Record<string, any>[], opti
                     ]
                 );
                 if (result.rows.length > 0) {
+                    await saveDaPaymentStatus(record.application_id, record.tpg_payment_status).catch(() => undefined);
                     updatedCount++;
                     updatedRecords.push({
                         ...result.rows[0],
@@ -631,6 +635,7 @@ export async function importDirectApplications(data: Record<string, any>[], opti
                 );
 
                 if (result.rows.length > 0) {
+                    await saveDaPaymentStatus(record.application_id, record.tpg_payment_status).catch(() => undefined);
                     insertedCount++;
                     insertedRecords.push(result.rows[0]);
 

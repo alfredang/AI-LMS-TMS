@@ -6,7 +6,7 @@ import AiChatbot from '../components/AiChatbot';
 import { Icon, IconName } from '../components/ui/Icon';
 import { Card } from '../components/ui/Card';
 import FinanceManagementView from '../components/training-provider/FinanceManagementView';
-import WorkflowGuidesView from '../components/training-provider/WorkflowGuidesView';
+import WorkflowGuidesView, { showSopHome, sopCategoryTarget, sopIdInUrl, type SopCategoryId } from '../components/training-provider/WorkflowGuidesView';
 import HelpAndSupportView from '../components/HelpAndSupportView';
 import AllCourseRunsView from '../components/finance/AllCourseRunsView';
 import {
@@ -142,6 +142,12 @@ const FinanceLayout: React.FC = () => {
   const navigateTo = (p: FinancePage) => {
     setPage(p);
   };
+
+  // An SOP share link (`?sop=<id>`) opens the SOP page; the page itself opens the SOP.
+  useEffect(() => {
+    if (sopIdInUrl()) setPage('workflowGuides');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const renderContent = () => {
     switch (page) {
@@ -572,12 +578,14 @@ const FinanceLayout: React.FC = () => {
     </a>
   );
 
-  const NavSection = ({ title, sectionKey, children, landingPage }: {
+  const NavSection = ({ title, sectionKey, children, landingPage, onOpen }: {
     title: string;
     sectionKey: string;
     children: React.ReactNode;
     /** When set, the title opens this page (and the section); the chevron only opens/closes the list. */
     landingPage?: FinancePage;
+    /** Runs when the title opens the landing page. */
+    onOpen?: () => void;
   }) => {
     const chevron = (
       <svg
@@ -594,7 +602,7 @@ const FinanceLayout: React.FC = () => {
         <div className="w-full flex items-center gap-2 px-3 py-1">
           <button
             type="button"
-            onClick={() => { navigateTo(landingPage); if (!openSections[sectionKey]) toggleSection(sectionKey); }}
+            onClick={() => { navigateTo(landingPage); onOpen?.(); if (!openSections[sectionKey]) toggleSection(sectionKey); }}
             aria-current={active ? 'page' : undefined}
             title={`Open ${title}`}
             className="flex-1 min-w-0 text-left cursor-pointer group"
@@ -629,47 +637,66 @@ const FinanceLayout: React.FC = () => {
     );
   };
 
-  const SubSection = ({ title, sectionKey, children }: { title: string; sectionKey: string; children: React.ReactNode }) => (
-    <div>
-      <button
-        type="button"
-        onClick={() => toggleSection(sectionKey)}
-        className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md"
+  /** `sopCategory`: the title opens that SOP category's cards (and the list); the chevron only opens/closes the list. */
+  const SubSection = ({ title, sectionKey, children, sopCategory }: { title: string; sectionKey: string; children: React.ReactNode; sopCategory?: SopCategoryId }) => {
+    const chevron = (
+      <svg
+        className={`w-3 h-3 text-muted group-hover:text-on-surface-secondary transition-transform duration-200 ${openSections[sectionKey] ? 'rotate-180' : ''}`}
+        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
       >
-        <span className="text-xs font-semibold uppercase text-muted tracking-wider">{title}</span>
-        <svg
-          className={`w-3 h-3 text-muted group-hover:text-gray-600 dark:group-hover:text-gray-300 transition-transform duration-200 ${openSections[sectionKey] ? 'rotate-180' : ''}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+        <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+      </svg>
+    );
+    return (
+    <div>
+      {sopCategory ? (
+        <div className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 rounded-md hover:bg-surface-hover">
+          <button
+            type="button"
+            onClick={() => {
+              navigateTo('workflowGuides');
+              setSelectedWorkflowId(sopCategoryTarget(sopCategory));
+              showSopHome(sopCategory);
+              if (!openSections[sectionKey]) toggleSection(sectionKey);
+            }}
+            title={`Open ${title} SOP`}
+            className="flex-1 text-left text-xs font-semibold uppercase tracking-wider cursor-pointer text-muted hover:text-primary"
+          >
+            {title}
+          </button>
+          <button type="button" onClick={() => toggleSection(sectionKey)} className="p-0.5 group cursor-pointer" aria-label={`${openSections[sectionKey] ? 'Collapse' : 'Expand'} ${title}`}>
+            {chevron}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => toggleSection(sectionKey)}
+          className="w-full flex items-center justify-between pl-8 pr-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md"
         >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
+          <span className="text-xs font-semibold uppercase text-muted tracking-wider">{title}</span>
+          {chevron}
+        </button>
+      )}
       {openSections[sectionKey] && <div className="space-y-1">{children}</div>}
     </div>
-  );
+    );
+  };
 
   const sidebarContent = (
     <nav className="space-y-6 p-4 bg-surface text-on-surface h-full">
       <NavItem target="dashboard" label="Financial Dashboard" />
       <NavItem target="allCourseRuns" label="Consolidated Finance Data" />
 
-      <NavSection title="SOP" sectionKey="workflowGuides">
-        <SubSection title="Training" sectionKey="wfTraining">
+      <NavSection title="SOP" sectionKey="workflowGuides" landingPage="workflowGuides" onOpen={() => { setSelectedWorkflowId(null); showSopHome(); }}>
+        <SubSection title="Admin" sectionKey="wfAdmin" sopCategory="admin">
           {[
-            { id: 'lesson-delivery', label: 'Lesson Delivery', icon: '📚' },
-            { id: 'assessment', label: 'Assessment', icon: '📝' },
-          ].map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-              <span className="text-sm">{item.icon}</span>
-              <span>{item.label}</span>
-            </a>
-          ))}
-        </SubSection>
-        <SubSection title="Admin" sectionKey="wfAdmin">
-          {[
+            { id: 'direct-application', label: 'Direct Application', icon: '📋' },
+            { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
+            { id: 'company-application', label: 'Company Application', icon: '🏢' },
+            { id: 'class-processes', label: 'Class Processes', icon: '📅' },
+            { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
             { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
-            { id: 'certificate', label: 'Certificate', icon: '🎓' },
-            { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
           ].map(item => (
             <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
               <span className="text-sm">{item.icon}</span>
@@ -677,7 +704,19 @@ const FinanceLayout: React.FC = () => {
             </a>
           ))}
         </SubSection>
-        <SubSection title="Finance" sectionKey="wfFinance">
+        <SubSection title="Training" sectionKey="wfTraining" sopCategory="training">
+          {[
+            { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
+            { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
+            { id: 'certificate', label: 'Certificate', icon: '🎓' },
+          ].map(item => (
+            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
+              <span className="text-sm">{item.icon}</span>
+              <span>{item.label}</span>
+            </a>
+          ))}
+        </SubSection>
+        <SubSection title="Finance" sectionKey="wfFinance" sopCategory="finance">
           {[
             { id: 'billing-history', label: 'Billing History', icon: '💰' },
             { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },

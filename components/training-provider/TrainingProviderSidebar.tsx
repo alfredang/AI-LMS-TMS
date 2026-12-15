@@ -3,6 +3,7 @@ import { useLms } from '@contexts/LmsContext';
 import { useAppVersion } from '@hooks/useAppVersion';
 import { View, AdminPage } from '@app-types';
 import { Icon, IconName } from '../ui/Icon';
+import { showSopHome, sopCategoryTarget, type SopCategoryId } from './WorkflowGuidesView';
 
 interface TrainingProviderSidebarProps {
     onNavigate?: () => void;
@@ -93,6 +94,13 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
         if (onNavigate) {
             onNavigate();
         }
+    };
+
+    // A category heading under SOP (Training, Admin, Finance) opens that category's SOP cards.
+    const openSopCategory = (category: SopCategoryId) => {
+        handleClick(View.WorkflowGuides);
+        onSelectWorkflow?.(sopCategoryTarget(category));
+        showSopHome(category);
     };
 
     // Determine active view - if a course is selected, highlight Courses
@@ -189,7 +197,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
             {/* SOP (formerly Workflow Guides) - Collapsible (after Cron Jobs) */}
             <div>
                 <button
-                    onClick={() => { setWorkflowsOpen(!workflowsOpen); handleClick(View.WorkflowGuides); onSelectWorkflow?.(''); }}
+                    onClick={() => { setWorkflowsOpen(!workflowsOpen); handleClick(View.WorkflowGuides); onSelectWorkflow?.(''); showSopHome(); }}
                     title={collapsed ? 'SOP' : undefined}
                     className={linkClass(View.WorkflowGuides)}
                 >
@@ -199,31 +207,37 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                 </button>
                 {!collapsed && workflowsOpen && (
                     <div className="ml-4 mt-1 space-y-1">
-                        {/* Training */}
-                        <button onClick={() => setWfTrainingOpen(!wfTrainingOpen)} className="w-full flex items-center justify-between px-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md">
-                            <span className="text-xs font-semibold uppercase text-muted tracking-wider">Training</span>
-                            <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfTrainingOpen ? 'rotate-180' : ''}`} />
-                        </button>
-                        {wfTrainingOpen && [
-                            { id: 'lesson-delivery', label: 'Lesson Delivery', icon: '📚' },
-                            { id: 'assessment', label: 'Assessment', icon: '📝' },
+                        {/* Admin */}
+                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
+                            <button type="button" onClick={() => { openSopCategory('admin'); if (!wfAdminOpen) setWfAdminOpen(true); }} title="Open Admin SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Admin</button>
+                            <button type="button" onClick={() => setWfAdminOpen(!wfAdminOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfAdminOpen ? 'Collapse' : 'Expand'} Admin`}>
+                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfAdminOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                        </div>
+                        {wfAdminOpen && [
+                            { id: 'direct-application', label: 'Direct Application', icon: '📋' },
+                            { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
+                            { id: 'company-application', label: 'Company Application', icon: '🏢' },
+                            { id: 'class-processes', label: 'Class Processes', icon: '📅' },
+                            { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
+                            { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
                         ].map(item => (
                             <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
                                 <span className="text-sm">{item.icon}</span>
                                 <span>{item.label}</span>
                             </a>
                         ))}
-                        {/* Admin */}
-                        <button onClick={() => setWfAdminOpen(!wfAdminOpen)} className="w-full flex items-center justify-between px-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md">
-                            <span className="text-xs font-semibold uppercase text-muted tracking-wider">Admin</span>
-                            <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfAdminOpen ? 'rotate-180' : ''}`} />
-                        </button>
-                        {wfAdminOpen && [
-                            { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
-                            { id: 'direct-application', label: 'Direct Application', icon: '📋' },
-                            { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
-                            { id: 'certificate', label: 'Certificate', icon: '🎓' },
+                        {/* Training */}
+                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
+                            <button type="button" onClick={() => { openSopCategory('training'); if (!wfTrainingOpen) setWfTrainingOpen(true); }} title="Open Training SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Training</button>
+                            <button type="button" onClick={() => setWfTrainingOpen(!wfTrainingOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfTrainingOpen ? 'Collapse' : 'Expand'} Training`}>
+                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfTrainingOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                        </div>
+                        {wfTrainingOpen && [
+                            { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
                             { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
+                            { id: 'certificate', label: 'Certificate', icon: '🎓' },
                         ].map(item => (
                             <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
                                 <span className="text-sm">{item.icon}</span>
@@ -231,10 +245,12 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                             </a>
                         ))}
                         {/* Finance */}
-                        <button onClick={() => setWfFinanceOpen(!wfFinanceOpen)} className="w-full flex items-center justify-between px-3 py-1.5 group cursor-pointer hover:bg-surface-hover rounded-md">
-                            <span className="text-xs font-semibold uppercase text-muted tracking-wider">Finance</span>
-                            <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfFinanceOpen ? 'rotate-180' : ''}`} />
-                        </button>
+                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
+                            <button type="button" onClick={() => { openSopCategory('finance'); if (!wfFinanceOpen) setWfFinanceOpen(true); }} title="Open Finance SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Finance</button>
+                            <button type="button" onClick={() => setWfFinanceOpen(!wfFinanceOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfFinanceOpen ? 'Collapse' : 'Expand'} Finance`}>
+                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfFinanceOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                        </div>
                         {wfFinanceOpen && [
                             { id: 'billing-history', label: 'Billing History', icon: '💰' },
                             { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },

@@ -16,6 +16,7 @@
  *
  * Pure module (no DB import): the queries and the send are in ./directApplicationEscalation.ts.
  */
+import { DEFAULT_ORDER_EMAIL_TEMPLATES, renderOrderEmail } from './orderIntake/orderIntakeRule';
 
 export const DA_ESCALATION_RECIPIENTS_ENV = 'DA_ESCALATION_RECIPIENTS';
 
@@ -44,7 +45,7 @@ export const DA_ESCALATION_POINTS: Record<DaEscalationKind, { decision: string; 
   missing_id: {
     decision: 'Does the application have the learner\'s NRIC / ID?',
     title: 'No NRIC / ID, so SSG enrolment cannot start',
-    action: 'Get the learner\'s NRIC / FIN from the learner, enter it on the application in Direct Applications and press Retry.',
+    action: 'The learner is emailed the SWDA form (link and QR code) and reminded once; when they submit it the enrolment carries on by itself. If the form does not come back, get the NRIC / FIN from the learner, enter it on the application in Direct Applications and press Retry.',
   },
   enrolment_refused: {
     decision: 'Did SSG accept the enrolment (after retries)?',
@@ -54,7 +55,7 @@ export const DA_ESCALATION_POINTS: Record<DaEscalationKind, { decision: string; 
   class_missing: {
     decision: 'Is the class in the TMS?',
     title: 'Learner enrolled on SSG, but the class is not in the TMS',
-    action: 'Create or import the class (course run) in the TMS, so it shows on the Admin Calendar, then press Retry on the application.',
+    action: 'The TMS tried to create the class from TPGateway with the course run ID and could not (for example the course is not in the TMS, or the run is cancelled). Add the course or import the course run (Upcoming Classes → Import Course Run), then press Retry on the application.',
   },
   not_on_calendar: {
     decision: 'Is the learner on the class\'s Google Calendar event?',
@@ -127,7 +128,9 @@ function displayDate(ymd?: string | null): string {
 }
 
 /** The escalation email, or null when nothing needs an admin. */
-export function buildDaEscalationEmail(input: { items: DaEscalationItem[]; siteUrl?: string }): { subject: string; html: string } | null {
+export function buildDaEscalationEmail(input: {
+  items: DaEscalationItem[]; siteUrl?: string; companyName?: string; template?: { subject: string; body: string };
+}): { subject: string; html: string } | null {
   const items = dedupeEscalations(input.items);
   if (!items.length) return null;
   const th = 'style="text-align:left;background:#f3f4f6;padding:6px 8px;border:1px solid #d1d5db;"';
@@ -148,15 +151,11 @@ export function buildDaEscalationEmail(input: { items: DaEscalationItem[]; siteU
   </table>` : rows.map((r) => `<p style="margin:0 0 6px;padding:6px 8px;border:1px solid #d1d5db;">${esc(r.detail)}</p>`).join('')}`;
   }).join('');
   const counts = DA_ESCALATION_ORDER.map((k) => [k, items.filter((i) => i.kind === k).length] as const).filter(([, n]) => n);
-  const subject = `Direct Applications need action: ${counts.map(([k, n]) => `${n} ${DA_ESCALATION_POINTS[k].title.toLowerCase()}`).join('; ')}`.slice(0, 200);
   const site = (input.siteUrl || '').replace(/\/+$/, '');
-  const html = `
-<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">
-  <p>Hello,</p>
-  <p>The Direct Application automation could not finish the items below by itself. Each one needs an admin.</p>
-  ${sections}
-  <p style="margin-top:18px;">${site ? `Open Direct Applications on the TMS: <a href="${esc(site)}">${esc(site)}</a>. ` : ''}An item leaves this list once it is fixed.</p>
-  <p style="color:#6b7280;font-size:12px;">Sent by the TMS after the Fetch &amp; Enrol Direct Applications job (9 AM, noon, 3 PM and 6 PM). Each open item is sent at most once a day.</p>
-</div>`;
-  return { subject, html };
+  // Wording, To and Cc: Training Provider → Templates → Order Enrolment Emails → Escalation alert.
+  const mail = renderOrderEmail(input.template ?? DEFAULT_ORDER_EMAIL_TEMPLATES.da_escalation_alert, {
+    SUMMARY: counts.map(([k, n]) => `${n} ${DA_ESCALATION_POINTS[k].title.toLowerCase()}`).join('; '),
+    OPEN_COUNT: String(items.length), ITEMS: sections, SITE_LINK: site, COMPANY_NAME: input.companyName || '',
+  });
+  return { subject: mail.subject.slice(0, 200), html: mail.html };
 }

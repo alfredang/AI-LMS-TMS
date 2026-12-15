@@ -80,6 +80,9 @@ export default function EnrolmentRequestPage() {
   const runId = typeof router.query.runId === 'string' ? router.query.runId : '';
   // Set when the form was opened from a storefront order's email (lib/orderIntake).
   const orderToken = typeof router.query.order === 'string' ? router.query.order : '';
+  // Set when the form was opened from the email of a Direct Application with no NRIC / ID.
+  const daToken = typeof router.query.da === 'string' ? router.query.da : '';
+  const linkQuery = `${orderToken ? `&order=${encodeURIComponent(orderToken)}` : ''}${daToken ? `&da=${encodeURIComponent(daToken)}` : ''}`;
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [available, setAvailable] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -95,7 +98,7 @@ export default function EnrolmentRequestPage() {
 
   useEffect(() => {
     if (!runId) return;
-    fetch(`/api/public/enrolment-request?run=${encodeURIComponent(runId)}${orderToken ? `&order=${encodeURIComponent(orderToken)}` : ''}`)
+    fetch(`/api/public/enrolment-request?run=${encodeURIComponent(runId)}${linkQuery}`)
       .then(r => r.json())
       .then(j => {
         if (!j.success) { setLoadError(j.error || 'This enrolment link is not valid.'); return; }
@@ -112,7 +115,7 @@ export default function EnrolmentRequestPage() {
         }
       })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
-  }, [runId, orderToken]);
+  }, [runId, orderToken, daToken]);
 
   const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = k === 'nric' || k === 'employerUen' ? e.target.value.toUpperCase().trim() : e.target.value;
@@ -135,7 +138,7 @@ export default function EnrolmentRequestPage() {
       const res = await fetch('/api/public/enrolment-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run: runId, action: 'submit', ...(orderToken ? { order: orderToken } : {}), ...form }),
+        body: JSON.stringify({ run: runId, action: 'submit', ...(orderToken ? { order: orderToken } : {}), ...(daToken ? { da: daToken } : {}), ...form }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {

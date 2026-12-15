@@ -169,39 +169,44 @@ const OrderEnrolmentFlowChart: React.FC = () => {
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
   );
-  const [path, setPath] = useState<Path>('self');
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState(!reduceMotion);
   const lists = useLists();
 
-  const sequence = useMemo(() => [...TRUNK, ...LANES[path].nodes, ...TAIL].map((n) => n.id), [path]);
+  // Both sponsor paths run side by side (user request, 2026-12-16): one clock, where step
+  // TRUNK.length + k lights the k-th box of BOTH lanes. The shorter lane waits on its last box
+  // until the longer one is done, then the two meet again at the calendars.
+  const laneSteps = Math.max(LANES.self.nodes.length, LANES.company.nodes.length);
+  const total = TRUNK.length + laneSteps + TAIL.length;
+  const positionOf = (id: string): { from: number; to: number } | null => {
+    const trunk = TRUNK.findIndex((n) => n.id === id);
+    if (trunk >= 0) return { from: trunk, to: trunk };
+    for (const p of ['self', 'company'] as Path[]) {
+      const at = LANES[p].nodes.findIndex((n) => n.id === id);
+      if (at < 0) continue;
+      const last = at === LANES[p].nodes.length - 1;
+      return { from: TRUNK.length + at, to: last ? TRUNK.length + laneSteps - 1 : TRUNK.length + at };
+    }
+    const tail = TAIL.findIndex((n) => n.id === id);
+    return tail >= 0 ? { from: TRUNK.length + laneSteps + tail, to: TRUNK.length + laneSteps + tail } : null;
+  };
 
   useEffect(() => {
     if (!playing) return;
-    const timer = setInterval(() => {
-      setActive((i) => {
-        if (i + 1 < sequence.length + 1) return i + 1;
-        // End of one path: play the other one next, so both are seen.
-        setPath((p) => (p === 'self' ? 'company' : 'self'));
-        return 0;
-      });
-    }, STEP_MS);
+    const timer = setInterval(() => setActive((i) => (i + 1) % (total + 1)), STEP_MS);
     return () => clearInterval(timer);
-  }, [playing, sequence.length]);
+  }, [playing, total]);
 
   const stateOf = (id: string): 'idle' | 'done' | 'active' => {
-    const at = sequence.indexOf(id);
-    if (at < 0) return 'idle';
-    return at === active ? 'active' : at < active ? 'done' : 'idle';
+    const at = positionOf(id);
+    if (!at) return 'idle';
+    return active >= at.from && active <= at.to ? 'active' : active > at.to ? 'done' : 'idle';
   };
-  const jump = (id: string, lane?: Path) => {
-    const next = lane ?? path;
-    const ids = [...TRUNK, ...LANES[next].nodes, ...TAIL].map((n) => n.id);
-    setPath(next);
-    setActive(Math.max(0, ids.indexOf(id)));
+  const jump = (id: string) => {
+    setActive(positionOf(id)?.from ?? 0);
     setPlaying(false);
   };
-  const choose = (p: Path) => { setPath(p); setActive(0); setPlaying(true); };
+  const inLanes = active >= TRUNK.length && active < TRUNK.length + laneSteps;
   const grid = 'grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]';
 
   return (
@@ -209,14 +214,7 @@ const OrderEnrolmentFlowChart: React.FC = () => {
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'} flow</button>
         <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
-        <div className="tabs" role="group" aria-label="Path shown">
-          {(['self', 'company'] as Path[]).map((p) => (
-            <button key={p} type="button" aria-pressed={path === p} className={`tab ${path === p ? 'tab-active' : ''}`} onClick={() => choose(p)}>
-              {LANES[p].label}
-            </button>
-          ))}
-        </div>
-        <span className="text-xs text-muted">The animation plays one path, then the other. Click any box to stop there.</span>
+<span className="text-xs text-muted">The self-sponsored and company-sponsored paths play side by side. Click any box to stop there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">▭ Automatic step</span>
           <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">◆ Decision</span>
@@ -282,20 +280,19 @@ const OrderEnrolmentFlowChart: React.FC = () => {
         <div className="mt-2 grid gap-6 md:mt-0 md:grid-cols-2">
           {(['self', 'company'] as Path[]).map((p) => {
             const lane = LANES[p];
-            const on = path === p;
             return (
-              <div key={p} className={`rounded-2xl border-2 p-3 transition-colors duration-500 ${on ? 'border-primary' : 'border-default'}`}>
-                <button type="button" onClick={() => choose(p)} className="mb-1 flex w-full items-center justify-between gap-2 text-left">
-                  <span className={`text-sm font-bold ${on ? 'text-primary' : 'text-on-surface-secondary'}`}>{lane.label}</span>
+              <div key={p} className={`rounded-2xl border-2 p-3 transition-colors duration-500 ${inLanes ? 'border-primary' : 'border-default'}`}>
+                <div className="mb-1 flex w-full items-center justify-between gap-2 text-left">
+                  <span className={`text-sm font-bold ${inLanes ? 'text-primary' : 'text-on-surface'}`}>{lane.label}</span>
                   <span className="text-[11px] text-muted">{lane.hint}</span>
-                </button>
+                </div>
                 {lane.nodes.map((node, i) => {
-                  const state = on ? stateOf(node.id) : 'idle';
+                  const state = stateOf(node.id);
                   return (
                     <React.Fragment key={node.id}>
                       <Connector lit={state !== 'idle'} />
-                      <NodeBox node={node} state={state} dim={!on} onClick={() => jump(node.id, p)} />
-                      {i === lane.nodes.length - 1 && <Connector lit={on && stateOf(TAIL[0].id) !== 'idle'} />}
+                      <NodeBox node={node} state={state} onClick={() => jump(node.id)} />
+                      {i === lane.nodes.length - 1 && <Connector lit={stateOf(TAIL[0].id) !== 'idle'} />}
                     </React.Fragment>
                   );
                 })}

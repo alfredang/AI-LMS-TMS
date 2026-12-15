@@ -88,7 +88,8 @@ export interface LineField {
   block?: boolean;
 }
 
-export type FieldKey = 'name' | 'nric' | 'date' | 'run' | 'grantRef' | 'claim';
+/** `sfcClaim` has no product label on purpose: it is always appended, beside whatever the product's own claim line cites. */
+export type FieldKey = 'name' | 'nric' | 'date' | 'run' | 'grantRef' | 'claim' | 'sfcClaim';
 
 export interface BuiltLineText {
   text: string;

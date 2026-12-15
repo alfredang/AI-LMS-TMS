@@ -72,7 +72,12 @@ export async function runDirectApplicationAutomation(
         const applicationId = String(row['Application ID']).trim();
         const fingerprint = directApplicationFingerprint(row);
         const old = previousById.get(applicationId);
-        if (old?.source_fingerprint === fingerprint) { report.unchanged++; continue; }
+        if (old?.source_fingerprint === fingerprint) {
+          // Nothing changed, but keep "has the learner paid?" on the row (first pull after the column was added).
+          await import('./directApplicationPayment')
+            .then((m) => m.saveDaPaymentStatus(applicationId, row['TPG Payment Status'])).catch(() => undefined);
+          report.unchanged++; continue;
+        }
         // Coordinate source updates with manual/scheduled enrolment on that row.
         const imported = await withDaLock(pool, old ? `application:${old.id}` : `source:${applicationId}`, async () => {
           const result = await dependencies.importRows([row]);
@@ -186,6 +191,15 @@ export async function runScheduledDirectApplicationAutomation() {
   const state = await pool.query('SELECT last_recovery_at FROM da_application_sync_state WHERE task_id = $1', [DA_AUTOMATION_TASK]);
   const recovery = hour >= 18 && directApplicationRecoveryDue(state.rows[0] || {}, now)
     ? await runDirectApplicationAutomation(undefined, { mode: 'recovery' }) : null;
+  // A confirmed application with no NRIC / ID: email the learner the SWDA form (link + QR), before
+  // the admin is told, so the alert can say the learner was asked (lib/directApplicationIdentityRule.ts).
+  try {
+    const { sendDaIdentityForms } = await import('./directApplicationIdentityRequest');
+    const forms = await sendDaIdentityForms({ dryRun: false });
+    if (forms.sent || forms.failed) console.log(`[da-id-form] sent ${forms.sent}, failed ${forms.failed}, waiting ${forms.waiting}`);
+  } catch (error) {
+    console.error('[da-id-form] failed:', error instanceof Error ? error.message : error);
+  }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');

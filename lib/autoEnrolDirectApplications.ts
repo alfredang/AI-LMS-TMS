@@ -265,8 +265,11 @@ async function createNativeEnrolmentForPipeline(appId: string): Promise<void> {
  *    (ssg_enrolment_record, same raw_data shape `{ enrolment }`, ON CONFLICT DO NOTHING like
  *    that job). A TGS class is on the Admin Calendar only with an active SSG enrolment
  *    (calendarHasLearnersSql), and the table's trigger confirms a Pending class.
- * 2. Create the learner's TMS enrolment (class member).
- * Both non-fatal: a miss is caught by the 3-hourly sync and by the escalation (class_missing).
+ * 2. Find the class by the application's course run ID; when the TMS has none, create it from
+ *    TPGateway with that course run ID (ensureDaClassInTms in ./directApplicationClass.ts).
+ * 3. Create the learner's TMS enrolment (class member) on that class: an existing class gets the
+ *    new learner, never a second class.
+ * All non-fatal: a miss is caught by the 3-hourly sync and by the escalation (class_missing).
  */
 async function placeDaLearnerInClass(row: any, appId: string, applicationId: string, sharedCtx?: SSGContext): Promise<void> {
   try {
@@ -316,6 +319,14 @@ async function placeDaLearnerInClass(row: any, appId: string, applicationId: str
     }
   } catch (err) {
     console.warn(`⚠️  auto-enrol [${applicationId}] SSG enrolment record (non-fatal):`, err instanceof Error ? err.message : err);
+  }
+  try {
+    const { ensureDaClassInTms } = await import('./directApplicationClass');
+    const cls = await ensureDaClassInTms(String(row.course_run_id || ''));
+    if (cls.status === 'found' && cls.how === 'imported') console.log(`✅ auto-enrol [${applicationId}] class created in the TMS from TPGateway run ${row.course_run_id}`);
+    if (cls.status === 'failed') console.warn(`⚠️  auto-enrol [${applicationId}] class not in the TMS: ${cls.reason}`);
+  } catch (err) {
+    console.warn(`⚠️  auto-enrol [${applicationId}] class import (non-fatal):`, err instanceof Error ? err.message : err);
   }
   try {
     await createNativeEnrolmentForPipeline(appId);
@@ -1217,6 +1228,7 @@ async function processDirectApplicationUnlocked(
         gst: row.gst,
         skillsfuture_subsidy: row.skillsfuture_subsidy,
         skillsfuture_credit: row.skillsfuture_credit,
+        skillsfuture_credit_claim_id: hasIdentifier(row.skillsfuture_credit_claim_id) ? row.skillsfuture_credit_claim_id : null,
         qb_customer_ref: row.qb_customer_ref,
         // Add missing fields with fallback to null or appropriate value
         trainee_id: row.trainee_id ?? null,

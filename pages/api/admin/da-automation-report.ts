@@ -4,6 +4,9 @@ import pool from '@lib/db';
 import { DA_AUTOMATION_TASK, DA_AUTOMATION_CRON } from '@lib/directApplicationAutomation';
 import { ensureDaAutomationTable } from '@lib/directApplicationAutomationSchema';
 import { directApplicationSyncWindow } from '@lib/directApplicationSync';
+import { loadDaFlowStatus } from '@lib/directApplicationFlowStatus';
+import { daStaffEmailRecipients } from '@lib/directApplicationEscalation';
+import { loadOrderEmailTemplates } from '@lib/orderIntake/orderIntakeSettings';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') return res.status(405).json({ success: false, error: 'Method not allowed' });
@@ -32,9 +35,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       cron: config.rows[0]?.cron_expression || DA_AUTOMATION_CRON, timezone: 'Asia/Singapore',
       latest: runs.rows[0] || null, recent: runs.rows, attentionCount: attention.rows[0]?.total || 0,
       latestRecovery: recovery.rows[0] || null,
+      // Active / Inactive / Stopped: lib/directApplicationFlowStatusRule.ts
+      flow: await loadDaFlowStatus(),
+      // Who the escalation and flow-stopped alerts go to (first = To, others = Cc).
+      alertRecipients: await loadOrderEmailTemplates().then((t) => daStaffEmailRecipients(t.da_escalation_alert)).catch(() => []),
       attention: attention.rows.map(({ total, ...row }) => row) });
   } catch {
     return res.status(500).json({ success: false, error: 'Unable to read automation report. Check that the database migration has been applied.' });
   }
 }
-export default withAuth(handler, { roles: ['admin', 'developer', 'trainingProvider'] });
+export default withAuth(handler, { roles: ['admin', 'developer', 'trainingProvider', 'finance'] });

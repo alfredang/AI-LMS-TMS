@@ -92,6 +92,27 @@ CREATE TABLE IF NOT EXISTS order_intake_setting (
 );
 INSERT INTO order_intake_setting (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
+-- Email the SWDA form to the learner of a Direct Application that has no NRIC / ID
+-- (lib/directApplicationIdentityRule.ts). Tenant opt-in.
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS da_id_form_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- One row per Direct Application whose learner was asked for their NRIC / ID through the SWDA form.
+CREATE TABLE IF NOT EXISTS da_identity_request (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  da_application_id UUID NOT NULL UNIQUE,
+  application_id TEXT,
+  course_run_uuid UUID NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  sent_count INTEGER NOT NULL DEFAULT 0,
+  last_sent_at TIMESTAMPTZ,
+  last_error TEXT,
+  submitted_at TIMESTAMPTZ,
+  enrolment_detail_request_id UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- A learner's SWDA form that came from an order, and a company application that came from the
 -- company form (it waits as 'awaiting_verification' until staff verify the documents).
 DO $$ BEGIN

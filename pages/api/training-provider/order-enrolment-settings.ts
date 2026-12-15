@@ -7,7 +7,8 @@ import {
 } from '../../../lib/orderIntake/orderIntakeSettings';
 import { runOrderIntake } from '../../../lib/orderIntake/orderIntake';
 import {
-  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_LABELS, ORDER_EMAIL_VARIABLES, SUPPORTING_DOCS_FOLDER_NAME, splitAddresses,
+  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_GROUP, ORDER_EMAIL_LABELS, ORDER_EMAIL_STAFF_KEYS, ORDER_EMAIL_VARIABLES,
+  SUPPORTING_DOCS_FOLDER_NAME, splitAddresses,
   type OrderEmailKey,
 } from '../../../lib/orderIntake/orderIntakeRule';
 
@@ -18,10 +19,27 @@ import {
  *
  * GET  → { settings, templates, labels, variables, defaults, warnings, orders }
  * PUT  { settings?: { enabled, autoEnrol, autoCreateRun, driveParentFolder },
- *        template?: { key, subject, body, to, cc } }
+ *        template?: { key, subject, body, to, cc },
+ *        daInvoiceEmail?: { cc } }   the Cc list of the QuickBooks invoice email to Direct Application learners
  * POST { action: 'retry', intakeId }  → move one order forward now
  *      { action: 'preview' }          → what the next run would do (saves and sends nothing)
  */
+/**
+ * The Direct Application invoice email is sent by QuickBooks (its wording is QuickBooks' own
+ * invoice email), To the learner. Its Cc list and on/off switch are training_provider columns,
+ * shared with Admin → Direct Applications.
+ */
+async function daInvoiceEmail(): Promise<{ cc: string; autoSend: boolean; autoInvoice: boolean }> {
+  await pool.query(`ALTER TABLE training_provider
+    ADD COLUMN IF NOT EXISTS auto_send_invoice_email boolean DEFAULT false,
+    ADD COLUMN IF NOT EXISTS da_invoice_email_cc text,
+    ADD COLUMN IF NOT EXISTS da_invoice_email_bcc text`);
+  const row = (await pool.query(
+    `SELECT COALESCE(da_invoice_email_cc, '') AS cc, COALESCE(auto_send_invoice_email, false) AS auto_send,
+            COALESCE(auto_generate_qb_invoice, false) AS auto_invoice FROM training_provider LIMIT 1`)).rows[0];
+  return { cc: String(row?.cc || ''), autoSend: row?.auto_send === true, autoInvoice: row?.auto_invoice === true };
+}
+
 async function overview() {
   await ensureOrderIntakeSchema();
   const [settings, templates] = [await loadOrderIntakeSettings(), await loadOrderEmailTemplates()];
@@ -37,6 +55,7 @@ async function overview() {
   if (!(process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL)) warnings.push('The site address is not configured, so form links cannot be built.');
   return {
     settings, templates, labels: ORDER_EMAIL_LABELS, variables: ORDER_EMAIL_VARIABLES, defaults: DEFAULT_ORDER_EMAIL_TEMPLATES,
+    groups: ORDER_EMAIL_GROUP, staffKeys: ORDER_EMAIL_STAFF_KEYS, daInvoiceEmail: await daInvoiceEmail(),
     supportingFolderName: SUPPORTING_DOCS_FOLDER_NAME, warnings, orders,
   };
 }
@@ -46,7 +65,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method === 'GET') return res.status(200).json({ success: true, ...(await overview()) });
 
     if (req.method === 'PUT') {
-      const { settings, template } = (req.body || {}) as { settings?: Record<string, unknown>; template?: Record<string, unknown> };
+      const { settings, template, daInvoiceEmail: invoiceEmail } = (req.body || {}) as {
+        settings?: Record<string, unknown>; template?: Record<string, unknown>; daInvoiceEmail?: Record<string, unknown>;
+      };
+      if (invoiceEmail && typeof invoiceEmail.cc === 'string') {
+        const cc = splitAddresses(invoiceEmail.cc);
+        if (cc.invalid.length) return res.status(400).json({ success: false, error: `Not an email address: ${cc.invalid.join(', ')}` });
+        await daInvoiceEmail();
+        await pool.query(`UPDATE training_provider SET da_invoice_email_cc = $1`, [cc.valid.join(', ')]);
+      }
       if (template) {
         const saved = await saveOrderEmailTemplate(String(template.key) as OrderEmailKey, {
           subject: String(template.subject ?? ''), body: String(template.body ?? ''), to: String(template.to ?? ''), cc: String(template.cc ?? ''),
@@ -65,6 +92,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           enabled: typeof settings.enabled === 'boolean' ? settings.enabled : undefined,
           autoEnrol: typeof settings.autoEnrol === 'boolean' ? settings.autoEnrol : undefined,
           autoCreateRun: typeof settings.autoCreateRun === 'boolean' ? settings.autoCreateRun : undefined,
+          daIdFormEnabled: typeof settings.daIdFormEnabled === 'boolean' ? settings.daIdFormEnabled : undefined,
           driveParentFolderId: folder,
         });
       }

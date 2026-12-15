@@ -1,0 +1,161 @@
+/**
+ * SOP → every workflow → "Email Alerts and Escalation" tab (user request, 2026-12-16): which emails a
+ * workflow sends, when, and where its To and Cc lists are kept. The addresses are data (templates,
+ * Company Settings, Scheduler, env), never code: this file only says WHERE each list lives, and
+ * lib/sop/sopEmails.ts reads it. Pure (no database), so the SOP page and the tests share it.
+ * Add an entry here when a workflow gains an email. The Direct Application chart keeps its own tab.
+ */
+export type SopAddressSource =
+  /** A person the email is about, e.g. "The learner". */
+  | { text: string }
+  /** A column of the tenant's training_provider row (comma, semicolon or line separated). */
+  | { column: string; orColumn?: string }
+  /** A field of an Order Enrolment email template (order_intake_email_template). */
+  | { template: string; field: 'to' | 'cc' }
+  /** A job's Recipients in Scheduler (first address To, the others Cc), else an env list. */
+  | { scheduler: string; part: 'first' | 'rest'; env?: string }
+  /** An env list (first set one wins), all addresses. */
+  | { env: string[] };
+
+export interface SopEmailDef {
+  name: string;
+  /** email = to a learner, trainer or company; alert = to staff when something needs them. */
+  kind: 'email' | 'alert';
+  when: string;
+  to: SopAddressSource;
+  cc?: SopAddressSource;
+  /** Extra plain fact, e.g. "Learners in Bcc". */
+  note?: string;
+  /** Where staff edit the wording and the lists. */
+  configure: string;
+}
+
+const CLASS_TEMPLATES = 'Training Provider → Templates → Email Templates';
+const ORDER_TEMPLATES = 'Training Provider → Templates → Order Enrolment Emails';
+const classEmail = (prefix: string): Pick<SopEmailDef, 'to' | 'cc'> => ({
+  to: { column: `${prefix}_email_to`, orColumn: 'support_email' }, cc: { column: `${prefix}_email_cc` },
+});
+
+const CERTIFICATE: SopEmailDef = {
+  name: 'Congratulations and Certificate of Achievement', kind: 'email',
+  when: 'Daily at 6:30 PM, after the class: learners marked Competent who met the attendance minimum',
+  to: { text: 'The learner (registered email)' }, cc: { column: 'certificate_email_cc' },
+  note: 'One email per learner, with their own certificate', configure: CLASS_TEMPLATES,
+};
+const TRAINER_REMINDER: SopEmailDef = {
+  name: 'Daily trainer reminder', kind: 'alert',
+  when: 'Monday to Friday, 9:30 AM: classes with learners and no trainer, and trainers on two classes at the same time',
+  to: { scheduler: 'daily_trainer_gap_reminder', part: 'first', env: 'TRAINER_GAP_REMINDER_RECIPIENTS' },
+  cc: { scheduler: 'daily_trainer_gap_reminder', part: 'rest', env: 'TRAINER_GAP_REMINDER_RECIPIENTS' },
+  note: 'No email on a day with nothing to report', configure: 'Scheduler → Daily trainer reminder → Recipients',
+};
+
+export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
+  'storefront-order': [
+    { name: 'SWDA enrolment form to the learner', kind: 'email', when: 'When a self-sponsored order has joined its class',
+      to: { text: 'The buyer of the order' }, cc: { template: 'swda_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
+    { name: 'Company enrolment form to the company', kind: 'email', when: 'When a company-sponsored order is received',
+      to: { text: 'The company contact on the order' }, cc: { template: 'company_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
+    { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
+      to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
+      note: 'Company learners are enrolled only after staff verify the documents', configure: ORDER_TEMPLATES },
+  ],
+  'class-processes': [
+    { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',
+      ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc', configure: CLASS_TEMPLATES },
+    { name: 'Trainer Class Confirmation', kind: 'email', when: '7 days before the class, daily at 10 AM',
+      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_confirmation_email_cc' }, configure: CLASS_TEMPLATES },
+    { name: 'Welcome to TMS (learners)', kind: 'email', when: '3 days before the class, daily at 10 AM',
+      ...classEmail('courseware_attendance'), note: 'One email per class, every learner in Bcc', configure: CLASS_TEMPLATES },
+    { name: 'Trainer Welcome to TMS', kind: 'email', when: '3 days before the class, daily at 10 AM',
+      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_welcome_email_cc' }, configure: CLASS_TEMPLATES },
+    CERTIFICATE,
+  ],
+  'company-application': [
+    { name: 'Company invoice email', kind: 'email', when: 'When the company application invoice is sent',
+      to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+    { name: 'Submitted company form to staff', kind: 'alert', when: 'Every time a company submits the enrolment form; documents attached',
+      to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' }, configure: ORDER_TEMPLATES },
+  ],
+  'support-ticketing': [
+    { name: 'New ticket to support', kind: 'alert', when: 'When a user opens a ticket, and when the user replies',
+      to: { column: 'support_email', orColumn: 'company_email' }, configure: 'Company Settings → support email' },
+    { name: 'Ticket received / staff reply', kind: 'email', when: 'When the ticket is opened, and when staff reply',
+      to: { text: 'The user who opened the ticket' }, configure: 'Sent by the ticket pages' },
+  ],
+  'ssg-process-steps': [],
+  'lesson-delivery': [
+    { name: 'Google Meet auto-recording is not on', kind: 'alert',
+      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically',
+      to: { env: ['MEET_RECORDING_RECIPIENTS', 'FUNDING_REMINDER_RECIPIENTS'] }, configure: 'Server setting MEET_RECORDING_RECIPIENTS' },
+    TRAINER_REMINDER,
+  ],
+  'trainer-invitation': [
+    { name: 'Trainer invitation and reminder', kind: 'email', when: 'Monday invitation, Thursday reminder to the same trainer',
+      to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },
+    { name: 'Invitation accepted', kind: 'email', when: 'When the trainer accepts',
+      to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },
+    { name: 'Invitation declined', kind: 'email', when: 'When the trainer declines',
+      to: { text: 'The trainer' }, cc: { column: 'trainer_decline_email_cc' }, configure: CLASS_TEMPLATES },
+    { name: 'No trainer accepted (escalation)', kind: 'alert', when: 'When every trainer of the course has been invited and none accepted',
+      to: { column: 'trainer_exhausted_alert_recipients' }, configure: CLASS_TEMPLATES },
+    TRAINER_REMINDER,
+  ],
+  certificate: [CERTIFICATE],
+  'proforma-invoice': [
+    { name: 'Proforma invoice email', kind: 'email', when: 'When the proforma invoice is sent',
+      to: { text: 'The customer on the invoice' }, cc: { column: 'proforma_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+  ],
+  'personal-invoice': [
+    { name: 'Invoice to the learner (Direct Application)', kind: 'email', when: 'When the QuickBooks invoice is sent (Auto-send invoice email)',
+      to: { text: 'The learner' }, cc: { column: 'da_invoice_email_cc' }, note: 'Sent by QuickBooks', configure: ORDER_TEMPLATES },
+  ],
+  'company-invoice': [
+    { name: 'Company invoice email', kind: 'email', when: 'When the company invoice is sent',
+      to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+  ],
+  receipt: [],
+  'billing-history': [],
+};
+
+/** Split a stored list: commas, semicolons or new lines; trimmed, lower-cased, no duplicates. */
+export function splitSopAddresses(value: unknown): string[] {
+  const text = Array.isArray(value) ? value.join(',') : String(value ?? '');
+  return [...new Set(text.split(/[,;\n]+/).map((a) => a.trim().toLowerCase()).filter((a) => a.includes('@')))];
+}
+
+export interface SopAddressFacts {
+  provider: Record<string, unknown>;
+  templates: Record<string, { to?: string; cc?: string }>;
+  scheduler: Record<string, unknown>;
+  env: Record<string, string | undefined>;
+}
+export interface SopResolvedList { text?: string; addresses: string[] }
+
+export function resolveSopAddresses(source: SopAddressSource | undefined, facts: SopAddressFacts): SopResolvedList {
+  if (!source) return { addresses: [] };
+  if ('text' in source) return { text: source.text, addresses: [] };
+  if ('column' in source) {
+    const own = splitSopAddresses(facts.provider[source.column]);
+    return { addresses: own.length || !source.orColumn ? own : splitSopAddresses(facts.provider[source.orColumn]) };
+  }
+  if ('template' in source) return { addresses: splitSopAddresses(facts.templates[source.template]?.[source.field]) };
+  if ('scheduler' in source) {
+    const saved = splitSopAddresses(facts.scheduler[source.scheduler]);
+    const list = saved.length ? saved : splitSopAddresses(source.env ? facts.env[source.env] : '');
+    return { addresses: source.part === 'first' ? list.slice(0, 1) : list.slice(1) };
+  }
+  for (const name of source.env) { const list = splitSopAddresses(facts.env[name]); if (list.length) return { addresses: list }; }
+  return { addresses: [] };
+}
+
+export interface SopEmailRow { name: string; kind: 'email' | 'alert'; when: string; note?: string; configure: string; to: SopResolvedList; cc: SopResolvedList }
+
+export function sopEmailRows(workflowId: string, facts: SopAddressFacts): SopEmailRow[] {
+  return (SOP_EMAILS[workflowId] ?? []).map((d) => {
+    const to = resolveSopAddresses(d.to, facts);
+    const cc = resolveSopAddresses(d.cc, facts);
+    return { name: d.name, kind: d.kind, when: d.when, note: d.note, configure: d.configure, to,
+      cc: { ...cc, addresses: cc.addresses.filter((a) => !to.addresses.includes(a)) } };
+  });
+}

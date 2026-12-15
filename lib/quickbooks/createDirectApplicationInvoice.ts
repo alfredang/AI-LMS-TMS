@@ -79,6 +79,8 @@ export interface DaApplicationForInvoice {
   gst: string | number | null;
   skillsfuture_subsidy: string | number | null;
   skillsfuture_credit: string | number | null;
+  /** The learner's SkillsFuture Credit claim, from TPGateway (`sfcClaimId`); printed on the SFC line. */
+  skillsfuture_credit_claim_id?: string | null;
   grant_id: string | null;
   application_id: string | null;
   qb_customer_ref: string | null;
@@ -633,6 +635,7 @@ async function buildAndPostDirectApplicationInvoice(
     itemName: resolveSkillsFutureCreditItemName(),
   });
   const sfcReference = realApplicationId(app.application_id);
+  const sfcClaimId = String(app.skillsfuture_credit_claim_id ?? '').trim();
   const sfcBuilt = buildInvoiceLineText({
     productDescription: sfc.item?.description,
     fields: [
@@ -643,6 +646,10 @@ async function buildAndPostDirectApplicationInvoice(
         label: sfcReference ? 'Application ID' : 'Enrolment ID',
         value: sfcReference || enrolmentId,
       },
+      // The claim the learner made on MySkillsFuture, when TPGateway has given it (user rule,
+      // 2026-12-16): the line then carries the claim ID beside its amount. An invoice issued
+      // before the claim existed keeps its wording; the claim ID is on its SFC invoice.
+      ...(sfcClaimId ? [{ key: 'sfcClaim' as const, label: 'SkillsFuture Claim ID', value: sfcClaimId }] : []),
     ],
     fallbackHeading: 'SkillsFuture Credit Usage/Claim',
   });

@@ -3,7 +3,12 @@
  */
 import pool from './db';
 import { enrollableDaStatusSql } from './da-status';
+import { daIdFormStatusByApplication } from './directApplicationIdentityRequest';
+import { daIdFormEscalationNote } from './directApplicationIdentityRule';
 import { loadTrainingProviderEmailConfig, sendGmail } from './trainerInvitationSender';
+import { loadOrderEmailTemplates } from './orderIntake/orderIntakeSettings';
+import { splitAddresses } from './orderIntake/orderIntakeRule';
+import { getTrainingPartnerIdentifiers } from './trainingPartnerIdentifiers';
 import type { DaAutomationRun } from './directApplicationAutomation';
 import {
   DA_ESCALATION_RECIPIENTS_ENV, buildDaEscalationEmail, dedupeEscalations, escalationKey, escalationsFromRunErrors,
@@ -74,10 +79,30 @@ export async function loadOpenDaEscalations(): Promise<DaEscalationItem[]> {
      WHERE s.cancellation_pending AND NULLIF(TRIM(s.cancellation_error), '') IS NOT NULL
        AND da.course_start_date >= ${SG_TODAY}
      ORDER BY 6, 2`, [calendarExpected]);
-  return rows.map((r) => ({
-    kind: r.kind, applicationId: r.application_id, learner: r.trainee_name, course: r.course_title,
-    runId: r.course_run_id, startDate: r.start, detail: r.detail,
-  }));
+  // "No NRIC / ID": say whether the learner was already emailed the SWDA form.
+  const forms = rows.some((r) => r.kind === 'missing_id') ? await daIdFormStatusByApplication() : null;
+  return rows.map((r) => {
+    const form = r.kind === 'missing_id' ? forms?.get(r.application_id) : undefined;
+    const detail = r.kind === 'missing_id'
+      ? daIdFormEscalationNote(form?.sentCount ?? 0, form?.lastSentAt ?? null)
+      : r.detail;
+    return {
+      kind: r.kind, applicationId: r.application_id, learner: r.trainee_name, course: r.course_title,
+      runId: r.course_run_id, startDate: r.start, detail,
+    };
+  });
+}
+
+/**
+ * Who a Direct Application staff email goes to: the template's To and Cc lists (Training Provider →
+ * Templates → Order Enrolment Emails); while its To is empty, the job's Escalation Recipients in
+ * Scheduler (first To, others Cc), else env. Never code.
+ */
+export async function daStaffEmailRecipients(template: { to: string; cc: string }): Promise<string[]> {
+  const to = splitAddresses(template.to).valid;
+  if (to.length) return [...new Set([...to, ...splitAddresses(template.cc).valid])];
+  const fallback = await escalationRecipients();
+  return [...new Set([...fallback, ...(fallback.length ? splitAddresses(template.cc).valid : [])])];
 }
 
 async function escalationRecipients(): Promise<string[]> {
@@ -96,21 +121,23 @@ export async function escalateDirectApplications(options: {
   const fromRuns = (options.reports ?? []).filter((r): r is DaAutomationRun => !!r)
     .flatMap((r) => escalationsFromRunErrors(r.errors ?? [], r.status));
   const open = dedupeEscalations([...fromRuns, ...await loadOpenDaEscalations()]);
-  const recipients = options.previewTo ? splitRecipients(options.previewTo) : await escalationRecipients();
+  const template = (await loadOrderEmailTemplates()).da_escalation_alert;
+  const recipients = options.previewTo ? splitRecipients(options.previewTo) : await daStaffEmailRecipients(template);
   await ensureEscalationLog();
   const sentToday = new Set((await pool.query<{ issue_key: string }>(
     `SELECT issue_key FROM da_escalation_log WHERE sent_on = ${SG_TODAY}`)).rows.map((r) => r.issue_key));
   // A preview shows everything still open; a real send only what was not emailed today.
   const toSend = options.previewTo || options.dryRun ? open : open.filter((i) => !sentToday.has(escalationKey(i)));
   const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
-  const mail = buildDaEscalationEmail({ items: toSend, siteUrl });
+  const company = await getTrainingPartnerIdentifiers().catch(() => null);
+  const mail = buildDaEscalationEmail({ items: toSend, siteUrl, template, companyName: company?.name || company?.companyShortname || '' });
   const summary: DaEscalationSummary = {
     open: open.length, sendNow: toSend.length, items: toSend, to: recipients[0] ?? null, cc: recipients.slice(1),
     email: 'nothing to report', subject: mail?.subject,
   };
   if (!mail) return summary;
   if (options.dryRun) { summary.email = 'dry run'; return summary; }
-  if (!recipients.length) { summary.email = 'skipped: no recipients set (Scheduler → Fetch & Enrol Direct Applications → Recipients)'; return summary; }
+  if (!recipients.length) { summary.email = 'skipped: no recipients set (Training Provider → Templates → Order Enrolment Emails → Escalation alert, or Scheduler → Fetch & Enrol Direct Applications → Recipients)'; return summary; }
   const tp = await loadTrainingProviderEmailConfig().catch(() => null);
   if (!tp) { summary.email = 'skipped: Gmail not configured'; return summary; }
   await sendGmail(tp, recipients[0], mail.subject, mail.html, recipients.slice(1));

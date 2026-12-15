@@ -1,7 +1,7 @@
 import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import {
-  DEFAULT_ORDER_EMAIL_TEMPLATES, splitAddresses, type OrderEmailKey, type OrderEmailTemplate,
+  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_REQUIRED_VARIABLE, splitAddresses, type OrderEmailKey, type OrderEmailTemplate,
 } from './orderIntakeRule';
 
 /**
@@ -17,20 +17,24 @@ export interface OrderIntakeSettings {
   autoCreateRun: boolean;
   /** Drive folder that holds "WSQ Supporting Document" (e.g. the WSQ projects folder). */
   driveParentFolderId: string;
+  /** Email the SWDA form to the learner of a Direct Application that has no NRIC / ID. */
+  daIdFormEnabled: boolean;
 }
 
-export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data'];
+export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data',
+  'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'workflow_stopped'];
 
 export async function loadOrderIntakeSettings(): Promise<OrderIntakeSettings> {
   await ensureOrderIntakeSchema();
   const row = (await pool.query(
-    `SELECT enabled, auto_enrol, auto_create_run, drive_parent_folder_id FROM order_intake_setting WHERE id = 1`,
+    `SELECT enabled, auto_enrol, auto_create_run, drive_parent_folder_id, da_id_form_enabled FROM order_intake_setting WHERE id = 1`,
   )).rows[0];
   return {
     enabled: row?.enabled === true,
     autoEnrol: row?.auto_enrol !== false,
     autoCreateRun: row?.auto_create_run !== false,
     driveParentFolderId: String(row?.drive_parent_folder_id || process.env.WSQ_SUPPORTING_DOCS_PARENT_FOLDER_ID || '').trim(),
+    daIdFormEnabled: row?.da_id_form_enabled === true,
   };
 }
 
@@ -51,6 +55,7 @@ export async function saveOrderIntakeSettings(input: Partial<OrderIntakeSettings
             auto_enrol = COALESCE($2, auto_enrol),
             auto_create_run = COALESCE($3, auto_create_run),
             drive_parent_folder_id = CASE WHEN $4::text IS NULL THEN drive_parent_folder_id ELSE NULLIF($4, '') END,
+            da_id_form_enabled = COALESCE($5, da_id_form_enabled),
             updated_at = NOW()
       WHERE id = 1`,
     [
@@ -58,6 +63,7 @@ export async function saveOrderIntakeSettings(input: Partial<OrderIntakeSettings
       typeof input.autoEnrol === 'boolean' ? input.autoEnrol : null,
       typeof input.autoCreateRun === 'boolean' ? input.autoCreateRun : null,
       typeof input.driveParentFolderId === 'string' ? input.driveParentFolderId : null,
+      typeof input.daIdFormEnabled === 'boolean' ? input.daIdFormEnabled : null,
     ],
   );
   return loadOrderIntakeSettings();
@@ -88,8 +94,9 @@ export async function saveOrderEmailTemplate(key: OrderEmailKey, input: Partial<
   const cc = splitAddresses(input.cc);
   const bad = [...to.invalid, ...cc.invalid];
   if (bad.length) return { ok: false, error: `Not an email address: ${bad.join(', ')}` };
-  if (key !== 'staff_form_data' && !/\{FORM_LINK\}/.test(body)) {
-    return { ok: false, error: 'The body must contain {FORM_LINK}, or the recipient has no way to open the form' };
+  const required = ORDER_EMAIL_REQUIRED_VARIABLE[key];
+  if (required && !body.includes(`{${required.name}}`)) {
+    return { ok: false, error: `The body must contain {${required.name}}, ${required.why}` };
   }
   await ensureOrderIntakeSchema();
   await pool.query(

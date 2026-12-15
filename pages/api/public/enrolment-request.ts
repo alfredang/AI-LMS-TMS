@@ -7,6 +7,7 @@ import {
 } from '../../../lib/learner/enrolmentDetailRequest';
 import { maskEmail } from '../../../lib/attendance/checkin';
 import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
+import { daForSwdaForm, onDaIdentityFormSubmitted } from '../../../lib/directApplicationIdentityRequest';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,6 +33,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * email, and after the submit a self-sponsored learner is enrolled on TPGateway and staff get the
  * form data by email (onOrderSwdaFormSubmitted).
  *
+ * `da` is the token of a Direct Application that has no NRIC / ID (lib/directApplicationIdentityRule.ts):
+ * the form email sent to that learner carries it. It opens the form before the 14-day QR window and
+ * fills in the name and email of the application; after the submit the NRIC and date of birth are
+ * written to the application and its automation carries on (onDaIdentityFormSubmitted).
+ *
  * Never returns anyone's stored personal details: a check answers only "enrolled" (with the ref
  * only for a matching NRIC) or "not yet". Nothing is sent to SSG — staff review the requests and
  * enrol the learner from the E-Attendance page. Rate limited per IP (generous: a class shares the
@@ -53,13 +59,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const orderToken = String((req.method === 'GET' ? req.query.order : req.body?.order) || '').trim();
     const order = orderToken ? await orderForSwdaForm(orderToken, run.id) : null;
-    const open = run.open || !!order?.open;
+    const daToken = String((req.method === 'GET' ? req.query.da : req.body?.da) || '').trim();
+    const da = daToken ? await daForSwdaForm(daToken, run.id) : null;
+    const open = run.open || !!order?.open || !!da?.open;
 
     if (req.method === 'GET') {
       return res.status(200).json({
         success: true,
         available: open && run.ssgEnrolable,
-        ...(order ? { prefill: order.prefill } : {}),
+        ...(order ? { prefill: order.prefill } : da ? { prefill: da.prefill } : {}),
         course: { title: run.title, code: run.course_code, courseRunId: run.course_run_id, startDate: run.start_date, endDate: run.end_date },
       });
     }
@@ -140,6 +148,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ).catch((e) => console.warn('[public enrolment-request] could not store the ref:', e?.message));
       }
       if (order) void onOrderLearnerAlreadyEnrolled(order.id);
+      // The application still needs the ID: its own run then finds the enrolment that is already on SSG.
+      if (da) setImmediate(() => { void onDaIdentityFormSubmitted(da.id, { nric: d.nric, dateOfBirth: d.dateOfBirth, contactNumber: d.contactNumber }); });
       return res.status(200).json({ success: true, enrolled: true, enrolmentRef: ref || null, registered: r.registered, ...r.signIn });
     }
 
@@ -176,6 +186,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // From a storefront order: enrol a self-sponsored learner on TPGateway and email staff, after
     // the learner has their answer.
     if (order && row) setImmediate(() => { void onOrderSwdaFormSubmitted(order.id, row.id); });
+    // From a Direct Application with no NRIC / ID: the application now has it, so its automation carries on.
+    else if (da && row) setImmediate(() => { void onDaIdentityFormSubmitted(da.id, { nric: d.nric, dateOfBirth: d.dateOfBirth, contactNumber: d.contactNumber }, row.id); });
     return res.status(200).json({ success: true, enrolled: false, submitted: true, registered: r.registered, ...r.signIn });
   } catch (err: any) {
     console.error('[public enrolment-request] failed:', err?.message);

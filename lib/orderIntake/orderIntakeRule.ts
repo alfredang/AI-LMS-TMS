@@ -306,7 +306,27 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 
 // ── Emails ────────────────────────────────────────────────────────────────────────────────
 
-export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data';
+export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data'
+  | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'workflow_stopped';
+
+/** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
+export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
+  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order',
+  da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', workflow_stopped: 'all',
+};
+
+/** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'da_escalation_alert', 'da_flow_stopped', 'workflow_stopped'];
+
+/** The variable a template cannot do without. */
+export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
+  swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  da_swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
+  da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
+  workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
+};
 
 export interface OrderEmailTemplate {
   subject: string;
@@ -332,12 +352,36 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below',
     when: 'When a learner or a company submits the form; supporting documents are attached',
   },
+  da_swda_form_request: {
+    title: 'SWDA form (Direct Application, no NRIC)',
+    sentTo: 'The learner of a confirmed Direct Application that has no NRIC / ID',
+    when: 'After a Fetch & Enrol Direct Applications run, and once more two days later if the form is not in',
+  },
+  da_escalation_alert: {
+    title: 'Escalation alert (Direct Application decision points)',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Scheduler job',
+    when: 'After every Fetch & Enrol Direct Applications run that leaves an item for an admin; each open item at most once a day',
+  },
+  da_flow_stopped: {
+    title: 'Flow stopped alert (Direct Application)',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Scheduler job',
+    when: 'Checked every hour: sent when the flow is Stopped, once a day for the same cause',
+  },
+  workflow_stopped: {
+    title: 'Workflow stopped alert (every SOP workflow)',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
+    when: 'Checked every hour: sent when a workflow is Stopped (a scheduled job failed or hung), once a day for the same cause',
+  },
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'COMPANY_NAME'],
+  da_swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'FORM_LINK', 'FORM_QR', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  da_flow_stopped: ['REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
+  workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
 };
 
 /** Shipped wording. Company name, phone and email come from Company Settings through the variables. */
@@ -389,13 +433,75 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     to: '',
     cc: '',
   },
+  da_swda_form_request: {
+    subject: 'Action needed: your details for {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you for applying for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}) on <strong>{COURSE_DATES}</strong>.</p>',
+      '<p>To complete your enrolment and apply for your course fee funding, we need a few details as they appear on your NRIC/FIN: full name, NRIC/FIN number, date of birth, nationality and contact number.</p>',
+      '<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Complete the enrolment form</a></p>',
+      '<p>Or scan this QR code with your phone camera to fill in the form on your phone:</p>',
+      '{FORM_QR}',
+      '<p>It takes about two minutes. Your place is confirmed once the form is in.</p>',
+      '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  da_escalation_alert: {
+    subject: 'Direct Applications need action: {SUMMARY}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello,</p>',
+      '<p>The Direct Application automation could not finish the items below by itself. Each one needs an admin.</p>',
+      '{ITEMS}',
+      '<p style="margin-top:18px;">Open Direct Applications on the TMS: <a href="{SITE_LINK}">{SITE_LINK}</a>. An item leaves this list once it is fixed.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS after the Fetch &amp; Enrol Direct Applications job (9 AM, noon, 3 PM and 6 PM). Each open item is sent at most once a day.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  da_flow_stopped: {
+    subject: 'Direct Application flow STOPPED',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello,</p>',
+      '<p>The Direct Application flow (TPGateway to TMS enrolment) is <strong>Stopped</strong>.</p>',
+      '<p><strong>Why:</strong> {REASON}</p>',
+      '<p><strong>Last run started:</strong> {LAST_RUN}</p>',
+      '<p><strong>What to do:</strong> open Admin, Direct Applications, Retrieve Direct Application, read the run report and run it again. When TPGateway cannot be read, check the SSG certificate and keys in Company Settings.</p>',
+      '<p><a href="{FLOW_LINK}">Open the Direct Application flow chart</a></p>',
+      '<p style="color:#6b7280;font-size:12px;">Checked every hour. This alert is sent once a day for the same cause until the flow is Active again.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  workflow_stopped: {
+    subject: 'Workflow STOPPED: {WORKFLOW}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello,</p>',
+      '<p>The workflow <strong>{WORKFLOW}</strong> is <strong>Stopped</strong>.</p>',
+      '<p><strong>Why:</strong> {REASON}</p>',
+      '<p><strong>Last run:</strong> {LAST_RUN}</p>',
+      '<p><strong>What to do:</strong> open Scheduler, read the job\'s last status and run it again. Tell the developer when it fails a second time.</p>',
+      '<p><a href="{FLOW_LINK}">Open the workflow</a></p>',
+      '<p style="color:#6b7280;font-size:12px;">Checked every hour. This alert is sent once a day for the same cause until the workflow is Active again.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
 };
 
 export const escapeHtml = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Variables whose value is HTML the TMS built itself; every other value is escaped. */
-const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK']);
+const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'FORM_QR', 'ITEMS']);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */
 export function renderOrderEmail(template: Pick<OrderEmailTemplate, 'subject' | 'body'>, vars: Record<string, string>): { subject: string; html: string } {
