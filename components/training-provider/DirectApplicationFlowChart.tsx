@@ -123,7 +123,13 @@ const DirectApplicationFlowChart: React.FC = () => {
     return () => clearInterval(timer);
   }, [playing]);
 
-  const escalationCount = FLOW.filter((n) => n.escalate || n.side).length;
+  // Escalation points numbered E1..E8 in the order the flow reaches them.
+  const escalationKinds = FLOW.map((n) => n.escalate ?? n.side?.escalate).filter((k): k is DaEscalationKind => !!k);
+  const escalationNo = (kind: DaEscalationKind) => `E${escalationKinds.indexOf(kind) + 1}`;
+  const escalationCount = escalationKinds.length;
+  const mailLine = recipients?.to
+    ? `To: ${recipients.to}${recipients.cc.length ? ` · Cc: ${recipients.cc.join(', ')}` : ''}`
+    : 'To / Cc: the Escalation Recipients in Scheduler';
 
   return (
     <div className="space-y-4">
@@ -140,12 +146,58 @@ const DirectApplicationFlowChart: React.FC = () => {
         </div>
       </div>
 
+      <div className={`card border-l-4 border-danger p-4 ${active >= FLOW.length ? 'da-flow-escalate' : ''}`}>
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+          <div className="min-w-0 flex-1 basis-64 text-sm">
+            <p className="font-bold text-on-surface">✉ Email alerts and escalation</p>
+            <p className="mt-0.5 text-on-surface-secondary">
+              After every scheduled run (9 AM, noon, 3 PM, 6 PM), one alert email lists every item that stopped at an
+              escalation point and what to do. Each open item is sent at most once a day; no email when nothing needs an admin.
+            </p>
+          </div>
+          <div className="text-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">Email list (To)</p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {recipients?.to
+                ? <span className="rounded-full bg-danger-bg px-2.5 py-0.5 font-semibold text-danger">{recipients.to}</span>
+                : <span className="text-xs text-muted">First address of the Escalation Recipients in Scheduler</span>}
+            </div>
+          </div>
+          <div className="text-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">Cc list</p>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {recipients?.cc.length
+                ? recipients.cc.map((c) => <span key={c} className="rounded-full bg-info-bg px-2.5 py-0.5 font-semibold text-info">{c}</span>)
+                : <span className="text-xs text-muted">{recipients?.to ? 'None' : 'The other addresses of the Escalation Recipients'}</span>}
+            </div>
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-muted">Change the lists in Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc).</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="table w-full text-xs">
+            <thead>
+              <tr><th className="text-left">No.</th><th className="text-left">Escalation point</th><th className="text-left">Alert sent when</th><th className="text-left">What the admin does</th></tr>
+            </thead>
+            <tbody>
+              {escalationKinds.map((kind) => (
+                <tr key={kind}>
+                  <td><span className="rounded bg-danger-bg px-1.5 py-0.5 font-bold text-danger">{escalationNo(kind)}</span></td>
+                  <td className="font-semibold text-on-surface">{DA_ESCALATION_POINTS[kind].decision}</td>
+                  <td className="text-on-surface-secondary">{DA_ESCALATION_POINTS[kind].title}</td>
+                  <td className="text-on-surface-secondary">{DA_ESCALATION_POINTS[kind].action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div className="card overflow-x-auto p-4 md:p-6">
         <div className="mb-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
           <p className="text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Automatic flow</p>
           <span />
           <p className="hidden text-xs font-bold uppercase tracking-wider text-danger md:block">
-            When a decision says No: email the admin ({escalationCount} decision points)
+            Email alert to the admin ({escalationCount} escalation points)
           </p>
         </div>
 
@@ -206,36 +258,28 @@ const DirectApplicationFlowChart: React.FC = () => {
                 {/* Branch card */}
                 {escalation ? (
                   <div className={`rounded-xl border-l-4 border-danger bg-danger-bg px-3 py-2 transition-all duration-500 ${isActive ? 'da-flow-escalate' : ''}`}>
-                    <p className="text-xs font-bold text-danger">No → ✉ {escalation.title}</p>
+                    <p className="text-xs font-bold text-danger">
+                      <span className="mr-1 rounded bg-danger px-1.5 py-0.5 text-on-primary">{escalationNo(node.escalate!)}</span>
+                      No → ✉ {escalation.title}
+                    </p>
                     <p className="mt-0.5 text-xs text-on-surface-secondary">{escalation.action}</p>
+                    <p className="mt-1 text-[11px] font-semibold text-danger">✉ {mailLine}</p>
                   </div>
                 ) : node.side && sideEsc ? (
                   <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${isActive ? 'da-flow-escalate' : ''}`}>
                     <p className="text-xs font-bold text-on-surface">{node.side.label} → {node.side.title}</p>
                     <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
-                    <p className="mt-1 text-xs font-semibold text-danger">Clean-up not finished → ✉ {sideEsc.title}</p>
+                    <p className="mt-1 text-xs font-semibold text-danger">
+                      <span className="mr-1 rounded bg-danger px-1.5 py-0.5 text-on-primary">{escalationNo(node.side.escalate)}</span>
+                      Clean-up not finished → ✉ {sideEsc.title}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-danger">✉ {mailLine}</p>
                   </div>
                 ) : <span className="hidden md:block" />}
               </div>
             </React.Fragment>
           );
         })}
-      </div>
-
-      <div className={`card flex flex-wrap items-start gap-4 border-l-4 border-danger p-4 ${active >= FLOW.length ? 'da-flow-escalate' : ''}`}>
-        <span className="text-2xl" aria-hidden="true">✉</span>
-        <div className="min-w-0 flex-1 text-sm">
-          <p className="font-bold text-on-surface">Escalation email to the admin</p>
-          <p className="text-on-surface-secondary">
-            After every scheduled run, one email lists each item that stopped at a decision point and what to do.
-            Each open item is sent at most once a day; nothing is sent when nothing needs an admin.
-          </p>
-          <p className="mt-1 text-on-surface-secondary">
-            {recipients?.to
-              ? <>To <strong className="text-on-surface">{recipients.to}</strong>{recipients.cc.length ? <>, Cc <strong className="text-on-surface">{recipients.cc.join(', ')}</strong></> : null}</>
-              : <>Recipients: Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc).</>}
-          </p>
-        </div>
       </div>
 
       <style jsx global>{`

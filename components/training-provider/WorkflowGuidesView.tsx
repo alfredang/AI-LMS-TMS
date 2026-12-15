@@ -25,6 +25,8 @@ interface Workflow {
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
   flowChart?: 'direct-application';
+  /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
+  updated?: string;
 }
 
 const WORKFLOWS: Workflow[] = [
@@ -301,6 +303,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'TPGateway Instant Confirm → TMS pull 4 times a day → auto-enrol on SSG → class on the Admin Calendar → Google event from the class → QuickBooks invoice, with escalation emails to the admin at every decision point.',
     flowChart: 'direct-application',
+    updated: '15 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
@@ -392,7 +395,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
               <div className="text-3xl mb-3">{w.icon}</div>
               <h3 className="font-bold text-on-surface mb-1">{w.title}</h3>
               <p className="text-sm text-muted leading-relaxed">{w.description}</p>
-              <p className="text-xs text-primary mt-3 font-medium">{w.flowChart ? 'Animated flow chart →' : `${w.steps.length} steps →`}</p>
+              <p className="text-xs text-primary mt-3 font-medium">{w.flowChart ? 'Animated flow chart →' : `${w.steps.length} steps →`}{w.updated ? ` · Updated ${w.updated}` : ''}</p>
             </button>
           ))}
         </div>
@@ -421,6 +424,9 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
             )}
           </div>
           <p className="text-sm text-muted">{workflow.description}</p>
+          {workflow.updated && (
+            <p className="mt-1 inline-block rounded-full bg-info-bg px-2.5 py-0.5 text-xs font-semibold text-info">Workflow updated: {workflow.updated}</p>
+          )}
         </div>
       </div>
 
