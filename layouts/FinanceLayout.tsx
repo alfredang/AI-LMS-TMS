@@ -653,7 +653,7 @@ const FinanceLayout: React.FC = () => {
       <NavItem target="dashboard" label="Financial Dashboard" />
       <NavItem target="allCourseRuns" label="Consolidated Finance Data" />
 
-      <NavSection title="Workflow Guides" sectionKey="workflowGuides">
+      <NavSection title="SOP" sectionKey="workflowGuides">
         <SubSection title="Training" sectionKey="wfTraining">
           {[
             { id: 'lesson-delivery', label: 'Lesson Delivery', icon: '📚' },

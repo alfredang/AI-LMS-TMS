@@ -1,0 +1,322 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/router';
+import Head from 'next/head';
+
+// PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
+// (lib/orderIntake). It replaces the Employer-Sponsored Excel template: the company fills in
+// its details once, adds as many learners as it is sending, and uploads the supporting
+// documents. Staff verify the documents before anyone is enrolled on TPGateway.
+
+interface Learner {
+  fullName: string; identityType: string; idType: string; nric: string; dateOfBirth: string;
+  email: string; mobile: string; qualification: string; fundedBefore: 'Yes' | 'No';
+}
+interface Company {
+  companyName: string; uen: string; contactName: string; contactDesignation: string; contactPhone: string; contactEmail: string;
+  consentTerms: boolean; declarationTrue: boolean; consentMarketing: boolean;
+}
+interface Info {
+  order: { orderNumber: string | null; seats: number; submittedBefore: boolean };
+  course: { title: string; code: string; courseRunId: string; startDate: string | null; endDate: string | null };
+  prefill: Partial<Company>;
+  options: { identityTypes: string[]; idTypes: string[]; qualifications: string[]; designations: string[]; maxLearners: number; maxFiles: number; maxFileBytes: number };
+}
+
+const newLearner = (): Learner => ({
+  fullName: '', identityType: 'NRIC', idType: '', nric: '', dateOfBirth: '', email: '', mobile: '', qualification: '', fundedBefore: 'No',
+});
+const EMPTY: Company = {
+  companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
+  consentTerms: false, declarationTrue: false, consentMarketing: false,
+};
+
+const fmtDay = (ymd: string | null) => {
+  if (!ymd) return '';
+  const [y, m, d] = ymd.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+};
+const fmtSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+const Field: React.FC<{ id: string; label: string; error?: string; hint?: string; children: React.ReactNode }> = ({ id, label, error, hint, children }) => (
+  <div className="min-w-0">
+    <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-on-surface">{label}</label>
+    {children}
+    {hint && !error && <p className="mt-1 text-xs text-on-surface-secondary">{hint}</p>}
+    {error && <p id={`${id}-err`} className="mt-1 text-xs text-danger">{error}</p>}
+  </div>
+);
+
+export default function CompanyEnrolmentPage() {
+  const router = useRouter();
+  const token = typeof router.query.token === 'string' ? router.query.token : '';
+  const [info, setInfo] = useState<Info | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [company, setCompany] = useState<Company>(EMPTY);
+  const [learners, setLearners] = useState<Learner[]>([newLearner()]);
+  const [companyDocs, setCompanyDocs] = useState<File[]>([]);
+  const [learnerDocs, setLearnerDocs] = useState<Record<number, File | null>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ learners: number; documents: number } | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch(`/api/public/company-enrolment?token=${encodeURIComponent(token)}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!j.success) { setLoadError(j.error || 'This form link is not valid.'); return; }
+        setInfo(j);
+        setCompany((c) => ({ ...c, ...Object.fromEntries(Object.entries(j.prefill || {}).filter(([, v]) => v)) }));
+        setLearners((rows) => (rows.length === 1 && !rows[0].fullName && j.order.seats > 1
+          ? Array.from({ length: Math.min(j.order.seats, j.options.maxLearners) }, newLearner) : rows));
+      })
+      .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
+  }, [token]);
+
+  const clear = (key: string) => setErrors((e) => { if (!e[key]) return e; const n = { ...e }; delete n[key]; return n; });
+  const inputCls = (key: string) => `input w-full ${errors[key] ? 'border-danger' : ''}`;
+  const setC = (k: keyof Company, value: string | boolean) => { setCompany((c) => ({ ...c, [k]: value })); clear(k); };
+  const setL = (i: number, k: keyof Learner, value: string) => {
+    const v = k === 'nric' ? value.toUpperCase().trim() : value;
+    setLearners((rows) => rows.map((r, n) => (n === i ? { ...r, [k]: v } : r)));
+    clear(`learners.${i}.${k}`);
+  };
+  const removeLearner = (i: number) => {
+    setLearners((rows) => rows.filter((_, n) => n !== i));
+    setLearnerDocs((d) => {
+      const next: Record<number, File | null> = {};
+      Object.entries(d).forEach(([k, f]) => { const n = Number(k); if (n < i) next[n] = f; else if (n > i) next[n - 1] = f; });
+      return next;
+    });
+    setErrors({});
+  };
+  const totalFiles = companyDocs.length + Object.values(learnerDocs).filter(Boolean).length;
+  const dates = useMemo(() => (info
+    ? [fmtDay(info.course.startDate), fmtDay(info.course.endDate)].filter(Boolean).filter((d, i, a) => a.indexOf(d) === i).join(' – ') : ''), [info]);
+
+  const addCompanyDocs = (files: FileList | null) => {
+    if (!files || !info) return;
+    const picked = Array.from(files);
+    const tooBig = picked.find((f) => f.size > info.options.maxFileBytes);
+    if (tooBig) { setErrors((e) => ({ ...e, documents: `${tooBig.name} is larger than ${fmtSize(info.options.maxFileBytes)}` })); return; }
+    setCompanyDocs((d) => [...d, ...picked].slice(0, info.options.maxFiles));
+    clear('documents');
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(null); setErrors({});
+    try {
+      const body = new FormData();
+      body.append('token', token);
+      body.append('payload', JSON.stringify({ ...company, learners }));
+      companyDocs.forEach((f) => body.append('doc', f, f.name));
+      Object.entries(learnerDocs).forEach(([i, f]) => {
+        const nric = learners[Number(i)]?.nric;
+        if (f) body.append(/^[A-Z0-9]{5,20}$/.test(nric || '') ? `doc:${nric}` : 'doc', f, f.name);
+      });
+      const res = await fetch('/api/public/company-enrolment', { method: 'POST', body });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setErrors(json.fieldErrors || {});
+        setError(json.error || 'Could not submit the form.');
+        return;
+      }
+      setDone({ learners: json.learners, documents: json.documents });
+      window.scrollTo({ top: 0 });
+    } catch {
+      setError('Could not submit the form. Please check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let body: React.ReactNode;
+  if (loadError) body = <p className="text-sm text-danger">{loadError}</p>;
+  else if (!info) body = <p className="text-sm text-on-surface-secondary">Loading…</p>;
+  else if (done) {
+    body = (
+      <div className="rounded-lg border border-success bg-success-bg p-4" role="status">
+        <p className="font-semibold text-success">Thank you. We have received your form.</p>
+        <p className="mt-1 text-sm text-on-surface">
+          {done.learners} learner{done.learners === 1 ? '' : 's'} and {done.documents} document{done.documents === 1 ? '' : 's'} were submitted for {info.course.title}.
+          We will verify the documents and enrol the learners. You do not need to send the Excel form.
+        </p>
+      </div>
+    );
+  } else {
+    const o = info.options;
+    body = (
+      <form onSubmit={submit} className="space-y-6" noValidate>
+        <section className="card card-body grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2"><p className="text-xs font-semibold uppercase tracking-wide text-on-surface-secondary">Course</p><p className="font-semibold text-on-surface">{info.course.title}</p></div>
+          <div><p className="text-xs text-on-surface-secondary">Course code</p><p className="text-sm text-on-surface">{info.course.code}</p></div>
+          <div><p className="text-xs text-on-surface-secondary">Course run ID</p><p className="text-sm text-on-surface">{info.course.courseRunId || '—'}</p></div>
+          <div><p className="text-xs text-on-surface-secondary">Dates</p><p className="text-sm text-on-surface">{dates || '—'}</p></div>
+          <div><p className="text-xs text-on-surface-secondary">Order</p><p className="text-sm text-on-surface">{info.order.orderNumber || '—'} · {info.order.seats} seat{info.order.seats === 1 ? '' : 's'}</p></div>
+        </section>
+        {info.order.submittedBefore && (
+          <p className="rounded-lg border border-warning bg-warning-bg p-3 text-sm text-on-surface">
+            A form was already submitted for this order. Submit again only to add learners or correct details.
+          </p>
+        )}
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-on-surface">1. Company</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="c-name" label="Company name" error={errors.companyName}>
+              <input id="c-name" className={inputCls('companyName')} value={company.companyName} onChange={(e) => setC('companyName', e.target.value)} autoComplete="organization" />
+            </Field>
+            <Field id="c-uen" label="UEN" error={errors.uen}>
+              <input id="c-uen" className={inputCls('uen')} value={company.uen} onChange={(e) => setC('uen', e.target.value.toUpperCase().trim())} />
+            </Field>
+            <Field id="c-contact" label="Contact person" error={errors.contactName}>
+              <input id="c-contact" className={inputCls('contactName')} value={company.contactName} onChange={(e) => setC('contactName', e.target.value)} autoComplete="name" />
+            </Field>
+            <Field id="c-des" label="Designation" error={errors.contactDesignation}>
+              <select id="c-des" className={inputCls('contactDesignation')} value={company.contactDesignation} onChange={(e) => setC('contactDesignation', e.target.value)}>
+                <option value="">Choose…</option>
+                {o.designations.map((d) => <option key={d}>{d}</option>)}
+              </select>
+            </Field>
+            <Field id="c-phone" label="Contact number" error={errors.contactPhone}>
+              <input id="c-phone" className={inputCls('contactPhone')} value={company.contactPhone} onChange={(e) => setC('contactPhone', e.target.value)} inputMode="tel" autoComplete="tel" />
+            </Field>
+            <Field id="c-email" label="Contact email" error={errors.contactEmail}>
+              <input id="c-email" type="email" className={inputCls('contactEmail')} value={company.contactEmail} onChange={(e) => setC('contactEmail', e.target.value)} autoComplete="email" />
+            </Field>
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-on-surface">2. Learners ({learners.length})</h2>
+            <button type="button" className="btn btn-outline" disabled={learners.length >= o.maxLearners}
+              onClick={() => setLearners((rows) => [...rows, newLearner()])}>+ Add learner</button>
+          </div>
+          {errors.learners && <p className="text-sm text-danger">{errors.learners}</p>}
+          {learners.map((l, i) => {
+            const k = (f: keyof Learner) => `learners.${i}.${f}`;
+            const id = (f: string) => `l${i}-${f}`;
+            return (
+              <fieldset key={i} className="card card-body space-y-4">
+                <legend className="sr-only">Learner {i + 1}</legend>
+                <div className="flex items-center justify-between">
+                  <p className="font-semibold text-on-surface">Learner {i + 1}</p>
+                  {learners.length > 1 && <button type="button" className="btn btn-ghost text-danger" onClick={() => removeLearner(i)}>Remove</button>}
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field id={id('name')} label="Full name (as in NRIC/FIN)" error={errors[k('fullName')]}>
+                    <input id={id('name')} className={inputCls(k('fullName'))} value={l.fullName} onChange={(e) => setL(i, 'fullName', e.target.value)} />
+                  </Field>
+                  <Field id={id('nric')} label="NRIC / FIN" error={errors[k('nric')]}>
+                    <input id={id('nric')} className={inputCls(k('nric'))} value={l.nric} onChange={(e) => setL(i, 'nric', e.target.value)} autoCapitalize="characters" />
+                  </Field>
+                  <Field id={id('identity')} label="Identity type" error={errors[k('identityType')]}>
+                    <select id={id('identity')} className={inputCls(k('identityType'))} value={l.identityType} onChange={(e) => setL(i, 'identityType', e.target.value)}>
+                      {o.identityTypes.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </Field>
+                  <Field id={id('idtype')} label="ID type" error={errors[k('idType')]}>
+                    <select id={id('idtype')} className={inputCls(k('idType'))} value={l.idType} onChange={(e) => setL(i, 'idType', e.target.value)}>
+                      <option value="">Choose…</option>
+                      {o.idTypes.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </Field>
+                  <Field id={id('dob')} label="Date of birth" error={errors[k('dateOfBirth')]}>
+                    <input id={id('dob')} type="date" className={inputCls(k('dateOfBirth'))} value={l.dateOfBirth} onChange={(e) => setL(i, 'dateOfBirth', e.target.value)} />
+                  </Field>
+                  <Field id={id('qual')} label="Highest qualification" error={errors[k('qualification')]}>
+                    <select id={id('qual')} className={inputCls(k('qualification'))} value={l.qualification} onChange={(e) => setL(i, 'qualification', e.target.value)}>
+                      <option value="">Choose…</option>
+                      {o.qualifications.map((t) => <option key={t}>{t}</option>)}
+                    </select>
+                  </Field>
+                  <Field id={id('email')} label="Email" error={errors[k('email')]} hint="The learner signs in to the class with this email">
+                    <input id={id('email')} type="email" className={inputCls(k('email'))} value={l.email} onChange={(e) => setL(i, 'email', e.target.value)} />
+                  </Field>
+                  <Field id={id('mobile')} label="Mobile number" error={errors[k('mobile')]}>
+                    <input id={id('mobile')} className={inputCls(k('mobile'))} value={l.mobile} onChange={(e) => setL(i, 'mobile', e.target.value)} inputMode="tel" />
+                  </Field>
+                  <Field id={id('funded')} label="Received SSG funding before?">
+                    <select id={id('funded')} className="input w-full" value={l.fundedBefore} onChange={(e) => setL(i, 'fundedBefore', e.target.value)}>
+                      <option>No</option><option>Yes</option>
+                    </select>
+                  </Field>
+                  <Field id={id('doc')} label="Document for this learner (optional)" hint={learnerDocs[i] ? `${learnerDocs[i]!.name} · ${fmtSize(learnerDocs[i]!.size)}` : 'e.g. CPF statement or payslip'}>
+                    <input id={id('doc')} type="file" className="block w-full text-sm text-on-surface-secondary"
+                      onChange={(e) => { const f = e.target.files?.[0] || null; setLearnerDocs((d) => ({ ...d, [i]: f && f.size <= o.maxFileBytes ? f : null })); clear('documents'); }} />
+                  </Field>
+                </div>
+              </fieldset>
+            );
+          })}
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-on-surface">3. Supporting documents</h2>
+          <p className="text-sm text-on-surface-secondary">
+            Upload the documents that show each learner is employed by the company (for example CPF contribution statements or payslips).
+            You can choose several files. PDF, images, Word, Excel or ZIP, up to {fmtSize(o.maxFileBytes)} each.
+          </p>
+          <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
+            aria-describedby={errors.documents ? 'docs-err' : undefined}
+            onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />
+          {errors.documents && <p id="docs-err" className="text-sm text-danger">{errors.documents}</p>}
+          {companyDocs.length > 0 && (
+            <ul className="divide-y divide-default rounded-lg border border-default">
+              {companyDocs.map((f, i) => (
+                <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-on-surface">
+                  <span className="min-w-0 truncate">{f.name} <span className="text-on-surface-secondary">· {fmtSize(f.size)}</span></span>
+                  <button type="button" className="btn btn-ghost text-danger" onClick={() => setCompanyDocs((d) => d.filter((_, n) => n !== i))}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-xs text-on-surface-secondary">{totalFiles} file{totalFiles === 1 ? '' : 's'} chosen</p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-on-surface">4. Declaration</h2>
+          {([
+            ['consentTerms', 'We consent to the collection and use of the learners\' personal data for SkillsFuture Singapore (SSG) course enrolment and training grant applications, and accept the SSG terms for funded training.', true],
+            ['declarationTrue', 'We declare that the information given is true and that the learners are employees of the company.', true],
+            ['consentMarketing', 'We would like to receive course updates and promotions (optional).', false],
+          ] as Array<[keyof Company, string, boolean]>).map(([key, label]) => (
+            <div key={key}>
+              <label className="flex items-start gap-3 text-sm text-on-surface">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={!!company[key]} onChange={(e) => setC(key, e.target.checked)} />
+                <span>{label}</span>
+              </label>
+              {errors[key] && <p className="ml-7 mt-1 text-xs text-danger">{errors[key]}</p>}
+            </div>
+          ))}
+        </section>
+
+        {error && <p className="rounded-lg border border-danger bg-danger-bg p-3 text-sm text-danger" role="alert">{error}</p>}
+        <button type="submit" className="btn btn-primary w-full py-3 text-base" disabled={busy}>
+          {busy ? 'Submitting…' : `Submit ${learners.length} learner${learners.length === 1 ? '' : 's'}`}
+        </button>
+      </form>
+    );
+  }
+
+  return (
+    <>
+      <Head>
+        <title>Company-Sponsored Enrolment</title>
+        <meta name="robots" content="noindex" />
+      </Head>
+      <div className="min-h-screen bg-background px-4 py-6">
+        <div className="mx-auto max-w-3xl space-y-5 rounded-xl border border-default bg-surface p-5 shadow-card sm:p-8">
+          <div>
+            <h1 className="page-title">Company-Sponsored Enrolment</h1>
+            <p className="mt-1 text-sm text-on-surface-secondary">Company and learner details for the SkillsFuture (SWDA) class enrolment.</p>
+          </div>
+          {body}
+        </div>
+      </div>
+    </>
+  );
+}

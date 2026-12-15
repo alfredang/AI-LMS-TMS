@@ -46,7 +46,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const fileId = row.supporting_doc_drive_file_id ? String(row.supporting_doc_drive_file_id) : '';
     let driveDeleted = false;
     let driveError: string | null = null;
-    if (fileId) {
+    // A document the company uploaded with its online form (lib/orderIntake) can be the
+    // evidence for several learners: it stays in its Drive folder, only this row lets go of it.
+    const companyUpload = fileId
+      ? (await pool.query(`SELECT 1 FROM order_intake_document WHERE drive_file_id = $1 LIMIT 1`, [fileId]).catch(() => ({ rows: [] }))).rows.length > 0
+      : false;
+    if (fileId && !companyUpload) {
       try {
         const drive = await getDriveClient();
         await drive.files.delete({ fileId });

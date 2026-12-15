@@ -1,0 +1,506 @@
+import { randomBytes } from 'node:crypto';
+import pool from '../db';
+import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
+import { resolveOrderClass } from './orderIntakeClass';
+import { sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
+import {
+  formKindFor, htmlFactTable, normaliseIncomingOrder, orderHandledHere, OPEN_ORDER_STATES, STOREFRONT_ORDER_SOURCE,
+  type IncomingOrder, type OrderIntakeState, type Sponsorship,
+} from './orderIntakeRule';
+import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
+import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
+import { enrolLearner } from '../learner/selfEnrolment';
+import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
+import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
+import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
+
+/**
+ * Storefront order → class → SWDA enrolment: the service (rule: ./orderIntakeRule.ts).
+ *
+ * Two doors bring an order in: the storefront posts it at order time
+ * (POST /api/external/mms-order), or the registration feed is read (the same feed the calendar
+ * intake reads, with its own cursor). Each order is one order_intake row; processOrderIntake
+ * moves it one step at a time and can be run again at any point.
+ *
+ * Nothing is emailed, enrolled or created while the flow is off (Training Provider → Order
+ * Enrolment Emails), and a dry run reports what each order would do.
+ */
+const SOURCE = 'ai-mms';
+const sgtToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
+
+export interface IntakeRow {
+  id: string;
+  order_item_id: string;
+  order_number: string | null;
+  course_code: string;
+  course_title: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  date_label: string | null;
+  external_run_id: string | null;
+  sponsorship: Sponsorship;
+  buyer_name: string | null;
+  buyer_email: string | null;
+  buyer_phone: string | null;
+  quantity: number;
+  company: any;
+  course_run_uuid: string | null;
+  token: string;
+  state: OrderIntakeState;
+  last_error: string | null;
+  run_request: { jobId?: number | null; requestedAt?: string } | null;
+  form_kind: string | null;
+  form_email_to: string | null;
+  form_email_sent_at: string | null;
+  form_submitted_at: string | null;
+  enrolled_at: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
+  start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
+  buyer_email, buyer_phone, quantity, company, course_run_uuid, token, state, last_error, run_request, form_kind,
+  form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
+
+export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
+  await ensureOrderIntakeSchema();
+  const [column, value] = where.id ? ['id', where.id] : ['token', where.token];
+  if (!value) return null;
+  return (await pool.query<IntakeRow>(`SELECT ${INTAKE_COLUMNS} FROM order_intake WHERE ${column} = $1`, [value])).rows[0] ?? null;
+}
+
+async function setState(id: string, state: OrderIntakeState, error: string | null, extra: Record<string, unknown> = {}) {
+  const sets = ['state = $2', 'last_error = $3', 'updated_at = NOW()'];
+  const values: unknown[] = [id, state, error];
+  for (const [column, value] of Object.entries(extra)) {
+    values.push(value);
+    sets.push(`${column} = $${values.length}`);
+  }
+  await pool.query(`UPDATE order_intake SET ${sets.join(', ')} WHERE id = $1`, values);
+}
+
+// ── Receiving ─────────────────────────────────────────────────────────────────────────────
+
+export interface ReceiveResult { received: number; created: number; changed: number; ids: string[] }
+
+/**
+ * Save orders. An order seen before keeps its token and progress; a cancellation closes it,
+ * and a move to another course or date after its class was chosen goes to a person.
+ */
+export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<number, unknown>): Promise<ReceiveResult> {
+  await ensureOrderIntakeSchema();
+  const result: ReceiveResult = { received: orders.length, created: 0, changed: 0, ids: [] };
+  for (const order of orders) {
+    const prior = (await pool.query<IntakeRow>(
+      `SELECT ${INTAKE_COLUMNS} FROM order_intake WHERE source = $1 AND order_item_id = $2`, [SOURCE, order.orderItemId],
+    )).rows[0];
+    const payload = JSON.stringify(rawByItem?.get(order.orderItemId) ?? null);
+    if (!prior) {
+      const state: OrderIntakeState = !orderHandledHere(order.courseCode) ? 'skipped' : order.cancelled ? 'cancelled' : 'received';
+      const inserted = await pool.query<{ id: string }>(
+        `INSERT INTO order_intake (source, order_item_id, order_number, course_code, course_title, start_date, end_date, date_label,
+           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload)
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17,
+                 CASE WHEN $18 THEN NOW() END, $19::jsonb)
+         ON CONFLICT (source, order_item_id) DO NOTHING RETURNING id`,
+        [SOURCE, order.orderItemId, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate,
+          order.dateLabel, order.externalRunId, order.sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone,
+          order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload],
+      );
+      if (inserted.rows[0]) { result.created++; result.ids.push(inserted.rows[0].id); }
+      continue;
+    }
+    result.ids.push(prior.id);
+    if (order.cancelled) {
+      if (!prior.cancelled_at) {
+        const done = prior.state === 'enrolled' || prior.state === 'form_submitted';
+        await setState(prior.id, done ? 'review' : 'cancelled',
+          done ? 'The order was cancelled on the storefront after its enrolment form came in. Cancel the TPGateway enrolment if the learner is not attending.' : null,
+          { cancelled_at: new Date() });
+        result.changed++;
+      }
+      continue;
+    }
+    const moved = prior.course_code !== order.courseCode || (order.startDate && prior.start_date !== order.startDate);
+    const sponsorship = order.sponsorship === 'unknown' ? prior.sponsorship : order.sponsorship;
+    await pool.query(
+      `UPDATE order_intake
+          SET order_number = COALESCE($2, order_number), course_code = $3, course_title = COALESCE($4, course_title),
+              start_date = COALESCE($5::date, start_date), end_date = COALESCE($6::date, end_date),
+              date_label = COALESCE($7, date_label), external_run_id = COALESCE($8, external_run_id), sponsorship = $9,
+              buyer_name = COALESCE($10, buyer_name), buyer_email = COALESCE($11, buyer_email),
+              buyer_phone = COALESCE($12, buyer_phone), quantity = $13, company = COALESCE($14::jsonb, company),
+              source_payload = COALESCE($15::jsonb, source_payload), updated_at = NOW()
+        WHERE id = $1`,
+      [prior.id, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate, order.dateLabel,
+        order.externalRunId, sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone, order.quantity,
+        order.company ? JSON.stringify(order.company) : null, payload === 'null' ? null : payload],
+    );
+    if (moved) {
+      result.changed++;
+      if (prior.course_run_uuid && prior.form_email_sent_at) {
+        await setState(prior.id, 'review',
+          `The order moved from ${prior.course_code} ${prior.start_date} to ${order.courseCode} ${order.startDate} after its form was emailed. Move the learner to the new class.`);
+      } else if (OPEN_ORDER_STATES.includes(prior.state) || prior.state === 'review') {
+        await setState(prior.id, 'received', null, { course_run_uuid: null, run_request: null });
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * Read the storefront's registration feed for orders changed since the last read. The first
+ * read only marks the starting point: orders placed before the flow was turned on are never
+ * emailed. Returns null when no feed is configured for this tenant.
+ */
+export async function pullStorefrontOrders(options: { dryRun: boolean }): Promise<
+  { status: 'not_configured' | 'started' | 'read' | 'error'; orders: IncomingOrder[]; raw: Map<number, unknown>; detail?: string }
+> {
+  const empty = { orders: [] as IncomingOrder[], raw: new Map<number, unknown>() };
+  let config;
+  try { config = await mmsCalendarConfig(); } catch (e: any) { return { status: 'error', ...empty, detail: e?.message || 'feed config unreadable' }; }
+  if (!config) return { status: 'not_configured', ...empty };
+  await ensureOrderIntakeSchema();
+  const saved = (await pool.query(`SELECT feed_cursor FROM order_intake_setting WHERE id = 1`)).rows[0]?.feed_cursor;
+  if (!saved) {
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    if (!options.dryRun) {
+      await pool.query(`UPDATE order_intake_setting SET feed_cursor = $1::jsonb, updated_at = NOW() WHERE id = 1`,
+        [JSON.stringify({ scan: 'changes', after: { modifiedAt: now, itemId: 0 } })]);
+    }
+    return { status: 'started', ...empty, detail: `Reading orders placed after ${now} UTC` };
+  }
+  const out = { orders: [] as IncomingOrder[], raw: new Map<number, unknown>() };
+  let scan = saved;
+  const today = sgtToday();
+  try {
+    for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
+      const request: FeedRequest = { schemaVersion: 1, mode: 'feed', purpose: 'calendar', target: config.target, limit: 100, ...scan };
+      const page = await readMmsFeed(config.baseUrl, config.apiKey, request);
+      for (const receipt of page.receipts) {
+        const order = normaliseIncomingOrder(receipt);
+        // A class that has already started is past this flow: staff handle a late order by hand.
+        if (!order || (order.startDate && order.startDate < today)) continue;
+        out.orders.push(order);
+        out.raw.set(order.orderItemId, receipt);
+      }
+      scan = page.hasMore
+        ? { scan: page.scan, after: page.next, through: page.through, throughItemId: page.throughItemId }
+        : { scan: 'changes', after: { modifiedAt: page.through, itemId: 0 } };
+      if (!page.hasMore) break;
+    }
+  } catch (e: any) {
+    return { status: 'error', ...out, detail: e?.message || 'feed unavailable' };
+  }
+  if (!options.dryRun) {
+    await pool.query(`UPDATE order_intake_setting SET feed_cursor = $1::jsonb, updated_at = NOW() WHERE id = 1`, [JSON.stringify(scan)]);
+  }
+  return { status: 'read', ...out };
+}
+
+// ── Processing ────────────────────────────────────────────────────────────────────────────
+
+export interface IntakeStepReport {
+  id: string;
+  orderNumber: string | null;
+  courseCode: string;
+  startDate: string | null;
+  sponsorship: Sponsorship;
+  state: OrderIntakeState;
+  steps: string[];
+  error?: string;
+}
+
+async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUuid: string | null }> {
+  const run = row.course_run_uuid ? await getEnrolmentRunContext(row.course_run_uuid) : null;
+  return {
+    orderNumber: row.order_number || '',
+    courseTitle: run?.title || row.course_title || row.course_code,
+    courseCode: row.course_code,
+    startDate: run?.start_date || row.start_date,
+    endDate: run?.end_date || row.end_date,
+    courseRunId: run?.course_run_id || '',
+    runUuid: run?.id || null,
+  };
+}
+
+/** Move one order one or more steps forward. Safe to call again at any point. */
+export async function processOrderIntake(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings }): Promise<IntakeStepReport> {
+  const dryRun = options.dryRun;
+  const settings = options.settings ?? await loadOrderIntakeSettings();
+  let row = await loadIntake({ id });
+  if (!row) return { id, orderNumber: null, courseCode: '', startDate: null, sponsorship: 'unknown', state: 'review', steps: [], error: 'Order not found' };
+  const report: IntakeStepReport = {
+    id: row.id, orderNumber: row.order_number, courseCode: row.course_code, startDate: row.start_date,
+    sponsorship: row.sponsorship, state: row.state, steps: [],
+  };
+  const stop = async (state: OrderIntakeState, error: string | null, extra: Record<string, unknown> = {}) => {
+    report.state = state;
+    if (error) report.error = error;
+    if (!dryRun) await setState(row!.id, state, error, extra);
+    return report;
+  };
+
+  if (!orderHandledHere(row.course_code)) return stop('skipped', null);
+  if (row.cancelled_at || ['enrolled', 'cancelled', 'skipped'].includes(row.state)) return report;
+  if (!settings.enabled && !dryRun) { report.steps.push('The flow is off: nothing done'); return report; }
+
+  // 1. The class.
+  if (!row.course_run_uuid) {
+    const resolved = await resolveOrderClass(
+      { courseCode: row.course_code, startDate: row.start_date, endDate: row.end_date, externalRunId: row.external_run_id },
+      { dryRun, autoCreateRun: settings.autoCreateRun, pendingRequest: row.run_request },
+    );
+    if (resolved.status === 'review') return stop('review', resolved.reason);
+    if (resolved.status === 'waiting') { report.steps.push(resolved.detail); return stop('class_pending', null); }
+    if (resolved.status === 'would_import') { report.steps.push(`Would import course run ${resolved.ssgRunId} from TPGateway`); return report; }
+    if (resolved.status === 'would_request_run') { report.steps.push(`Would create the course run on TPGateway (${resolved.detail})`); return report; }
+    if (resolved.status === 'run_requested') {
+      report.steps.push(`Course run requested on TPGateway (${resolved.detail})`);
+      return stop('class_pending', null, { run_request: JSON.stringify({ jobId: resolved.jobId, requestedAt: new Date().toISOString() }) });
+    }
+    report.steps.push(resolved.how === 'imported'
+      ? `Course run ${resolved.courseRunId} imported from TPGateway` : `Class found: course run ${resolved.courseRunId}`);
+    row = { ...row, course_run_uuid: resolved.courseRunUuid };
+    if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
+  }
+  const ctx = await emailContext(row);
+  if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
+
+  // 2. A self-sponsored registrant joins the class now, so it shows on the Admin Calendar and
+  //    its Google event gets them as a guest (one way, no Google notification).
+  const formKind = formKindFor(row.sponsorship);
+  if (formKind === 'swda' && row.buyer_email && !row.form_email_sent_at) {
+    if (dryRun) report.steps.push(`Would add ${row.buyer_email} to the class`);
+    else {
+      const run = await getEnrolmentRunContext(ctx.runUuid);
+      if (run) {
+        const joined = await enrolLearner({ fullName: row.buyer_name || row.buyer_email, email: row.buyer_email, run, source: STOREFRONT_ORDER_SOURCE })
+          .catch((e: any) => ({ outcome: `failed: ${e?.message || e}` }));
+        report.steps.push(`Learner on the class: ${joined.outcome}`);
+        triggerClassCalendarSync(ctx.runUuid);
+      }
+    }
+  }
+
+  // 3. The form.
+  if (!row.form_email_sent_at) {
+    if (!row.buyer_email) return stop('review', 'The order has no email address to send the enrolment form to.');
+    const base = siteUrl();
+    if (!base) return stop('review', 'The site address (NEXT_PUBLIC_BASE_URL) is not set, so the form link cannot be built.');
+    if (formKind === 'company' && !settings.driveParentFolderId) {
+      return stop('review', 'Set the supporting documents folder (Training Provider → Order Enrolment Emails) before the company form is sent.');
+    }
+    const link = formKind === 'company'
+      ? `${base}/company-enrol/${row.token}` : `${base}/enrol/${ctx.runUuid}?order=${encodeURIComponent(row.token)}`;
+    const name = formKind === 'company' ? (row.company?.contactName || row.buyer_name || '') : (row.buyer_name || '');
+    const mail = await sendFormRequestEmail(formKind === 'company' ? 'company_form_request' : 'swda_form_request',
+      ctx, { name, email: row.buyer_email }, link, { dryRun });
+    report.steps.push(`${formKind === 'company' ? 'Company' : 'SWDA'} form email ${mail.status} → ${mail.to.join(', ')}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
+    if (mail.status === 'failed') return stop('review', `The form email could not be sent: ${mail.detail}`);
+    if (dryRun) return report;
+    return stop('form_sent', null, { form_kind: formKind, form_email_to: row.buyer_email, form_email_sent_at: new Date() });
+  }
+
+  // 4. After the form: is everyone enrolled?
+  if (row.form_kind === 'company') {
+    const apps = (await pool.query<{ total: number; enrolled: number; failed: number }>(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE NULLIF(TRIM(enrolment_id), '') IS NOT NULL)::int AS enrolled,
+              COUNT(*) FILTER (WHERE auto_enrol_status = 'failed')::int AS failed
+         FROM public.company_application WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL`, [row.id],
+    )).rows[0];
+    if (!apps.total) { report.steps.push('Waiting for the company form'); return report; }
+    report.steps.push(`${apps.enrolled} of ${apps.total} learner(s) enrolled on TPGateway${apps.failed ? `, ${apps.failed} failed` : ''}`);
+    if (apps.enrolled === apps.total) return stop('enrolled', null, { enrolled_at: new Date() });
+    if (row.state !== 'form_submitted') return stop('form_submitted', null);
+    return report;
+  }
+  const requests = (await pool.query(
+    `SELECT ${REQUEST_COLUMNS} FROM enrolment_detail_request WHERE order_intake_id = $1 ORDER BY submitted_at`, [row.id],
+  )).rows;
+  if (!requests.length) { report.steps.push('Waiting for the SWDA form'); return report; }
+  for (const request of requests) {
+    // A form the submit-time enrolment never reached (a restart in between) is enrolled here.
+    if (request.status !== 'submitted' || request.sponsorship_type !== 'Individual' || !settings.autoEnrol) continue;
+    if (dryRun) { report.steps.push(`Would enrol ${request.trainee_name} on TPGateway`); continue; }
+    const outcome = await enrolDetailRequestOnTpg(request, null);
+    request.status = outcome.success ? 'enrolled' : 'failed';
+    report.steps.push(`${request.trainee_name}: ${outcome.message}`);
+    if (outcome.success) triggerClassCalendarSync(ctx.runUuid);
+  }
+  const enrolled = requests.filter((r) => r.status === 'enrolled').length;
+  report.steps.push(`${enrolled} of ${Math.max(row.quantity, requests.length)} learner(s) enrolled on TPGateway`);
+  if (enrolled >= row.quantity && enrolled === requests.length) return stop('enrolled', null, { enrolled_at: new Date() });
+  if (row.state !== 'form_submitted') return stop('form_submitted', null);
+  return report;
+}
+
+export interface OrderIntakeRunReport {
+  enabled: boolean;
+  dryRun: boolean;
+  feed: string;
+  received: number;
+  created: number;
+  processed: number;
+  orders: IntakeStepReport[];
+}
+
+/** One pass: take in pushed and fed orders, then move every open order forward. */
+export async function runOrderIntake(options: { dryRun?: boolean; orders?: unknown[]; pull?: boolean; intakeId?: string } = {}): Promise<OrderIntakeRunReport> {
+  const dryRun = options.dryRun !== false;
+  const settings = await loadOrderIntakeSettings();
+  const report: OrderIntakeRunReport = { enabled: settings.enabled, dryRun, feed: 'not read', received: 0, created: 0, processed: 0, orders: [] };
+
+  // Off (tenant opt-in): a real run saves nothing, emails nobody and enrols nobody.
+  if (!settings.enabled && !dryRun) {
+    report.feed = 'The order enrolment flow is off (Training Provider → Order Enrolment Emails): nothing saved or sent';
+    report.received = (options.orders || []).length;
+    return report;
+  }
+
+  const incoming: IncomingOrder[] = [];
+  const raw = new Map<number, unknown>();
+  for (const item of options.orders || []) {
+    const order = normaliseIncomingOrder(item);
+    if (order) { incoming.push(order); raw.set(order.orderItemId, item); }
+  }
+  if (options.pull !== false && !options.intakeId) {
+    const fed = await pullStorefrontOrders({ dryRun });
+    report.feed = fed.detail ? `${fed.status}: ${fed.detail}` : fed.status;
+    for (const order of fed.orders) { incoming.push(order); raw.set(order.orderItemId, fed.raw.get(order.orderItemId)); }
+  }
+  report.received = incoming.length;
+
+  let ids: string[] = [];
+  if (dryRun) {
+    // A preview saves nothing: orders not yet stored are described from what was received.
+    for (const order of incoming) {
+      const known = (await pool.query<{ id: string }>(
+        `SELECT id FROM order_intake WHERE source = $1 AND order_item_id = $2`, [SOURCE, order.orderItemId])).rows[0];
+      if (known) ids.push(known.id);
+      else report.orders.push({
+        id: `new:${order.orderItemId}`, orderNumber: order.orderNumber, courseCode: order.courseCode, startDate: order.startDate,
+        sponsorship: order.sponsorship, state: orderHandledHere(order.courseCode) ? 'received' : 'skipped',
+        steps: [orderHandledHere(order.courseCode)
+          ? `New order: would be saved, then sent the ${formKindFor(order.sponsorship) === 'company' ? 'company' : 'SWDA'} form`
+          : 'Not a funded course: the storefront handles it'],
+      });
+    }
+  } else if (incoming.length) {
+    const saved = await receiveOrders(incoming, raw);
+    report.created = saved.created;
+    ids = saved.ids;
+  }
+  if (options.intakeId) ids = [options.intakeId];
+  else {
+    const open = await pool.query<{ id: string }>(
+      `SELECT id FROM order_intake WHERE state = ANY($1::text[]) AND cancelled_at IS NULL ORDER BY updated_at LIMIT 100`, [OPEN_ORDER_STATES]);
+    ids = Array.from(new Set([...ids, ...open.rows.map((r) => r.id)]));
+  }
+  for (const id of ids) {
+    const step = await processOrderIntake(id, { dryRun, settings }).catch((e: any): IntakeStepReport => ({
+      id, orderNumber: null, courseCode: '', startDate: null, sponsorship: 'unknown', state: 'review', steps: [], error: e?.message || String(e),
+    }));
+    report.orders.push(step);
+    report.processed++;
+  }
+  return report;
+}
+
+// ── The learner's SWDA form came back ─────────────────────────────────────────────────────
+
+/**
+ * Called by the public SWDA form when it was opened from an order's email. Ties the form to
+ * the order, enrols a self-sponsored learner on TPGateway (when the flow and auto-enrol are on)
+ * and emails the form data to staff. Runs after the learner has their answer: it never throws.
+ */
+export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: string): Promise<{ enrolled: boolean; email: OrderEmailResult | null }> {
+  try {
+    await ensureOrderIntakeSchema();
+    await pool.query(`UPDATE enrolment_detail_request SET order_intake_id = $2 WHERE id = $1`, [requestId, intakeId]);
+    await pool.query(
+      `UPDATE order_intake SET state = 'form_submitted', form_submitted_at = COALESCE(form_submitted_at, NOW()), last_error = NULL, updated_at = NOW()
+        WHERE id = $1 AND state IN ('received', 'class_pending', 'form_sent', 'form_submitted', 'review')`, [intakeId]);
+    const row = await loadIntake({ id: intakeId });
+    let request = (await pool.query(`SELECT ${REQUEST_COLUMNS} FROM enrolment_detail_request WHERE id = $1`, [requestId])).rows[0];
+    if (!row || !request) return { enrolled: false, email: null };
+    const settings = await loadOrderIntakeSettings();
+    const self = request.sponsorship_type === 'Individual';
+
+    let result: string;
+    if (request.status === 'enrolled') result = `Already enrolled on TPGateway (${request.enrolment_ref || 'ref on file'}).`;
+    else if (!settings.enabled) result = 'Not enrolled: the order enrolment flow is off. Enrol from E-Attendance → Enrolment Requests.';
+    else if (!self) result = 'Not enrolled automatically: the learner chose Company sponsored. Verify the employment documents, then enrol from E-Attendance → Enrolment Requests.';
+    else if (!settings.autoEnrol) result = 'Not enrolled automatically (auto-enrol is off). Enrol from E-Attendance → Enrolment Requests.';
+    else {
+      const outcome = await enrolDetailRequestOnTpg(request, null);
+      request = { ...request, status: outcome.success ? 'enrolled' : 'failed', enrolment_ref: outcome.request?.enrolmentRef ?? request.enrolment_ref };
+      result = outcome.success ? `Enrolled on TPGateway: ${outcome.message}` : `TPGateway did not accept the enrolment: ${outcome.message}`;
+      if (outcome.success) triggerClassCalendarSync(request.course_run_uuid);
+    }
+
+    const ctx = await emailContext(row);
+    const email = await sendStaffFormEmail(ctx, {
+      sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',
+      enrolmentResult: result,
+      formDataHtml: htmlFactTable([
+        ['Full name (as in NRIC)', request.trainee_name], ['NRIC / FIN', request.nric], ['Date of birth', request.date_of_birth],
+        ['Nationality', request.nationality], ['Contact number', request.contact_number], ['Email', request.email],
+        ['Sponsorship', self ? 'Self-sponsored' : 'Company-sponsored'],
+        ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
+        ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],
+      ]),
+    }, { dryRun: false });
+    await processOrderIntake(intakeId, { dryRun: false, settings }).catch(() => undefined);
+    return { enrolled: request.status === 'enrolled', email };
+  } catch (e: any) {
+    console.error('[order-intake] SWDA form follow-up failed:', e?.message);
+    return { enrolled: false, email: null };
+  }
+}
+
+// ── The order's link on the public SWDA form ──────────────────────────────────────────────
+
+export interface OrderFormAccess {
+  id: string;
+  /** The class is live (not deleted, not Cancelled, not ended over 30 days ago): the order's link opens the form before the 14-day QR window. */
+  open: boolean;
+  prefill: { traineeName: string; email: string; contactNumber: string };
+}
+
+/** The order behind `?order=<token>` on /enrol/<class>, when the token belongs to that class. */
+export async function orderForSwdaForm(token: string, runUuid: string): Promise<OrderFormAccess | null> {
+  if (!/^[A-Za-z0-9_-]{20,80}$/.test(token)) return null;
+  try {
+    const row = await loadIntake({ token });
+    if (!row || row.course_run_uuid !== runUuid || row.state === 'cancelled' || row.state === 'skipped') return null;
+    const live = (await pool.query<{ live: boolean }>(
+      `SELECT (COALESCE(is_deleted, false) = false AND class_status IS DISTINCT FROM 'Cancelled'
+               AND (end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= end_date + 30)) AS live
+         FROM course_run WHERE id = $1`, [runUuid])).rows[0];
+    return {
+      id: row.id, open: !!live?.live,
+      prefill: { traineeName: row.buyer_name || '', email: row.buyer_email || '', contactNumber: (row.buyer_phone || '').replace(/\D/g, '') },
+    };
+  } catch (e: any) {
+    console.error('[order-intake] order link lookup failed:', e?.message);
+    return null;
+  }
+}
+
+/** The learner of a one-seat order was already on the class's SWDA enrolments: the order is done. */
+export async function onOrderLearnerAlreadyEnrolled(intakeId: string): Promise<void> {
+  await pool.query(
+    `UPDATE order_intake
+        SET state = CASE WHEN quantity <= 1 THEN 'enrolled' ELSE 'form_submitted' END,
+            form_submitted_at = COALESCE(form_submitted_at, NOW()),
+            enrolled_at = CASE WHEN quantity <= 1 THEN COALESCE(enrolled_at, NOW()) ELSE enrolled_at END,
+            last_error = NULL, updated_at = NOW()
+      WHERE id = $1 AND state IN ('received', 'class_pending', 'form_sent', 'form_submitted', 'review')`, [intakeId],
+  ).catch((e) => console.error('[order-intake] could not close the order:', e?.message));
+}

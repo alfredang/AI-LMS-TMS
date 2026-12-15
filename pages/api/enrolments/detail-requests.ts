@@ -2,10 +2,10 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { requireCourseRunTrainer } from '../../../lib/auth/courseRunAccess';
-import { pushEnrolmentToSsgForLearner } from '../../../lib/ssg/pushEnrolmentToSsgForLearner';
+import { enrolDetailRequestOnTpg } from '../../../lib/learner/enrolDetailRequestOnTpg';
 import {
   ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, mapRequestRow, resolveLocalEnrolment, REQUEST_COLUMNS,
-  missingEmployerDetails, cleanEmployerDetails, employerDetailErrors,
+  cleanEmployerDetails, employerDetailErrors,
 } from '../../../lib/learner/enrolmentDetailRequest';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -136,38 +136,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (reqRow.status === 'enrolled') {
           return res.status(409).json({ success: false, error: `Already enrolled (${reqRow.enrolment_ref || 'ref on file'})` });
         }
-        // Company-sponsored: TPGateway needs the UEN and a contact, which the learner may have left blank.
-        const missing = missingEmployerDetails(reqRow);
-        if (missing.length) {
-          const message = `Add the ${missing.join(', ')} (Edit company) before enrolling on TPGateway, or enrol on the TPGateway portal and use Enter Ref.`;
-          const request = await finish('failed', null, message);
-          return res.status(200).json({ success: false, status: 'error', message, request });
-        }
-        // The request came from the public QR form: find (or create) the learner's account and
-        // local enrolment on the class first, so the TPGateway ref has a record to live on.
-        const local = await resolveLocalEnrolment(reqRow, { create: true });
-        if (!local.ok) {
-          const request = await finish('failed', null, local.error);
-          return res.status(200).json({ success: false, status: 'error', message: local.error, request });
-        }
-        const employer = reqRow.sponsorship_type === 'Employer';
-        const result = await pushEnrolmentToSsgForLearner(reqRow.course_run_uuid, { userId: local.userId }, {
-          traineeName: reqRow.trainee_name,
-          nric: reqRow.nric,
-          dateOfBirth: reqRow.date_of_birth,
-          contactNumber: reqRow.contact_number,
-          email: reqRow.email,
-          sponsorshipType: reqRow.sponsorship_type,
-          employer: employer ? {
-            uen: reqRow.employer_uen || '',
-            contactName: reqRow.employer_contact_name || '',
-            contactEmail: reqRow.employer_contact_email || '',
-            contactNumber: reqRow.employer_contact_number || '',
-          } : undefined,
-        });
-        const ok = result.status === 'synced' || result.status === 'already_enrolled';
-        const request = await finish(ok ? 'enrolled' : 'failed', ok ? result.enrolmentRef || null : null, ok ? null : result.message);
-        return res.status(200).json({ success: ok, status: result.status, message: result.message, request });
+        // One routine with the automatic enrolment of a storefront order's form.
+        const out = await enrolDetailRequestOnTpg(reqRow, user.isService ? null : user.id);
+        return res.status(200).json({ success: out.success, status: out.status, message: out.message, request: out.request });
       }
 
       case 'set_ref': {

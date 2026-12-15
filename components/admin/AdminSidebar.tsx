@@ -313,7 +313,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                     className="flex items-center gap-2 rounded-md pl-8 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors"
                     title="How Company Application works — step by step"
                 >
-                    <span className="flex-1 truncate">Workflow Guide</span>
+                    <span className="flex-1 truncate">SOP</span>
                 </a>
                 <NavItem page={AdminPage.UploadCompanyApplication} label="Upload Company Application" isSubItem />
                 <NavItem page={AdminPage.CheckSupportingDocument} label="Check Supporting Document" isSubItem />
@@ -400,7 +400,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 <NavItem page={AdminPage.MicrosoftCertificate} label="Microsoft Certificate" isSubItem />
             </NavSection>
 
-            <NavSection title="Workflow Guides" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')}>
+            <NavSection title="SOP" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')}>
                 <SubSection title="Training" isOpen={openSections.wfTraining} onToggle={() => toggleSection('wfTraining')}>
                     {[
                         { id: 'lesson-delivery', label: 'Lesson Delivery', icon: '📚' },
@@ -417,6 +417,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                         { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
                         { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
                         { id: 'direct-application', label: 'Direct Application', icon: '📋' },
+                        { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
                         { id: 'certificate', label: 'Certificate', icon: '🎓' },
                         { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
                     ].map(item => (

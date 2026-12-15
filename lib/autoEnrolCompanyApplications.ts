@@ -747,6 +747,15 @@ export async function processCompanyApplication(
     return { id: appId, success: false, finalStatus: 'failed', error: 'row not found' };
   }
 
+  // A learner from the company's online form (lib/orderIntake/companySubmission.ts) is not
+  // enrolled until staff verify the supporting documents; ca-verify-and-send releases the row.
+  if (row.auto_enrol_status === 'awaiting_verification') {
+    return {
+      id: appId, success: false, finalStatus: 'failed',
+      error: 'Waiting for supporting document verification (Check Supporting Document)',
+    };
+  }
+
   await updateCompanyRow(appId, { auto_enrol_status: 'pending', auto_enrol_error: null });
 
   let run: ResolvedRun | null = null;

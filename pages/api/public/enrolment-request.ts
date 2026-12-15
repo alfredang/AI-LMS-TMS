@@ -6,6 +6,7 @@ import {
   isEnrolledByName, resolveLocalEnrolment, REQUEST_COLUMNS,
 } from '../../../lib/learner/enrolmentDetailRequest';
 import { maskEmail } from '../../../lib/attendance/checkin';
+import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,7 +15,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * (class page → SWDA Enrolment, or the E-Attendance page). The link carries the class's
  * unguessable UUID.
  *
- * GET  ?run=                                     → the class shown on the form
+ * GET  ?run=[&order=]                            → the class shown on the form
  * POST { run, action: 'check', nric, traineeName } → { enrolled, enrolmentRef?, pending? } — enrolled
  *                                                   when the NRIC or the exact name is on the class's
  *                                                   SWDA enrolments
@@ -25,6 +26,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  *                                                   registered on the class too (nothing goes to staff).
  *                                                   Submitting again with another email moves an unused
  *                                                   registration to that email.
+ *
+ * `order` is the token of a storefront order (lib/orderIntake): the form email sent to the buyer
+ * carries it. It opens the form before the 14-day QR window, fills in the buyer's own name and
+ * email, and after the submit a self-sponsored learner is enrolled on TPGateway and staff get the
+ * form data by email (onOrderSwdaFormSubmitted).
  *
  * Never returns anyone's stored personal details: a check answers only "enrolled" (with the ref
  * only for a matching NRIC) or "not yet". Nothing is sent to SSG — staff review the requests and
@@ -45,15 +51,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const run = await getEnrolmentRunContext(runUuid);
     if (!run) return res.status(404).json({ success: false, error: 'This enrolment link is not valid.' });
 
+    const orderToken = String((req.method === 'GET' ? req.query.order : req.body?.order) || '').trim();
+    const order = orderToken ? await orderForSwdaForm(orderToken, run.id) : null;
+    const open = run.open || !!order?.open;
+
     if (req.method === 'GET') {
       return res.status(200).json({
         success: true,
-        available: run.open && run.ssgEnrolable,
+        available: open && run.ssgEnrolable,
+        ...(order ? { prefill: order.prefill } : {}),
         course: { title: run.title, code: run.course_code, courseRunId: run.course_run_id, startDate: run.start_date, endDate: run.end_date },
       });
     }
     if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
-    if (!run.open || !run.ssgEnrolable) {
+    if (!open || !run.ssgEnrolable) {
       return res.status(409).json({ success: false, error: 'This class is not open for enrolment requests.' });
     }
 
@@ -128,6 +139,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [ref, r.local.enrollmentUuid, d.nric]
         ).catch((e) => console.warn('[public enrolment-request] could not store the ref:', e?.message));
       }
+      if (order) void onOrderLearnerAlreadyEnrolled(order.id);
       return res.status(200).json({ success: true, enrolled: true, enrolmentRef: ref || null, registered: r.registered, ...r.signIn });
     }
 
@@ -161,6 +173,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // by staff on TPGateway.
     const row = saved.rows[0];
     const r = row ? await register(row) : { registered: false, signIn: {} };
+    // From a storefront order: enrol a self-sponsored learner on TPGateway and email staff, after
+    // the learner has their answer.
+    if (order && row) setImmediate(() => { void onOrderSwdaFormSubmitted(order.id, row.id); });
     return res.status(200).json({ success: true, enrolled: false, submitted: true, registered: r.registered, ...r.signIn });
   } catch (err: any) {
     console.error('[public enrolment-request] failed:', err?.message);

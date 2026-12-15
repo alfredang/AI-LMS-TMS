@@ -78,6 +78,8 @@ const fmtDay = (ymd: string | null) => {
 export default function EnrolmentRequestPage() {
   const router = useRouter();
   const runId = typeof router.query.runId === 'string' ? router.query.runId : '';
+  // Set when the form was opened from a storefront order's email (lib/orderIntake).
+  const orderToken = typeof router.query.order === 'string' ? router.query.order : '';
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [available, setAvailable] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,15 +95,24 @@ export default function EnrolmentRequestPage() {
 
   useEffect(() => {
     if (!runId) return;
-    fetch(`/api/public/enrolment-request?run=${encodeURIComponent(runId)}`)
+    fetch(`/api/public/enrolment-request?run=${encodeURIComponent(runId)}${orderToken ? `&order=${encodeURIComponent(orderToken)}` : ''}`)
       .then(r => r.json())
       .then(j => {
         if (!j.success) { setLoadError(j.error || 'This enrolment link is not valid.'); return; }
         setCourse(j.course);
         setAvailable(!!j.available);
+        // Opened from a storefront order's email: start with the buyer's own name and email.
+        if (j.prefill) {
+          setForm(f => ({
+            ...f,
+            traineeName: f.traineeName || j.prefill.traineeName || '',
+            email: f.email || j.prefill.email || '',
+            contactNumber: f.contactNumber || j.prefill.contactNumber || '',
+          }));
+        }
       })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
-  }, [runId]);
+  }, [runId, orderToken]);
 
   const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = k === 'nric' || k === 'employerUen' ? e.target.value.toUpperCase().trim() : e.target.value;
@@ -124,7 +135,7 @@ export default function EnrolmentRequestPage() {
       const res = await fetch('/api/public/enrolment-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run: runId, action: 'submit', ...form }),
+        body: JSON.stringify({ run: runId, action: 'submit', ...(orderToken ? { order: orderToken } : {}), ...form }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {

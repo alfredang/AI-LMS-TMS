@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
+import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
 
@@ -12,8 +13,18 @@ interface WorkflowStep {
   url?: string;
 }
 
+type SopCategoryId = 'training' | 'admin' | 'finance';
+
+/** The three SOP categories, in the order the landing page and the sidebars show them. */
+const SOP_CATEGORIES: { id: SopCategoryId; title: string; icon: string; accent: string; description: string }[] = [
+  { id: 'training', title: 'Training', icon: '🎓', accent: 'border-t-info', description: 'Running the class: lesson delivery and assessment.' },
+  { id: 'admin', title: 'Admin', icon: '🗂️', accent: 'border-t-primary', description: 'SSG process, applications, certificates, trainers and support.' },
+  { id: 'finance', title: 'Finance', icon: '💰', accent: 'border-t-success', description: 'Invoices, receipts and billing history.' },
+];
+
 interface Workflow {
   id: string;
+  category: SopCategoryId;
   title: string;
   icon: string;
   color: string;
@@ -24,7 +35,7 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'direct-application';
+  flowChart?: 'direct-application' | 'storefront-order';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
@@ -32,6 +43,7 @@ interface Workflow {
 const WORKFLOWS: Workflow[] = [
   {
     id: 'trainer-invitation',
+    category: 'admin',
     title: 'Trainer Invitation Workflow',
     icon: '📨',
     color: 'border-blue-500 bg-info-bg',
@@ -62,6 +74,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'certificate',
+    category: 'admin',
     title: 'Certificate Workflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
@@ -84,6 +97,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'proforma-invoice',
+    category: 'finance',
     title: 'Proforma Invoice Workflow',
     icon: '🧾',
     color: 'border-amber-500 bg-warning-bg',
@@ -103,6 +117,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'personal-invoice',
+    category: 'finance',
     title: 'Personal Invoice Workflow',
     icon: '📄',
     color: 'border-blue-500 bg-info-bg',
@@ -121,6 +136,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'company-invoice',
+    category: 'finance',
     title: 'Company Invoice Workflow',
     icon: '🏢',
     color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
@@ -142,6 +158,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'receipt',
+    category: 'finance',
     title: 'Receipt Workflow',
     icon: '🧾',
     color: 'border-emerald-500 bg-success-bg',
@@ -162,6 +179,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'billing-history',
+    category: 'finance',
     title: 'Billing History Workflow',
     icon: '💰',
     color: 'border-orange-500 bg-warning-bg',
@@ -183,6 +201,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'lesson-delivery',
+    category: 'training',
     title: 'Lesson Delivery Workflow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
@@ -199,6 +218,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'assessment',
+    category: 'training',
     title: 'Assessment Workflow',
     icon: '📝',
     color: 'border-red-500 bg-danger-bg',
@@ -220,6 +240,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'support-ticketing',
+    category: 'admin',
     title: 'Support Ticketing Workflow',
     icon: '🎫',
     color: 'border-pink-500 bg-pink-50 dark:bg-pink-900/10',
@@ -246,6 +267,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'ssg-process-steps',
+    category: 'admin',
     title: 'SSG Process Steps',
     icon: '🏛️',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
@@ -269,6 +291,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'company-application',
+    category: 'admin',
     title: 'Company Application Workflow',
     icon: '🏢',
     color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
@@ -297,7 +320,43 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'storefront-order',
+    category: 'admin',
+    title: 'Website Order to SWDA Enrolment',
+    icon: '🛒',
+    color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
+    description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → Admin Calendar updates Google Calendar → form data emailed to staff.',
+    flowChart: 'storefront-order',
+    updated: '15 Dec 2026',
+    // Summary only: the detail page draws OrderEnrolmentFlowChart, which is the source of truth.
+    steps: [
+      { title: 'New order reaches the TMS', detail: '', type: 'action' },
+      { title: 'Class found, imported or created on TPGateway', detail: '', type: 'logic' },
+      { title: 'SWDA form or company form emailed', detail: '', type: 'email' },
+      { title: 'Supporting documents saved to Google Drive and verified', detail: '', type: 'storage' },
+      { title: 'Learners enrolled on TPGateway', detail: '', type: 'action' },
+      { title: 'Admin Calendar updates Google Calendar', detail: '', type: 'success' },
+      { title: 'Form data emailed to staff', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/mms-order', description: 'The trigger (x-api-key): the storefront posts a new order; the 10-minute job also reads the storefront feed. dryRun is on by default.' },
+      { method: 'GET', url: '/api/public/enrolment-request', description: 'The SWDA form at /enrol/<class>?order=<token>' },
+      { method: 'POST', url: '/api/public/company-enrolment', description: 'The company form at /company-enrol/<token>: company, learners and supporting documents' },
+      { method: 'POST', url: '/api/admin/ca-verify-and-send', description: 'Check Supporting Document: a verified learner from the company form is enrolled on TPGateway' },
+      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Order Enrolment Emails: templates, To and Cc lists, switches, Drive folder' },
+    ],
+    dbTables: [
+      { name: 'order_intake', description: 'One row per website order item: class, sponsorship, form sent, state.' },
+      { name: 'order_intake_company_submission', description: 'A submitted company form and its Google Drive folder.' },
+      { name: 'order_intake_document', description: 'Each supporting document uploaded with a company form.' },
+      { name: 'order_intake_email_template', description: 'The three email templates with their To and Cc lists.' },
+      { name: 'company_application', description: 'One row per company-sponsored learner; waits for document verification, then is enrolled.' },
+      { name: 'enrolment_detail_request', description: 'A learner\'s SWDA form.' },
+    ],
+  },
+  {
     id: 'direct-application',
+    category: 'admin',
     title: 'Direct Application Workflow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
@@ -349,11 +408,12 @@ interface WorkflowGuidesViewProps {
 
 const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflowId, visibleWorkflows }) => {
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(initialWorkflowId || null);
+  const [selectedCategory, setSelectedCategory] = useState<SopCategoryId | null>(null);
 
   useEffect(() => {
-    if (initialWorkflowId !== undefined) {
-      setSelectedWorkflow(initialWorkflowId || null);
-    }
+    // A sidebar SOP link opens that SOP; the sidebar's SOP heading (no id) goes back to the three categories.
+    setSelectedWorkflow(initialWorkflowId || null);
+    if (!initialWorkflowId) setSelectedCategory(null);
   }, [initialWorkflowId]);
 
   const filteredWorkflows = visibleWorkflows
@@ -361,19 +421,59 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
     : WORKFLOWS;
 
   const workflow = filteredWorkflows.find(w => w.id === selectedWorkflow);
+  const category = SOP_CATEGORIES.find(c => c.id === selectedCategory);
 
-  // Card grid view
-  if (!workflow) {
+  // Landing: the three SOP categories
+  if (!workflow && !category) {
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-3xl font-bold dark:text-white">Workflow Guides</h2>
+          <h2 className="text-3xl font-bold text-on-surface">SOP</h2>
           <p className="text-sm text-muted mt-1">
-            System workflow documentation with step-by-step logic, API endpoints, and email templates.
+            Standard operating procedures: how each process works in this system, step by step. Pick a category.
           </p>
         </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {SOP_CATEGORIES.map(c => {
+            const items = filteredWorkflows.filter(w => w.category === c.id);
+            if (items.length === 0) return null;
+            return (
+              <button
+                key={c.id}
+                onClick={() => setSelectedCategory(c.id)}
+                className={`text-left p-8 min-h-[18rem] rounded-2xl bg-surface border border-default border-t-8 ${c.accent} hover:shadow-xl hover:-translate-y-1 transition-all duration-200 flex flex-col`}
+              >
+                <div className="text-6xl mb-4">{c.icon}</div>
+                <h3 className="text-3xl font-bold text-on-surface">{c.title}</h3>
+                <p className="text-sm text-muted leading-relaxed mt-2">{c.description}</p>
+                <ul className="mt-4 space-y-1 text-sm text-on-surface-secondary flex-1">
+                  {items.map(w => (
+                    <li key={w.id} className="truncate"><span className="mr-2">{w.icon}</span>{w.title}</li>
+                  ))}
+                </ul>
+                <p className="text-sm text-primary mt-4 font-semibold">{items.length} SOP{items.length === 1 ? '' : 's'} →</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // Category view: the SOPs of one category
+  if (!workflow && category) {
+    const items = filteredWorkflows.filter(w => w.category === category.id);
+    return (
+      <div className="space-y-6">
+        <button onClick={() => setSelectedCategory(null)} className="text-primary hover:underline text-sm font-medium">
+          ← Back to SOP
+        </button>
+        <div>
+          <h2 className="text-3xl font-bold text-on-surface">{category.icon} {category.title} SOP</h2>
+          <p className="text-sm text-muted mt-1">{category.description}</p>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredWorkflows.map(w => w.externalUrl ? (
+          {items.map(w => w.externalUrl ? (
             <a
               key={w.id}
               href={w.externalUrl}
@@ -403,12 +503,15 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
     );
   }
 
+  if (!workflow) return null;
+  const workflowCategory = SOP_CATEGORIES.find(c => c.id === workflow.category);
+
   // Detail view
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
-        <button onClick={() => setSelectedWorkflow(null)} className="text-primary hover:underline text-sm font-medium">
-          ← Back to Workflows
+        <button onClick={() => { setSelectedCategory(workflow.category); setSelectedWorkflow(null); }} className="text-primary hover:underline text-sm font-medium">
+          ← Back to {workflowCategory ? `${workflowCategory.title} SOP` : 'SOP'}
         </button>
       </div>
 
@@ -431,7 +534,12 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       </div>
 
       {/* Steps */}
-      {workflow.flowChart === 'direct-application' ? (
+      {workflow.flowChart === 'storefront-order' ? (
+        <div>
+          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
+          <OrderEnrolmentFlowChart />
+        </div>
+      ) : workflow.flowChart === 'direct-application' ? (
         <div>
           <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
           <DirectApplicationFlowChart />

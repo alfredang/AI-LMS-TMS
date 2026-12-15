@@ -88,6 +88,10 @@ const ORDERED_COLUMNS: Array<{ name: string; type: string }> = [
   // Cancel/delete safety: cancelled CA rows are archived instead of hard-deleted.
   // The JSON snapshot preserves the original operational values before any
   // future cleanup changes those columns.
+  // Set on a row the company's own online form created (lib/orderIntake/companySubmission.ts).
+  // Such a row waits as auto_enrol_status = 'awaiting_verification' until staff verify the
+  // supporting documents (ca-verify-and-send), then it is enrolled like an uploaded row.
+  { name: 'order_intake_id', type: 'uuid' },
   { name: 'ca_cancelled_at', type: 'timestamptz' },
   { name: 'ca_cancelled_by', type: 'text' },
   { name: 'ca_cancellation_snapshot', type: "jsonb DEFAULT '{}'::jsonb" },

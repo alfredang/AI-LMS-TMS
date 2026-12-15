@@ -1,0 +1,103 @@
+import pool from '../db';
+import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import {
+  DEFAULT_ORDER_EMAIL_TEMPLATES, splitAddresses, type OrderEmailKey, type OrderEmailTemplate,
+} from './orderIntakeRule';
+
+/**
+ * Settings and email templates of the storefront order → enrolment flow, edited under
+ * Training Provider → Order Enrolment Emails. Recipients are data, never code.
+ */
+export interface OrderIntakeSettings {
+  /** Tenant opt-in: nothing is emailed, enrolled or created while this is off. */
+  enabled: boolean;
+  /** Enrol a self-sponsored learner on TPGateway as soon as their form is in. */
+  autoEnrol: boolean;
+  /** Create the class's course run on TPGateway when it has none. */
+  autoCreateRun: boolean;
+  /** Drive folder that holds "WSQ Supporting Document" (e.g. the WSQ projects folder). */
+  driveParentFolderId: string;
+}
+
+export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data'];
+
+export async function loadOrderIntakeSettings(): Promise<OrderIntakeSettings> {
+  await ensureOrderIntakeSchema();
+  const row = (await pool.query(
+    `SELECT enabled, auto_enrol, auto_create_run, drive_parent_folder_id FROM order_intake_setting WHERE id = 1`,
+  )).rows[0];
+  return {
+    enabled: row?.enabled === true,
+    autoEnrol: row?.auto_enrol !== false,
+    autoCreateRun: row?.auto_create_run !== false,
+    driveParentFolderId: String(row?.drive_parent_folder_id || process.env.WSQ_SUPPORTING_DOCS_PARENT_FOLDER_ID || '').trim(),
+  };
+}
+
+/** A Drive folder link or a bare id → the id; '' when it is neither. */
+export function driveFolderIdFrom(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const fromUrl = raw.match(/\/folders\/([A-Za-z0-9_-]{10,})/)?.[1] ?? raw.match(/[?&]id=([A-Za-z0-9_-]{10,})/)?.[1];
+  if (fromUrl) return fromUrl;
+  return /^[A-Za-z0-9_-]{10,}$/.test(raw) ? raw : '';
+}
+
+export async function saveOrderIntakeSettings(input: Partial<OrderIntakeSettings>): Promise<OrderIntakeSettings> {
+  await ensureOrderIntakeSchema();
+  await pool.query(
+    `UPDATE order_intake_setting
+        SET enabled = COALESCE($1, enabled),
+            auto_enrol = COALESCE($2, auto_enrol),
+            auto_create_run = COALESCE($3, auto_create_run),
+            drive_parent_folder_id = CASE WHEN $4::text IS NULL THEN drive_parent_folder_id ELSE NULLIF($4, '') END,
+            updated_at = NOW()
+      WHERE id = 1`,
+    [
+      typeof input.enabled === 'boolean' ? input.enabled : null,
+      typeof input.autoEnrol === 'boolean' ? input.autoEnrol : null,
+      typeof input.autoCreateRun === 'boolean' ? input.autoCreateRun : null,
+      typeof input.driveParentFolderId === 'string' ? input.driveParentFolderId : null,
+    ],
+  );
+  return loadOrderIntakeSettings();
+}
+
+/** The saved template, or the shipped wording when none was saved (its To and Cc are then empty). */
+export async function loadOrderEmailTemplates(): Promise<Record<OrderEmailKey, OrderEmailTemplate & { saved: boolean }>> {
+  await ensureOrderIntakeSchema();
+  const rows = (await pool.query(`SELECT key, subject, body, to_list, cc_list FROM order_intake_email_template`)).rows;
+  const out = {} as Record<OrderEmailKey, OrderEmailTemplate & { saved: boolean }>;
+  for (const key of ORDER_EMAIL_KEYS) {
+    const row = rows.find((r) => r.key === key);
+    out[key] = row
+      ? { subject: row.subject, body: row.body, to: row.to_list || '', cc: row.cc_list || '', saved: true }
+      : { ...DEFAULT_ORDER_EMAIL_TEMPLATES[key], saved: false };
+  }
+  return out;
+}
+
+export type SaveTemplateResult = { ok: true } | { ok: false; error: string };
+
+export async function saveOrderEmailTemplate(key: OrderEmailKey, input: Partial<OrderEmailTemplate>): Promise<SaveTemplateResult> {
+  if (!ORDER_EMAIL_KEYS.includes(key)) return { ok: false, error: 'Unknown email template' };
+  const subject = String(input.subject ?? '').trim();
+  const body = String(input.body ?? '').trim();
+  if (!subject || !body) return { ok: false, error: 'Subject and body are required' };
+  const to = splitAddresses(input.to);
+  const cc = splitAddresses(input.cc);
+  const bad = [...to.invalid, ...cc.invalid];
+  if (bad.length) return { ok: false, error: `Not an email address: ${bad.join(', ')}` };
+  if (key !== 'staff_form_data' && !/\{FORM_LINK\}/.test(body)) {
+    return { ok: false, error: 'The body must contain {FORM_LINK}, or the recipient has no way to open the form' };
+  }
+  await ensureOrderIntakeSchema();
+  await pool.query(
+    `INSERT INTO order_intake_email_template (key, subject, body, to_list, cc_list, updated_at)
+     VALUES ($1, $2, $3, $4, $5, NOW())
+     ON CONFLICT (key) DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body,
+       to_list = EXCLUDED.to_list, cc_list = EXCLUDED.cc_list, updated_at = NOW()`,
+    [key, subject, body, to.valid.join(', '), cc.valid.join(', ')],
+  );
+  return { ok: true };
+}

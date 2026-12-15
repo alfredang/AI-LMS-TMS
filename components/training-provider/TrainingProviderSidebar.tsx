@@ -14,7 +14,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
     const { currentView, handleNavigation, selectedCourse, adminPage, setAdminPage } = useLms();
     const appVersion = useAppVersion();
 
-    const templateViews = [View.OtpEmailTemplate, View.CertificateEmailTemplate, View.FeedbackEmailTemplate, View.PasswordResetEmailTemplate, View.WelcomeSigninEmailTemplate, View.BriefingOnAssessmentTemplate, View.TrainerInvitationEmailTemplate, View.MmsAccessEmailTemplate, View.TrainerResponseEmailTemplates, View.FinalCourseConfirmationEmailTemplate, View.TrainerConfirmationEmailTemplate, View.TrainerWelcomeEmailTemplate, View.CourseConfirmationEmailTemplate, View.CoursewareAttendanceEmailTemplate, View.CourseCompletionEmailTemplate, View.ProformaInvoiceEmailTemplate, View.PrivacyPolicy, View.AcceptableUsePolicy];
+    const templateViews = [View.OtpEmailTemplate, View.CertificateEmailTemplate, View.FeedbackEmailTemplate, View.PasswordResetEmailTemplate, View.WelcomeSigninEmailTemplate, View.BriefingOnAssessmentTemplate, View.TrainerInvitationEmailTemplate, View.MmsAccessEmailTemplate, View.TrainerResponseEmailTemplates, View.OrderEnrolmentEmails, View.FinalCourseConfirmationEmailTemplate, View.TrainerConfirmationEmailTemplate, View.TrainerWelcomeEmailTemplate, View.CourseConfirmationEmailTemplate, View.CoursewareAttendanceEmailTemplate, View.CourseCompletionEmailTemplate, View.ProformaInvoiceEmailTemplate, View.PrivacyPolicy, View.AcceptableUsePolicy];
     const cronJobsViews = [View.Scheduler, View.SchedulerSummary, View.GoogleAutomations];
     const [templatesOpen, setTemplatesOpen] = useState(templateViews.includes(currentView));
     const [workflowsOpen, setWorkflowsOpen] = useState(currentView === View.WorkflowGuides);
@@ -76,6 +76,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
         { view: View.TrainerInvitationEmailTemplate, label: 'Trainer Invitation Email', icon: IconName.Send },
         { view: View.MmsAccessEmailTemplate, label: 'MMS Class Access Email', icon: IconName.Mail },
         { view: View.TrainerResponseEmailTemplates, label: 'Trainer Accept/Decline Email', icon: IconName.Mail },
+        { view: View.OrderEnrolmentEmails, label: 'Order Enrolment Emails', icon: IconName.Mail },
         { view: View.FinalCourseConfirmationEmailTemplate, label: 'Final Class Confirm Email', icon: IconName.Send },
         { view: View.TrainerConfirmationEmailTemplate, label: 'Class Confirmation (Trainer)', icon: IconName.Send },
         { view: View.TrainerWelcomeEmailTemplate, label: 'Welcome to TIA TMS (Trainer)', icon: IconName.Send },
@@ -185,15 +186,15 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                 )}
             </div>
 
-            {/* Workflow Guides - Collapsible (after Cron Jobs) */}
+            {/* SOP (formerly Workflow Guides) - Collapsible (after Cron Jobs) */}
             <div>
                 <button
                     onClick={() => { setWorkflowsOpen(!workflowsOpen); handleClick(View.WorkflowGuides); onSelectWorkflow?.(''); }}
-                    title={collapsed ? 'Workflow Guides' : undefined}
+                    title={collapsed ? 'SOP' : undefined}
                     className={linkClass(View.WorkflowGuides)}
                 >
                     <Icon name={IconName.BookOpen} className={`w-[18px] h-[18px] flex-shrink-0 transition-colors ${activeView === View.WorkflowGuides ? 'text-primary' : 'text-muted'}`} />
-                    {!collapsed && <span className="truncate flex-1 text-left">Workflow Guides</span>}
+                    {!collapsed && <span className="truncate flex-1 text-left">SOP</span>}
                     {!collapsed && <Icon name={IconName.ChevronDown} className={`w-4 h-4 flex-shrink-0 transition-transform ${workflowsOpen ? 'rotate-180' : ''}`} />}
                 </button>
                 {!collapsed && workflowsOpen && (
@@ -220,6 +221,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                         {wfAdminOpen && [
                             { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
                             { id: 'direct-application', label: 'Direct Application', icon: '📋' },
+                            { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
                             { id: 'certificate', label: 'Certificate', icon: '🎓' },
                             { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
                         ].map(item => (

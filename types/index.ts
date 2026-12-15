@@ -28,6 +28,7 @@ export enum View {
   TrainerInvitationEmailTemplate = 'trainerInvitationEmailTemplate',
   MmsAccessEmailTemplate = 'mmsAccessEmailTemplate',
   TrainerResponseEmailTemplates = 'trainerResponseEmailTemplates',
+  OrderEnrolmentEmails = 'orderEnrolmentEmails',
   FinalCourseConfirmationEmailTemplate = 'finalCourseConfirmationEmailTemplate',
   TrainerWelcomeEmailTemplate = 'trainerWelcomeEmailTemplate',
   TrainerConfirmationEmailTemplate = 'trainerConfirmationEmailTemplate',

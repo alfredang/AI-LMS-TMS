@@ -1,0 +1,104 @@
+-- New storefront order → class → SWDA enrolment (user rule, 2026-12-15).
+-- Twin of lib/orderIntake/orderIntakeSchema.ts (the app creates these on first use).
+-- Rule: lib/orderIntake/orderIntakeRule.ts. Idempotent: safe to run twice.
+
+CREATE TABLE IF NOT EXISTS order_intake (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source TEXT NOT NULL DEFAULT 'ai-mms',
+  order_item_id BIGINT NOT NULL,
+  order_number TEXT,
+  course_code TEXT NOT NULL,
+  course_title TEXT,
+  start_date DATE,
+  end_date DATE,
+  date_label TEXT,
+  external_run_id TEXT,
+  sponsorship TEXT NOT NULL DEFAULT 'unknown' CHECK (sponsorship IN ('self', 'company', 'unknown')),
+  buyer_name TEXT,
+  buyer_email TEXT,
+  buyer_phone TEXT,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  company JSONB,
+  course_run_uuid UUID,
+  token TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL DEFAULT 'received'
+    CHECK (state IN ('received', 'class_pending', 'form_sent', 'form_submitted', 'enrolled', 'review', 'cancelled', 'skipped')),
+  last_error TEXT,
+  run_request JSONB,
+  form_kind TEXT,
+  form_email_to TEXT,
+  form_email_sent_at TIMESTAMPTZ,
+  form_submitted_at TIMESTAMPTZ,
+  enrolled_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  source_payload JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (source, order_item_id)
+);
+CREATE INDEX IF NOT EXISTS order_intake_state_idx ON order_intake (state, updated_at);
+CREATE INDEX IF NOT EXISTS order_intake_run_idx ON order_intake (course_run_uuid);
+
+CREATE TABLE IF NOT EXISTS order_intake_company_submission (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_intake_id UUID NOT NULL REFERENCES order_intake(id),
+  company_name TEXT NOT NULL,
+  uen TEXT NOT NULL,
+  contact_name TEXT,
+  contact_designation TEXT,
+  contact_phone TEXT,
+  contact_email TEXT,
+  consent_marketing BOOLEAN NOT NULL DEFAULT FALSE,
+  learner_count INTEGER NOT NULL DEFAULT 0,
+  application_ids UUID[] NOT NULL DEFAULT '{}',
+  drive_folder_id TEXT,
+  drive_folder_link TEXT,
+  staff_email_sent_at TIMESTAMPTZ,
+  staff_email_status TEXT,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS order_intake_company_submission_intake_idx ON order_intake_company_submission (order_intake_id);
+
+CREATE TABLE IF NOT EXISTS order_intake_document (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  submission_id UUID NOT NULL REFERENCES order_intake_company_submission(id),
+  drive_file_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT,
+  bytes BIGINT,
+  web_view_link TEXT,
+  learner_nric TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS order_intake_document_submission_idx ON order_intake_document (submission_id);
+
+CREATE TABLE IF NOT EXISTS order_intake_email_template (
+  key TEXT PRIMARY KEY CHECK (key IN ('swda_form_request', 'company_form_request', 'staff_form_data')),
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  to_list TEXT NOT NULL DEFAULT '',
+  cc_list TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS order_intake_setting (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  auto_enrol BOOLEAN NOT NULL DEFAULT TRUE,
+  auto_create_run BOOLEAN NOT NULL DEFAULT TRUE,
+  drive_parent_folder_id TEXT,
+  feed_cursor JSONB,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO order_intake_setting (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- A learner's SWDA form that came from an order, and a company application that came from the
+-- company form (it waits as 'awaiting_verification' until staff verify the documents).
+DO $$ BEGIN
+  IF to_regclass('public.enrolment_detail_request') IS NOT NULL THEN
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS order_intake_id UUID;
+  END IF;
+  IF to_regclass('public.company_application') IS NOT NULL THEN
+    ALTER TABLE public.company_application ADD COLUMN IF NOT EXISTS order_intake_id UUID;
+  END IF;
+END $$;
