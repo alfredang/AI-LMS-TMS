@@ -114,6 +114,11 @@ export function classAttendanceTakenSql(alias = 'cr'): string {
  * and Admin calendar"). course_type WSQ / CASL / IBF, or a current course code (the renewed
  * code when there is one) that is a TGS code, since some TGS courses are tagged Non-WSQ.
  * A calendar filter only: Non-WSQ courses stay everywhere else.
+ *
+ * Never a non-WSQ storefront class (user rule, 2026-12-15): a course whose current code is
+ * a C-code (C + digit, e.g. C209) is scheduled and managed on the ai-mms admin calendar
+ * only, so it never shows here, whatever its course type says. isStorefrontCourseCode is
+ * the same test in code.
  */
 export function calendarWsqCourseSql(alias = 'cr'): string {
   checkAlias(alias);
@@ -122,7 +127,16 @@ export function calendarWsqCourseSql(alias = 'cr'): string {
        WHERE cal_w.id = ${alias}.course_id
          AND (COALESCE(cal_w.course_type::text, '') IN ('WSQ', 'CASL', 'IBF')
               OR ${currentCourseCodeSql('cal_w')} ILIKE 'TGS-%')
+         AND btrim(COALESCE(${currentCourseCodeSql('cal_w')}, '')) !~* '${STOREFRONT_COURSE_CODE_PATTERN}'
     )`;
+}
+
+/** A non-WSQ storefront course code: C followed by a digit (C209, C1063). */
+export const STOREFRONT_COURSE_CODE_PATTERN = '^C[0-9]';
+
+/** True for a non-WSQ storefront (C-code) course: its classes belong to the ai-mms calendar. */
+export function isStorefrontCourseCode(code: string | null | undefined): boolean {
+  return new RegExp(STOREFRONT_COURSE_CODE_PATTERN, 'i').test((code || '').trim());
 }
 
 /**
@@ -132,7 +146,15 @@ export function calendarWsqCourseSql(alias = 'cr'): string {
  * ssg_enrolment_record) that is not Cancelled / Withdrawn / Admin Removed; for a class stored
  * Cancelled any SSG enrolment counts, so a cancelled class with learners stays on record. A
  * course without a TGS code (IBF) uses the class learner rule, runHasLearnersSql.
+ *
+ * One more learner counts for a TGS class (user rule, 2026-12-15: "when there is a new order
+ * … auto add the registered learners to the admin calendar"): a learner who registered through
+ * a website order (lib/orderIntake) is on the class from the order, before their SWDA form
+ * comes back and TPGateway holds the enrolment.
  */
+/** `enrollment.raw_data->>'source'` of a learner placed by a website order (STOREFRONT_ORDER_SOURCE in lib/orderIntake/orderIntakeRule.ts; a test keeps the two equal). */
+export const STOREFRONT_ORDER_ENROLMENT_SOURCE = 'storefront-order';
+
 export function calendarHasLearnersSql(alias = 'cr'): string {
   checkAlias(alias);
   const r = alias;
@@ -146,6 +168,10 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
                WHERE cal_se.course_run_id = ${r}.course_run_id::text AND ${active('cal_se.enrolment_status')})
       OR EXISTS (SELECT 1 FROM ssg_enrolment_record cal_sr
                   WHERE cal_sr.course_run_id = ${r}.course_run_id::text AND ${active('cal_sr.status')})
+      OR EXISTS (SELECT 1 FROM enrollment cal_oe
+                  WHERE cal_oe.course_run_id = ${r}.id
+                    AND cal_oe.raw_data->>'source' = '${STOREFRONT_ORDER_ENROLMENT_SOURCE}'
+                    AND COALESCE(cal_oe.enrolment_status::text, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed'))
     ) ELSE ${runHasLearnersSql(r)} END)`;
 }
 
