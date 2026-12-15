@@ -258,6 +258,72 @@ async function createNativeEnrolmentForPipeline(appId: string): Promise<void> {
   }
 }
 
+/**
+ * Put an SSG-enrolled DA learner in the TMS class, so the class shows on the Admin Calendar.
+ *
+ * 1. Store the SSG enrolment record the 3-hourly Sync SSG Enrolments job would store
+ *    (ssg_enrolment_record, same raw_data shape `{ enrolment }`, ON CONFLICT DO NOTHING like
+ *    that job). A TGS class is on the Admin Calendar only with an active SSG enrolment
+ *    (calendarHasLearnersSql), and the table's trigger confirms a Pending class.
+ * 2. Create the learner's TMS enrolment (class member).
+ * Both non-fatal: a miss is caught by the 3-hourly sync and by the escalation (class_missing).
+ */
+async function placeDaLearnerInClass(row: any, appId: string, applicationId: string, sharedCtx?: SSGContext): Promise<void> {
+  try {
+    const present = (await pool.query(`SELECT to_regclass('public.ssg_enrolment_record') IS NOT NULL AS ok`)).rows[0]?.ok;
+    const fresh = (await pool.query(`SELECT enrolment_id FROM da_application WHERE id = $1`, [appId])).rows[0];
+    if (present && isRealSsgEnrolmentId(fresh?.enrolment_id)) {
+      const ref = String(fresh.enrolment_id).trim();
+      const known = (await pool.query(`SELECT 1 FROM ssg_enrolment_record WHERE enrolment_reference = $1`, [ref])).rowCount;
+      if (!known) {
+        const ctx = sharedCtx || (await loadSsgContext());
+        const p = buildEnrolmentPayload(row, ctx.uen, ctx.tpCode) as any;
+        const found = await searchEnrolment({
+          enrolment: { course: p.enrolment.course, trainee: p.enrolment.trainee, trainingPartner: p.enrolment.trainingPartner },
+          parameters: { page: 0, pageSize: 10 },
+        } as any);
+        const enr = found.success && found.referenceNumber === ref ? found.enrolmentData : null;
+        if (enr) {
+          const ymd = (v: unknown): string | null => {
+            const s = String(v ?? '');
+            if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+            return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+          };
+          await pool.query(
+            `INSERT INTO ssg_enrolment_record
+              (enrolment_reference, enrolment_date, learner_name, learner_nric, learner_email,
+               course_title, course_ref_code, course_run_id, start_date, status, raw_data)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT (enrolment_reference) DO NOTHING`,
+            [
+              ref,
+              ymd(enr?.trainee?.enrolmentDate) || toDateOnlyIso(new Date()),
+              enr?.trainee?.fullName || enr?.trainee?.name || row.trainee_name || null,
+              enr?.trainee?.id || row.trainee_id || null,
+              enr?.trainee?.email?.full || enr?.trainee?.email || row.trainee_email || null,
+              enr?.course?.title || row.course_title || null,
+              enr?.course?.referenceNumber || row.course_reference_number || null,
+              enr?.course?.run?.id || row.course_run_id || null,
+              ymd(enr?.course?.run?.startDate) || toDateOnlyIso(row.course_start_date),
+              enr?.status || 'Confirmed',
+              JSON.stringify({ enrolment: enr }),
+            ]
+          );
+        } else {
+          console.log(`ℹ️  auto-enrol [${applicationId}] SSG record ${ref} not listed yet; Sync SSG Enrolments will store it`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`⚠️  auto-enrol [${applicationId}] SSG enrolment record (non-fatal):`, err instanceof Error ? err.message : err);
+  }
+  try {
+    await createNativeEnrolmentForPipeline(appId);
+  } catch (err) {
+    console.warn(`⚠️  auto-enrol [${applicationId}] class enrolment (non-fatal):`, err instanceof Error ? err.message : err);
+  }
+}
+
 async function syncDaMainInvoiceToBillingHistory(appId: string): Promise<void> {
   await ensureInvoiceJobsTable();
 
@@ -1051,6 +1117,13 @@ async function processDirectApplicationUnlocked(
         err instanceof Error ? err.message : err
       );
     }
+  }
+
+  // The class first, the Google Calendar event second (user rule, 2026-12-15): put the learner
+  // in the TMS class (so the class shows on the Admin Calendar now, not at the next 3-hourly
+  // Sync SSG Enrolments), then the calendar step builds the Google event from that class.
+  if (enrolmentReference) {
+    await placeDaLearnerInClass(row, appId, applicationId, sharedCtx);
   }
 
   // Add the learner to the calendar BEFORE any invoicing.

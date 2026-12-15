@@ -33,7 +33,7 @@ const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class
 const DEFAULT_DAYS: Record<string, number> = { sync_google_calendar: 21, auto_send_trainer_invitations: 30, auto_send_funded_class_confirmation: 7, auto_send_funded_class_trainer_confirmation: 7, daily_trainer_gap_reminder: 14 };
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
-const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'daily_trainer_gap_reminder'];
+const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'daily_trainer_gap_reminder', 'auto_retrieve_enrol_direct_applications'];
 
 // Per-task wording for that list; tasks not named here use the alert wording.
 const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string; saved: string; cleared: string }> = {
@@ -48,6 +48,12 @@ const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string;
         placeholder: 'Copied on every Assessment Summary Record email. Blank = company mailbox. Separate with commas.',
         saved: 'Assessment Summary Record emails will be copied to',
         cleared: 'CC recipients cleared - Assessment Summary Record emails copy the company mailbox',
+    },
+    auto_retrieve_enrol_direct_applications: {
+        label: 'Escalation Recipients',
+        placeholder: 'Emailed when a Direct Application needs an admin. First address is To, the others are Cc. Blank = no email.',
+        saved: 'Direct Application escalations will go to',
+        cleared: 'Escalation recipients cleared - Direct Application escalations are not sent',
     },
     daily_trainer_gap_reminder: {
         label: 'Recipients',

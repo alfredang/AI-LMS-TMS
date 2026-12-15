@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
+import DirectApplicationFlowChart from './DirectApplicationFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
 
@@ -22,6 +23,8 @@ interface Workflow {
   emailTemplates?: { name: string; path: string; description: string }[];
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
+  /** Draw an animated flow chart in place of the step list. */
+  flowChart?: 'direct-application';
 }
 
 const WORKFLOWS: Workflow[] = [
@@ -296,23 +299,32 @@ const WORKFLOWS: Workflow[] = [
     title: 'Direct Application Workflow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'End-to-end automation for direct applications: TPG Excel upload, auto-enrolment, calendar synchronization, invoice generation, and master list updates.',
+    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → auto-enrol on SSG → class on the Admin Calendar → Google event from the class → QuickBooks invoice, with escalation emails to the admin at every decision point.',
+    flowChart: 'direct-application',
+    // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
-      { title: '1. Admin Uploads TPG Excel', detail: 'Admin downloads the Direct Application Excel from the TPGateway portal and uploads it to the TMS under "Upload Direct Application". The system parses the file and validates NRICs, course codes, and run IDs.', type: 'action' },
-      { title: '2. Auto Enrolment in SSG', detail: 'The system automatically triggers the SSG enrolment API for each valid record. If "Auto-Enrol" is enabled, the system submits the enrolment to SSG and retrieves the Enrolment ID (ENR-XXXX) in real-time.', type: 'logic' },
-      { title: '3. Calendar Event Synchronization', detail: 'The system checks for an existing Google Calendar event matching the course run. If no event exists, it creates one automatically. It then adds the learner\'s email address as a "needsAction" attendee to all sessions.', type: 'action' },
-      { title: '4. Invoice Generation & Delivery', detail: 'The system triggers QuickBooks Online to generate a tax invoice for the net fee. The invoice is automatically sent to the learner\'s email and a copy is stored in Google Drive for audit tracking.', type: 'email' },
-      { title: '5. Automatic Master List Update', detail: 'Once enrolled and synced, the learner is automatically added to the course run\'s Master List. This ensures the trainer and administrator have an up-to-date learner list for attendance and assessment.', type: 'success' },
-      { title: '6. Status Tracking (ENROL/CAL)', detail: 'The Direct Application dashboard updates the ENROL and CAL columns with green checkmarks to confirm that the SSG enrolment and Calendar synchronization are complete.', type: 'success' },
+      { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
+      { title: 'Fetch & Enrol Direct Applications (9 AM, noon, 3 PM, 6 PM SGT)', detail: '', type: 'action' },
+      { title: 'Auto-enrol on SSG', detail: '', type: 'action' },
+      { title: 'Class on the Admin Calendar', detail: '', type: 'success' },
+      { title: 'Google Calendar event from the class', detail: '', type: 'action' },
+      { title: 'QuickBooks invoice', detail: '', type: 'email' },
+      { title: 'Escalation email to the admin', detail: '', type: 'warning' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/admin/upload-da-applications', description: 'Upload Excel and trigger initial processing' },
-      { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Add specific learner to Google Calendar' },
-      { method: 'POST', url: '/api/admin/da-enrol', description: 'Manually trigger SSG enrolment' },
+      { method: 'POST', url: '/api/external/auto-retrieve-enrol-direct-applications', description: 'The scheduled job (x-api-key): pull from TPGateway, import, reconcile cancellations, enrol, then escalate' },
+      { method: 'POST', url: '/api/admin/run-da-automation', description: 'Sync now from Retrieve Direct Application (mode incremental or recovery)' },
+      { method: 'POST', url: '/api/admin/auto-enrol-direct-applications', description: 'Retry the enrolment pipeline for selected applications' },
+      { method: 'POST', url: '/api/admin/upload-da-applications', description: 'Manual alternative: upload the TPGateway Direct Application Excel' },
+      { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Add one learner to the class\'s Google Calendar event' },
+      { method: 'POST', url: '/api/external/da-escalation', description: 'Preview the escalation email (x-api-key; dryRun default true, previewTo)' },
     ],
     dbTables: [
-      { name: 'da_application', description: 'Primary table for direct applications, tracking status and automation flags' },
-      { name: 'enrollment', description: 'Native enrollment table where successful DA records are linked' },
+      { name: 'da_application', description: 'One row per TPGateway application: status, Enrolment ID, grant, calendar and invoice state' },
+      { name: 'da_automation_run', description: 'Report of every Fetch & Enrol run: fetched, imported, enrolled, cancelled, errors' },
+      { name: 'ssg_enrolment_record', description: 'SSG enrolment of the learner; puts a TGS class on the Admin Calendar' },
+      { name: 'enrollment', description: 'The learner\'s place in the TMS class' },
+      { name: 'da_escalation_log', description: 'Which escalation items were emailed on which day (each at most once a day)' },
     ],
   },
 ];
@@ -380,7 +392,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
               <div className="text-3xl mb-3">{w.icon}</div>
               <h3 className="font-bold text-on-surface mb-1">{w.title}</h3>
               <p className="text-sm text-muted leading-relaxed">{w.description}</p>
-              <p className="text-xs text-primary mt-3 font-medium">{w.steps.length} steps →</p>
+              <p className="text-xs text-primary mt-3 font-medium">{w.flowChart ? 'Animated flow chart →' : `${w.steps.length} steps →`}</p>
             </button>
           ))}
         </div>
@@ -413,6 +425,12 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       </div>
 
       {/* Steps */}
+      {workflow.flowChart === 'direct-application' ? (
+        <div>
+          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
+          <DirectApplicationFlowChart />
+        </div>
+      ) : (
       <div>
         <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Workflow Steps</h4>
         <div className="space-y-3">
@@ -438,6 +456,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
           })}
         </div>
       </div>
+      )}
 
       {/* API Endpoints */}
       {workflow.endpoints && workflow.endpoints.length > 0 && (

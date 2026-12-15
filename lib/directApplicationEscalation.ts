@@ -1,0 +1,124 @@
+/**
+ * Direct Application escalation: queries and send. Rule and wording: ./directApplicationEscalationRule.ts.
+ */
+import pool from './db';
+import { enrollableDaStatusSql } from './da-status';
+import { loadTrainingProviderEmailConfig, sendGmail } from './trainerInvitationSender';
+import type { DaAutomationRun } from './directApplicationAutomation';
+import {
+  DA_ESCALATION_RECIPIENTS_ENV, buildDaEscalationEmail, dedupeEscalations, escalationKey, escalationsFromRunErrors,
+  splitRecipients, type DaEscalationItem, type DaEscalationKind,
+} from './directApplicationEscalationRule';
+
+/** Same id as DA_AUTOMATION_TASK (kept literal to avoid a circular import). */
+const DA_TASK_ID = 'auto_retrieve_enrol_direct_applications';
+
+export interface DaEscalationSummary {
+  open: number;
+  sendNow: number;
+  items: DaEscalationItem[];
+  to: string | null;
+  cc: string[];
+  email: string;
+  subject?: string;
+}
+
+async function ensureEscalationLog(): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS da_escalation_log (
+    issue_key TEXT NOT NULL, sent_on DATE NOT NULL, sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (issue_key, sent_on))`);
+}
+
+const SG_TODAY = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
+const CLASS_IN_TMS = `EXISTS (SELECT 1 FROM course_run cr
+  WHERE (cr.course_run_id = da.course_run_id OR cr.id::text = da.course_run_id)
+    AND cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text, '') <> 'Cancelled')`;
+
+/** The decision points the database shows: confirmed applications for classes from today on. */
+export async function loadOpenDaEscalations(): Promise<DaEscalationItem[]> {
+  const tp = (await pool.query(
+    `SELECT COALESCE(auto_add_learner_to_calendar, false) AS cal, COALESCE(sync_google_calendar, false) AS gcal FROM training_provider LIMIT 1`,
+  ).catch(() => ({ rows: [] as { cal: boolean; gcal: boolean }[] }))).rows[0];
+  const calendarExpected = !!(tp?.cal && tp?.gcal);
+  const { rows } = await pool.query<{
+    kind: DaEscalationKind; application_id: string; trainee_name: string | null; course_title: string | null;
+    course_run_id: string | null; start: string | null; detail: string | null;
+  }>(`
+    WITH active AS (
+      SELECT da.*, ${CLASS_IN_TMS} AS class_in_tms,
+             NULLIF(TRIM(da.enrolment_id), '') ILIKE 'ENR-%' AS enrolled
+        FROM da_application da
+       WHERE ${enrollableDaStatusSql("LOWER(COALESCE(da.application_status, ''))")}
+         AND da.course_start_date >= ${SG_TODAY}
+    )
+    SELECT 'missing_id' AS kind, application_id, trainee_name, course_title, course_run_id, course_start_date::text AS start, auto_enrol_error AS detail
+      FROM active WHERE auto_enrol_status = 'pending_identity'
+    UNION ALL
+    SELECT 'enrolment_refused', application_id, trainee_name, course_title, course_run_id, course_start_date::text, auto_enrol_error
+      FROM active WHERE auto_enrol_status = 'failed' AND NOT COALESCE(enrolled, false)
+    UNION ALL
+    SELECT 'class_missing', application_id, trainee_name, course_title, course_run_id, course_start_date::text,
+           'Enrolment ' || TRIM(enrolment_id) || ' has no TMS class for run ' || COALESCE(course_run_id, '?')
+      FROM active WHERE enrolled AND NOT class_in_tms
+    UNION ALL
+    SELECT 'not_on_calendar', application_id, trainee_name, course_title, course_run_id, course_start_date::text,
+           'Enrolment ' || TRIM(enrolment_id) || '; learner email ' || COALESCE(trainee_email, '')
+      FROM active WHERE $1::boolean AND enrolled AND class_in_tms AND calendar_added IS NOT TRUE
+       AND NULLIF(TRIM(trainee_email), '') IS NOT NULL
+    UNION ALL
+    SELECT 'later_step_failed', application_id, trainee_name, course_title, course_run_id, course_start_date::text, auto_enrol_error
+      FROM active WHERE auto_enrol_status = 'failed' AND enrolled
+    UNION ALL
+    SELECT 'cancellation_cleanup', da.application_id, da.trainee_name, da.course_title, da.course_run_id, da.course_start_date::text, s.cancellation_error
+      FROM da_application da JOIN da_application_source_sync s USING (application_id)
+     WHERE s.cancellation_pending AND NULLIF(TRIM(s.cancellation_error), '') IS NOT NULL
+       AND da.course_start_date >= ${SG_TODAY}
+     ORDER BY 6, 2`, [calendarExpected]);
+  return rows.map((r) => ({
+    kind: r.kind, applicationId: r.application_id, learner: r.trainee_name, course: r.course_title,
+    runId: r.course_run_id, startDate: r.start, detail: r.detail,
+  }));
+}
+
+async function escalationRecipients(): Promise<string[]> {
+  const saved = await pool.query(`SELECT alert_recipients FROM scheduler_config WHERE id = $1`, [DA_TASK_ID])
+    .then((r) => splitRecipients(r.rows[0]?.alert_recipients)).catch(() => [] as string[]);
+  return saved.length ? saved : splitRecipients(process.env[DA_ESCALATION_RECIPIENTS_ENV]);
+}
+
+/**
+ * Email the admin what the Direct Application automation could not finish by itself.
+ * Called after every scheduled run; dryRun lists and sends nothing; previewTo sends only to that address.
+ */
+export async function escalateDirectApplications(options: {
+  reports?: (DaAutomationRun | null | undefined)[]; dryRun?: boolean; previewTo?: string;
+} = {}): Promise<DaEscalationSummary> {
+  const fromRuns = (options.reports ?? []).filter((r): r is DaAutomationRun => !!r)
+    .flatMap((r) => escalationsFromRunErrors(r.errors ?? [], r.status));
+  const open = dedupeEscalations([...fromRuns, ...await loadOpenDaEscalations()]);
+  const recipients = options.previewTo ? splitRecipients(options.previewTo) : await escalationRecipients();
+  await ensureEscalationLog();
+  const sentToday = new Set((await pool.query<{ issue_key: string }>(
+    `SELECT issue_key FROM da_escalation_log WHERE sent_on = ${SG_TODAY}`)).rows.map((r) => r.issue_key));
+  // A preview shows everything still open; a real send only what was not emailed today.
+  const toSend = options.previewTo || options.dryRun ? open : open.filter((i) => !sentToday.has(escalationKey(i)));
+  const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
+  const mail = buildDaEscalationEmail({ items: toSend, siteUrl });
+  const summary: DaEscalationSummary = {
+    open: open.length, sendNow: toSend.length, items: toSend, to: recipients[0] ?? null, cc: recipients.slice(1),
+    email: 'nothing to report', subject: mail?.subject,
+  };
+  if (!mail) return summary;
+  if (options.dryRun) { summary.email = 'dry run'; return summary; }
+  if (!recipients.length) { summary.email = 'skipped: no recipients set (Scheduler → Fetch & Enrol Direct Applications → Recipients)'; return summary; }
+  const tp = await loadTrainingProviderEmailConfig().catch(() => null);
+  if (!tp) { summary.email = 'skipped: Gmail not configured'; return summary; }
+  await sendGmail(tp, recipients[0], mail.subject, mail.html, recipients.slice(1));
+  if (!options.previewTo) {
+    await pool.query(`INSERT INTO da_escalation_log (issue_key, sent_on) SELECT k, ${SG_TODAY} FROM unnest($1::text[]) k
+      ON CONFLICT DO NOTHING`, [toSend.map(escalationKey)]);
+  }
+  summary.email = 'sent';
+  console.log(`📧 [da-escalation] ${toSend.length} item(s) → ${recipients.join(', ')}`);
+  return summary;
+}

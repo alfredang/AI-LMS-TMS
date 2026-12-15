@@ -186,6 +186,13 @@ export async function runScheduledDirectApplicationAutomation() {
   const state = await pool.query('SELECT last_recovery_at FROM da_application_sync_state WHERE task_id = $1', [DA_AUTOMATION_TASK]);
   const recovery = hour >= 18 && directApplicationRecoveryDue(state.rows[0] || {}, now)
     ? await runDirectApplicationAutomation(undefined, { mode: 'recovery' }) : null;
+  // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
+  try {
+    const { escalateDirectApplications } = await import('./directApplicationEscalation');
+    await escalateDirectApplications({ reports: [recent, recovery] });
+  } catch (error) {
+    console.error('[da-escalation] failed:', error instanceof Error ? error.message : error);
+  }
   return recovery?.error_count ? recovery : recent;
 }
 
