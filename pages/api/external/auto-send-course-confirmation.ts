@@ -8,6 +8,8 @@ import { renderConfirmationEmail } from '../../../lib/email/confirmationEmailTem
 import { currentCourseCodeSql } from '../../../lib/google-drive/classFolderRule';
 import { fundedClassEmailTakeover } from '../../../lib/email/fundedClassEmails';
 import { isFundedCourseCode } from '../../../lib/email/fundedClassEmailRule';
+import { classEmailHours } from '../../../lib/email/classEmailHoursRule';
+import { loadTenantClassHours } from '../../../lib/email/classEmailHours';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -306,7 +308,11 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
         courseRunsProcessed = courseRuns.length;
         console.log(`[auto-send-confirmation] Found ${courseRuns.length} course runs starting in ${daysInAdvance} days.`);
 
+        const classHours = await loadTenantClassHours();
+
         for (const run of courseRuns) {
+            // Funded (TGS) classes only: a non-WSQ class keeps its own session timing.
+            const tenantHours = isFundedCourseCode(run.course_code) || isFundedCourseCode(run.display_course_code) ? classHours : null;
             const logContext = {
                 courseRunId: run.course_run_id,
                 courseTitle: run.course_title,
@@ -328,8 +334,10 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                 let courseVenue = '';
                 if (sessionRes.rows.length > 0) {
                     const session = sessionRes.rows[0];
-                    courseStartTime = session.start_time || '';
-                    courseEndTime = session.end_time || '';
+                    // Class hours come from the tenant's setting, not the SSG session timing (classEmailHoursRule.ts).
+                    const hours = classEmailHours(tenantHours, { startTime: session.start_time, endTime: session.end_time });
+                    courseStartTime = hours.startTime;
+                    courseEndTime = hours.endTime;
                     if (session.venue) {
                         const v = typeof session.venue === 'string' ? JSON.parse(session.venue) : session.venue;
                         courseVenue = v?.block ? `${v.block} ${v.street || ''} ${v.building || ''}, S${v.postalCode || ''}`.trim() : (v?.building || v?.street || '');

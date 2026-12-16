@@ -1,3 +1,7 @@
+import { classTimeRange, formatClassTime } from './classEmailHoursRule';
+
+export { formatClassTime };
+
 /**
  * Course confirmation emails (the 7-day "course_confirmation" and the 2-day
  * "final_course_confirmation" templates): one client-safe renderer shared by the
@@ -97,15 +101,6 @@ export function validateConfirmationTemplate(subject: string, body: string): voi
   }
 }
 
-/** "09:30" / "09:30:00" -> "9:30 AM"; anything else is returned as it is. */
-export function formatClassTime(t?: string | null): string {
-  const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
-  if (!m) return String(t || '').trim();
-  const h = Number(m[1]);
-  if (h > 23) return String(t).trim();
-  return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
-}
-
 export function classTypeOf(classType?: string | null): 'Physical' | 'Virtual' | 'Hybrid' {
   const t = String(classType || '').trim().toLowerCase();
   return t === 'virtual' ? 'Virtual' : t === 'hybrid' ? 'Hybrid' : 'Physical';
@@ -120,12 +115,11 @@ function safeMeetLink(link?: string | null): string {
 export function renderConfirmationEmail(subject: string, body: string, v: ConfirmationValues) {
   const classType = classTypeOf(v.classType);
   const meetLink = safeMeetLink(v.meetLink);
-  const start = formatClassTime(v.courseStartTime), end = formatClassTime(v.courseEndTime);
   const values: Record<string, string> = {
     STUDENT_NAME: v.studentName || '', COURSE_NAME: v.courseName || '',
     COURSE_CODE: v.displayCourseCode || v.courseCode || '', COURSE_RUN_CODE: v.courseRunCode || '',
     COURSE_DATES: v.courseDates || '', COURSE_START_DATE: v.courseStartDate || '',
-    COURSE_START_TIME: v.courseStartTime || '', COURSE_TIME: start && end ? `${start} - ${end}` : start || 'To be confirmed',
+    COURSE_START_TIME: v.courseStartTime || '', COURSE_TIME: classTimeRange(v.courseStartTime, v.courseEndTime),
     COURSE_VENUE: v.courseVenue || '', CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
     COMPANY_NAME: v.companyName || 'Training Provider', COMPANY_SHORT_NAME: v.companyShortName || v.companyName || 'Training Provider',
     COMPANY_WEBSITE: v.companyWebsite || '', COMPANY_EMAIL: v.companyEmail || '', COMPANY_PHONE: v.companyPhone || '',

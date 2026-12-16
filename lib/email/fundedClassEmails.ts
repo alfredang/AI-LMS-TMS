@@ -11,6 +11,8 @@
  * funded classes to it (fundedClassEmailTakeover), so no learner gets both.
  */
 import crypto from 'crypto';
+import { classEmailHours } from './classEmailHoursRule';
+import { loadTenantClassHours } from './classEmailHours';
 import { google } from 'googleapis';
 import pool from '../db';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
@@ -197,6 +199,7 @@ export async function runFundedClassEmails(
   )).rows;
 
   const staff = await loadStaffAddresses();
+  const tenantHours = await loadTenantClassHours();
   for (const run of runs) {
     const cls: FundedClassEmailClass = {
       courseRunId: run.course_run_id, title: run.title, startDate: run.start_display,
@@ -242,7 +245,9 @@ export async function runFundedClassEmails(
       const batches = forTrainers ? newTrainers.map(t => [t.email]) : bccBatches(learners, { exclude: [...to, ...cc], alreadySent: sent });
       cls.newRecipients = batches.reduce((n, b) => n + b.length, 0);
 
-      const session = await firstSession(run.id);
+      // Class hours come from the tenant's setting, not the SSG session timing (classEmailHoursRule.ts).
+      const firstOfClass = await firstSession(run.id);
+      const session = { ...firstOfClass, ...classEmailHours(tenantHours, firstOfClass) };
       const company = {
         companyName: tp.name || 'Training Provider', companyShortName: tp.companyShortname || tp.name || 'Training Provider',
         companyWebsite: tp.companyWebsite || '', companyEmail: tp.supportEmail || tp.companyEmail || '', companyPhone: tp.contactTel || tpRow.company_tel || '',
@@ -263,7 +268,7 @@ export async function runFundedClassEmails(
         : renderCoursewareEmail(tpRow.subject || '', tpRow.body || '', {
             studentName: 'Learner', courseName: run.title, courseCode: run.display_code || run.course_code, courseRunCode: run.course_run_id,
             courseDates: coursewareDates(run.start_display, run.end_display), courseStartDate: run.start_display,
-            courseStartTime: session.startTime, courseVenue: session.venue,
+            courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
             attendanceId: run.course_run_id, attendanceVerified: true, siteUrl: tp.siteUrl, ...company,
           });
       cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : rendered.subject;

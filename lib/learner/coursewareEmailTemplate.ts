@@ -1,3 +1,4 @@
+import { classTimeRange } from '../email/classEmailHoursRule';
 /** Client-safe courseware rendering shared by the scheduled sender and previews. */
 export type CoursewareScenario = 'funded' | 'non-funded' | 'unrecognised';
 export const COURSEWARE_SCENARIOS: CoursewareScenario[] = ['funded', 'non-funded', 'unrecognised'];
@@ -8,7 +9,7 @@ export const COURSEWARE_CONDITIONS = [
 type Condition = typeof COURSEWARE_CONDITIONS[number];
 export const COURSEWARE_VARIABLES = [
   'EMAIL_PURPOSE', 'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE',
-  'COURSE_DATES', 'COURSE_START_DATE', 'COURSE_START_TIME', 'COURSE_VENUE',
+  'COURSE_DATES', 'COURSE_START_DATE', 'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE',
   'DIGITAL_ATTENDANCE_ID', 'E_ATTENDANCE_URL', 'COMPANY_NAME', 'COMPANY_SHORT_NAME',
   'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE', 'SITE_URL',
 ] as const;
@@ -19,6 +20,8 @@ export interface CoursewareValues {
   courseDates?: string;
   courseStartDate?: string;
   courseStartTime?: string;
+  /** With courseStartTime, fills {COURSE_TIME}, e.g. "9:30 AM - 6:30 PM". */
+  courseEndTime?: string;
   courseVenue?: string;
   studentName?: string;
   attendanceId?: string;
@@ -103,7 +106,8 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
     STUDENT_NAME: data.studentName || '', COURSE_NAME: data.courseName,
     COURSE_CODE: data.courseCode || 'Please confirm with your trainer', COURSE_RUN_CODE: runCode || 'Please confirm with your trainer',
     COURSE_DATES: data.courseDates || '', COURSE_START_DATE: data.courseStartDate || '',
-    COURSE_START_TIME: data.courseStartTime || '', COURSE_VENUE: data.courseVenue || '',
+    COURSE_START_TIME: data.courseStartTime || '', COURSE_TIME: classTimeRange(data.courseStartTime, data.courseEndTime),
+    COURSE_VENUE: data.courseVenue || '',
     DIGITAL_ATTENDANCE_ID: attendanceId, E_ATTENDANCE_URL: attendanceUrl,
     COMPANY_NAME: data.companyName || 'Training Provider', COMPANY_SHORT_NAME: data.companyShortName || data.companyName || 'Training Provider',
     COMPANY_WEBSITE: data.companyWebsite || '', COMPANY_EMAIL: data.companyEmail || '', COMPANY_PHONE: data.companyPhone || '', SITE_URL: data.siteUrl || '',
@@ -121,7 +125,7 @@ export function coursewareSample(scenario: CoursewareScenario, company: Partial<
     courseName: scenario === 'funded' ? 'Multi AI Agents Workflow for Content Creation'
       : scenario === 'non-funded' ? 'Microsoft 365 Administrator Training (MS-102)' : 'Example Training Course',
     courseCode: scenario === 'funded' ? 'TGS-SAMPLE' : scenario === 'non-funded' ? 'C251' : 'EXAMPLE-UNCONFIRMED',
-    courseRunCode: 'SAMPLE-ONLY', courseDates: 'Sample class dates', studentName: 'Example Learner',
+    courseRunCode: 'SAMPLE-ONLY', courseDates: 'Sample class dates', courseStartTime: '09:30', courseEndTime: '18:30', studentName: 'Example Learner',
     attendanceVerified: false, companyName: 'Training Provider', ...company,
   };
 }

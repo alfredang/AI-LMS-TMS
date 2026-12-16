@@ -10,6 +10,8 @@ import { coursewareDates, coursewareScenario, renderCoursewareEmail, type Course
 import { ensureCoursewareSchema } from '../../../lib/mmsSync/coursewareLedger';
 import { runMmsCourseware } from '../../../lib/mmsSync/coursewareService';
 import { fundedClassEmailTakeover } from '../../../lib/email/fundedClassEmails';
+import { classEmailHours } from '../../../lib/email/classEmailHoursRule';
+import { loadTenantClassHours } from '../../../lib/email/classEmailHours';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -255,7 +257,11 @@ async function _runAutomationInner() {
         // while that job is on: no second email today, but their learner materials are still shared below.
         const fundedTakeover = await fundedClassEmailTakeover('auto_send_courseware_attendance');
 
+        const classHours = await loadTenantClassHours();
+
         for (const run of courseRuns) {
+            // Funded (TGS) classes only: a non-WSQ class keeps its own session timing.
+            const tenantHours = coursewareScenario(run.course_code) === 'funded' ? classHours : null;
             const emailLearners = !(fundedTakeover && coursewareScenario(run.course_code) === 'funded');
             const logContext = {
                 courseRunId: run.course_run_id,
@@ -277,7 +283,8 @@ async function _runAutomationInner() {
                 let courseVenue = '';
                 if (sessionRes.rows.length > 0) {
                     const session = sessionRes.rows[0];
-                    courseStartTime = session.start_time || '';
+                    // Class hours come from the tenant's setting, not the SSG session timing (classEmailHoursRule.ts).
+                    courseStartTime = classEmailHours(tenantHours, { startTime: session.start_time }).startTime;
                     if (session.venue) {
                         const v = typeof session.venue === 'string' ? JSON.parse(session.venue) : session.venue;
                         courseVenue = v?.block ? `${v.block} ${v.street || ''} ${v.building || ''}, S${v.postalCode || ''}`.trim() : (v?.building || v?.street || '');
