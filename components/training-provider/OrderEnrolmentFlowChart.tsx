@@ -67,8 +67,16 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Supporting documents, several files',
       ] },
       { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to Google Drive', lines: ['Tertiary WSQ Projects / WSQ Supporting Document /', '<date> - <company name>'] },
-      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Form data emailed to staff', lines: ['Template: Form Data to Staff, with the documents attached'] },
-      { id: 'c-verify', kind: 'human', system: 'Staff', title: 'Staff verify the documents', lines: ['Company Applications → Check Supporting Document', 'Nobody is enrolled before this step'] },
+      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
+        'Template: Form Data to Staff, with the documents attached',
+        'To and Cc of the template, plus the Finance team and the Operations team (Company Setting → Teams)',
+        'Carries a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in)',
+      ] },
+      { id: 'c-verify', kind: 'human', system: 'Staff', title: 'Finance and Operations review; the admin clicks Enrol all learners', lines: [
+        'The Finance and Operations teams can always open the review page and download the form and documents',
+        'An Admin or Training Provider clicks Enrol all learners on that page (or verifies each learner in Check Supporting Document)',
+        'Nobody is enrolled before this step',
+      ] },
       { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Each verified learner is enrolled on the course run', 'Grant and invoice follow as for an uploaded company application'] },
     ],
   },
@@ -238,7 +246,7 @@ const OrderEnrolmentFlowChart: React.FC<{ lead?: React.ReactNode; trail?: React.
             <p className="font-bold text-on-surface">✉ Emails in this flow</p>
             <p className="mt-0.5 text-on-surface-secondary">
               Four templates: the SWDA form request (to the learner), the company form request (to the client), the form data to staff
-              with the supporting documents attached, and the Needs Attention alert to staff when an order stops. Wording, To and Cc are edited in Training Provider → Order Enrolment Emails.
+              with the supporting documents attached (a company form also goes to the Finance and Operations teams, with a link to review the form and download all its documents; the admin then enrols all the learners with one button), and the Needs Attention alert to staff when an order stops. Wording, To and Cc are edited in Training Provider → Order Enrolment Emails.
             </p>
             {lists && (
               <p className={`mt-1 text-xs font-semibold ${lists.enabled ? 'text-success' : 'text-warning'}`}>

@@ -5,10 +5,10 @@ import { getEnrolmentRunContext } from '../learner/enrolmentDetailRequest';
 import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
-import { sendStaffFormEmail, type OrderEmailResult } from './orderIntakeEmail';
+import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  SUPPORTING_DOCS_FOLDER_NAME, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, toDmy,
+  SUPPORTING_DOCS_FOLDER_NAME, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
 } from './orderIntakeRule';
 
@@ -19,8 +19,9 @@ import {
  *   <Tertiary WSQ Projects> / WSQ Supporting Document / <YYYY-MM-DD> - <company name>
  * (the parent folder is a setting, never code; the files keep the folder's own sharing: no
  * public link), each learner becomes a company application row that WAITS
- * (auto_enrol_status = 'awaiting_verification') and staff get the form data by email with the
- * documents attached. Nothing is sent to TPGateway here: staff verify the documents
+ * (auto_enrol_status = 'awaiting_verification') and staff, with the Finance and Operations teams,
+ * get the completed form by email with the documents attached and a link that downloads all of
+ * them as one ZIP (/supporting-documents/<submission>, staff sign-in). Nothing is sent to TPGateway here: staff verify the documents
  * (Check Supporting Document), and that verdict releases the row to the usual company
  * application enrolment (pages/api/admin/ca-verify-and-send.ts).
  */
@@ -200,6 +201,7 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
       { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id },
       {
         sponsorship: 'Company-sponsored', formDataHtml, driveFolderLink: folder?.link, attachments,
+        downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
         enrolmentResult: `Not enrolled yet: ${data.learners.length} learner(s) wait for document verification. `
           + 'Open Company Applications → Check Supporting Document, verify each learner, and the TMS enrols them on TPGateway.'
           + (alreadyEnrolled ? ` ${alreadyEnrolled} learner(s) were already enrolled.` : ''),

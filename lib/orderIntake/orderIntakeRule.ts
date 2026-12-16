@@ -169,6 +169,60 @@ export function supportingDocFolderName(submittedAt: Date, companyName: string):
   return `${day} - ${name || 'Company'}`;
 }
 
+/**
+ * The page a staff member opens from the submitted-form email to download every supporting
+ * document of one company form as a single ZIP (user rule, 2026-12-16). The page needs a staff
+ * sign-in: the documents are personal (CPF statements, payslips), so the link is never the key.
+ */
+export function supportingDocsDownloadPath(submissionId: string): string {
+  return `/supporting-documents/${encodeURIComponent(submissionId)}`;
+}
+
+/** The {DOWNLOAD_ALL_LINK} of the submitted-form email. */
+export function downloadAllLinkHtml(url?: string | null): string {
+  return url
+    ? `<a href="${escapeHtml(url)}">Review the completed form and download all supporting documents (ZIP)</a> (TMS sign-in needed)`
+    : 'no documents uploaded';
+}
+
+/**
+ * A template saved before {DOWNLOAD_ALL_LINK} existed still gets the link: the line is added
+ * after the email body, so staff always receive it.
+ */
+export function staffEmailWithDownloadLink(templateBody: string, html: string, url?: string | null): string {
+  if (!url || templateBody.includes('{DOWNLOAD_ALL_LINK}')) return html;
+  return `${html}\n<p>Download all supporting documents: ${downloadAllLinkHtml(url)}</p>`;
+}
+
+/**
+ * Who may open the review page of a submitted company form (user rule, 2026-12-16).
+ * View and download: staff roles, and every member of the Finance or Operations team whatever
+ * their role, so the two teams can always review the form and its documents.
+ * Enrol all learners: Admin, Training Provider or Developer only (the roles that verify documents).
+ */
+export const REVIEW_VIEW_ROLES = ['admin', 'trainingProvider', 'finance', 'developer'];
+export const REVIEW_ENROL_ROLES = ['admin', 'trainingProvider', 'developer'];
+export function submissionReviewAccess(roles: Iterable<string>, isTeamMember: boolean, isService = false): { view: boolean; enrol: boolean } {
+  const held = new Set(roles);
+  const enrol = isService || REVIEW_ENROL_ROLES.some((r) => held.has(r));
+  return { view: enrol || isTeamMember || REVIEW_VIEW_ROLES.some((r) => held.has(r)), enrol };
+}
+
+export interface ReviewLearner {
+  id: string; fullName: string; nric: string; dateOfBirth: string; email: string; mobile: string; qualification: string;
+  documentStatus: string | null; autoEnrolStatus: string | null; autoEnrolError: string | null; enrolmentId: string | null; cancelled: boolean;
+}
+export type LearnerEnrolState = 'waiting' | 'in_progress' | 'enrolled' | 'failed' | 'cancelled';
+
+/** Where one learner of a company form stands. Only a waiting learner is started by Enrol all. */
+export function learnerEnrolState(l: Pick<ReviewLearner, 'autoEnrolStatus' | 'enrolmentId' | 'cancelled'>): LearnerEnrolState {
+  if (l.cancelled) return 'cancelled';
+  if (l.enrolmentId) return 'enrolled';
+  if (l.autoEnrolStatus === 'awaiting_verification') return 'waiting';
+  if (l.autoEnrolStatus === 'failed') return 'failed';
+  return 'in_progress';
+}
+
 export function safeFileName(name: string): string {
   const cleaned = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim();
   return cleaned.slice(-150) || 'document';
@@ -403,7 +457,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
-  staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'COMPANY_NAME'],
+  staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'COMPANY_NAME'],
   order_review_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'ORDERS_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'FORM_LINK', 'FORM_QR', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
@@ -458,6 +512,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '{FORM_DATA}',
       '<p><strong>Enrolment:</strong> {ENROLMENT_RESULT}</p>',
       '<p>Supporting documents: {DRIVE_FOLDER_LINK}</p>',
+      '<p>Download all supporting documents: {DOWNLOAD_ALL_LINK}</p>',
       '<p style="color:#6b7280;font-size:12px;">Sent automatically by the TMS when a storefront order form is submitted.</p>',
     ].join('\n'),
     to: '',
@@ -592,7 +647,7 @@ export const escapeHtml = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Variables whose value is HTML the TMS built itself; every other value is escaped. */
-const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS']);
+const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS']);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */
 export function renderOrderEmail(template: Pick<OrderEmailTemplate, 'subject' | 'body'>, vars: Record<string, string>): { subject: string; html: string } {

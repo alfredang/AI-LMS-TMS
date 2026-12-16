@@ -204,3 +204,57 @@ test('an order that stops at Needs attention is emailed to staff, each order onc
   assert.match(read('lib/sop/sopEmailRule.ts'), /template: 'order_review_alert', field: 'to'/);
   assert.match(read('pages/api/external/order-review-alert.ts'), /withServiceAuth\(handler\)/);
 });
+
+test('a submitted company form reaches the Finance and Operations teams with a download-all link', async () => {
+  const { formDataRecipients } = await import('../lib/staffTeams/staffTeamRule');
+  const { downloadAllLinkHtml, staffEmailWithDownloadLink, supportingDocsDownloadPath } = await import('../lib/orderIntake/orderIntakeRule');
+  const teams = { finance: [{ name: 'F', email: 'Fin@x.sg' }], operations: [{ name: 'O', email: 'ops@x.sg' }, { name: 'S', email: 'staff@x.sg' }] };
+  // The template's lists stay; the teams are copied, each address once.
+  assert.deepEqual(formDataRecipients('Company-sponsored', ['staff@x.sg'], ['boss@x.sg'], teams),
+    { to: ['staff@x.sg'], cc: ['boss@x.sg', 'fin@x.sg', 'ops@x.sg'] });
+  // No To address on the template: the teams receive it, so the form is never lost.
+  assert.deepEqual(formDataRecipients('Company-sponsored', [], ['boss@x.sg'], teams),
+    { to: ['fin@x.sg', 'ops@x.sg', 'staff@x.sg'], cc: ['boss@x.sg'] });
+  // A learner's own form keeps the template's lists.
+  assert.deepEqual(formDataRecipients('Self-sponsored', ['staff@x.sg'], ['boss@x.sg'], teams), { to: ['staff@x.sg'], cc: ['boss@x.sg'] });
+  assert.deepEqual(formDataRecipients('Company-sponsored', [], [], {}), { to: [], cc: [] });
+
+  const url = `https://tms.example${supportingDocsDownloadPath('11111111-2222-3333-4444-555555555555')}`;
+  assert.equal(url, 'https://tms.example/supporting-documents/11111111-2222-3333-4444-555555555555');
+  assert.match(downloadAllLinkHtml(url), /href="https:\/\/tms\.example\/supporting-documents\//);
+  assert.match(DEFAULT_ORDER_EMAIL_TEMPLATES.staff_form_data.body, /\{DOWNLOAD_ALL_LINK\}/);
+  // A template saved before the variable existed still carries the link.
+  assert.match(staffEmailWithDownloadLink('<p>old</p>', '<p>old</p>', url), /supporting-documents/);
+  assert.equal(staffEmailWithDownloadLink('<p>{DOWNLOAD_ALL_LINK}</p>', '<p>x</p>', url), '<p>x</p>');
+  assert.equal(staffEmailWithDownloadLink('<p>old</p>', '<p>old</p>', null), '<p>old</p>');
+  // The review always needs a session: the route is wrapped in withAuth and then checks access.
+  const route = read('pages/api/admin/supporting-documents-zip.ts');
+  assert.match(route, /export default withAuth\(handler\)/);
+  assert.match(route, /if \(!access\.view\) return res\.status\(403\)/);
+  assert.match(route, /if \(!access\.enrol\) return res\.status\(403\)/);
+});
+
+test('Finance and Operations can always review a company form; only an admin enrols all the learners', async () => {
+  const { submissionReviewAccess, learnerEnrolState } = await import('../lib/orderIntake/orderIntakeRule');
+  // A team member with any role (even Learner or Trainer only) can review and download.
+  assert.deepEqual(submissionReviewAccess(['learner'], true), { view: true, enrol: false });
+  assert.deepEqual(submissionReviewAccess(['trainer'], true), { view: true, enrol: false });
+  assert.deepEqual(submissionReviewAccess(['finance'], false), { view: true, enrol: false });
+  assert.deepEqual(submissionReviewAccess(['payroll'], true), { view: true, enrol: false });
+  // Nobody else gets in.
+  assert.deepEqual(submissionReviewAccess(['learner'], false), { view: false, enrol: false });
+  assert.deepEqual(submissionReviewAccess(['trainer', 'payroll'], false), { view: false, enrol: false });
+  // The roles that verify documents enrol.
+  for (const role of ['admin', 'trainingProvider', 'developer']) assert.deepEqual(submissionReviewAccess([role], false), { view: true, enrol: true });
+  assert.deepEqual(submissionReviewAccess([], false, true), { view: true, enrol: true });
+  // Enrol all starts only a learner who still waits.
+  const l = (autoEnrolStatus: string | null, enrolmentId: string | null = null, cancelled = false) => ({ autoEnrolStatus, enrolmentId, cancelled });
+  assert.equal(learnerEnrolState(l('awaiting_verification')), 'waiting');
+  assert.equal(learnerEnrolState(l('pending')), 'in_progress');
+  assert.equal(learnerEnrolState(l('failed')), 'failed');
+  assert.equal(learnerEnrolState(l('enroled', 'ENR-1')), 'enrolled');
+  assert.equal(learnerEnrolState(l('awaiting_verification', 'ENR-1')), 'enrolled');
+  assert.equal(learnerEnrolState(l('awaiting_verification', null, true)), 'cancelled');
+  // The claim is one UPDATE guarded by the waiting status, so two clicks enrol nobody twice.
+  assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /auto_enrol_status = '\$\{AWAITING_VERIFICATION\}' AND ca_cancelled_at IS NULL/);
+});

@@ -58,7 +58,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'The company contact on the order' }, cc: { template: 'company_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
     { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
-      note: 'Company learners are enrolled only after staff verify the documents', configure: ORDER_TEMPLATES },
+      note: 'A company form also goes to the Finance and Operations teams (Company Setting → Teams) with a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled only after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
     { name: 'Order needs attention alert', kind: 'alert', when: 'After every run of the order flow, when an order stops at Needs attention; once a day for each order',
       to: { template: 'order_review_alert', field: 'to' }, cc: { template: 'order_review_alert', field: 'cc' },
       note: 'While To is empty: the Escalation Recipients of the Direct Application job in Scheduler', configure: ORDER_TEMPLATES },
@@ -78,7 +78,8 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Company invoice email', kind: 'email', when: 'When the company application invoice is sent',
       to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
     { name: 'Submitted company form to staff', kind: 'alert', when: 'Every time a company submits the enrolment form; documents attached',
-      to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' }, configure: ORDER_TEMPLATES },
+      to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
+      note: 'Also sent to the Finance and Operations teams (Company Setting → Teams), with a link to the review page: the completed form, all the supporting documents as one ZIP, and the Enrol all learners button for the admin', configure: ORDER_TEMPLATES },
   ],
   'support-ticketing': [
     { name: 'New ticket to support', kind: 'alert', when: 'When a user opens a ticket, and when the user replies',

@@ -68,6 +68,31 @@ export function ccWithTeams(
 }
 
 /**
+ * The submitted enrolment form (template staff_form_data), by who pays. A company form goes to
+ * the Finance team and the Operations team as well as the template's own lists (user rule,
+ * 2026-12-16); a learner's own form keeps the template's lists.
+ */
+export const FORM_DATA_TEAMS: Record<'Self-sponsored' | 'Company-sponsored', StaffTeamId[]> = {
+  'Self-sponsored': [],
+  'Company-sponsored': ['finance', 'operations'],
+};
+
+/**
+ * To and Cc of the submitted-form email: the template's To and Cc, then the teams as Cc.
+ * While the template has no To address, the teams are the To list, so the form still arrives.
+ */
+export function formDataRecipients(
+  sponsorship: 'Self-sponsored' | 'Company-sponsored', templateTo: string[], templateCc: string[],
+  teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
+): { to: string[]; cc: string[] } {
+  const clean = (list: string[]) => list.map((a) => a.trim().toLowerCase()).filter((a, i, all) => a && all.indexOf(a) === i);
+  const team = clean(FORM_DATA_TEAMS[sponsorship].flatMap((t) => (teams[t] || []).map((m) => m.email)));
+  const own = clean(templateTo);
+  const to = own.length ? own : team;
+  return { to, cc: clean([...templateCc, ...team]).filter((a) => !to.includes(a)) };
+}
+
+/**
  * Direct Application escalation points whose alert is also copied to a team's members
  * (user rule, 2026-12-16: a failed SSG enrolment is followed up by Finance and Operations).
  */
