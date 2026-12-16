@@ -454,22 +454,51 @@ export const showSopHome = (category?: SopCategoryId) => {
 /**
  * Share link of one SOP: `/?view=workflowGuides&adminPage=workflowGuides&sop=<id>`. It opens the SOP page for a
  * signed-in Admin or Training Provider (the app restores `view` / `adminPage` from the URL) and for Finance
- * (FinanceLayout reads `sop`); anyone not signed in gets the sign-in screen first. Once the SOP is open the
- * `sop` parameter is taken off the URL, so going back to the SOP list afterwards does not reopen it.
+ * (FinanceLayout reads `sop`); anyone not signed in gets the sign-in screen first.
+ *
+ * The page URL always names what is open (user request, 2026-12-16): `sop=<id>` for one SOP,
+ * `sopCategory=<id>` for a category's cards, neither for the three categories. So a refresh stays on the
+ * same SOP, the address bar is the SOP's own link, and Back / Forward move between SOPs. Both parameters
+ * are taken off the URL when the SOP page is left.
  */
 const SOP_LINK_PARAM = 'sop';
 export const sopShareLink = (workflowId: string): string => {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   return `${origin}/?view=workflowGuides&adminPage=workflowGuides&${SOP_LINK_PARAM}=${encodeURIComponent(workflowId)}`;
 };
-/** The SOP id in the page URL, if any. */
-export const sopIdInUrl = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  const raw = new URLSearchParams(window.location.search).get(SOP_LINK_PARAM);
+const SOP_CATEGORY_PARAM = 'sopCategory';
+const validSopId = (raw?: string | null): string | null => {
   // The Assessment SOP was merged into Lesson Delivery and Assessment (2026-12-16): old links still open it.
   const id = raw === 'assessment' ? 'lesson-delivery' : raw;
   return id && WORKFLOWS.some(w => w.id === id) ? id : null;
 };
+const validSopCategory = (raw?: string | null): SopCategoryId | null =>
+  raw && SOP_CATEGORIES.some(c => c.id === raw) ? (raw as SopCategoryId) : null;
+/** The SOP id in the page URL, if any. */
+export const sopIdInUrl = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  return validSopId(new URLSearchParams(window.location.search).get(SOP_LINK_PARAM));
+};
+/** The SOP category in the page URL, if any. */
+export const sopCategoryInUrl = (): SopCategoryId | null => {
+  if (typeof window === 'undefined') return null;
+  return validSopCategory(new URLSearchParams(window.location.search).get(SOP_CATEGORY_PARAM));
+};
+/** Is the page URL on the SOP page at one SOP or one category? (Finance opens its SOP page from this.) */
+export const sopPlaceInUrl = (): boolean => !!(sopIdInUrl() || sopCategoryInUrl());
+
+/** The page URL's query with the SOP place set to `place` (the other parameters are kept). */
+const queryWithSopPlace = (place: { sop?: string | null; category?: string | null }): Record<string, string> => {
+  const query: Record<string, string> = {};
+  new URLSearchParams(window.location.search).forEach((value, key) => {
+    if (key !== SOP_LINK_PARAM && key !== SOP_CATEGORY_PARAM) query[key] = value;
+  });
+  if (place.sop) query[SOP_LINK_PARAM] = place.sop;
+  else if (place.category) query[SOP_CATEGORY_PARAM] = place.category;
+  return query;
+};
+/** SOP pages on screen: the URL's SOP place is cleared only when the last one has gone. */
+let sopPagesOpen = 0;
 
 interface WorkflowGuidesViewProps {
   initialWorkflowId?: string;
@@ -491,13 +520,62 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const lastTarget = useRef(initialWorkflowId || '');
   const router = useRouter();
 
+  const [urlOpened, setUrlOpened] = useState(false);
   useEffect(() => {
-    // A share link opens its SOP (read in an effect: the URL is not known while the server renders).
+    // The URL's SOP (a share link, or a refresh) opens it; read in an effect: the URL is not known while the server renders.
     const shared = sopIdInUrl();
-    if (!shared) return;
-    setSelectedWorkflow(shared);
-    const { [SOP_LINK_PARAM]: _used, ...rest } = router.query;
-    router.replace({ pathname: router.pathname, query: rest }, undefined, { shallow: true }).catch(() => {});
+    if (shared) setSelectedWorkflow(shared);
+    else {
+      const sharedCategory = sopCategoryInUrl();
+      if (sharedCategory && !targetWorkflow) setSelectedCategory(sharedCategory);
+    }
+    setUrlOpened(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The URL names what is open, so a refresh stays here: written once the URL has been read (above), and
+  // one tick later, because the navigation that opened this page may still be writing its own parameters.
+  useEffect(() => {
+    if (!urlOpened) return;
+    const timer = setTimeout(() => {
+      const openSop = validSopId(selectedWorkflow);
+      const openCategory = openSop ? null : selectedCategory || null;
+      if (sopIdInUrl() === openSop && (openSop || sopCategoryInUrl() === openCategory)) return;
+      router.push({ pathname: router.pathname, query: queryWithSopPlace({ sop: openSop, category: openCategory }) }, undefined, { shallow: true }).catch(() => {});
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlOpened, selectedWorkflow, selectedCategory]);
+
+  // Back / Forward: open what the URL now names.
+  const urlSop = typeof router.query[SOP_LINK_PARAM] === 'string' ? (router.query[SOP_LINK_PARAM] as string) : '';
+  const urlCategory = typeof router.query[SOP_CATEGORY_PARAM] === 'string' ? (router.query[SOP_CATEGORY_PARAM] as string) : '';
+  const lastUrlPlace = useRef<string | null>(null);
+  useEffect(() => {
+    if (!router.isReady) return;
+    const place = `${urlSop}|${urlCategory}`;
+    const first = lastUrlPlace.current === null;
+    if (lastUrlPlace.current === place) return;
+    lastUrlPlace.current = place;
+    if (first) return;
+    const sop = validSopId(urlSop);
+    setSelectedWorkflow(sop);
+    if (!sop) setSelectedCategory(validSopCategory(urlCategory));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.isReady, urlSop, urlCategory]);
+
+  // Leaving the SOP page takes its place off the URL, so the next page's link does not carry an SOP. The app's
+  // own navigation already drops it (`pushQueryIfDifferent` in LmsContext); this covers pages that are not in
+  // the URL (Finance), after that navigation has settled.
+  useEffect(() => {
+    sopPagesOpen += 1;
+    return () => {
+      sopPagesOpen -= 1;
+      setTimeout(() => {
+        if (sopPagesOpen > 0 || !sopPlaceInUrl()) return;
+        router.replace({ pathname: router.pathname, query: queryWithSopPlace({}) }, undefined, { shallow: true }).catch(() => {});
+      }, 400);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

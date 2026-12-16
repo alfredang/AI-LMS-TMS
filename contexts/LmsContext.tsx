@@ -839,7 +839,13 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Next.js 16 throws "Invariant: attempted to hard navigate to the same URL"
   // when a router.push lands the user on the URL they're already viewing
   // (e.g. clicking the sidebar item they're currently on).
-  const pushQueryIfDifferent = useCallback((newQuery: Record<string, any>) => {
+  const pushQueryIfDifferent = useCallback((query: Record<string, any>) => {
+    // The open SOP (`sop` / `sopCategory`, written by WorkflowGuidesView) belongs to the SOP page only.
+    const newQuery = { ...query };
+    if (newQuery.adminPage !== AdminPage.WorkflowGuides && newQuery.view !== View.WorkflowGuides) {
+      delete newQuery.sop;
+      delete newQuery.sopCategory;
+    }
     const currentQuery = router.query;
     const sameQuery =
       Object.keys(currentQuery).length === Object.keys(newQuery).length &&

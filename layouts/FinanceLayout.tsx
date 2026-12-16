@@ -6,7 +6,7 @@ import AiChatbot from '../components/AiChatbot';
 import { Icon, IconName } from '../components/ui/Icon';
 import { Card } from '../components/ui/Card';
 import FinanceManagementView from '../components/training-provider/FinanceManagementView';
-import WorkflowGuidesView, { showSopHome, sopCategoryTarget, sopIdInUrl, type SopCategoryId } from '../components/training-provider/WorkflowGuidesView';
+import WorkflowGuidesView, { showSopHome, sopCategoryTarget, sopPlaceInUrl, type SopCategoryId } from '../components/training-provider/WorkflowGuidesView';
 import HelpAndSupportView from '../components/HelpAndSupportView';
 import AllCourseRunsView from '../components/finance/AllCourseRunsView';
 import {
@@ -143,9 +143,9 @@ const FinanceLayout: React.FC = () => {
     setPage(p);
   };
 
-  // An SOP share link (`?sop=<id>`) opens the SOP page; the page itself opens the SOP.
+  // An SOP link or a refresh (`?sop=<id>` / `?sopCategory=<id>`) opens the SOP page; the page itself opens the SOP.
   useEffect(() => {
-    if (sopIdInUrl()) setPage('workflowGuides');
+    if (sopPlaceInUrl()) setPage('workflowGuides');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
