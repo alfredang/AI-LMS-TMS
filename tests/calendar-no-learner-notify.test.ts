@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 // Rule 2026-12-14: learners are never notified by Google Calendar. Only the trainer's own
 // invitation (confirmTrainerOnCalendar) may ask Google to send updates.
-const ALLOWED = ['lib/calendar/confirmTrainerOnCalendar.ts'];
+const ALLOWED = [join('lib', 'calendar', 'confirmTrainerOnCalendar.ts')];
 
 function files(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

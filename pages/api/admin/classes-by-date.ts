@@ -8,6 +8,7 @@ import { mergeTaggedTrainers, type TaggedTrainer } from '@/lib/trainers/taggedTr
 import { collectRunTaggedTrainers } from '@/lib/trainers/collectRunTrainers';
 import { adminCalendarClassShownSql, calendarLearnerCountSql, classEndedSql } from '@/lib/calendar/myCalendarRule';
 import { ensureClassMembershipTables } from '@/lib/enrolment/classMembershipTables';
+import { bookingClassKey } from '@/lib/calendar/mmsCalendarResolution';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -642,11 +643,37 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }));
     events.push(...noSessionEvents);
 
+    // Pending storefront bookings share one all-day entry until TMS has a class to show.
+    // Keep the order contact on this Admin-only read, outside the learner and trainer views.
+    const provisional = new Map<string, { courseRunUuid: string; courseRunId: string; courseTitle: string; courseCode: string;
+      classStatus: string; sessionDate: string; endDate: string; startTime: string; endTime: string; dayNumber: number;
+      allSessionDates: string[]; numLearners: number; hasLearners: boolean; noSessions: boolean;
+      provisionalLearners: { name: string; email: string }[] }>();
+    if (req.query.includeProvisional === '1' && (await pool.query("SELECT to_regclass('public.order_intake') AS present")).rows[0]?.present) {
+      const bookings = (await pool.query(`SELECT course_code, COALESCE(NULLIF(course_title,''), course_code) AS title,
+        start_date::text, GREATEST(start_date, COALESCE(end_date,start_date))::text AS end_date, buyer_name, buyer_email
+        FROM order_intake WHERE course_run_uuid IS NULL AND cancelled_at IS NULL
+          AND state NOT IN ('skipped','cancelled') AND course_code LIKE 'TGS-%' AND NULLIF(buyer_email,'') IS NOT NULL
+          AND start_date < $2::date AND COALESCE(end_date,start_date) >= $1::date
+        ORDER BY start_date, order_item_id`, [monthStart, monthEnd])).rows;
+      for (const row of bookings) {
+        const key = bookingClassKey(row.course_code, row.title, row.start_date);
+        const existing = provisional.get(key) || { courseRunUuid: key, courseRunId: '', courseTitle: row.title, courseCode: row.course_code,
+          classStatus: 'Pending', sessionDate: row.start_date, endDate: row.end_date, startTime: '', endTime: '',
+          dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true, provisionalLearners: [] };
+        if (!existing.provisionalLearners.some(contact => contact.email.toLowerCase() === row.buyer_email.toLowerCase())) {
+          existing.provisionalLearners.push({ name: row.buyer_name || row.buyer_email, email: row.buyer_email });
+          existing.numLearners++;
+        }
+        provisional.set(key, existing);
+      }
+    }
+
     return res.status(200).json({
       success: true,
       data: {
-        events,
-        totalCount: events.length,
+        events: [...events, ...provisional.values()],
+        totalCount: events.length + provisional.size,
         ongoingEvents,
       },
     });

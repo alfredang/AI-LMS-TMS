@@ -35,16 +35,18 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
       calendarId: client.calendarId, events: client.calendar.events,
       binding: async session => {
         // Dry-run requires the migration to have been applied by deployment; it performs no DDL.
-        const bound = (await db.query('SELECT event_id,owned,schedule_hash,basic_snapshot,class_key,manual_cancelled_at FROM calendar_class_event WHERE calendar_id=$1 AND class_key=$2 AND session_key=$3',
+        const bound = (await db.query(`SELECT b.event_id,b.owned,b.schedule_hash,b.basic_snapshot,b.class_key,b.manual_cancelled_at,
+          (SELECT base_event_id FROM course_run_calendar_event WHERE google_event_id=b.event_id) AS base_event_id
+          FROM calendar_class_event b WHERE calendar_id=$1 AND class_key=$2 AND session_key=$3`,
           [client.calendarId, input.key, session.key])).rows[0];
         if (bound) return { eventId: bound.event_id, owned: bound.owned, scheduleHash: bound.schedule_hash, snapshot: bound.basic_snapshot || undefined,
-          owner:basicHash([client.calendarId,bound.class_key]),manuallyCancelled:!!bound.manual_cancelled_at };
+          owner:basicHash([client.calendarId,bound.class_key]),manuallyCancelled:!!bound.manual_cancelled_at,seriesId:bound.base_event_id || undefined };
         if (!input.lmsRunId) return null;
-        const old = (await db.query(`SELECT ce.google_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
+        const old = (await db.query(`SELECT ce.google_event_id,ce.base_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
           LEFT JOIN calendar_class_event be ON be.calendar_id=$3 AND be.event_id=ce.google_event_id
           WHERE ce.course_run_id=$1 AND ce.event_date=$2::date`, [input.lmsRunId, session.date,client.calendarId])).rows[0];
         return old ? { eventId: old.google_event_id, owned:!!old.owned, scheduleHash:old.schedule_hash || '',snapshot:old.basic_snapshot || undefined,
-          owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined,manuallyCancelled:!!old.manual_cancelled_at } : null;
+          owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined,manuallyCancelled:!!old.manual_cancelled_at,seriesId:old.base_event_id || undefined } : null;
       },
       save: async (session: BasicSession, binding: BasicBinding) => {
         await db.query('BEGIN');
@@ -68,11 +70,16 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
             if (sameDay.length !== 1) throw new Error('multiple_sessions_require_mapping_review');
             const existing = (await db.query('SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id=$1 AND event_date=$2::date FOR UPDATE', [input.lmsRunId, session.date])).rows[0];
             if (existing && existing.google_event_id !== binding.eventId) {
-              if(!input.registrationFirst)throw new Error('native_calendar_mapping_conflict');
-              warnings.push('native_mapping_for_human_review');
+              if (binding.seriesId && existing.google_event_id === binding.replacesEventId) {
+                await db.query(`UPDATE course_run_calendar_event SET google_event_id=$3,base_event_id=$4,updated_at=NOW()
+                  WHERE course_run_id=$1 AND event_date=$2::date`, [input.lmsRunId, session.date, binding.eventId, binding.seriesId]);
+              } else {
+                if(!input.registrationFirst)throw new Error('native_calendar_mapping_conflict');
+                warnings.push('native_mapping_for_human_review');
+              }
             }
             await db.query(`INSERT INTO course_run_calendar_event(course_run_id,event_date,google_event_id,base_event_id)
-              VALUES($1,$2::date,$3,$4) ON CONFLICT DO NOTHING`, [input.lmsRunId, session.date, binding.eventId, binding.eventId.includes('_') ? binding.eventId.split('_')[0] : null]);
+              VALUES($1,$2::date,$3,$4) ON CONFLICT DO NOTHING`, [input.lmsRunId, session.date, binding.eventId, binding.seriesId || (binding.eventId.includes('_') ? binding.eventId.split('_')[0] : null)]);
           }
           await db.query('COMMIT');
         } catch (error) { await db.query('ROLLBACK'); throw error; }

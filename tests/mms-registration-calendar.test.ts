@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicCalendarDependencies } from '../lib/calendar/basicClassCalendar';
 import { validateMmsFeedPage, readMmsFeed, mmsCalendarStartsOnOrAfter, type FeedRequest, type MmsCalendarReceipt } from '../lib/calendar/mmsRegistrationFeed';
-import { currentMmsBooking, mmsBookingClass } from '../lib/calendar/mmsCalendarResolution';
+import { currentMmsBooking, mmsBookingClass, pendingFundedCalendar } from '../lib/calendar/mmsCalendarResolution';
 import { ssgCalendarSessions } from '../lib/calendar/ssgCalendarSchedule';
 
 const base: BasicCalendarClass = { key: 'mms:fixture', courseCode: 'C1097', title: 'Power Query', mmsClassId: 'C004124',
@@ -28,6 +28,58 @@ function fixture() {
 function existing(id='manual') { return { id, etag:'manual-v1', summary:'Operator title', description:'C1097\nBring laptop', status:'confirmed',
   start:{dateTime:'2026-12-09T10:00:00+08:00'},end:{dateTime:'2026-12-09T16:30:00+08:00'},
   attendees:[{email:'trainer@example.test',responseStatus:'accepted'},{email:'external@example.test',responseStatus:'declined'}] }; }
+test('funded intake reuses one parent for non-consecutive teaching days with different SSG hours', async () => {
+  const f = fixture();
+  const input: BasicCalendarClass = { ...base, key: 'funded-series', courseCode: 'TGS-2023036653', mmsClassId: undefined,
+    courseRunId: '1513627', usesSsgSchedule: true, canUpdateBasicFields: true,
+    sessions: [base.sessions[0], { ...base.sessions[0], key: '2026-12-12', date: '2026-12-12', startTime: '18:00', endTime: '21:00' }] };
+  const getParent = () => [...f.remote.values()].find(event => event.recurrence?.length);
+  const expand = (parent: any) => {
+    if (!parent) return [];
+    const starts = [parent.start.dateTime, ...input.sessions.slice(1).map(session => `${session.date}T${session.startTime}:00+08:00`)];
+    return starts.map((dateTime, index) => {
+      const id = `${parent.id}_${index + 1}`;
+      const edited = f.remote.get(id);
+      const occurrence = { ...parent, id, recurrence: undefined, recurringEventId: parent.id, originalStartTime: { dateTime },
+        start: { dateTime }, end: { dateTime: new Date(Date.parse(dateTime) + 6.5 * 3600000).toISOString() } };
+      const value = edited || occurrence;
+      f.remote.set(id, value);
+      return structuredClone(value);
+    });
+  };
+  const events = f.deps.events as any;
+  events.list = async () => ({ data: { items: expand(getParent()) } });
+  events.instances = async () => ({ data: { items: expand(getParent()) } });
+  const originalPatch = events.patch;
+  events.patch = async (request: any, options: any) => {
+    if (request.requestBody.conferenceData?.createRequest) {
+      request.requestBody.conferenceData = { entryPoints: [{ entryPointType: 'video', uri: 'https://meet.google.com/abc-defg-hij' }] };
+    }
+    return originalPatch(request, options);
+  };
+  const first = await ensureBasicClassCalendar(input, f.deps);
+  assert.equal(first.created, 1);
+  assert.equal(first.eventIds.length, 2);
+  assert.deepEqual(getParent().recurrence, ['RDATE:20261212T100000Z']);
+  const secondDay = f.remote.get(first.eventIds[1]);
+  assert.match(secondDay.end.dateTime, /T21:00:00/);
+  assert.equal(secondDay.conferenceData.entryPoints[0].uri, 'https://meet.google.com/abc-defg-hij');
+  secondDay.attendees.push({ email: 'guest@example.test', responseStatus: 'accepted' });
+  const writesBeforePreview = f.writes.length;
+  const preview = await ensureBasicClassCalendar({ ...input, attendees: ['next@example.test'] }, f.deps, { dryRun: true });
+  assert.deepEqual(preview.eventIds, first.eventIds);
+  assert.equal(preview.attendeesAdded, 2);
+  assert.equal(f.writes.length, writesBeforePreview);
+  const repeated = await ensureBasicClassCalendar({ ...input, attendees: ['next@example.test'] }, f.deps);
+  assert.deepEqual(repeated.eventIds, first.eventIds);
+  assert.equal(f.writes.filter(write => write.op === 'insert').length, 1);
+  assert.equal(getParent().attendees.some((guest: any) => guest.email === 'next@example.test'), true);
+  for (const eventId of repeated.eventIds) {
+    assert.equal(f.remote.get(eventId).attendees.some((guest: any) => guest.email === 'next@example.test'), true);
+  }
+  assert.equal(secondDay.attendees.find((guest: any) => guest.email === 'guest@example.test').responseStatus, 'accepted');
+  assert.ok([...f.bindings.values()].every(binding => binding.seriesId === getParent().id));
+});
 test('catch-up uses the effective class start date, including transfers, independently of the booking date',()=>{
   const scope = (values: Partial<MmsCalendarReceipt>) => mmsCalendarStartsOnOrAfter(currentMmsBooking({
     modifiedAt: '2015-01-01 00:00:00', startDate: '2015-01-24', endDate: '2015-01-24', facts: { quantity: '1' }, ...values,
@@ -325,12 +377,40 @@ test('duplicate matching events select one stable canonical event and continue i
   assert.ok(out.warnings.includes('duplicate_events_for_human_review'));assert.ok(f.remote.get('a').attendees.some((a:any)=>a.email==='learner@example.test'));
   assert.equal(f.remote.get('z').attendees.length,2);const count=f.writes.length;await ensureBasicClassCalendar(input,f.deps);assert.equal(f.writes.length,count);
 });
-test('conflicting run labels, conferences and external ownership do not prevent adding a booking email',async()=>{
+test('unresolved funded bookings share an all-day Google event labelled Pending until SSG verifies the run', async () => {
+  const f = fixture();
+  const booking = { courseCode: funded.courseCode, title: funded.title, startDate: '2026-12-09', endDate: '2026-12-11' };
+  const pending = pendingFundedCalendar({ ...booking, email: 'direct@example.test' });
+  const first = await ensureBasicClassCalendar(pending, f.deps);
+  assert.equal(first.created, 1);
+  const eventId = first.eventIds[0];
+  const created = f.remote.get(eventId);
+  assert.match(created.description, /^Course Run ID: Pending$/m);
+  assert.equal(created.start.date, '2026-12-09');
+  assert.equal(created.end.date, '2026-12-12');
+  assert.deepEqual(created.attendees.map((guest: { email: string }) => guest.email), ['direct@example.test']);
+
+  // Upgrade an older provisional event with a blank ID and add a second booking without duplicating it.
+  created.description = created.description.replace('Course Run ID: Pending', 'Course Run ID:');
+  const second = await ensureBasicClassCalendar(pendingFundedCalendar({ ...booking, title: `CASL - ${booking.title}`, email: 'storefront@example.test' }), f.deps);
+  assert.equal(second.created, 0);
+  assert.deepEqual(second.eventIds, [eventId]);
+  assert.match(created.description, /^Course Run ID: Pending$/m);
+
+  const verified = await ensureBasicClassCalendar({ ...funded, key: pending.key, attendees: pending.attendees }, f.deps);
+  assert.equal(verified.created, 0);
+  assert.deepEqual(verified.eventIds, [eventId]);
+  assert.match(created.description, new RegExp(`^Course Run ID: ${funded.courseRunId}$`, 'm'));
+  assert.ok(created.start.dateTime);
+  assert.equal(created.attendees.length, 2);
+});
+test('a verified booking joins its own run and leaves a conflicting run untouched',async()=>{
   const f=fixture();const input={...funded,registrationFirst:true,classStartDate:'2026-12-09'};
   const event={...fundedLegacy(),description:'Course Code: TGS-2025052468\nCourse Run ID: 999999\nhttps://meet.google.com/abc-defg-hij\nhttps://meet.google.com/klm-nopq-rst',
     extendedProperties:{private:{lmsClassOwner:'external-owner'}},conferenceData:{conferenceId:'keep-this'}};
-  f.remote.set('legacy',structuredClone(event));const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.created,0);assert.equal(out.attendeesAdded,1);assert.equal(out.reviews,0);
+  f.remote.set('legacy',structuredClone(event));const out=await ensureBasicClassCalendar(input,f.deps);assert.equal(out.created,1);assert.equal(out.attendeesAdded,1);assert.equal(out.reviews,0);
   assert.deepEqual(f.remote.get('legacy').conferenceData,event.conferenceData);assert.equal(f.remote.get('legacy').description,event.description);assert.equal(f.remote.get('legacy').start.dateTime,event.start.dateTime);
+  assert.deepEqual(f.remote.get('legacy').attendees,event.attendees);
 });
 test('a current transfer assignment receives the invitation without silently moving other guests',()=>{
   const input=mmsBookingClass({...receipt,facts:{...receipt.facts,currentAssignment:{schedule:{startDate:'2026-12-12',endDate:'2026-12-13',startTime:'11:00',endTime:'17:00',mode:'Virtual'}}}},'fixture','Room');

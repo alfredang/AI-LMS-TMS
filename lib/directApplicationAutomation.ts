@@ -5,6 +5,7 @@ import { ensureDaAutomationTable } from './directApplicationAutomationSchema';
 import { applicationsToSync, directApplicationFingerprint, directApplicationSyncWindow, directApplicationRecoveryDue, type DirectApplicationSyncMode } from './directApplicationSync';
 import { reconcileDirectApplicationCancellation } from './directApplicationCancellation';
 import type { DaPipelineResult } from './autoEnrolDirectApplications';
+import { enrollableDaStatusSql } from './da-status';
 
 export const DA_AUTOMATION_TASK = 'auto_retrieve_enrol_direct_applications';
 export const DA_AUTOMATION_CRON = '0 9,12,15,18 * * *';
@@ -22,6 +23,7 @@ interface Dependencies {
   }>;
   process: (ids: string[]) => Promise<DaPipelineResult[]>;
   cancel?: typeof reconcileDirectApplicationCancellation;
+  calendar?: typeof syncDirectApplicationCalendars;
   now?: () => Date;
 }
 
@@ -37,6 +39,7 @@ export async function runDirectApplicationAutomation(
       .importDirectApplications(rows, { enqueue: false, sourceSync: true }),
     process: async ids => (await import('./autoEnrolDirectApplications'))
       .bulkProcessDirectApplications(ids, { onlyUnenrolled: true }),
+    calendar: syncDirectApplicationCalendars,
   };
   return withDaLock(pool, 'scheduled-fetch-enrol', async () => {
     await pool.query(`UPDATE da_automation_run SET status = 'interrupted', completed_at = NOW(),
@@ -140,6 +143,9 @@ export async function runDirectApplicationAutomation(
         }
       }
 
+      step = 'calendar';
+      if (dependencies.calendar) await dependencies.calendar(window.tomorrow, complete ? null : fetchedIds, report, [...failedImports]);
+
       step = 'enrol';
       // Only source-synced applications are retried. Unchanged rows can still
       // need enrolling after a previous failure, even outside today's API window.
@@ -180,6 +186,47 @@ export async function runDirectApplicationAutomation(
       report.already_enrolled, report.deferred, report.error_count, JSON.stringify(report.errors), report.unchanged, report.cancelled]);
     return report;
   });
+}
+
+/** Put received applications on the calendar even when enrolment is waiting for identity or confirmation. */
+async function syncDirectApplicationCalendars(from: string, fetchedIds: string[] | null, report: DaAutomationRun, failedImports: string[]) {
+  const { rows: [settings] } = await pool.query('SELECT auto_add_learner_to_calendar FROM training_provider LIMIT 1');
+  if (!settings?.auto_add_learner_to_calendar) return;
+  const { applicationCalendar } = await import('./calendar/applicationCalendar');
+  const { ensureDaClassInTms } = await import('./directApplicationClass');
+  const { rows } = await pool.query(`
+    SELECT da.id, da.application_id
+    FROM da_application da JOIN da_application_source_sync s USING (application_id)
+    WHERE NOT s.cancellation_pending AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}
+      AND (da.calendar_added IS NOT TRUE OR da.calendar_pending_event_id IS NOT NULL) AND da.course_start_date >= $1::date
+      AND da.course_reference_number LIKE 'TGS-%' AND NULLIF(TRIM(da.trainee_email),'') IS NOT NULL
+      AND ($2::text[] IS NULL OR da.application_id = ANY($2::text[]))
+      AND da.application_id <> ALL($3::text[])
+    ORDER BY s.synced_at DESC LIMIT 100`, [from, fetchedIds, failedImports]);
+  for (const row of rows) {
+    try {
+      await withDaLock(pool, `application:${row.id}`, async () => {
+        const { rows: [current] } = await pool.query(`SELECT da.course_run_id, da.course_reference_number, da.course_title,
+          da.course_start_date::text, da.course_end_date::text, da.trainee_email
+          FROM da_application da JOIN da_application_source_sync s USING (application_id)
+          WHERE da.id=$1 AND NOT s.cancellation_pending
+            AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}
+            AND (da.calendar_added IS NOT TRUE OR da.calendar_pending_event_id IS NOT NULL)
+            AND da.course_start_date >= $2::date AND da.course_reference_number LIKE 'TGS-%'`, [row.id, from]);
+        if (!current?.trainee_email?.trim()) return;
+        const resolved = await ensureDaClassInTms(current.course_run_id || '');
+        const result = await applicationCalendar('da', current.trainee_email, resolved.status === 'found' ? resolved.courseRunUuid : '', 'add', {
+          throwOnError: true, pendingBooking: { courseCode: current.course_reference_number, title: current.course_title || current.course_reference_number,
+            startDate: current.course_start_date, endDate: current.course_end_date },
+        });
+        if (!result.changed) throw new Error('Google Calendar guest verification pending');
+        await pool.query('UPDATE da_application SET calendar_added=$2,calendar_pending_event_id=$3 WHERE id=$1',
+          [row.id, !result.pendingEventId, result.pendingEventId || null]);
+      });
+    } catch (error) {
+      report.errors.push({ applicationId: row.application_id, step: 'calendar', message: error instanceof Error ? error.message : 'Calendar verification pending' });
+    }
+  }
 }
 
 /** Recovery never changes the recent-update cursor; failure remains due next evening. */

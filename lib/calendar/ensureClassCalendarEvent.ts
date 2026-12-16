@@ -100,7 +100,7 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
  * Callers run syncExistingCalendarCourseInfo for description/Meet enrichment.
  */
 export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
-  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; suppressedSessionKeys?: string[] }> {
+  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
   const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
   const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
   if (!client) return { ...empty, reason: 'calendar sync disabled' };
@@ -272,11 +272,16 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
 
   return withRunLock(run.id, async () => {
     // (a) Mapped event ids — removed by id, regardless of where they now live.
-    const mapped = (await pool.query<{ google_event_id: string }>(
-      `SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id = $1`,
+    const mapped = (await pool.query<{ google_event_id: string; base_event_id: string | null }>(
+      `SELECT google_event_id,base_event_id FROM course_run_calendar_event WHERE course_run_id = $1`,
       [run.id]
     )).rows;
-    const ids = new Set<string>(mapped.map(r => r.google_event_id));
+    const seriesIds = [...new Set(mapped.flatMap(row => row.base_event_id ? [row.base_event_id] : []))];
+    const shared = new Set((await pool.query<{ base_event_id: string }>(
+      `SELECT DISTINCT base_event_id FROM course_run_calendar_event
+       WHERE course_run_id <> $1 AND base_event_id = ANY($2::text[])`, [run.id, seriesIds],
+    )).rows.map(row => row.base_event_id));
+    const ids = new Set<string>(mapped.map(r => r.base_event_id && !shared.has(r.base_event_id) ? r.base_event_id : r.google_event_id));
 
     // (b) Live-match: any event in the run's window carrying the run id but NOT in
     //     the map (a drifted / orphaned event). Best-effort; falls back to (a) only.
@@ -289,14 +294,20 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
         const hi = new Date(hiBase + 'T00:00:00Z'); hi.setUTCDate(hi.getUTCDate() + 2);
         const events = (await calendar.events.list({ calendarId, timeMin: lo.toISOString(), timeMax: hi.toISOString(), singleEvents: true, maxResults: 250, q: run.title })).data.items || [];
         for (const e of events) {
-          if (e.id && !ids.has(e.id) && eventBelongsToRun(e, run.course_run_id)) ids.add(e.id);
+          if (e.id && eventBelongsToRun(e, run.course_run_id)) {
+            const parent = e.recurringEventId;
+            ids.add(parent && seriesIds.includes(parent) && !shared.has(parent) ? parent : e.id);
+          }
         }
       }
     } catch { /* fall back to mapped-only removal */ }
 
     for (const eventId of ids) {
       try {
-        const evt = await calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(() => null);
+        const evt = await calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(error => {
+          if ([404, 410].includes(Number(error.response?.status || error.code))) return null;
+          throw error;
+        });
         if (evt && evt.status !== 'cancelled') {
           if ((evt.attendees || []).length > 0) {
             await calendar.events.patch({ calendarId, eventId, requestBody: { status: 'cancelled' }, sendUpdates: 'none' });
@@ -305,7 +316,7 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
           }
           out.removed++;
         }
-        await pool.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND google_event_id = $2`, [run.id, eventId]);
+        await pool.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND (google_event_id = $2 OR base_event_id = $2)`, [run.id, eventId]);
       } catch (e) { out.errors++; }
     }
     return out;

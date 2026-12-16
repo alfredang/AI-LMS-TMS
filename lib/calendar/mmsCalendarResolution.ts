@@ -9,6 +9,22 @@ const validDate = (value: unknown): value is string => typeof value==='string' &
   && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value;
 const validTime = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 
+export function pendingFundedCalendar(booking: {
+  courseCode: string; title: string; startDate: string; endDate?: string | null; email: string;
+}): BasicCalendarClass {
+  const { courseCode, title, startDate } = booking;
+  const endDate = validDate(booking.endDate) && booking.endDate >= startDate ? booking.endDate : startDate;
+  const input: BasicCalendarClass = {
+    key: bookingClassKey(courseCode, title, startDate), classStartDate: startDate,
+    registrationFirst: true, courseCode, title, attendees: [booking.email.trim().toLowerCase()],
+    sessions: [{ key: startDate, date: startDate, endDate, allDay: true,
+      startTime: '', endTime: '', mode: 'Unspecified', venue: '' }],
+    warnings: ['ssg_schedule_pending'],
+  };
+  validateBasicClass(input);
+  return input;
+}
+
 /** Invite the supplied booking address, including a buyer booking multiple seats. */
 export function mmsBookingAttendee(receipt: MmsCalendarReceipt): string {
   if (!supportedCalendarCode(receipt.courseCode)) throw new Error('unsupported_course_code');

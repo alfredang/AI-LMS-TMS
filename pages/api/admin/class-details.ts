@@ -249,6 +249,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ClassDetailsRes
 
     await ensureClassMembershipTables();
     const learnersResult = await pool.query(learnersQuery, [basicData.course_run_uuid, String(basicData.course_run_id)]);
+    const applicants = await pool.query(`SELECT DISTINCT ON (LOWER(TRIM(trainee_email))) trainee_name AS learner_name,
+        LOWER(TRIM(trainee_email)) AS learner_email, enrolment_id,
+        COALESCE(NULLIF(enrolment_status,''), 'Application received') AS enrolment_status
+      FROM da_application WHERE course_run_id=$1 AND NULLIF(TRIM(trainee_email),'') IS NOT NULL
+        AND (LOWER(TRIM(application_status)) = 'confirm application' OR LOWER(TRIM(application_status)) LIKE 'confirmed%')
+      ORDER BY LOWER(TRIM(trainee_email)), updated_at DESC`, [String(basicData.course_run_id)]);
+    const knownLearners = new Set(learnersResult.rows.map(row => String(row.learner_email || '').trim().toLowerCase()));
+    learnersResult.rows.push(...applicants.rows.filter(row => !knownLearners.has(row.learner_email)));
     console.log('✅ Learners query completed, found:', learnersResult.rows.length, 'learners');
 
     // 6. Get all assigned trainers from junction table

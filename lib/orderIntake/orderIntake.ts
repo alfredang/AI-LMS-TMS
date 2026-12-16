@@ -14,6 +14,11 @@ import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDet
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
+import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from '../calendar/ensureClassCalendarEvent';
+import { loadBasicLmsClass } from '../calendar/basicCalendarRuntime';
+import { pendingFundedCalendar } from '../calendar/mmsCalendarResolution';
+import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
+import { withDaLock } from '../daAutomationLock';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 
@@ -48,6 +53,7 @@ export interface IntakeRow {
   quantity: number;
   company: any;
   course_run_uuid: string | null;
+  calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
   token: string;
   state: OrderIntakeState;
   last_error: string | null;
@@ -64,7 +70,7 @@ export interface IntakeRow {
 
 export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
   start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
-  buyer_email, buyer_phone, quantity, company, course_run_uuid, token, state, last_error, run_request, form_kind,
+  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, token, state, last_error, run_request, form_kind,
   form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
 
 export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
@@ -135,11 +141,13 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
               date_label = COALESCE($7, date_label), external_run_id = COALESCE($8, external_run_id), sponsorship = $9,
               buyer_name = COALESCE($10, buyer_name), buyer_email = COALESCE($11, buyer_email),
               buyer_phone = COALESCE($12, buyer_phone), quantity = $13, company = COALESCE($14::jsonb, company),
-              source_payload = COALESCE($15::jsonb, source_payload), updated_at = NOW()
+              source_payload = COALESCE($15::jsonb, source_payload),
+              calendar_result = CASE WHEN $16 THEN NULL ELSE calendar_result END, updated_at = NOW()
         WHERE id = $1`,
       [prior.id, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate, order.dateLabel,
         order.externalRunId, sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone, order.quantity,
-        order.company ? JSON.stringify(order.company) : null, payload === 'null' ? null : payload],
+        order.company ? JSON.stringify(order.company) : null, payload === 'null' ? null : payload,
+        moved || !!order.buyerEmail && order.buyerEmail !== prior.buyer_email],
     );
     if (moved) {
       result.changed++;
@@ -160,7 +168,8 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
  * emailed. Returns null when no feed is configured for this tenant.
  */
 export async function pullStorefrontOrders(options: { dryRun: boolean }): Promise<
-  { status: 'not_configured' | 'started' | 'read' | 'error'; orders: IncomingOrder[]; raw: Map<number, unknown>; detail?: string }
+  { status: 'not_configured' | 'started' | 'read' | 'error'; orders: IncomingOrder[]; raw: Map<number, unknown>; detail?: string;
+    checkpoint?: { previous: string; next: string } }
 > {
   const empty = { orders: [] as IncomingOrder[], raw: new Map<number, unknown>() };
   let config;
@@ -171,7 +180,7 @@ export async function pullStorefrontOrders(options: { dryRun: boolean }): Promis
   if (!saved) {
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     if (!options.dryRun) {
-      await pool.query(`UPDATE order_intake_setting SET feed_cursor = $1::jsonb, updated_at = NOW() WHERE id = 1`,
+      await pool.query(`UPDATE order_intake_setting SET feed_cursor = $1::jsonb, updated_at = NOW() WHERE id = 1 AND feed_cursor IS NULL`,
         [JSON.stringify({ scan: 'changes', after: { modifiedAt: now, itemId: 0 } })]);
     }
     return { status: 'started', ...empty, detail: `Reading orders placed after ${now} UTC` };
@@ -198,10 +207,7 @@ export async function pullStorefrontOrders(options: { dryRun: boolean }): Promis
   } catch (e: any) {
     return { status: 'error', ...out, detail: e?.message || 'feed unavailable' };
   }
-  if (!options.dryRun) {
-    await pool.query(`UPDATE order_intake_setting SET feed_cursor = $1::jsonb, updated_at = NOW() WHERE id = 1`, [JSON.stringify(scan)]);
-  }
-  return { status: 'read', ...out };
+  return { status: 'read', ...out, checkpoint: { previous: JSON.stringify(saved), next: JSON.stringify(scan) } };
 }
 
 // ── Processing ────────────────────────────────────────────────────────────────────────────
@@ -231,7 +237,63 @@ async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUu
 }
 
 /** Move one order one or more steps forward. Safe to call again at any point. */
-export async function processOrderIntake(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings }): Promise<IntakeStepReport> {
+async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRun: boolean) {
+  if (!row.start_date || !row.buyer_email || row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid) return;
+  if (dryRun) { report.steps.push('Would add the booking contact to the class and verify the Google Calendar guest list'); return; }
+  const title = row.course_title || row.course_code;
+  const email = row.buyer_email.trim().toLowerCase();
+  const runUuid = row.course_run_uuid || undefined;
+  let result: NonNullable<IntakeRow['calendar_result']> = { status: 'retry', eventIds: row.calendar_result?.eventIds || [], runUuid };
+  try {
+    let native = null;
+    let adminReady = false;
+    if (runUuid) {
+      const run = await getEnrolmentRunContext(runUuid);
+      if (run) {
+        const joined = await enrolLearner({ fullName: row.buyer_name || email, email, run, source: STOREFRONT_ORDER_SOURCE });
+        adminReady = joined.outcome === 'enrolled' || joined.outcome === 'already_enrolled';
+        report.steps.push(`Learner on the class: ${joined.outcome}`);
+        if (!adminReady) throw new Error('The learner needs staff review before joining this class');
+      }
+      await fetchAndSyncRunSessions(runUuid).catch(() => undefined);
+      native = await loadBasicLmsClass(runUuid).catch(() => null);
+    }
+    const applied = await ensureClassCalendarEvent(native ? { ...native, attendees: [email] } : pendingFundedCalendar({
+      courseCode: row.course_code, title, startDate: row.start_date, endDate: row.end_date, email,
+    }));
+    result.eventIds = applied.eventIds?.length ? applied.eventIds : result.eventIds;
+    if (applied.errors || applied.reviews || !applied.eventIds?.length) {
+      result.reason = applied.reasons?.join(', ') || applied.reason || 'Google guest verification pending';
+    } else {
+      result.status = native && adminReady ? 'verified' : 'provisional';
+      result.reason = applied.warnings?.join(', ') || undefined;
+      if (native) {
+        const enriched = await syncExistingCalendarCourseInfo({ courseRunId: native.lmsRunId }).catch(() => null);
+        if (!enriched || enriched.errors || enriched.details.some(detail => result.eventIds.includes(detail.eventId)
+          && detail.meetStatus && /pending|failed|conflict|unverified/.test(detail.meetStatus))
+          || applied.warnings?.some(warning => warning.startsWith('series_meet_'))) {
+          result.status = 'retry';
+          result.reason ||= 'Google Meet verification pending';
+        }
+      }
+    }
+  } catch {
+    result = { ...result, status: 'retry', reason: 'Class or Google Calendar requires reconciliation' };
+  }
+  await pool.query('UPDATE order_intake SET calendar_result=$2::jsonb WHERE id=$1 AND cancelled_at IS NULL', [row.id, JSON.stringify(result)]);
+  report.steps.push(`Calendar: ${result.status}${result.reason ? ` (${result.reason})` : ''}`);
+}
+
+export async function processOrderIntake(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings; calendarOnly?: boolean }): Promise<IntakeStepReport> {
+  if (options.dryRun) return processOrderIntakeLocked(id, options);
+  const result = await withDaLock(pool, `storefront-order:${id}`, () => processOrderIntakeLocked(id, options));
+  if (result) return result;
+  const row = await loadIntake({ id });
+  return { id, orderNumber: row?.order_number ?? null, courseCode: row?.course_code || '', startDate: row?.start_date ?? null,
+    sponsorship: row?.sponsorship || 'unknown', state: row?.state || 'review', steps: ['Another intake worker is processing this order'] };
+}
+
+async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings; calendarOnly?: boolean }): Promise<IntakeStepReport> {
   const dryRun = options.dryRun;
   const settings = options.settings ?? await loadOrderIntakeSettings();
   let row = await loadIntake({ id });
@@ -248,20 +310,21 @@ export async function processOrderIntake(id: string, options: { dryRun: boolean;
   };
 
   if (!orderHandledHere(row.course_code)) return stop('skipped', null);
-  if (row.cancelled_at || ['enrolled', 'cancelled', 'skipped'].includes(row.state)) return report;
+  if (row.cancelled_at || ['cancelled', 'skipped'].includes(row.state)) return report;
   if (!settings.enabled && !dryRun) { report.steps.push('The flow is off: nothing done'); return report; }
 
   // 1. The class.
   if (!row.course_run_uuid) {
     const resolved = await resolveOrderClass(
       { courseCode: row.course_code, startDate: row.start_date, endDate: row.end_date, externalRunId: row.external_run_id },
-      { dryRun, autoCreateRun: settings.autoCreateRun, pendingRequest: row.run_request },
+      { dryRun, autoCreateRun: !options.calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
     );
-    if (resolved.status === 'review') return stop('review', resolved.reason);
-    if (resolved.status === 'waiting') { report.steps.push(resolved.detail); return stop('class_pending', null); }
+    if (resolved.status === 'review') { await syncOrderCalendar(row, report, dryRun); return stop('review', resolved.reason); }
+    if (resolved.status === 'waiting') { await syncOrderCalendar(row, report, dryRun); report.steps.push(resolved.detail); return stop('class_pending', null); }
     if (resolved.status === 'would_import') { report.steps.push(`Would import course run ${resolved.ssgRunId} from TPGateway`); return report; }
     if (resolved.status === 'would_request_run') { report.steps.push(`Would create the course run on TPGateway (${resolved.detail})`); return report; }
     if (resolved.status === 'run_requested') {
+      await syncOrderCalendar(row, report, dryRun);
       report.steps.push(`Course run requested on TPGateway (${resolved.detail})`);
       return stop('class_pending', null, { run_request: JSON.stringify({ jobId: resolved.jobId, requestedAt: new Date().toISOString() }) });
     }
@@ -270,24 +333,14 @@ export async function processOrderIntake(id: string, options: { dryRun: boolean;
     row = { ...row, course_run_uuid: resolved.courseRunUuid };
     if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
   }
+  await syncOrderCalendar(row, report, dryRun);
+  if (options.calendarOnly || row.state === 'enrolled') return report;
   const ctx = await emailContext(row);
   if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
 
   // 2. A self-sponsored registrant joins the class now, so it shows on the Admin Calendar and
   //    its Google event gets them as a guest (one way, no Google notification).
   const formKind = formKindFor(row.sponsorship);
-  if (formKind === 'swda' && row.buyer_email && !row.form_email_sent_at) {
-    if (dryRun) report.steps.push(`Would add ${row.buyer_email} to the class`);
-    else {
-      const run = await getEnrolmentRunContext(ctx.runUuid);
-      if (run) {
-        const joined = await enrolLearner({ fullName: row.buyer_name || row.buyer_email, email: row.buyer_email, run, source: STOREFRONT_ORDER_SOURCE })
-          .catch((e: any) => ({ outcome: `failed: ${e?.message || e}` }));
-        report.steps.push(`Learner on the class: ${joined.outcome}`);
-        triggerClassCalendarSync(ctx.runUuid);
-      }
-    }
-  }
 
   // 3. The form.
   if (!row.form_email_sent_at) {
@@ -356,12 +409,20 @@ export interface OrderIntakeRunReport {
   reviewAlert?: { open: number; sendNow: number; email: string; to: string | null; cc: string[] };
 }
 
+interface OrderIntakeOptions {
+  dryRun?: boolean;
+  orders?: unknown[];
+  pull?: boolean;
+  intakeId?: string;
+  calendarOnly?: boolean;
+}
+
 /**
  * One pass: take in pushed and fed orders, then move every open order forward. A real run holds
  * the flow's lock (orderIntakeLock.ts), so the storefront's order-time call and the Scheduler
  * never work on the same order at once; a preview saves nothing and needs no lock.
  */
-export async function runOrderIntake(options: { dryRun?: boolean; orders?: unknown[]; pull?: boolean; intakeId?: string } = {}): Promise<OrderIntakeRunReport> {
+export async function runOrderIntake(options: OrderIntakeOptions = {}): Promise<OrderIntakeRunReport> {
   if (options.dryRun !== false) return runOrderIntakeUnlocked(options);
   const done = await withOrderIntakeLock(pool, () => runOrderIntakeUnlocked(options));
   if (done) return done;
@@ -373,7 +434,7 @@ export async function runOrderIntake(options: { dryRun?: boolean; orders?: unkno
   };
 }
 
-async function runOrderIntakeUnlocked(options: { dryRun?: boolean; orders?: unknown[]; pull?: boolean; intakeId?: string } = {}): Promise<OrderIntakeRunReport> {
+async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<OrderIntakeRunReport> {
   const dryRun = options.dryRun !== false;
   const settings = await loadOrderIntakeSettings();
   const report: OrderIntakeRunReport = { enabled: settings.enabled, dryRun, feed: 'not read', received: 0, created: 0, processed: 0, orders: [] };
@@ -387,12 +448,14 @@ async function runOrderIntakeUnlocked(options: { dryRun?: boolean; orders?: unkn
 
   const incoming: IncomingOrder[] = [];
   const raw = new Map<number, unknown>();
+  let checkpoint: Awaited<ReturnType<typeof pullStorefrontOrders>>['checkpoint'];
   for (const item of options.orders || []) {
     const order = normaliseIncomingOrder(item);
     if (order) { incoming.push(order); raw.set(order.orderItemId, item); }
   }
-  if (options.pull !== false && !options.intakeId) {
+  if (!options.calendarOnly && options.pull !== false && !options.intakeId) {
     const fed = await pullStorefrontOrders({ dryRun });
+    checkpoint = fed.checkpoint;
     report.feed = fed.detail ? `${fed.status}: ${fed.detail}` : fed.status;
     for (const order of fed.orders) { incoming.push(order); raw.set(order.orderItemId, fed.raw.get(order.orderItemId)); }
   }
@@ -409,7 +472,8 @@ async function runOrderIntakeUnlocked(options: { dryRun?: boolean; orders?: unkn
         id: `new:${order.orderItemId}`, orderNumber: order.orderNumber, courseCode: order.courseCode, startDate: order.startDate,
         sponsorship: order.sponsorship, state: orderHandledHere(order.courseCode) ? 'received' : 'skipped',
         steps: [orderHandledHere(order.courseCode)
-          ? `New order: would be saved, then sent the ${formKindFor(order.sponsorship) === 'company' ? 'company' : 'SWDA'} form`
+          ? options.calendarOnly ? 'New order: would be saved and added to both calendars'
+            : `New order: would be saved, then sent the ${formKindFor(order.sponsorship) === 'company' ? 'company' : 'SWDA'} form`
           : 'Not a funded course: the storefront handles it'],
       });
     }
@@ -418,23 +482,35 @@ async function runOrderIntakeUnlocked(options: { dryRun?: boolean; orders?: unkn
     report.created = saved.created;
     ids = saved.ids;
   }
+  if (!dryRun && checkpoint) {
+    // Only advance after all receipts have been saved. Another successful pull may have advanced it already.
+    await pool.query(`UPDATE order_intake_setting SET feed_cursor=$1::jsonb,updated_at=NOW()
+      WHERE id=1 AND feed_cursor=$2::jsonb`, [checkpoint.next, checkpoint.previous]);
+  }
   if (options.intakeId) ids = [options.intakeId];
-  else {
+  else if (!options.calendarOnly) {
     const open = await pool.query<{ id: string }>(
-      `SELECT id FROM order_intake WHERE state = ANY($1::text[]) AND cancelled_at IS NULL ORDER BY updated_at LIMIT 100`, [OPEN_ORDER_STATES]);
+      `SELECT id FROM order_intake WHERE cancelled_at IS NULL AND (
+        state = ANY($1::text[]) OR (state IN ('review','enrolled') AND start_date >= $2::date
+          AND (calendar_result->>'status' IS DISTINCT FROM 'verified')
+          AND (state='enrolled' OR calendar_result->>'status'='retry'
+            OR (course_run_uuid IS NULL AND calendar_result->>'status'='provisional'))))
+        ORDER BY (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`, [OPEN_ORDER_STATES, sgtToday()]);
     ids = Array.from(new Set([...ids, ...open.rows.map((r) => r.id)]));
   }
   for (const id of ids) {
-    const step = await processOrderIntake(id, { dryRun, settings }).catch((e: any): IntakeStepReport => ({
+    const step = await processOrderIntake(id, { dryRun, settings, calendarOnly: options.calendarOnly }).catch((e: any): IntakeStepReport => ({
       id, orderNumber: null, courseCode: '', startDate: null, sponsorship: 'unknown', state: 'review', steps: [], error: e?.message || String(e),
     }));
     report.orders.push(step);
     report.processed++;
   }
   // Orders that stopped at Needs attention: staff are told by email, each order at most once a day.
-  report.reviewAlert = await alertOrdersInReview({ dryRun })
-    .then((r) => ({ open: r.open, sendNow: r.sendNow, email: r.email, to: r.to, cc: r.cc }))
-    .catch((e: any) => ({ open: 0, sendNow: 0, email: `failed: ${e?.message || e}`, to: null, cc: [] as string[] }));
+  if (!options.calendarOnly) {
+    report.reviewAlert = await alertOrdersInReview({ dryRun })
+      .then((r) => ({ open: r.open, sendNow: r.sendNow, email: r.email, to: r.to, cc: r.cc }))
+      .catch((e: any) => ({ open: 0, sendNow: 0, email: `failed: ${e?.message || e}`, to: null, cc: [] as string[] }));
+  }
   return report;
 }
 

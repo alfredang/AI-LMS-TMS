@@ -1,5 +1,5 @@
 import type { calendar_v3 } from 'googleapis';
-import { addCalendarMeetDescription, stampCalendarDescriptionUpdate, enrichCalendarCourseDescription, readCalendarCourseInfo, descriptionText, type CalendarCourseInfo } from './courseInfoDescription';
+import { addCalendarMeetDescription, stampCalendarDescriptionUpdate, enrichCalendarCourseDescription, pendingRunLabel, readCalendarCourseInfo, descriptionText, type CalendarCourseInfo } from './courseInfoDescription';
 import { eventGoogleMeet, eventNativeGoogleMeet, eventMeetState, type EventMeetResult } from './eventMeet';
 
 export interface CourseInfoRun extends CalendarCourseInfo {
@@ -88,6 +88,9 @@ export function planClassMeet(event: Event, shared: ClassMeet | { creatorId: str
 const eligible = (run: CourseInfoRun) => run.active && /^TGS-\d+$/i.test(run.courseCode || '')
   && (!run.courseRunId || /^\d+$/.test(run.courseRunId));
 function identify(event: Event, runs: CourseInfoRun[], inventory: Event[]): { run?: CourseInfoRun; conflict?: string } {
+  // Only the intake writer has the verified SSG schedule needed to promote this event.
+  if (event.start?.date && event.extendedProperties?.private?.lmsBookingClassKey
+    && pendingRunLabel.test(event.description || '')) return {};
   const date = dateOf(event);
   const fields = readCalendarCourseInfo((event.description || '') + '\n' + (event.location || ''));
   if (fields.mmsClassId.length) return { conflict: 'mms_identity_on_funded_path' };

@@ -1068,6 +1068,22 @@ export async function getSchedulerTasks(): Promise<SchedulerTask[]> {
     return result.rows;
 }
 
+/** Disable the three legacy non-funded MMS jobs in one database operation. */
+export async function disableLegacyMmsNonfundedTasks(): Promise<SchedulerTask[]> {
+    const ids = ['mms_nonfunded_discovery', 'mms_nonfunded_reconcile', 'mms_nonfunded_worker'];
+    await ensureSchedulerTable();
+    await seedDefaults();
+    const { rows } = await pool.query<SchedulerTask>(`
+        UPDATE scheduler_config SET enabled = false, updated_at = NOW()
+        WHERE id = ANY($1::text[]) AND
+          (SELECT COUNT(*) FROM scheduler_config WHERE id = ANY($1::text[])) = $2
+        RETURNING *
+    `, [ids, ids.length]);
+    if (rows.length !== ids.length) throw new Error('The three legacy MMS scheduler jobs could not be found together');
+    rows.forEach(scheduleTask);
+    return rows;
+}
+
 // ── Update a task's schedule ──────────────────────────────────────────────────
 
 export async function updateTaskSchedule(

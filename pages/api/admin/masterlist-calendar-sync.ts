@@ -4,7 +4,7 @@ import { google } from 'googleapis';
 import pool from '../../../lib/db';
 import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
 import { getLocalYMD } from '../../../lib/dateHelpers';
-import { calendarEventOwnedByMms } from '../../../lib/mmsSync/calendarOwnership';
+import { skipMmsEventInMasterList } from '../../../lib/mmsSync/calendarOwnership';
 
 type ClassTabType =
   | 'virtual'
@@ -371,7 +371,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Keep MMS-owned events in the orphan/dedup inventory so historical Master List
     // rows are retained. Skip only their creation; MMS now imports them directly.
     const events = allItems.filter(e => (e.summary || '').trim() && e.status !== 'cancelled');
-    const mmsOwnedEventIds = new Set(events.filter(e => calendarEventOwnedByMms(e.description)).map(e => e.id));
+    const mmsOwnedEventIds = new Set(events.filter(e => skipMmsEventInMasterList(e.description)).map(e => e.id));
 
     if (events.length === 0) {
       return res.status(200).json({ success: true, added: 0, skipped: 0 });

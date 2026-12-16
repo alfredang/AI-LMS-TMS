@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarOwnedCourse, calendarEventOwnedByMms } from '../lib/mmsSync/calendarOwnership';
+import { calendarOwnedCourse, calendarEventOwnedByMms, skipMmsEventInMasterList } from '../lib/mmsSync/calendarOwnership';
 import { buildSnapshot } from '../lib/mmsSync/source';
 import { reconcileMmsRegistrations } from '../lib/mmsSync/reverseRegistration';
 
@@ -37,5 +37,24 @@ test('Calendar ownership prevents snapshot reads and reverse registration writes
     } finally {
         if (previous === undefined) delete process.env.MMS_CALENDAR_OWNED_COURSES;
         else process.env.MMS_CALENDAR_OWNED_COURSES = previous;
+    }
+});
+
+test('the Master List skips new C-course Google events outside the legacy course list', () => {
+    const previousScope = process.env.MMS_CALENDAR_OWNED_COURSES;
+    const previousOverride = process.env.MMS_CALENDAR_HANDLE_NON_WSQ;
+    try {
+        process.env.MMS_CALENDAR_OWNED_COURSES = 'C1063';
+        delete process.env.MMS_CALENDAR_HANDLE_NON_WSQ;
+        assert.equal(skipMmsEventInMasterList('Course Code: C1871\nClass ID (Course Run ID): C004196'), true);
+        assert.equal(skipMmsEventInMasterList('Course Code: TGS-2023036653'), false);
+        process.env.MMS_CALENDAR_HANDLE_NON_WSQ = 'true';
+        assert.equal(skipMmsEventInMasterList('Course Code: C1871'), false);
+        assert.equal(skipMmsEventInMasterList('Course Code: C1063'), true);
+    } finally {
+        if (previousScope === undefined) delete process.env.MMS_CALENDAR_OWNED_COURSES;
+        else process.env.MMS_CALENDAR_OWNED_COURSES = previousScope;
+        if (previousOverride === undefined) delete process.env.MMS_CALENDAR_HANDLE_NON_WSQ;
+        else process.env.MMS_CALENDAR_HANDLE_NON_WSQ = previousOverride;
     }
 });

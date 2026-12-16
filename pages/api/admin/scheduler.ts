@@ -4,6 +4,7 @@ import {
     getSchedulerTasks,
     updateTaskSchedule,
     runTaskNow,
+    disableLegacyMmsNonfundedTasks,
 } from '../../../lib/scheduler/scheduler';
 
 /**
@@ -34,6 +35,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // PUT — Update schedule
     if (req.method === 'PUT') {
+        if (req.body?.action === 'disableLegacyMmsNonfundedTasks') {
+            try {
+                return res.status(200).json({ success: true, tasks: await disableLegacyMmsNonfundedTasks() });
+            } catch {
+                return res.status(500).json({ success: false, error: 'Could not disable the legacy MMS jobs together' });
+            }
+        }
         const { taskId, cron_expression, enabled, email_template, days_in_advance, alert_recipients } = req.body ?? {};
 
         if (!taskId) {

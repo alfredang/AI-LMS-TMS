@@ -4,7 +4,7 @@ import type { BasicSession } from './basicClassCalendar';
 export const calendarCourseTitle = (title: string) => title.normalize('NFKC').trim()
   .replace(/^\*+\s*/, '').replace(/^Day\s+\d+\s*-\s*/i, '')
   .replace(/^\[(?:VIRTUAL|HYBRID|PHYSICAL|EXTERNAL)\]\s*/i, '')
-  .replace(/^WSQ\s*-\s*/i, '').replace(/^\[(?:VIRTUAL|HYBRID|PHYSICAL|EXTERNAL)\]\s*/i, '')
+  .replace(/^(?:(?:WSQ|CASL|IBF)\s*-\s*)+/i, '').replace(/^\[(?:VIRTUAL|HYBRID|PHYSICAL|EXTERNAL)\]\s*/i, '')
   .replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** SSG teaching days only; each Calendar day spans its first to last SSG session. */

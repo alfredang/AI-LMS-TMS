@@ -31,6 +31,7 @@ import { loadOrderIntakeSettings } from '../../../lib/orderIntake/orderIntakeSet
  *       order     optional: one such order
  *       pull      default true: also read the storefront's registration feed
  *       intakeId  optional: move only this saved order forward (retry)
+ *       calendarOnly  optional: repair only the supplied orders or intakeId, with no email or SSG writes
  *
  * GET /api/external/mms-order → the last 50 orders and their state (no personal details
  * beyond the buyer's name and email).
@@ -53,11 +54,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const input = { ...req.query, ...body } as Record<string, unknown>;
     const off = (v: unknown) => v === false || v === 'false' || v === '0';
     const orders = [...(Array.isArray(body.orders) ? body.orders : []), ...(body.order && typeof body.order === 'object' ? [body.order] : [])];
+    const intakeId = typeof input.intakeId === 'string' && input.intakeId.trim() ? input.intakeId.trim() : undefined;
+    const calendarOnly = body.calendarOnly === true;
+    if (calendarOnly && !orders.length && !intakeId) {
+      return res.status(400).json({ success: false, error: 'Supply the orders or intake ID to repair' });
+    }
     const report = await runOrderIntake({
       dryRun: !off(input.dryRun),
       orders,
       pull: !off(input.pull),
-      intakeId: typeof input.intakeId === 'string' && input.intakeId.trim() ? input.intakeId.trim() : undefined,
+      intakeId, calendarOnly,
     });
     return res.status(200).json({ success: true, ...report });
   } catch (err) {

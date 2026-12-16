@@ -168,6 +168,11 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
                WHERE cal_se.course_run_id = ${r}.course_run_id::text AND ${active('cal_se.enrolment_status')})
       OR EXISTS (SELECT 1 FROM ssg_enrolment_record cal_sr
                   WHERE cal_sr.course_run_id = ${r}.course_run_id::text AND ${active('cal_sr.status')})
+      OR EXISTS (SELECT 1 FROM da_application cal_da
+                  WHERE cal_da.course_run_id = ${r}.course_run_id::text
+                    AND NULLIF(TRIM(cal_da.trainee_email),'') IS NOT NULL
+                    AND (LOWER(TRIM(cal_da.application_status)) = 'confirm application'
+                         OR LOWER(TRIM(cal_da.application_status)) LIKE 'confirmed%'))
       OR EXISTS (SELECT 1 FROM enrollment cal_oe
                   WHERE cal_oe.course_run_id = ${r}.id
                     AND cal_oe.raw_data->>'source' = '${STOREFRONT_ORDER_ENROLMENT_SOURCE}'

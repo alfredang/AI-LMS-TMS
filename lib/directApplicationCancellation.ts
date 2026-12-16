@@ -2,10 +2,12 @@ import pool from './db';
 import { withDaLock } from './daAutomationLock';
 import { cleanupDaInvoicesForApplicationId } from './services/daInvoiceCleanup';
 import { removeDaLearnerFromCalendar } from './google-calendar/da-calendar-sync';
+import { removePendingApplicationGuest } from './calendar/applicationCalendar';
 
 interface CancellationDependencies {
   invoices: typeof cleanupDaInvoicesForApplicationId;
   calendar: typeof removeDaLearnerFromCalendar;
+  pendingCalendar?: typeof removePendingApplicationGuest;
 }
 
 /** TPG is authoritative: reconcile locally without sending another cancel request. */
@@ -72,13 +74,28 @@ export async function reconcileDirectApplicationCancellation(
     try {
       // Remove even when an old invite was never stamped locally. If calendar
       // sync is disabled, defer only invitations we know were previously added.
-      if (row.trainee_email && row.course_title && row.course_run_id) {
+      if (row.calendar_pending_event_id && row.trainee_email && row.course_reference_number && !calendarNeeded) {
+        const anotherApplication = await pool.query(`SELECT 1 FROM da_application WHERE id<>$1
+          AND calendar_pending_event_id=$2 AND LOWER(TRIM(trainee_email))=LOWER(TRIM($3))
+          AND (LOWER(TRIM(application_status))='confirm application' OR LOWER(TRIM(application_status)) LIKE 'confirmed%') LIMIT 1`,
+        [id, row.calendar_pending_event_id, row.trainee_email]);
+        const intakeExists = (await pool.query("SELECT to_regclass('public.order_intake') AS present")).rows[0]?.present;
+        const storefront = intakeExists && (await pool.query(`SELECT 1 FROM order_intake WHERE cancelled_at IS NULL
+          AND LOWER(TRIM(buyer_email))=LOWER(TRIM($1)) AND calendar_result->'eventIds' ? $2 LIMIT 1`,
+        [row.trainee_email, row.calendar_pending_event_id])).rowCount;
+        if (!anotherApplication.rowCount && !storefront) {
+          await (dependencies.pendingCalendar ?? removePendingApplicationGuest)(row.calendar_pending_event_id, row.course_reference_number, row.trainee_email);
+        }
+      } else if (row.trainee_email && row.course_title && row.course_run_id) {
         await dependencies.calendar(row.trainee_email, row.course_run_id, row.course_title,
           row.course_start_date, { throwOnError: true, allowDisabled: !calendarNeeded });
       } else if (calendarNeeded) {
         throw new Error('Missing learner email or course details for calendar removal');
       }
       await pool.query('UPDATE da_application SET calendar_added = false WHERE id = $1', [id]);
+      if (row.calendar_pending_event_id) {
+        await pool.query('UPDATE da_application SET calendar_pending_event_id = NULL WHERE id = $1', [id]);
+      }
       await pool.query('UPDATE enrollment SET calendar_added = false WHERE id = ANY($1::uuid[])', [enrollmentIds]);
     } catch (error) { warnings.push(`Calendar: ${error instanceof Error ? error.message : String(error)}`); }
     return { cancelled: warnings.length === 0, warnings };

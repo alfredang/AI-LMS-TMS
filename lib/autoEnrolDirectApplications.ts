@@ -927,6 +927,19 @@ async function processDirectApplicationUnlocked(
     };
   }
 
+  const tpRes = await pool.query(
+    `SELECT auto_generate_qb_invoice, auto_add_learner_to_calendar, auto_send_invoice_email FROM training_provider LIMIT 1`
+  );
+  const autoInvoice: boolean = !!tpRes.rows[0]?.auto_generate_qb_invoice;
+  const autoCalendar: boolean = !!tpRes.rows[0]?.auto_add_learner_to_calendar;
+  const autoSendInvoiceEmail: boolean = !!tpRes.rows[0]?.auto_send_invoice_email;
+
+  if (autoCalendar && row.trainee_email && !row.calendar_added && !options?.forceInvoice) {
+    // The application can join the calendar before TPGateway has the learner's ID.
+    await addDaLearnerToCalendarGuarded(row, appId, applicationId).catch(() => {
+      console.warn(`auto-enrol [${applicationId}] Calendar still needs reconciliation`);
+    });
+  }
   // Everything TPGateway's enrolment needs from the learner is checked, not the NRIC alone (user rule, 2026-12-16).
   const details = daMissingEnrolmentDetails({ ...row, trainee_id: hasIdentifier(row.trainee_id) ? row.trainee_id : '' });
   // No ID always waits; a missing name or email waits only while the learner is not enrolled yet.
@@ -945,13 +958,6 @@ async function processDirectApplicationUnlocked(
       failedStep: 'identity',
     };
   }
-
-  const tpRes = await pool.query(
-    `SELECT auto_generate_qb_invoice, auto_add_learner_to_calendar, auto_send_invoice_email FROM training_provider LIMIT 1`
-  );
-  const autoInvoice: boolean = !!tpRes.rows[0]?.auto_generate_qb_invoice;
-  const autoCalendar: boolean = !!tpRes.rows[0]?.auto_add_learner_to_calendar;
-  const autoSendInvoiceEmail: boolean = !!tpRes.rows[0]?.auto_send_invoice_email;
 
   await updateRow(appId, { auto_enrol_status: 'pending', auto_enrol_error: null });
 

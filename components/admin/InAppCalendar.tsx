@@ -49,6 +49,8 @@ interface ClassDayEvent {
   tpgTrainerName?: string; localTrainerName?: string; localTrainers?: Array<{ name: string; email: string }>;
   taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
   noSessions?: boolean; // run has no scheduled sessions (all-day block on its start date)
+  endDate?: string;
+  provisionalLearners?: { name: string; email: string }[];
 }
 interface DrillSession {
   ssgSessionId?: string; id?: string; sessionNumber?: string | number;
@@ -242,7 +244,7 @@ const InAppCalendar: React.FC = () => {
   const fetchRange = useCallback(async (startIso: string, endIso: string) => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso });
+      const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso, includeProvisional: '1' });
       const res = await fetch(getApiUrl(`/api/admin/classes-by-date?${params}`));
       const data = await res.json();
       setRawEvents(data?.success ? (data.data?.events || []) : []);
@@ -342,10 +344,11 @@ const InAppCalendar: React.FC = () => {
         const t = to24h(r.startTime);
         const te = to24h(r.endTime);
         if (r.noSessions) {
+          const end = r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
           return {
             id: `${r.courseRunUuid}|nosession`,
-            title: classEventTitle(r.courseRunId, r.courseTitle, ' (no sessions)'),
-            start: r.sessionDate, allDay: true,
+            title: classEventTitle(r.courseRunId, r.courseTitle, r.provisionalLearners ? ' (pending SSG schedule)' : ' (no sessions)'),
+            start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
             classNames: ['tms-ev', 'fc-nosession'],
             extendedProps: { kind: 'runDay', ...r, subtitle },
@@ -413,6 +416,12 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
+    if (ev.provisionalLearners) {
+      setPopup({ open: true, type: 'success', title: ev.courseTitle,
+        message: ['Course Run ID: Pending', ...ev.provisionalLearners.map(learner => `${learner.name} · ${learner.email}`)].join('\n'),
+        confirmText: 'Close', cancelText: '' });
+      return;
+    }
     setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
     try {
       const [detRes, sesRes, infoRes] = await Promise.all([

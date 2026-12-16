@@ -19,3 +19,4 @@ ALTER TABLE da_automation_run ADD COLUMN IF NOT EXISTS unchanged INTEGER NOT NUL
 ALTER TABLE da_automation_run ADD COLUMN IF NOT EXISTS cancelled INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE da_automation_run ADD COLUMN IF NOT EXISTS recovery BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE da_automation_run ADD COLUMN IF NOT EXISTS last_update_date DATE;
+ALTER TABLE da_application ADD COLUMN IF NOT EXISTS calendar_pending_event_id TEXT;

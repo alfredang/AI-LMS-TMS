@@ -379,6 +379,20 @@ test('direct application automation (disposable Postgres; no live services)', { 
       await run({ ...dependencies, retrieve: async () => ({ rows: [cancelledRow] }),
         cancel: async () => { assert.fail('successful cancellation must not clean up again'); } });
     });
+    await t.test('cancellation removes the learner from the recorded pending event without a course run ID', async () => {
+      const id = await insert(makeRow('Cancelled'));
+      await db.query(`UPDATE da_application SET course_run_id=NULL,calendar_pending_event_id='fixture-pending',
+        trainee_email='pending@example.test',course_reference_number='TGS-9999999999' WHERE id=$1`, [id]);
+      const calls: string[][] = [];
+      const result = await reconcileDirectApplicationCancellation(id, {
+        invoices: async () => ({ warnings: [] }) as Awaited<ReturnType<typeof cleanupDaInvoicesForApplicationId>>,
+        calendar: async () => assert.fail('No verified run should be needed'),
+        pendingCalendar: async (...args) => { calls.push(args); },
+      });
+      assert.equal(result.cancelled, true);
+      assert.deepEqual(calls, [['fixture-pending', 'TGS-9999999999', 'pending@example.test']]);
+      assert.equal((await db.query('SELECT calendar_pending_event_id FROM da_application WHERE id=$1', [id])).rows[0].calendar_pending_event_id, null);
+    });
     await t.test('native-only cancellation matches the exact learner/run and never every MANUAL enrolment', async () => {
       const row = { ...makeRow('Cancelled', '2020-01-01'), 'Trainee ID': `TEST-${randomUUID()}` };
       const id = await insert(row, 'MANUAL');
