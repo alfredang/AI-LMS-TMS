@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { withOrderIntakeLock } from './orderIntakeLock';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
 import { alertOrdersInReview } from './orderReviewAlert';
@@ -344,6 +345,8 @@ export async function processOrderIntake(id: string, options: { dryRun: boolean;
 export interface OrderIntakeRunReport {
   enabled: boolean;
   dryRun: boolean;
+  /** True when another real run held the lock for the whole wait: nothing was done. */
+  busy?: boolean;
   feed: string;
   received: number;
   created: number;
@@ -353,8 +356,24 @@ export interface OrderIntakeRunReport {
   reviewAlert?: { open: number; sendNow: number; email: string; to: string | null; cc: string[] };
 }
 
-/** One pass: take in pushed and fed orders, then move every open order forward. */
+/**
+ * One pass: take in pushed and fed orders, then move every open order forward. A real run holds
+ * the flow's lock (orderIntakeLock.ts), so the storefront's order-time call and the Scheduler
+ * never work on the same order at once; a preview saves nothing and needs no lock.
+ */
 export async function runOrderIntake(options: { dryRun?: boolean; orders?: unknown[]; pull?: boolean; intakeId?: string } = {}): Promise<OrderIntakeRunReport> {
+  if (options.dryRun !== false) return runOrderIntakeUnlocked(options);
+  const done = await withOrderIntakeLock(pool, () => runOrderIntakeUnlocked(options));
+  if (done) return done;
+  const settings = await loadOrderIntakeSettings();
+  return {
+    enabled: settings.enabled, dryRun: false, busy: true,
+    feed: 'Another run of the order enrolment flow is still in progress: nothing done, call again',
+    received: (options.orders || []).length, created: 0, processed: 0, orders: [],
+  };
+}
+
+async function runOrderIntakeUnlocked(options: { dryRun?: boolean; orders?: unknown[]; pull?: boolean; intakeId?: string } = {}): Promise<OrderIntakeRunReport> {
   const dryRun = options.dryRun !== false;
   const settings = await loadOrderIntakeSettings();
   const report: OrderIntakeRunReport = { enabled: settings.enabled, dryRun, feed: 'not read', received: 0, created: 0, processed: 0, orders: [] };
