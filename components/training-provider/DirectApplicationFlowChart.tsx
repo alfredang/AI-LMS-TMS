@@ -1,4 +1,5 @@
 import { FlowStatusChip } from './SopEmailsPanel';
+import { useConnectorReach } from './useConnectorReach';
 import React, { useEffect, useMemo, useState } from 'react';
 import { DA_ESCALATION_POINTS, splitRecipients, type DaEscalationKind } from '@lib/directApplicationEscalationRule';
 
@@ -159,13 +160,16 @@ function useFlowFacts(): { recipients: { to: string | null; cc: string[] } | nul
 }
 
 
-const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => (
-  <div className="da-flow-connector relative mx-auto flex h-9 w-0.5 justify-center" aria-hidden="true">
+const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => {
+  const reach = useConnectorReach('da');
+  return (
+  <div ref={reach} className="z-[1] da-flow-connector relative mx-auto flex h-9 w-0.5 justify-center" aria-hidden="true">
     <span className={`absolute inset-0 rounded ${lit ? 'da-flow-dash' : 'da-flow-line'}`} />
     {label && <span className="absolute left-2 top-1.5 text-[10px] font-bold uppercase text-success">{label}</span>}
     {lit && <span className="da-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
   </div>
-);
+  );
+};
 
 const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ trail }) => {
   const reduceMotion = useMemo(
@@ -427,7 +431,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
           background-image: repeating-linear-gradient(180deg, rgb(var(--c-primary)) 0 6px, transparent 6px 10px);
           background-size: 100% 20px; animation: daFlowDash 0.6s linear infinite;
         }
-        .da-flow-packet { top: 0; animation: daFlowPacket ${STEP_MS}ms ease-in-out infinite; box-shadow: 0 0 0.5rem rgb(var(--c-primary)); }
+        .da-flow-packet { top: 0; animation: daFlowPacket 1.7s ease-in-out infinite; /* = STEP_MS, written out: an interpolated value loses the duration in the dev build */ box-shadow: 0 0 0.5rem rgb(var(--c-primary)); }
         .da-flow-escalate { animation: daFlowAlert 1.2s ease-in-out infinite; }
         .da-flow-branch-live span:first-child { animation: daFlowDash 0.6s linear infinite; }
         /* From the node's right edge to the end of the column, plus the grid gap (0.75rem). Boxes are at most 28rem wide. */
@@ -441,7 +445,8 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
           50% { box-shadow: 0 0 0 0.45rem rgb(var(--c-primary) / 0); }
         }
         @keyframes daFlowDash { to { background-position: 0 20px; } }
-        @keyframes daFlowPacket { 0% { top: 0; opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% - 0.6rem); opacity: 0.2; } }
+        /* The dot travels the whole line: the connector plus the spine of a decision row on either side (useConnectorReach). */
+        @keyframes daFlowPacket { 0% { top: calc(0px - var(--flow-before, 0px)); opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% + var(--flow-after, 0px) - 0.6rem); opacity: 0.2; } }
         @keyframes daFlowAlert {
           0%, 100% { box-shadow: 0 0 0 0 rgb(var(--c-danger) / 0.4); }
           50% { box-shadow: 0 0 0 0.4rem rgb(var(--c-danger) / 0); }

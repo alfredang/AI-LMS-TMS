@@ -1,3 +1,4 @@
+import { useConnectorReach } from './useConnectorReach';
 import React, { useEffect, useMemo, useState } from 'react';
 
 /**
@@ -117,13 +118,16 @@ function useLists(): Lists | null {
   return value;
 }
 
-const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => (
-  <div className="relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden="true">
+const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => {
+  const reach = useConnectorReach('oe');
+  return (
+  <div ref={reach} className="z-[1] relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden="true">
     <span className={`absolute inset-0 rounded ${lit ? 'oe-flow-dash' : 'oe-flow-line'}`} />
     {label && <span className="absolute left-2 top-1 text-[10px] font-bold uppercase text-success">{label}</span>}
     {lit && <span className="oe-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
   </div>
-);
+  );
+};
 
 const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'active'; dim?: boolean; onClick: () => void }> = ({ node, state, dim, onClick }) => {
   const lit = state !== 'idle';
@@ -355,13 +359,14 @@ const OrderEnrolmentFlowChart: React.FC<{ lead?: React.ReactNode; trail?: React.
           background-image: repeating-linear-gradient(180deg, rgb(var(--c-primary)) 0 6px, transparent 6px 10px);
           background-size: 100% 20px; animation: oeFlowDash 0.6s linear infinite;
         }
-        .oe-flow-packet { top: 0; animation: oeFlowPacket ${STEP_MS}ms ease-in-out infinite; box-shadow: 0 0 0.5rem rgb(var(--c-primary)); }
+        .oe-flow-packet { top: 0; animation: oeFlowPacket 1.7s ease-in-out infinite; /* = STEP_MS, written out: an interpolated value loses the duration in the dev build */ box-shadow: 0 0 0.5rem rgb(var(--c-primary)); }
         @keyframes oeFlowPulse {
           0%, 100% { box-shadow: 0 0 0 0 rgb(var(--c-primary) / 0.45); }
           50% { box-shadow: 0 0 0 0.45rem rgb(var(--c-primary) / 0); }
         }
         @keyframes oeFlowDash { to { background-position: 0 20px; } }
-        @keyframes oeFlowPacket { 0% { top: 0; opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% - 0.6rem); opacity: 0.2; } }
+        /* The dot travels the whole line: the connector plus the spine of a decision row on either side (useConnectorReach). */
+        @keyframes oeFlowPacket { 0% { top: calc(0px - var(--flow-before, 0px)); opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% + var(--flow-after, 0px) - 0.6rem); opacity: 0.2; } }
         @media (prefers-reduced-motion: reduce) {
           .oe-flow-active, .oe-flow-diamond-active, .oe-flow-dash, .oe-flow-packet, .oe-flow-side-live { animation: none; }
         }
