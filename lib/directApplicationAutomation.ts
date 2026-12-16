@@ -209,6 +209,15 @@ export async function runScheduledDirectApplicationAutomation() {
   } catch (error) {
     console.error('[da-invoice-ids] failed:', error instanceof Error ? error.message : error);
   }
+  // The learner gets their invoice and Finance the grant and SkillsFuture Credit invoices, once the
+  // enrolment ID, grant ID and claim ID are checked (lib/directApplicationInvoiceEmailRule.ts; off = nothing).
+  try {
+    const { sendDaInvoiceEmails } = await import('./directApplicationInvoiceEmail');
+    const mails = await sendDaInvoiceEmails({ dryRun: false });
+    if (mails.sent || mails.failed) console.log(`[da-invoice-email] sent ${mails.sent}, failed ${mails.failed}, waiting ${mails.waiting}`);
+  } catch (error) {
+    console.error('[da-invoice-email] failed:', error instanceof Error ? error.message : error);
+  }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');

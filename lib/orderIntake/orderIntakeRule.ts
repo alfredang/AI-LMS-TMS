@@ -307,16 +307,18 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 // ── Emails ────────────────────────────────────────────────────────────────────────────────
 
 export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_review_alert'
-  | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance' | 'workflow_stopped';
+  | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
+  | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
   swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_review_alert: 'order',
-  da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da', workflow_stopped: 'all',
+  da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
+  da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'workflow_stopped'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -327,6 +329,8 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
   da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
   da_cancellation_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  da_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
+  da_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
 };
 
@@ -379,6 +383,16 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'When a Direct Application with QuickBooks invoices is cancelled (on TPGateway or by staff): once the invoices are removed, and again if one could not be removed',
   },
+  da_invoice_learner: {
+    title: 'Invoice to the learner',
+    sentTo: 'The learner, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'After each Fetch & Enrol run, once per invoice: when the application has its SSG enrolment ID, its QuickBooks invoice and, if it uses SkillsFuture Credit, the claim ID. The invoice PDF is attached',
+  },
+  da_invoice_finance: {
+    title: 'Grant and SkillsFuture Credit invoices to Finance',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
+    when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
+  },
   workflow_stopped: {
     title: 'Workflow stopped alert (every SOP workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
@@ -395,6 +409,8 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   da_flow_stopped: ['REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_cancellation_finance: ['SUMMARY', 'APPLICATION_ID', 'LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  da_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
 };
 
@@ -525,6 +541,35 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     to: '',
     cc: '',
   },
+  da_invoice_learner: {
+    subject: 'Your invoice {INVOICE_NUMBER}: {COURSE_TITLE}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you for enrolling in <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}. Your enrolment with SkillsFuture Singapore is confirmed, and your invoice is attached.</p>',
+      '{INVOICE_DETAILS}',
+      '<p style="margin-top:14px;"><strong>{PAYMENT_NOTE}</strong></p>',
+      '<p>If anything on the invoice is not right, reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  da_invoice_finance: {
+    subject: 'Grant and SkillsFuture Credit invoices: {LEARNER_NAME}, run {COURSE_RUN_ID}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>The TMS enrolled a Direct Application learner on SSG and made the invoices below in QuickBooks. They are attached.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Application ID:</strong> {APPLICATION_ID}<br><strong>SSG enrolment ID:</strong> {ENROLMENT_ID}<br><strong>Learner invoice:</strong> {LEARNER_INVOICE_NUMBER}, net fee {NET_FEE}, emailed to the learner<br><strong>Learner payment:</strong> {PAYMENT_NOTE}</p>',
+      '{ITEMS}',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once per invoice, when a Direct Application has its SSG enrolment ID, grant ID and SkillsFuture Credit claim ID.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
   workflow_stopped: {
     subject: 'Workflow STOPPED: {WORKFLOW}',
     body: [
@@ -547,7 +592,7 @@ export const escapeHtml = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Variables whose value is HTML the TMS built itself; every other value is escaped. */
-const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'FORM_QR', 'ITEMS']);
+const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS']);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */
 export function renderOrderEmail(template: Pick<OrderEmailTemplate, 'subject' | 'body'>, vars: Record<string, string>): { subject: string; html: string } {

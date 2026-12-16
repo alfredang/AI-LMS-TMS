@@ -6,7 +6,8 @@ import { enrollableDaStatusSql } from './da-status';
 import { daIdFormStatusByApplication } from './directApplicationIdentityRequest';
 import { daIdFormEscalationNote } from './directApplicationIdentityRule';
 import { loadTrainingProviderEmailConfig, sendGmail } from './trainerInvitationSender';
-import { loadOrderEmailTemplates } from './orderIntake/orderIntakeSettings';
+import { loadOrderEmailTemplates, loadOrderIntakeSettings } from './orderIntake/orderIntakeSettings';
+import { DA_CLAIM_WAIT_DAYS } from './directApplicationInvoiceEmailRule';
 import { splitAddresses } from './orderIntake/orderIntakeRule';
 import { getTrainingPartnerIdentifiers } from './trainingPartnerIdentifiers';
 import type { DaAutomationRun } from './directApplicationAutomation';
@@ -47,6 +48,7 @@ export async function loadOpenDaEscalations(): Promise<DaEscalationItem[]> {
     `SELECT COALESCE(auto_add_learner_to_calendar, false) AS cal, COALESCE(sync_google_calendar, false) AS gcal FROM training_provider LIMIT 1`,
   ).catch(() => ({ rows: [] as { cal: boolean; gcal: boolean }[] }))).rows[0];
   const calendarExpected = !!(tp?.cal && tp?.gcal);
+  const invoiceEmailOn = await loadOrderIntakeSettings().then((x) => x.daInvoiceEmailEnabled).catch(() => false);
   const { rows } = await pool.query<{
     kind: DaEscalationKind; application_id: string; trainee_name: string | null; course_title: string | null;
     course_run_id: string | null; start: string | null; detail: string | null;
@@ -79,11 +81,18 @@ export async function loadOpenDaEscalations(): Promise<DaEscalationItem[]> {
     SELECT 'later_step_failed', application_id, trainee_name, course_title, course_run_id, course_start_date::text, auto_enrol_error
       FROM active WHERE auto_enrol_status = 'failed' AND enrolled
     UNION ALL
+    -- The learner's invoice email waits for the claim ID (lib/directApplicationInvoiceEmailRule.ts).
+    SELECT 'claim_id_waiting', application_id, trainee_name, course_title, course_run_id, course_start_date::text,
+           'Invoice ' || COALESCE(NULLIF(TRIM(invoice_doc_number), ''), TRIM(invoice_id)) || ', SkillsFuture Credit $' || skillsfuture_credit::text || ', no claim ID yet'
+      FROM active WHERE $2::boolean AND enrolled AND invoice_id ~ '^\\s*[0-9]+\\s*$'
+       AND COALESCE(skillsfuture_credit, 0) > 0 AND NULLIF(TRIM(COALESCE(skillsfuture_credit_claim_id, '')), '') IS NULL
+       AND created_at < NOW() - INTERVAL '${DA_CLAIM_WAIT_DAYS} days'
+    UNION ALL
     SELECT 'cancellation_cleanup', da.application_id, da.trainee_name, da.course_title, da.course_run_id, da.course_start_date::text, s.cancellation_error
       FROM da_application da JOIN da_application_source_sync s USING (application_id)
      WHERE s.cancellation_pending AND NULLIF(TRIM(s.cancellation_error), '') IS NOT NULL
        AND da.course_start_date >= ${SG_TODAY}
-     ORDER BY 6, 2`, [calendarExpected]);
+     ORDER BY 6, 2`, [calendarExpected, invoiceEmailOn]);
   // "No NRIC / ID": say whether the learner was already emailed the SWDA form.
   const forms = rows.some((r) => r.kind === 'missing_id') ? await daIdFormStatusByApplication() : null;
   return rows.map((r) => {

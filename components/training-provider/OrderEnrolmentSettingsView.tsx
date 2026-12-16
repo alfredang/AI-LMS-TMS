@@ -9,7 +9,7 @@ import { renderOrderEmail, type OrderEmailKey } from '@lib/orderIntake/orderInta
  * The flow itself is drawn in SOP → Admin → Website Order to SWDA Enrolment.
  */
 interface Template { subject: string; body: string; to: string; cc: string; saved: boolean }
-interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; daInvoiceIdSyncEnabled?: boolean }
+interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; daInvoiceEmailEnabled?: boolean; daInvoiceEmailFrom?: string | null; daInvoiceIdSyncEnabled?: boolean }
 interface Order {
   id: string; order_number: string | null; course_code: string; course_title: string | null; start_date: string | null;
   sponsorship: 'self' | 'company' | 'unknown'; buyer_name: string | null; buyer_email: string | null; quantity: number;
@@ -29,7 +29,7 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'workflow_stopped'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
@@ -37,7 +37,8 @@ const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
 ];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
   swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_review_alert: 'Needs Attention Alert',
-  da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
+  da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
+  da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },
@@ -54,6 +55,13 @@ const SPONSOR: Record<Order['sponsorship'], string> = { self: 'Self', company: '
 const FINANCE_SAMPLE: Record<string, string> = {
   SUMMARY: '2 invoices cancelled in QuickBooks',
   ITEMS: '<p><em>[A table of the invoices: which invoice, its number, and Cancelled or Not cancelled with the reason]</em></p>',
+};
+const INVOICE_SAMPLE: Record<string, string> = {
+  INVOICE_NUMBER: 'TC26-1216-050178', ENROLMENT_ID: 'ENR-2612-050178', GRANT_ID: 'GRN-2612-086128', SFC_CLAIM_ID: '2005163226',
+  NET_FEE: '$0.00', LEARNER_INVOICE_NUMBER: 'TC26-1216-050178', APPLICATION_ID: 'CA-2612-001400',
+  PAYMENT_NOTE: 'Net fee of $312.00 paid on TPGateway. No further payment is needed.',
+  INVOICE_DETAILS: '<p><em>[A table: invoice number, SSG enrolment ID, grant ID, SkillsFuture Credit claim ID, course fee, GST, funding, SkillsFuture Credit and the net fee payable]</em></p>',
+  ITEMS: '<p><em>[A table of the attached invoices: grant invoice and SkillsFuture Credit invoice, with number, SSG reference and amount]</em></p>',
 };
 const REVIEW_SAMPLE: Record<string, string> = {
   SUMMARY: '2 orders stopped', OPEN_COUNT: '2', ORDERS_LINK: '#',
@@ -124,7 +132,8 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   }
   const t = draft[tab];
   const setT = (field: keyof Template, value: string) => setDraft({ ...draft, [tab]: { ...t, [field]: value } });
-  const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE } : SAMPLE);
+  const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE }
+    : tab === 'da_invoice_learner' || tab === 'da_invoice_finance' ? { ...SAMPLE, ...INVOICE_SAMPLE } : SAMPLE);
   const staff = data.staffKeys.includes(tab);
   const daAlert = staff && data.groups[tab] !== 'order';
 
@@ -173,6 +182,9 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <Toggle label="Add the SkillsFuture claim ID to an issued Direct Application invoice in QuickBooks" disabled={busy}
             hint="The enrolment ID and grant reference are on the invoice when it is made. When TPGateway gives the SkillsFuture Credit claim ID later, it is added as one line to the invoice's SkillsFuture line after each Fetch & Enrol run. No amount changes, no other wording changes, and the learner is not emailed again. Applications of the last 30 days only. Off: an issued invoice is left as it is."
             checked={!!data.settings.daInvoiceIdSyncEnabled} onChange={(v) => send('PUT', { settings: { daInvoiceIdSyncEnabled: v } }, 'Saved.')} />
+          <Toggle label="Email Direct Application invoices to the learner and the Finance team" disabled={busy}
+            hint={`After each Fetch & Enrol run, once per invoice. The learner gets their QuickBooks invoice (PDF) with the SSG enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee, Cc the Finance team; an invoice whose net fee was paid on TPGateway says so. The Finance team gets one email with the grant invoice and the SkillsFuture Credit invoice. An application that uses SkillsFuture Credit waits for its claim ID; one that does not is sent without it. Applications saved before the switch was first turned on are never emailed${data.settings.daInvoiceEmailFrom ? ` (on since ${data.settings.daInvoiceEmailFrom})` : ''}. While on, QuickBooks does not email the invoice itself.`}
+            checked={!!data.settings.daInvoiceEmailEnabled} onChange={(v) => send('PUT', { settings: { daInvoiceEmailEnabled: v } }, 'Saved.')} />
           <div>
             <label htmlFor="oe-folder" className="mb-1 block text-sm font-semibold text-on-surface">Google Drive folder for supporting documents</label>
             <div className="flex flex-wrap gap-2">

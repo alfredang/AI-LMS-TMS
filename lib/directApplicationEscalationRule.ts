@@ -28,6 +28,7 @@ export type DaEscalationKind =
   | 'class_missing'
   | 'not_on_calendar'
   | 'later_step_failed'
+  | 'claim_id_waiting'
   | 'cancellation_cleanup';
 
 /** The decision points, in the order the flow reaches them. Shown in the email and the Workflow Guide. */
@@ -66,6 +67,11 @@ export const DA_ESCALATION_POINTS: Record<DaEscalationKind, { decision: string; 
     decision: 'Did the invoice and billing steps finish?',
     title: 'Enrolled, but an invoice or billing step failed',
     action: 'Read the error (for example a QuickBooks item that does not exist), fix it in QuickBooks or Finance, then generate the invoice from Consolidated Finance.',
+  },
+  claim_id_waiting: {
+    decision: 'Has TPGateway given the SkillsFuture Credit claim ID?',
+    title: 'Invoice not emailed: SkillsFuture Credit claim ID still missing after 3 days',
+    action: 'The learner\'s invoice email waits for the claim ID. Ask the learner to submit the SkillsFuture Credit claim on MySkillsFuture, or enter the claim ID on the application in Direct Applications; the invoice is emailed at the next run. If the learner is not using SkillsFuture Credit after all, clear the SkillsFuture Credit amount on the application.',
   },
   cancellation_cleanup: {
     decision: 'Did the TMS clean up a TPGateway cancellation?',

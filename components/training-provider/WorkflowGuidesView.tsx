@@ -385,7 +385,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Direct Application Workflow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoice (net fee, SkillsFuture claim ID and amount) emailed to the learner, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
+    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → enrolment ID, grant ID and SkillsFuture claim ID checked → learner invoice emailed to the learner (Cc Finance team), grant and SkillsFuture Credit invoices emailed to the Finance team, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
     flowChart: 'direct-application',
     updated: '16 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
@@ -407,6 +407,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/admin/auto-enrol-direct-applications', description: 'Retry the enrolment pipeline for selected applications' },
       { method: 'POST', url: '/api/admin/upload-da-applications', description: 'Manual alternative: upload the TPGateway Direct Application Excel' },
       { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Add one learner to the class\'s Google Calendar event' },
+      { method: 'POST', url: '/api/external/da-invoice-emails', description: 'Invoice emails to the learner and the Finance team (x-api-key; dryRun default true, applicationId, previewTo)' },
       { method: 'POST', url: '/api/external/da-escalation', description: 'Preview the escalation email (x-api-key; dryRun default true, previewTo)' },
       { method: 'POST', url: '/api/external/da-flow-status', description: 'Hourly flow status check (x-api-key; dryRun default true, previewTo): emails the admin when the flow is Stopped' },
       { method: 'POST', url: '/api/external/da-identity-forms', description: 'Email the SWDA form to learners whose application has no NRIC / ID (x-api-key; dryRun default true, applicationId)' },

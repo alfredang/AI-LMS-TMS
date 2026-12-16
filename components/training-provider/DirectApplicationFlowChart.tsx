@@ -90,7 +90,8 @@ const FLOW: FlowNode[] = [
     'Grant ID from the SSG grant search',
     'SkillsFuture Credit claim ID, once TPGateway gives it (read again at every pull)',
     'The QuickBooks invoice made further down carries these IDs',
-    'A claim ID that arrives after the invoice was issued is added to that invoice in QuickBooks at the next run (switch in Order Enrolment Emails; no amount changes)',
+    'A claim ID that arrives after the invoice was made is added to that invoice in QuickBooks before it is emailed (no amount changes)',
+    'TPGateway\'s payment status (Paid or Pending) is read at every pull too',
   ] },
   { kind: 'process', system: 'Admin Calendar', title: 'Find the class', lines: [
     'The class is looked up in the TMS by the application\'s course run ID',
@@ -117,16 +118,37 @@ const FLOW: FlowNode[] = [
     'Needs Auto-add learner to calendar and Sync Google Calendar on',
   ] },
   { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
-  { kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoice', lines: [
-    'When Auto QuickBooks invoice is on: one tax invoice for the net fee = course fee, less SSG funding, less SkillsFuture Credit, plus GST',
-    'The SkillsFuture Credit line shows the claim amount, the Application ID and, when TPGateway has given it, the SkillsFuture Claim ID',
-    'Grant and SFC invoices to SSG are made beside it (staff only, never emailed)',
-    'PDF to Google Drive, row in Billing History',
-    'Emailed by QuickBooks to the learner, Cc the invoice Cc list, only when Auto-send invoice email is on',
+  { kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
+    'When Auto QuickBooks invoice is on, three invoices are made, in the current format and numbering',
+    'Learner invoice: the net fee = course fee, less SSG funding, less SkillsFuture Credit, plus GST; its lines carry the grant ID, the Application ID and the SkillsFuture Claim ID',
+    'SWDA grant invoice and SkillsFuture Credit invoice to SSG, each referring to the learner invoice number',
+    'PDFs to Google Drive, row in Billing History',
   ] },
-  { kind: 'decision', system: 'QuickBooks', title: 'Invoice done?', escalate: 'later_step_failed' },
+  { kind: 'decision', system: 'QuickBooks', title: 'Invoices done?', escalate: 'later_step_failed' },
+  { kind: 'process', system: 'TMS', title: 'Check the IDs before emailing', lines: [
+    'Enrolment ID: SSG has given ENR-…',
+    'Grant ID: on the learner invoice',
+    'SkillsFuture Credit claim ID: needed only when the application uses SkillsFuture Credit',
+    'No SkillsFuture Credit on the application (for example the learner has used theirs up): the claim ID is skipped and the invoice goes out without it',
+  ] },
+  { kind: 'decision', system: 'TPGateway', title: 'Claim ID in, if SkillsFuture Credit is used?', escalate: 'claim_id_waiting', auto: {
+    title: 'The invoice email waits for the claim ID',
+    lines: [
+      'TPGateway is read again at every pull (4 times a day)',
+      'When the claim ID arrives it is added to the learner invoice in QuickBooks, and the emails below go out at that run',
+      'Nobody is emailed an incomplete invoice',
+    ],
+    then: 'No claim ID 3 days after the application was saved',
+  } },
+  { kind: 'process', system: 'TMS', title: 'Email the invoices', lines: [
+    '✉ To the learner: the learner invoice (PDF) with the invoice number, enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee. Cc the Finance team (Company Setting → Teams)',
+    'Net fee paid on TPGateway: the invoice and the email say "Net fee paid on TPGateway", and no further payment is asked for',
+    '✉ To the Finance team: one email with the SWDA grant invoice and the SkillsFuture Credit invoice (PDFs)',
+    'Each invoice is emailed once; applications saved before the switch was turned on are never emailed',
+    'Switch and wording: Training Provider → Order Enrolment Emails (Invoice to Learner, Grant and SFC Invoices to Finance)',
+  ] },
   { kind: 'end', system: 'TMS', title: 'Done', lines: [
-    'Direct Applications shows ENROL, CAL and invoice',
+    'Direct Applications shows ENROL, CAL, invoice and EMAIL',
     'Run report on Retrieve Direct Application',
   ] },
 ];

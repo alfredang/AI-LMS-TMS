@@ -21,15 +21,20 @@ export interface OrderIntakeSettings {
   daIdFormEnabled: boolean;
   /** Add the SkillsFuture claim ID to an issued Direct Application invoice in QuickBooks when it arrives later. */
   daInvoiceIdSyncEnabled: boolean;
+  /** Email the learner their invoice and Finance the grant and SkillsFuture Credit invoices (lib/directApplicationInvoiceEmailRule.ts). */
+  daInvoiceEmailEnabled: boolean;
+  /** YYYY-MM-DD (SGT), set when the switch is first turned on: applications saved before it are never emailed. */
+  daInvoiceEmailFrom: string | null;
 }
 
 export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert',
-  'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'workflow_stopped'];
+  'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped'];
 
 export async function loadOrderIntakeSettings(): Promise<OrderIntakeSettings> {
   await ensureOrderIntakeSchema();
   const row = (await pool.query(
-    `SELECT enabled, auto_enrol, auto_create_run, drive_parent_folder_id, da_id_form_enabled, da_invoice_id_sync_enabled FROM order_intake_setting WHERE id = 1`,
+    `SELECT enabled, auto_enrol, auto_create_run, drive_parent_folder_id, da_id_form_enabled, da_invoice_id_sync_enabled,
+            da_invoice_email_enabled, da_invoice_email_from::text AS da_invoice_email_from FROM order_intake_setting WHERE id = 1`,
   )).rows[0];
   return {
     enabled: row?.enabled === true,
@@ -38,6 +43,8 @@ export async function loadOrderIntakeSettings(): Promise<OrderIntakeSettings> {
     driveParentFolderId: String(row?.drive_parent_folder_id || process.env.WSQ_SUPPORTING_DOCS_PARENT_FOLDER_ID || '').trim(),
     daIdFormEnabled: row?.da_id_form_enabled === true,
     daInvoiceIdSyncEnabled: row?.da_invoice_id_sync_enabled === true,
+    daInvoiceEmailEnabled: row?.da_invoice_email_enabled === true,
+    daInvoiceEmailFrom: row?.da_invoice_email_from || null,
   };
 }
 
@@ -60,6 +67,10 @@ export async function saveOrderIntakeSettings(input: Partial<OrderIntakeSettings
             drive_parent_folder_id = CASE WHEN $4::text IS NULL THEN drive_parent_folder_id ELSE NULLIF($4, '') END,
             da_id_form_enabled = COALESCE($5, da_id_form_enabled),
             da_invoice_id_sync_enabled = COALESCE($6, da_invoice_id_sync_enabled),
+            da_invoice_email_enabled = COALESCE($7, da_invoice_email_enabled),
+            -- The day the invoice emails were first switched on: older applications are never emailed.
+            da_invoice_email_from = CASE WHEN $7::boolean IS TRUE AND da_invoice_email_from IS NULL
+                                         THEN (NOW() AT TIME ZONE 'Asia/Singapore')::date ELSE da_invoice_email_from END,
             updated_at = NOW()
       WHERE id = 1`,
     [
@@ -69,6 +80,7 @@ export async function saveOrderIntakeSettings(input: Partial<OrderIntakeSettings
       typeof input.driveParentFolderId === 'string' ? input.driveParentFolderId : null,
       typeof input.daIdFormEnabled === 'boolean' ? input.daIdFormEnabled : null,
       typeof input.daInvoiceIdSyncEnabled === 'boolean' ? input.daInvoiceIdSyncEnabled : null,
+      typeof input.daInvoiceEmailEnabled === 'boolean' ? input.daInvoiceEmailEnabled : null,
     ],
   );
   return loadOrderIntakeSettings();

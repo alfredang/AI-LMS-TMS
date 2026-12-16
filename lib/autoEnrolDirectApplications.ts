@@ -1685,7 +1685,12 @@ async function processDirectApplicationUnlocked(
   // UPDATE matches 0 rows and the EMAIL column in the DA admin view stays
   // greyed out even though QBO did deliver the email.
   if (row.trainee_email && invoiceId) {
+    // While the TMS emails the invoice itself (lib/directApplicationInvoiceEmailRule.ts: once the claim ID
+    // is checked, Cc the Finance team), QuickBooks must not send a second copy.
+    const tmsEmailsInvoice = await import('./orderIntake/orderIntakeSettings')
+      .then((m) => m.loadOrderIntakeSettings()).then((s) => s.daInvoiceEmailEnabled).catch(() => false);
     const shouldSend =
+      !tmsEmailsInvoice &&
       !options?.suppressInvoiceEmail &&
       autoSendInvoiceEmail &&
       (options?.sendInvoiceEmail || shouldSendQboInvoiceEmailFromQuickBooks());
@@ -1707,7 +1712,9 @@ async function processDirectApplicationUnlocked(
         );
       }
     } else {
-      const reason = options?.suppressInvoiceEmail
+      const reason = tmsEmailsInvoice
+        ? '(the TMS emails it after the run: Order Enrolment Emails → Invoice to Learner)'
+        : options?.suppressInvoiceEmail
         ? '(suppressed for manual generate / cron sweep)'
         : !autoSendInvoiceEmail
           ? '(auto_send_invoice_email toggle is OFF in DA admin view)'

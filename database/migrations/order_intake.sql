@@ -110,6 +110,21 @@ CREATE TABLE IF NOT EXISTS da_invoice_id_sync (
   PRIMARY KEY (application_id, claim_id, invoice_id)
 );
 
+-- Direct Application invoice emails (lib/directApplicationInvoiceEmailRule.ts): the learner gets their
+-- invoice, Finance gets the grant and SkillsFuture Credit invoices in one email. Tenant opt-in.
+-- da_invoice_email_from is the day the switch was first turned on: older applications are never emailed.
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS da_invoice_email_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS da_invoice_email_from DATE;
+CREATE TABLE IF NOT EXISTS da_invoice_email_log (
+  application_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  sent_to TEXT,
+  cc TEXT,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (application_id, kind, invoice_id)
+);
+
 -- One row per Direct Application whose learner was asked for their NRIC / ID through the SWDA form.
 CREATE TABLE IF NOT EXISTS da_identity_request (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
