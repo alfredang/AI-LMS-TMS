@@ -11,14 +11,12 @@
  * target day is visible, and a coloured hint shows "release outside to cancel"; dropping
  * outside a cell cancels and re-shows the modal. Click a session = cancel it (guarded).
  *
- * All writes route through useSessionReschedule (SSG + opt-in calendar sync + notify).
+ * All writes route through useSessionReschedule (SSG + opt-in calendar sync).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
-import listPlugin from '@fullcalendar/list';
-import multiMonthPlugin from '@fullcalendar/multimonth';
 import interactionPlugin, { Draggable } from '@fullcalendar/interaction';
 import { HelpTip } from '@components/ui/HelpTip';
 import type { EventClickArg, EventInput, DatesSetArg } from '@fullcalendar/core';
@@ -183,10 +181,15 @@ const InAppCalendar: React.FC = () => {
   const [dragging, setDragging] = useState(false);
   // Page-level "parent" defaults — each reschedule/cancel step inherits these but
   // can override them in its confirmation. Sync defaults ON so the TMS Calendar
-  // stays the control point without admins remembering to tick it; Notify stays
-  // OFF by default since it sends real emails and should be a deliberate choice.
+  // stays the control point without admins remembering to tick it. The page-level
+  // "Notify attendees" default was removed (user request, 2026-12-16): no email is
+  // prepared unless the admin asks for one inside a confirmation.
   const [syncCalendar, setSyncCalendar] = useState(true);
-  const [notifyAttendees, setNotifyAttendees] = useState(false);
+  const notifyAttendees = false;
+  // This admin's signed calendar feed (lib/calendar/calendarFeedRule.ts), behind the
+  // add-to-calendar buttons; null = not available (no server secret) → buttons hidden.
+  const [feedUrl, setFeedUrl] = useState<string | null>(null);
+  const [feedCopied, setFeedCopied] = useState(false);
   const [moveTarget, setMoveTarget] = useState<{ id: string; courseRunId: string; courseTitle: string; courseCode: string } | null>(null);
   // A translucent "where it's trying to go" preview shown while a reschedule is pending
   // (through the confirmation modals). The original event stays put until applied.
@@ -213,7 +216,30 @@ const InAppCalendar: React.FC = () => {
     })();
   }, []);
 
-  const fetchRange = useCallback(async (startIso: string, endIso: string, checkCalendar = true) => {
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(getApiUrl('/api/calendar/feed-link'));
+        const d = await res.json();
+        if (d?.success && d.path) setFeedUrl(new URL(d.path, window.location.origin).toString());
+      } catch { /* non-fatal: the buttons stay hidden */ }
+    })();
+  }, []);
+
+  const copyFeedUrl = useCallback(async () => {
+    if (!feedUrl) return;
+    try {
+      await navigator.clipboard.writeText(feedUrl);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = feedUrl; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
+    }
+    setFeedCopied(true);
+    setTimeout(() => setFeedCopied(false), 1800);
+  }, [feedUrl]);
+
+  const fetchRange = useCallback(async (startIso: string, endIso: string) => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso });
@@ -224,8 +250,6 @@ const InAppCalendar: React.FC = () => {
     // Google-Calendar match for the same range — fire-and-forget so the grid never
     // waits on Google; a stale response (fast month-hopping) is dropped via seq.
     const seq = ++gcalReqSeq.current;
-    // Year view: no Google check for a whole year of classes (the badge is per month).
-    if (!checkCalendar) { setGcalMatches(null); return; }
     fetch(getApiUrl(`/api/admin/calendar-match?start=${startIso}&end=${endIso}`))
       .then((r) => r.json())
       .then((d) => { if (seq === gcalReqSeq.current) setGcalMatches(d?.success && d?.calendarChecked ? (d.matches || {}) : null); })
@@ -240,7 +264,7 @@ const InAppCalendar: React.FC = () => {
     setViewYM({ y: cur.getFullYear(), m: cur.getMonth() });
     setCalTitle(arg.view.title);
     setCalView(viewKeyOf(arg.view.type));
-    void fetchRange(start, end, arg.view.type !== 'multiMonthYear');
+    void fetchRange(start, end);
   }, [fetchRange]);
 
   // A WSQ/IBF run-day the calendar sweep checked and found NO Google event for.
@@ -875,11 +899,6 @@ const InAppCalendar: React.FC = () => {
               title="Default for each reschedule/cancel. When on, changes also update the matching Google Calendar event. You can change this for each action.">
               <input type="checkbox" checked={syncCalendar} onChange={(e) => setSyncCalendar(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary" /> Sync Google Calendar
             </label>
-            <label
-              className="flex items-center gap-1.5 text-xs text-on-surface-secondary cursor-pointer select-none whitespace-nowrap"
-              title="Default for each reschedule/cancel. When on, the confirmation opens the email ready to send to the learners and trainer. You can change this for each action.">
-              <input type="checkbox" checked={notifyAttendees} onChange={(e) => setNotifyAttendees(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary" /> Notify attendees
-            </label>
           </div>
         </div>
 
@@ -922,7 +941,18 @@ const InAppCalendar: React.FC = () => {
       </div>
 
       <CalendarCard className={`fc-tms ${dragging ? 'is-dragging' : ''}`}>
-        <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month', 'year', 'list']} />
+        <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month']}
+          center={feedUrl ? (
+            <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Add this calendar to another calendar">
+              <a className="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer"
+                href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(feedUrl.replace(/^https?:\/\//i, 'webcal://'))}`}
+                title="Subscribe in Google Calendar: every class on the Admin Calendar shows there and stays up to date">Add all to Google Calendar</a>
+              <a className="btn btn-secondary btn-sm" href={feedUrl.replace(/^https?:\/\//i, 'webcal://')}
+                title="Subscribe in Apple Calendar or Outlook">Apple or Outlook</a>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={copyFeedUrl}
+                title="Copy the calendar feed link, to paste into any calendar app">{feedCopied ? 'Link copied' : 'Copy ICS link'}</button>
+            </div>
+          ) : undefined} />
         {/* Month/year quick-jump (click the title) */}
         {pickerOpen && (
           <>
@@ -942,7 +972,7 @@ const InAppCalendar: React.FC = () => {
         <FullCalendar
           ref={calRef}
           {...CALENDAR_DEFAULTS}
-          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, multiMonthPlugin, interactionPlugin]}
+          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
           initialView="dayGridMonth"
           events={calendarEvents}
           eventClick={handleEventClick}
@@ -965,8 +995,8 @@ const InAppCalendar: React.FC = () => {
         <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows <strong>every class that has a learner</strong> (a class with no learner is not shown): <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
       </p>
       <p className="text-xs text-muted leading-relaxed">
-        <span className="font-medium text-muted">Sync Google Calendar</span>: also move/remove the matching Google Calendar event when you apply a change (off = SSG/LMS only).{' '}
-        <span className="font-medium text-muted">Notify attendees</span>: offered inside each reschedule/cancel confirmation — tick it there to review &amp; edit the email and pick which attendees receive it. Both only ever act on your explicit confirmation — never automatically.
+        <span className="font-medium text-muted">Sync Google Calendar</span>: also move/remove the matching Google Calendar event when you apply a change (off = SSG/LMS only); it only acts on your explicit confirmation.{' '}
+        <span className="font-medium text-muted">Add all to Google Calendar / Apple or Outlook / Copy ICS link</span>: every class is created here first; these add this calendar to your own calendar app, which then follows it (one way; your link is personal, do not share it).
       </p>
 
       {/* Drag hint */}

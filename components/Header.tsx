@@ -229,6 +229,7 @@ const Header: React.FC = () => {
   // The Class Management hub (top nav) and the three class lists it opens.
   const classManagementPages = [AdminPage.ClassManagement, AdminPage.OngoingClasses, AdminPage.UpcomingClasses, AdminPage.CompletedClasses];
   const isClassManagementActive = currentView === View.Admin && classManagementPages.includes(adminPage);
+  const isAdminCalendarActive = currentView === View.Admin && adminPage === AdminPage.Calendar;
   const tpgManagementPages = [
     AdminPage.TpgDirectApplication,
     AdminPage.TpgCourseRun,
@@ -362,6 +363,29 @@ const Header: React.FC = () => {
                 <Icon name={isFinance ? IconName.Globe : IconName.Briefcase} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
                 <span className="hidden lg:inline">{isFinance ? 'TPG Management' : 'Class Management'}</span>
               </a>
+              {/* Admin only: the Admin Calendar, right of Class Management. */}
+              {isAdmin && (
+                <a
+                  href="#"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setSelectedCourse(null);
+                    setEditingCourse(null);
+                    setCourseEditMode(null);
+                    setAdminPage(AdminPage.Calendar);
+                    handleNavigation(View.Admin);
+                  }}
+                  title="Admin Calendar"
+                  aria-current={isAdminCalendarActive ? 'page' : undefined}
+                  className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${isAdminCalendarActive
+                    ? 'text-primary bg-surface-elevated'
+                    : 'text-on-surface hover:bg-surface-elevated hover:text-primary'
+                    }`}
+                >
+                  <Icon name={IconName.Calendar} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
+                  <span className="hidden lg:inline">Admin Calendar</span>
+                </a>
+              )}
               <AppStoreBadges
                 iosUrl={trainingProviderProfile?.mobileAppIosUrl}
                 androidUrl={trainingProviderProfile?.mobileAppAndroidUrl}

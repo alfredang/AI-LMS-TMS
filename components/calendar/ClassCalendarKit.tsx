@@ -5,7 +5,7 @@
  *
  * Every calendar is a FullCalendar grid wrapped in `.tms-cal` and built from:
  *   - <CalendarPageHeader>  calendar icon + page title (+ optional right side)
- *   - <CalendarToolbar>     Prev / Today / Next, the period title, Day/Week/Month/Year/List
+ *   - <CalendarToolbar>     Prev / Today / Next, the period title, Day/Week/Month (+ List on the personal calendars)
  *   - renderClassEventContent  chip = time + "<run ID> · <title>", optional 2nd line (e.g. trainer)
  *   - <CalendarTheme>       grid colours from the design tokens (light + dark)
  *   - classEventClassNames  one event chip per class day, coloured by class status
@@ -23,13 +23,12 @@ import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
-export type CalendarViewKey = 'day' | 'week' | 'month' | 'year' | 'list';
+export type CalendarViewKey = 'day' | 'week' | 'month' | 'list';
 
 export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
   day: { fc: 'timeGridDay', label: 'Day' },
   week: { fc: 'timeGridWeek', label: 'Week' },
   month: { fc: 'dayGridMonth', label: 'Month' },
-  year: { fc: 'multiMonthYear', label: 'Year' }, // needs @fullcalendar/multimonth in the calendar's plugins
   list: { fc: 'listMonth', label: 'List' },
 };
 
@@ -38,7 +37,7 @@ export const viewKeyOf = (fcView: string): CalendarViewKey =>
 
 /**
  * Public holidays (user request, 2026-12-14): one background event per holiday, so the day is
- * tinted and labelled in Month, Week, Day and Year views. Every calendar passes its events
+ * tinted and labelled in Month, Week and Day views. Every calendar passes its events
  * through `withPublicHolidays` (memoised). They are merged into `events`, not given as a second
  * event source, because FullCalendar drops every other source whenever the `events` prop changes.
  * A holiday takes no clicks (`pointer-events: none` in the theme): a click on the day still
@@ -78,15 +77,6 @@ export const CALENDAR_DEFAULTS = {
   allDayText: 'All day',
   nowIndicator: true,
   timeZone: 'local',
-  multiMonthMaxColumns: 3,
-  // Year view: each day shows only its number of classes; clicking it lists them.
-  views: {
-    multiMonthYear: {
-      dayMaxEvents: 0,
-      moreLinkContent: (arg: { num: number }) => String(arg.num),
-      moreLinkHint: (num: number) => `${num} class day${num === 1 ? '' : 's'}`,
-    },
-  },
 };
 
 // ── Event chips ──────────────────────────────────────────────────────────────
@@ -259,7 +249,7 @@ export const CalendarPageHeader: React.FC<{ title: string; loading?: boolean; ri
   </div>
 );
 
-/** Segmented control in the shared style (also used for Admin's Calendar / Google Calendar switch). */
+/** Segmented control in the shared style. */
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { key: T; label: string }[]; onChange: (v: T) => void }) {
   return (
     <div className="tabs">
@@ -277,9 +267,11 @@ interface CalendarToolbarProps {
   /** Click on the period title (Admin: month/year quick-jump). */
   onTitleClick?: () => void;
   views?: CalendarViewKey[];
+  /** Between the period and the view buttons (Admin: the add-to-calendar buttons). */
+  center?: React.ReactNode;
 }
 
-export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['day', 'week', 'month', 'list'] }) => {
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['day', 'week', 'month', 'list'], center }) => {
   const api = () => calRef.current?.getApi();
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -295,6 +287,7 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title,
           <h2 className="ml-2 text-lg font-bold text-on-surface">{title}</h2>
         )}
       </div>
+      {center}
       <div className="flex items-center gap-2" role="group" aria-label="Calendar view">
         {views.map((k) => (
           <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
@@ -383,19 +376,6 @@ export const CalendarTheme: React.FC = () => (
     .tms-cal .fc-list-event .tms-ev-line { display: inline; }
     .tms-cal .fc-list-event .tms-ev-line .fc-event-time { display: none; }
     .tms-cal .fc-list-event .tms-ev-sub { display: inline; margin-left: 8px; color: rgb(var(--c-muted)); }
-    /* Year view */
-    .tms-cal .fc-multimonth { border-color: rgb(var(--c-border)); }
-    .tms-cal .fc-multimonth-title { color: rgb(var(--c-text)); font-size: 0.95rem; font-weight: 700; padding: 8px 0; }
-    .tms-cal .fc-multimonth-header { background: rgb(var(--c-surface-elevated)); }
-    .tms-cal .fc-multimonth-daygrid { background: rgb(var(--c-surface)); }
-    .tms-cal .fc-multimonth .fc-daygrid-day-frame { min-height: 0; }
-    .tms-cal .fc-multimonth .fc-daygrid-day-bottom { display: flex; justify-content: center; margin: 0 0 3px; }
-    .tms-cal .fc-multimonth .fc-daygrid-more-link {
-      display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; padding: 0 5px;
-      border-radius: 9999px; background: rgb(var(--c-primary) / 0.12); color: rgb(var(--c-primary-text));
-      font-size: 0.6875rem; font-weight: 600; line-height: 1.1rem; border: none;
-    }
-    .tms-cal .fc-multimonth .fc-daygrid-more-link:hover { background: rgb(var(--c-primary) / 0.22); }
     .tms-cal .fc-timegrid-event.tms-ev .fc-event-title { white-space: normal; }
     .tms-ev-confirmed { background: rgb(var(--c-success-bg)) !important; border-color: rgb(var(--c-success)) !important; color: rgb(var(--c-success)) !important; }
     .tms-ev-pending   { background: rgb(var(--c-warning-bg)) !important; border-color: rgb(var(--c-warning)) !important; color: rgb(var(--c-warning)) !important; }
@@ -421,7 +401,6 @@ export const CalendarTheme: React.FC = () => (
     /* Week / Day: the name sits in the all-day row; the time columns are only tinted. */
     .tms-cal .fc-timegrid .fc-daygrid-body .fc-bg-event.tms-holiday .fc-event-title { position: static; display: block; max-width: none; line-height: 1.3; padding: 2px 6px; }
     .tms-cal .fc-timegrid-col .fc-bg-event.tms-holiday .fc-event-title { display: none; }
-    .tms-cal .fc-multimonth .fc-bg-event.tms-holiday .fc-event-title { display: none; }
 
     /* "+N more" popover (rendered outside .tms-cal). */
     .fc-popover { background: rgb(var(--c-surface)) !important; border-color: rgb(var(--c-border)) !important; color: rgb(var(--c-text)) !important; border-radius: 0.5rem; overflow: hidden; box-shadow: 0 12px 28px rgb(0 0 0 / 0.18); }

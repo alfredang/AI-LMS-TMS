@@ -2,52 +2,22 @@
  * AdminCalendarView — Admin → Admin Calendar (renamed from "View Calendar", 2026-12-14).
  * Shows every class, Confirmed, Pending and Cancelled (lib/calendar/myCalendarRule.ts).
  *
- * Container with a view toggle:
- *   - "Calendar" (in-app TMS calendar, FullCalendar) — DEFAULT
- *   - "Google Calendar" (the embedded Google view + event search)
- * The choice is remembered across refreshes (localStorage). Header, toolbar and grid
- * come from components/calendar/ClassCalendarKit, shared with the Learner and
- * Trainer calendars.
+ * One view: the in-app TMS calendar. Every class event is created here first, then added
+ * to other calendars (user rule, 2026-12-16): the embedded Google Calendar view and its
+ * Calendar / Google Calendar switch are gone, and the calendar's "Add all to Google
+ * Calendar", "Apple or Outlook" and "Copy ICS link" buttons subscribe a calendar app to
+ * this calendar (lib/calendar/calendarFeedRule.ts). Header, toolbar and grid come from
+ * components/calendar/ClassCalendarKit, shared with the Learner and Trainer calendars.
  */
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import InAppCalendar from './InAppCalendar';
-import GoogleCalendarEmbed from './GoogleCalendarEmbed';
-import { CalendarPageHeader, Segmented } from '@components/calendar/ClassCalendarKit';
+import { CalendarPageHeader } from '@components/calendar/ClassCalendarKit';
 
-type CalView = 'inapp' | 'google';
-const STORAGE_KEY = 'admin.calendar.view';
-
-const AdminCalendarView: React.FC = () => {
-  const [view, setView] = useState<CalView>('inapp');
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === 'google' || saved === 'inapp') setView(saved);
-    } catch { /* ignore */ }
-  }, []);
-
-  const choose = (v: CalView) => {
-    setView(v);
-    try { localStorage.setItem(STORAGE_KEY, v); } catch { /* ignore */ }
-  };
-
-  return (
-    <div className="space-y-4">
-      <CalendarPageHeader
-        title="Admin Calendar"
-        right={
-          <Segmented<CalView>
-            value={view}
-            options={[{ key: 'inapp', label: 'Calendar' }, { key: 'google', label: 'Google Calendar' }]}
-            onChange={choose}
-          />
-        }
-      />
-
-      {view === 'inapp' ? <InAppCalendar /> : <GoogleCalendarEmbed />}
-    </div>
-  );
-};
+const AdminCalendarView: React.FC = () => (
+  <div className="space-y-4">
+    <CalendarPageHeader title="Admin Calendar" />
+    <InAppCalendar />
+  </div>
+);
 
 export default AdminCalendarView;
