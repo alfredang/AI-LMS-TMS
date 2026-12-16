@@ -50,6 +50,7 @@ import { getGoogleCredentials } from './google-auth/googleAuth';
 import { calendarWritesAllowed, calendarSkipReason } from './calendar/calendarGuard';
 import { getLocalYMD } from './dateHelpers';
 import { addDaLearnerToCalendar } from './google-calendar/da-calendar-sync';
+import { daIdentityError, daMissingEnrolmentDetails } from './directApplicationIdentityRule';
 
 export type AutoEnrolStatus =
   | 'pending'
@@ -926,8 +927,11 @@ async function processDirectApplicationUnlocked(
     };
   }
 
-  if (!hasIdentifier(row.trainee_id) && !options?.forceInvoice) {
-    const error = 'identity: Missing trainee ID/NRIC for SSG enrolment';
+  // Everything TPGateway's enrolment needs from the learner is checked, not the NRIC alone (user rule, 2026-12-16).
+  const details = daMissingEnrolmentDetails({ ...row, trainee_id: hasIdentifier(row.trainee_id) ? row.trainee_id : '' });
+  // No ID always waits; a missing name or email waits only while the learner is not enrolled yet.
+  if (!options?.forceInvoice && (!hasIdentifier(row.trainee_id) || (details.blocks && !row.enrolment_id))) {
+    const error = daIdentityError(details.missing);
     await updateRow(appId, {
       auto_enrol_status: 'pending_identity',
       auto_enrol_error: error,
@@ -1063,6 +1067,12 @@ async function processDirectApplicationUnlocked(
           // error that led us here is no longer the row's state.
           auto_enrol_error: null,
         });
+      } else if (details.missing.length) {
+        // SSG refused and a learner detail (the date of birth) is missing: ask the learner for it
+        // (SWDA form) instead of leaving a failed enrolment for staff to work out.
+        const error = daIdentityError(details.missing, err instanceof Error ? err.message : String(err));
+        await updateRow(appId, { auto_enrol_status: 'pending_identity', auto_enrol_error: error });
+        return { id: appId, applicationId, success: false, finalStatus: 'pending_identity', error, failedStep: 'identity' };
       } else {
         await markFailed(appId, 'enrolment', err);
         return {

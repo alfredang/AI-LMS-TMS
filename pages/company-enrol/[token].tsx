@@ -305,14 +305,14 @@ export default function CompanyEnrolmentPage() {
   return (
     <>
       <Head>
-        <title>Company-Sponsored Enrolment</title>
+        <title>Company SWDA Form</title>
         <meta name="robots" content="noindex" />
       </Head>
       <div className="min-h-screen bg-background px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-5 rounded-xl border border-default bg-surface p-5 shadow-card sm:p-8">
           <div>
-            <h1 className="page-title">Company-Sponsored Enrolment</h1>
-            <p className="mt-1 text-sm text-on-surface-secondary">Company and learner details for the SkillsFuture (SWDA) class enrolment.</p>
+            <h1 className="page-title">Company SWDA Form</h1>
+            <p className="mt-1 text-sm text-on-surface-secondary">For a company-sponsored (corporate) application: company details with UEN, the learners, and the supporting documents for the SkillsFuture (SWDA) class enrolment.</p>
           </div>
           {body}
         </div>

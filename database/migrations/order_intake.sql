@@ -96,6 +96,20 @@ INSERT INTO order_intake_setting (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 -- (lib/directApplicationIdentityRule.ts). Tenant opt-in.
 ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS da_id_form_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
+-- Add the SkillsFuture Credit claim ID to a Direct Application's QuickBooks invoice when TPGateway
+-- gives the claim after the invoice was issued (lib/directApplicationInvoiceIdsRule.ts). Tenant opt-in.
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS da_invoice_id_sync_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS da_invoice_id_sync (
+  application_id TEXT NOT NULL,
+  claim_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  result TEXT NOT NULL,
+  detail TEXT,
+  attempts INT NOT NULL DEFAULT 1,
+  synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (application_id, claim_id, invoice_id)
+);
+
 -- One row per Direct Application whose learner was asked for their NRIC / ID through the SWDA form.
 CREATE TABLE IF NOT EXISTS da_identity_request (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

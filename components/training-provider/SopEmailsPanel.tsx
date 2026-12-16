@@ -34,6 +34,31 @@ const STATE_STYLE: Record<string, { dot: string; chip: string; label: string }> 
   stopped: { dot: 'bg-danger', chip: 'bg-danger-bg text-danger', label: 'Stopped due to an issue' },
 };
 
+/**
+ * Compact workflow status for the SOP toolbar row: Active (blinking green dot), Inactive or Stopped, with the
+ * detail and the last run as the tooltip. One chip for every workflow, the Direct Application chart included.
+ */
+export const FlowStatusChip: React.FC<{ state?: 'active' | 'inactive' | 'stopped'; detail?: string; lastRunAt?: string | null }> = ({ state, detail, lastRunAt }) => {
+  if (!state) return <span className="text-xs text-muted">Checking status…</span>;
+  const style = STATE_STYLE[state] ?? STATE_STYLE.inactive;
+  const lastRun = lastRunAt
+    ? new Date(lastRunAt).toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : '';
+  return (
+    <span className="inline-flex items-center gap-2" role="status" title={[detail, lastRun && `Last run ${lastRun}`].filter(Boolean).join(' · ')}>
+      <span className="hidden text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary sm:inline">Status</span>
+      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${style.chip}`}>
+        <span className="relative flex h-2.5 w-2.5" aria-hidden="true">
+          {state === 'active' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75 motion-reduce:hidden" />}
+          <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${style.dot} ${state === 'active' ? 'animate-pulse motion-reduce:animate-none' : ''}`} />
+        </span>
+        {style.label}
+      </span>
+      {lastRun && <span className="hidden text-xs text-muted lg:inline">Last run {lastRun}</span>}
+    </span>
+  );
+};
+
 export const SopStatusBar: React.FC<{ status: SopFlowStatus | null }> = ({ status }) => {
   if (!status) return null;
   const style = STATE_STYLE[status.state] ?? STATE_STYLE.inactive;

@@ -50,7 +50,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'The registered learner is added to the class, so it shows on the Admin Calendar',
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
       ] },
-      { id: 's-mail', kind: 'email', system: 'Email', title: 'SWDA form emailed to the learner', lines: ['Template: SWDA Form Request', 'The link opens the form with the name and email filled in'] },
+      { id: 's-mail', kind: 'email', system: 'Email', title: 'Personal SWDA form emailed to the learner', lines: ['Template: Personal SWDA Form', 'The link opens the form with the name and email filled in'] },
       { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the SWDA form', lines: ['NRIC / FIN, date of birth, nationality, contact number, email'] },
       { id: 's-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Enrolled on the class\'s course run at once', 'Enrolment reference saved on the learner'] },
       { id: 's-staff', kind: 'email', system: 'Email', title: 'Form data emailed to staff', lines: ['Template: Form Data to Staff, with the enrolment result'] },
@@ -59,7 +59,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
   company: {
     label: 'Company-sponsored', hint: 'The employer pays',
     nodes: [
-      { id: 'c-mail', kind: 'email', system: 'Email', title: 'Company form emailed to the client', lines: ['Template: Company Form Request', 'The online form replaces the Excel sheet'] },
+      { id: 'c-mail', kind: 'email', system: 'Email', title: 'Company SWDA form emailed to the client', lines: ['Template: Company SWDA Form', 'It asks for the UEN and the supporting documents', 'The online form replaces the Excel sheet'] },
       { id: 'c-form', kind: 'human', system: 'Company', title: 'Company fills in the form', lines: [
         'Company name, UEN and contact person',
         'As many learners as it is sending: name, NRIC / FIN, date of birth, email, mobile, qualification',
@@ -121,7 +121,7 @@ const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) =
   <div className="relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden="true">
     <span className={`absolute inset-0 rounded ${lit ? 'oe-flow-dash' : 'oe-flow-line'}`} />
     {label && <span className="absolute left-2 top-1 text-[10px] font-bold uppercase text-success">{label}</span>}
-    {lit && <span className="oe-flow-packet absolute h-2.5 w-2.5 -translate-x-[0.2rem] rounded-full bg-primary" />}
+    {lit && <span className="oe-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
   </div>
 );
 
@@ -130,7 +130,8 @@ const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'active'; dim
   const active = state === 'active';
   return (
     <button type="button" onClick={onClick} aria-label={node.title} aria-current={active ? 'step' : undefined}
-      className={`flex w-full justify-center focus:outline-none transition-opacity duration-500 ${dim ? 'opacity-40' : ''}`}>
+      className={`relative flex w-full items-center justify-center self-stretch focus:outline-none transition-opacity duration-500 ${dim ? 'opacity-40' : ''}`}>
+      {node.kind === 'decision' && node.side && <span aria-hidden="true" className={`oe-flow-spine ${lit ? 'oe-flow-dash' : 'oe-flow-line'}`} />}
       {node.kind === 'decision' ? (
         <div className={`oe-flow-diamond ${active ? 'oe-flow-diamond-active' : ''} ${lit ? 'oe-flow-lit' : ''}`}>
           <span className="oe-flow-diamond-inner"><span className="oe-flow-diamond-text text-sm font-bold text-warning">{node.title}</span></span>
@@ -164,7 +165,7 @@ const Chips: React.FC<{ items: string[]; tone: string; empty: string }> = ({ ite
   </div>
 );
 
-const OrderEnrolmentFlowChart: React.FC = () => {
+const OrderEnrolmentFlowChart: React.FC<{ lead?: React.ReactNode; trail?: React.ReactNode }> = ({ lead, trail }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
@@ -210,11 +211,15 @@ const OrderEnrolmentFlowChart: React.FC = () => {
   const grid = 'grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]';
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'} flow</button>
+        {lead}
+        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
         <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
-<span className="text-xs text-muted">The self-sponsored and company-sponsored paths play side by side. Click any box to stop there.</span>
+        {trail && <div className="ml-auto flex flex-wrap items-center gap-2">{trail}</div>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted">The self-sponsored and company-sponsored paths play side by side. Click any box to stop there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">▭ Automatic step</span>
           <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">◆ Decision</span>
@@ -228,8 +233,8 @@ const OrderEnrolmentFlowChart: React.FC = () => {
           <div className="min-w-0 flex-1 basis-64 text-sm">
             <p className="font-bold text-on-surface">✉ Emails in this flow</p>
             <p className="mt-0.5 text-on-surface-secondary">
-              Three templates: the SWDA form request (to the learner), the company form request (to the client) and the form data to staff,
-              with the supporting documents attached. Wording, To and Cc are edited in Training Provider → Order Enrolment Emails.
+              Four templates: the SWDA form request (to the learner), the company form request (to the client), the form data to staff
+              with the supporting documents attached, and the Needs Attention alert to staff when an order stops. Wording, To and Cc are edited in Training Provider → Order Enrolment Emails.
             </p>
             {lists && (
               <p className={`mt-1 text-xs font-semibold ${lists.enabled ? 'text-success' : 'text-warning'}`}>
@@ -258,7 +263,8 @@ const OrderEnrolmentFlowChart: React.FC = () => {
               <div className={grid}>
                 <NodeBox node={node} state={state} onClick={() => jump(node.id)} />
                 {node.side ? (
-                  <div className={`hidden items-center md:flex ${state === 'active' ? 'oe-flow-branch-live' : ''}`} aria-hidden="true">
+                  <div className={`relative hidden items-center md:flex ${state === 'active' ? 'oe-flow-branch-live' : ''}`} aria-hidden="true">
+                    <span className="absolute -top-4 left-0 text-[10px] font-bold uppercase leading-none text-danger">{node.side.label}</span>
                     <span className="oe-flow-line-strong h-0.5 flex-1" />
                     <span className="text-xs font-bold text-on-surface-secondary">▶</span>
                   </div>
@@ -316,18 +322,22 @@ const OrderEnrolmentFlowChart: React.FC = () => {
         <p className="mt-0.5 text-on-surface-secondary">
           An order that cannot go on is marked <span className="font-semibold text-warning">Needs attention</span> with the reason, in Training Provider → Order Enrolment Emails → Recent orders
           (no class dates on the order, the course run could not be created, no email address, the form email failed, TPGateway refused the enrolment).
+          Staff are emailed the stopped orders after every run of the flow (template Needs Attention Alert; each order at most once a day until it is fixed).
           Fix the cause and press Retry; a company-sponsored learner the SWDA form names is enrolled from E-Attendance → Enrolment Requests after the documents are checked.
         </p>
       </div>
 
       <style jsx global>{`
-        .oe-flow-line { background: rgb(var(--c-border)); }
+        .oe-flow-line { background: rgb(var(--c-border-strong)); }
+        /* Runs the full height of a decision row, behind the diamond: no gap when the side card is taller. */
+        .oe-flow-spine { position: absolute; top: -1px; bottom: -1px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px; }
+        .oe-flow-diamond { position: relative; }
         .oe-flow-line-strong { background: rgb(var(--c-border-strong)); }
         .oe-flow-split, .oe-flow-merge { width: 50%; border: 2px solid rgb(var(--c-border-strong)); }
         .oe-flow-split { border-bottom: 0; border-radius: 0.75rem 0.75rem 0 0; }
         .oe-flow-merge { border-top: 0; border-radius: 0 0 0.75rem 0.75rem; }
         .oe-flow-diamond {
-          width: 9.5rem; height: 9.5rem; padding: 3px; display: flex;
+          width: 15rem; height: 7.5rem; padding: 3px 6px; display: flex;
           clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
           background: rgb(var(--c-border-strong)); transition: transform 0.4s, background 0.4s;
         }
@@ -336,7 +346,7 @@ const OrderEnrolmentFlowChart: React.FC = () => {
           flex: 1; display: flex; align-items: center; justify-content: center;
           clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); background: rgb(var(--c-warning-bg));
         }
-        .oe-flow-diamond-text { max-width: 6.5rem; text-align: center; line-height: 1.15; }
+        .oe-flow-diamond-text { max-width: 9rem; text-align: center; line-height: 1.15; }
         .oe-flow-diamond-active { transform: scale(1.08); animation: oeFlowBlink 1.2s ease-in-out infinite; }
         @keyframes oeFlowBlink { 50% { background: rgb(var(--c-primary)); } }
         .oe-flow-active { animation: oeFlowPulse 1.2s ease-in-out infinite; }

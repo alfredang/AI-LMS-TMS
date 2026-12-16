@@ -306,25 +306,27 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 
 // ── Emails ────────────────────────────────────────────────────────────────────────────────
 
-export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data'
-  | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'workflow_stopped';
+export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_review_alert'
+  | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance' | 'workflow_stopped';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
-  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order',
-  da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', workflow_stopped: 'all',
+  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_review_alert: 'order',
+  da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da', workflow_stopped: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'da_escalation_alert', 'da_flow_stopped', 'workflow_stopped'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'workflow_stopped'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
   swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   da_swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  order_review_alert: { name: 'ITEMS', why: 'or the email does not list the orders that stopped' },
   da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
   da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
+  da_cancellation_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
 };
 
@@ -338,12 +340,12 @@ export interface OrderEmailTemplate {
 
 export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: string; when: string }> = {
   swda_form_request: {
-    title: 'SWDA enrolment form (self-sponsored)',
+    title: 'Personal SWDA form (self-sponsored website order)',
     sentTo: 'The learner who placed the order',
     when: 'When a self-sponsored order for a funded course arrives',
   },
   company_form_request: {
-    title: 'Company enrolment form (company-sponsored)',
+    title: 'Company SWDA form (corporate application: UEN and supporting documents)',
     sentTo: 'The person who placed the order for the company',
     when: 'When a company-sponsored order for a funded course arrives',
   },
@@ -352,9 +354,14 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below',
     when: 'When a learner or a company submits the form; supporting documents are attached',
   },
+  order_review_alert: {
+    title: 'Order needs attention alert',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
+    when: 'After every run of the order flow: sent when an order stops at Needs attention, once a day for each order until it is fixed',
+  },
   da_swda_form_request: {
-    title: 'SWDA form (Direct Application, no NRIC)',
-    sentTo: 'The learner of a confirmed Direct Application that has no NRIC / ID',
+    title: 'Personal SWDA form (Direct Application, no NRIC)',
+    sentTo: 'The learner of a confirmed Direct Application that has no NRIC / ID. Cc: the list below, plus the Finance team and the Operations team (Company Setting → Teams)',
     when: 'After a Fetch & Enrol Direct Applications run, and once more two days later if the form is not in',
   },
   da_escalation_alert: {
@@ -367,6 +374,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Scheduler job',
     when: 'Checked every hour: sent when the flow is Stopped, once a day for the same cause',
   },
+  da_cancellation_finance: {
+    title: 'Cancelled application: invoices to Finance',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
+    when: 'When a Direct Application with QuickBooks invoices is cancelled (on TPGateway or by staff): once the invoices are removed, and again if one could not be removed',
+  },
   workflow_stopped: {
     title: 'Workflow stopped alert (every SOP workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
@@ -378,9 +390,11 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'COMPANY_NAME'],
+  order_review_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'ORDERS_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'FORM_LINK', 'FORM_QR', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   da_flow_stopped: ['REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
+  da_cancellation_finance: ['SUMMARY', 'APPLICATION_ID', 'LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
 };
 
@@ -439,12 +453,29 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p>Dear {LEARNER_NAME},</p>',
       '<p>Thank you for applying for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}) on <strong>{COURSE_DATES}</strong>.</p>',
       '<p>To complete your enrolment and apply for your course fee funding, we need a few details as they appear on your NRIC/FIN: full name, NRIC/FIN number, date of birth, nationality and contact number.</p>',
-      '<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Complete the enrolment form</a></p>',
-      '<p>Or scan this QR code with your phone camera to fill in the form on your phone:</p>',
+      '<p>There are two ways to fill in the form. Use either one; it takes about two minutes.</p>',
+      '<p style="margin-bottom:6px;"><strong>Option 1: scan the QR code.</strong> Point your phone camera at the code below, fill in the form on your phone and submit it.</p>',
       '{FORM_QR}',
-      '<p>It takes about two minutes. Your place is confirmed once the form is in.</p>',
+      '<p style="margin-top:18px;margin-bottom:6px;"><strong>Option 2: open the website link.</strong> Fill in the same form on a computer or a phone and submit it.</p>',
+      '<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Open the enrolment form</a></p>',
+      '<p style="font-size:12px;color:#6b7280;">If the button does not open, copy this link into your browser:<br>{FORM_LINK}</p>',
+      '<p>Your place is confirmed once the form is in.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  order_review_alert: {
+    subject: 'Website orders need attention: {SUMMARY}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello,</p>',
+      '<p>The website order flow could not finish the orders below by itself. Each one is waiting at <strong>Needs attention</strong>, and its buyer is not enrolled yet.</p>',
+      '{ITEMS}',
+      '<p style="margin-top:18px;"><strong>What to do:</strong> fix the cause, then open Training Provider, Templates, Order Enrolment Emails, Recent orders and press <strong>Retry</strong> on the order: <a href="{ORDERS_LINK}">{ORDERS_LINK}</a></p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS after the order flow runs. Each order is sent at most once a day until it leaves Needs attention.</p>',
+      '</div>',
     ].join('\n'),
     to: '',
     cc: '',
@@ -474,6 +505,21 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p><strong>What to do:</strong> open Admin, Direct Applications, Retrieve Direct Application, read the run report and run it again. When TPGateway cannot be read, check the SSG certificate and keys in Company Settings.</p>',
       '<p><a href="{FLOW_LINK}">Open the Direct Application flow chart</a></p>',
       '<p style="color:#6b7280;font-size:12px;">Checked every hour. This alert is sent once a day for the same cause until the flow is Active again.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  da_cancellation_finance: {
+    subject: 'Direct Application cancelled: {SUMMARY} ({LEARNER_NAME}, {COURSE_RUN_ID})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>A Direct Application was cancelled, and the TMS cancelled its invoices in QuickBooks.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Application ID:</strong> {APPLICATION_ID}</p>',
+      '{ITEMS}',
+      '<p style="margin-top:18px;"><strong>What to do:</strong> an invoice marked <strong>Not cancelled</strong> is still in QuickBooks, usually because a payment is applied to it. Refund or unapply the payment, then void the invoice in QuickBooks. Nothing is needed for an invoice marked Cancelled.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS when a Direct Application with invoices is cancelled.</p>',
       '</div>',
     ].join('\n'),
     to: '',
@@ -551,4 +597,48 @@ export function htmlRowTable(headers: string[], rows: unknown[][]): string {
   const head = headers.map((h) => `<th style="${cell}background:#f3f4f6;">${escapeHtml(h)}</th>`).join('');
   const body = rows.map((r) => `<tr>${r.map((v) => `<td style="${cell}">${escapeHtml(v)}</td>`).join('')}</tr>`).join('');
   return `<table style="border-collapse:collapse;margin:8px 0;"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+// ── Orders that stopped at Needs attention (state 'review') ───────────────────────────────
+
+export interface OrderReviewItem {
+  id: string;
+  orderNumber: string | null;
+  buyerName: string | null;
+  buyerEmail: string | null;
+  courseCode: string;
+  courseTitle: string | null;
+  startDate: string | null;
+  sponsorship: string;
+  reason: string | null;
+  /** ISO time the order last changed, which is when it stopped. */
+  stoppedAt: string | null;
+}
+
+/** One alert per order per day, for as long as it waits. */
+export const orderReviewAlertKey = (id: string) => `order_review:${id}`;
+
+/** The orders the alert may carry now: those not emailed today (a preview carries them all). */
+export function orderReviewItemsToSend(open: OrderReviewItem[], sentToday: Iterable<string>, everything = false): OrderReviewItem[] {
+  if (everything) return open;
+  const sent = new Set(sentToday);
+  return open.filter((item) => !sent.has(orderReviewAlertKey(item.id)));
+}
+
+export const orderReviewSummary = (count: number) => `${count} order${count === 1 ? '' : 's'} stopped`;
+
+/** The {ITEMS} table. Built here, so every value is escaped once. */
+export function orderReviewItemsHtml(items: OrderReviewItem[]): string {
+  const cell = 'padding:6px 10px;border:1px solid #e5e7eb;vertical-align:top;';
+  const head = ['Order', 'Buyer', 'Course', 'Class date', 'Who pays', 'Why it stopped']
+    .map((h) => `<th style="${cell}background:#f3f4f6;text-align:left;">${h}</th>`).join('');
+  const rows = items.map((i) => `<tr>${[
+    i.orderNumber || '(no order number)',
+    [i.buyerName, i.buyerEmail].filter(Boolean).join(', ') || '(not given)',
+    [i.courseTitle, i.courseCode].filter(Boolean).join(' / '),
+    i.startDate || '(no date)',
+    i.sponsorship === 'company' ? 'Company' : i.sponsorship === 'self' ? 'Self' : 'Not known',
+    i.reason || 'No reason recorded',
+  ].map((v) => `<td style="${cell}">${escapeHtml(v)}</td>`).join('')}</tr>`).join('');
+  return `<table style="border-collapse:collapse;font-size:13px;"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }

@@ -58,7 +58,7 @@ test('wiring: sent after the job and before the escalation, only for an applicat
   assert.match(sender, /auto_enrol_status = 'pending_identity'/);
   assert.match(sender, /settings\.daIdFormEnabled/);
   assert.match(sender, /processDirectApplication\(daId/);
-  assert.match(sender, /AND NULLIF\(TRIM\(COALESCE\(trainee_id, ''\)\), ''\) IS NULL/, 'an ID staff entered is never overwritten');
+  assert.match(sender, /SET trainee_id = COALESCE\(NULLIF\(TRIM\(trainee_id\), ''\), \$2\)/, 'an ID staff entered is never overwritten');
   assert.match(read('pages/api/public/enrolment-request.ts'), /onDaIdentityFormSubmitted/);
   assert.match(read('pages/api/public/da-form-qr.ts'), /daIdFormLinkForToken/);
 });

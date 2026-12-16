@@ -9,7 +9,7 @@ import { renderOrderEmail, type OrderEmailKey } from '@lib/orderIntake/orderInta
  * The flow itself is drawn in SOP → Admin → Website Order to SWDA Enrolment.
  */
 interface Template { subject: string; body: string; to: string; cc: string; saved: boolean }
-interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean }
+interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; daInvoiceIdSyncEnabled?: boolean }
 interface Order {
   id: string; order_number: string | null; course_code: string; course_title: string | null; start_date: string | null;
   sponsorship: 'self' | 'company' | 'unknown'; buyer_name: string | null; buyer_email: string | null; quantity: number;
@@ -29,15 +29,15 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'workflow_stopped'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'workflow_stopped'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
   { id: 'all', title: 'Every workflow' },
 ];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
-  swda_form_request: 'SWDA Form Request', company_form_request: 'Company Form Request', staff_form_data: 'Form Data to Staff',
-  da_swda_form_request: 'SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', workflow_stopped: 'Workflow Stopped Alert',
+  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_review_alert: 'Needs Attention Alert',
+  da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },
@@ -50,6 +50,15 @@ const STATE: Record<string, { label: string; chip: string }> = {
   skipped: { label: 'Not a funded course', chip: 'bg-surface-elevated text-on-surface-secondary' },
 };
 const SPONSOR: Record<Order['sponsorship'], string> = { self: 'Self', company: 'Company', unknown: 'Not stated' };
+/** Sample values for the Needs Attention alert, whose {SUMMARY} and {ITEMS} differ from the Direct Application alert's. */
+const FINANCE_SAMPLE: Record<string, string> = {
+  SUMMARY: '2 invoices cancelled in QuickBooks',
+  ITEMS: '<p><em>[A table of the invoices: which invoice, its number, and Cancelled or Not cancelled with the reason]</em></p>',
+};
+const REVIEW_SAMPLE: Record<string, string> = {
+  SUMMARY: '2 orders stopped', OPEN_COUNT: '2', ORDERS_LINK: '#',
+  ITEMS: '<p><em>[A table of the stopped orders: order, buyer, course, class date, who pays and why it stopped]</em></p>',
+};
 const SAMPLE: Record<string, string> = {
   LEARNER_NAME: 'Tan Mei Ling', CONTACT_NAME: 'Jane Lim', COURSE_TITLE: 'Cyber Security Awareness Course', COURSE_CODE: 'TGS-2020503626',
   COURSE_DATES: '26 May 2027 – 27 May 2027', COURSE_RUN_ID: '1234567', ORDER_NUMBER: '100012345', FORM_LINK: '#',
@@ -115,7 +124,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   }
   const t = draft[tab];
   const setT = (field: keyof Template, value: string) => setDraft({ ...draft, [tab]: { ...t, [field]: value } });
-  const preview = renderOrderEmail({ subject: t.subject, body: t.body }, SAMPLE);
+  const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE } : SAMPLE);
   const staff = data.staffKeys.includes(tab);
   const daAlert = staff && data.groups[tab] !== 'order';
 
@@ -161,6 +170,9 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <Toggle label="Email the SWDA form when a Direct Application has no NRIC / ID" disabled={busy}
             hint="After each Fetch & Enrol Direct Applications run the learner gets the form as a link and a QR code, and one reminder two days later. When they submit it the enrolment carries on by itself. Works on its own, also while website orders are off. Off: the admin is alerted only."
             checked={data.settings.daIdFormEnabled} onChange={(v) => send('PUT', { settings: { daIdFormEnabled: v } }, 'Saved.')} />
+          <Toggle label="Add the SkillsFuture claim ID to an issued Direct Application invoice in QuickBooks" disabled={busy}
+            hint="The enrolment ID and grant reference are on the invoice when it is made. When TPGateway gives the SkillsFuture Credit claim ID later, it is added as one line to the invoice's SkillsFuture line after each Fetch & Enrol run. No amount changes, no other wording changes, and the learner is not emailed again. Applications of the last 30 days only. Off: an issued invoice is left as it is."
+            checked={!!data.settings.daInvoiceIdSyncEnabled} onChange={(v) => send('PUT', { settings: { daInvoiceIdSyncEnabled: v } }, 'Saved.')} />
           <div>
             <label htmlFor="oe-folder" className="mb-1 block text-sm font-semibold text-on-surface">Google Drive folder for supporting documents</label>
             <div className="flex flex-wrap gap-2">

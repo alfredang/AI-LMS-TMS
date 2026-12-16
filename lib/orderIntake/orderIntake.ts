@@ -3,6 +3,7 @@ import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
+import { alertOrdersInReview } from './orderReviewAlert';
 import { sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import {
   formKindFor, htmlFactTable, normaliseIncomingOrder, orderHandledHere, OPEN_ORDER_STATES, STOREFRONT_ORDER_SOURCE,
@@ -348,6 +349,8 @@ export interface OrderIntakeRunReport {
   created: number;
   processed: number;
   orders: IntakeStepReport[];
+  /** The Needs attention alert of this run: how many orders are waiting and whether the email went. */
+  reviewAlert?: { open: number; sendNow: number; email: string; to: string | null; cc: string[] };
 }
 
 /** One pass: take in pushed and fed orders, then move every open order forward. */
@@ -409,6 +412,10 @@ export async function runOrderIntake(options: { dryRun?: boolean; orders?: unkno
     report.orders.push(step);
     report.processed++;
   }
+  // Orders that stopped at Needs attention: staff are told by email, each order at most once a day.
+  report.reviewAlert = await alertOrdersInReview({ dryRun })
+    .then((r) => ({ open: r.open, sendNow: r.sendNow, email: r.email, to: r.to, cc: r.cc }))
+    .catch((e: any) => ({ open: 0, sendNow: 0, email: `failed: ${e?.message || e}`, to: null, cc: [] as string[] }));
   return report;
 }
 

@@ -59,6 +59,9 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
       note: 'Company learners are enrolled only after staff verify the documents', configure: ORDER_TEMPLATES },
+    { name: 'Order needs attention alert', kind: 'alert', when: 'After every run of the order flow, when an order stops at Needs attention; once a day for each order',
+      to: { template: 'order_review_alert', field: 'to' }, cc: { template: 'order_review_alert', field: 'cc' },
+      note: 'While To is empty: the Escalation Recipients of the Direct Application job in Scheduler', configure: ORDER_TEMPLATES },
   ],
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',

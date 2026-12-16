@@ -43,14 +43,14 @@ export const DA_ESCALATION_POINTS: Record<DaEscalationKind, { decision: string; 
     action: 'Open Direct Applications, look for a duplicate of this learner on the same class, fix it and sync again.',
   },
   missing_id: {
-    decision: 'Does the application have the learner\'s NRIC / ID?',
-    title: 'No NRIC / ID, so SSG enrolment cannot start',
-    action: 'The learner is emailed the SWDA form (link and QR code) and reminded once; when they submit it the enrolment carries on by itself. If the form does not come back, get the NRIC / FIN from the learner, enter it on the application in Direct Applications and press Retry.',
+    decision: 'Does the application have the learner details TPGateway needs (NRIC / ID, date of birth, name, email)?',
+    title: 'Learner details missing (NRIC / ID, date of birth), so SSG enrolment cannot go on',
+    action: 'The learner is emailed the SWDA form (link and QR code) and reminded once; when they submit it the enrolment carries on by itself. If the form does not come back, get the missing details (NRIC / FIN, date of birth) from the learner, enter them on the application in Direct Applications and press Retry.',
   },
   enrolment_refused: {
     decision: 'Did SSG accept the enrolment (after retries)?',
     title: 'SSG refused the enrolment',
-    action: 'Read the SSG error, correct the learner or class details (or enrol the learner on TPGateway), then press Retry on the application.',
+    action: 'Read the SSG error, correct the learner or class details (or enrol the learner on TPGateway), then press Retry on the application. This alert is also copied to the Finance team and the Operations team to follow up.',
   },
   class_missing: {
     decision: 'Is the class in the TMS?',

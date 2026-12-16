@@ -8,6 +8,7 @@ import Spinner from './ui/Spinner';
 import { useLms } from '@contexts/LmsContext';
 import { TrainerProfileCard } from './TrainerProfileCard';
 import { TrainingProviderProfileCard } from './TrainingProviderProfileCard';
+import StaffTeamsCard from './training-provider/StaffTeamsCard';
 import { MultiRoleProfileCard } from './MultiRoleProfileCard';
 import { useTrainerProfile } from '../hooks/useTrainerProfile';
 import { ensureAbsoluteImageUrl } from '@utils/imageUtils';
@@ -262,6 +263,7 @@ const TrainingProviderProfileView: React.FC = () => {
                 profile={profile}
                 onUpdate={handleTrainingProviderUpdate}
             />
+            <StaffTeamsCard />
         </div>
     );
 };

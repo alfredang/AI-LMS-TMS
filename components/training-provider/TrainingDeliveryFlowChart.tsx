@@ -79,7 +79,7 @@ const STEP_MS = 1700;
 const Connector: React.FC<{ lit: boolean }> = ({ lit }) => (
   <div className="relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden="true">
     <span className={`absolute inset-0 rounded ${lit ? 'td-flow-dash' : 'td-flow-line'}`} />
-    {lit && <span className="td-flow-packet absolute h-2.5 w-2.5 -translate-x-[0.2rem] rounded-full bg-primary" />}
+    {lit && <span className="td-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
   </div>
 );
 
@@ -126,7 +126,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
   ] },
 ];
 
-const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[] }> = ({ phases = PHASES }) => {
+const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.ReactNode; trail?: React.ReactNode }> = ({ phases = PHASES, lead, trail }) => {
   const ALL = useMemo(() => phases.flatMap((p) => p.nodes), [phases]);
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
@@ -142,10 +142,14 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[] }> = ({ phases 
   }, [playing, ALL.length]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'} flow</button>
+        {lead}
+        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
         <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
+        {trail && <div className="ml-auto flex flex-wrap items-center gap-2">{trail}</div>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted">Click any box to stop the animation there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">Trainer</span>

@@ -93,6 +93,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           autoEnrol: typeof settings.autoEnrol === 'boolean' ? settings.autoEnrol : undefined,
           autoCreateRun: typeof settings.autoCreateRun === 'boolean' ? settings.autoCreateRun : undefined,
           daIdFormEnabled: typeof settings.daIdFormEnabled === 'boolean' ? settings.daIdFormEnabled : undefined,
+          daInvoiceIdSyncEnabled: typeof settings.daInvoiceIdSyncEnabled === 'boolean' ? settings.daInvoiceIdSyncEnabled : undefined,
           driveParentFolderId: folder,
         });
       }

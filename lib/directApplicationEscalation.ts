@@ -10,6 +10,8 @@ import { loadOrderEmailTemplates } from './orderIntake/orderIntakeSettings';
 import { splitAddresses } from './orderIntake/orderIntakeRule';
 import { getTrainingPartnerIdentifiers } from './trainingPartnerIdentifiers';
 import type { DaAutomationRun } from './directApplicationAutomation';
+import { loadStaffTeams } from './staffTeams/staffTeams';
+import { recipientsWithEscalationTeams } from './staffTeams/staffTeamRule';
 import {
   DA_ESCALATION_RECIPIENTS_ENV, buildDaEscalationEmail, dedupeEscalations, escalationKey, escalationsFromRunErrors,
   splitRecipients, type DaEscalationItem, type DaEscalationKind,
@@ -57,10 +59,13 @@ export async function loadOpenDaEscalations(): Promise<DaEscalationItem[]> {
          AND da.course_start_date >= ${SG_TODAY}
     )
     SELECT 'missing_id' AS kind, application_id, trainee_name, course_title, course_run_id, course_start_date::text AS start, auto_enrol_error AS detail
-      FROM active WHERE auto_enrol_status = 'pending_identity'
+      FROM active WHERE auto_enrol_status = 'pending_identity' AND COALESCE(auto_enrol_error, '') NOT LIKE '%(SSG refused:%'
     UNION ALL
     SELECT 'enrolment_refused', application_id, trainee_name, course_title, course_run_id, course_start_date::text, auto_enrol_error
-      FROM active WHERE auto_enrol_status = 'failed' AND NOT COALESCE(enrolled, false)
+      FROM active WHERE (auto_enrol_status = 'failed' AND NOT COALESCE(enrolled, false))
+         -- SSG refused while a learner detail was missing: the learner is asked for it, and the refusal
+         -- still reaches the Finance and Operations teams (daIdentityError writes the marker).
+         OR (auto_enrol_status = 'pending_identity' AND COALESCE(auto_enrol_error, '') LIKE '%(SSG refused:%')
     UNION ALL
     SELECT 'class_missing', application_id, trainee_name, course_title, course_run_id, course_start_date::text,
            'Enrolment ' || TRIM(enrolment_id) || ' has no TMS class for run ' || COALESCE(course_run_id, '?')
@@ -122,12 +127,15 @@ export async function escalateDirectApplications(options: {
     .flatMap((r) => escalationsFromRunErrors(r.errors ?? [], r.status));
   const open = dedupeEscalations([...fromRuns, ...await loadOpenDaEscalations()]);
   const template = (await loadOrderEmailTemplates()).da_escalation_alert;
-  const recipients = options.previewTo ? splitRecipients(options.previewTo) : await daStaffEmailRecipients(template);
+  const baseRecipients = options.previewTo ? splitRecipients(options.previewTo) : await daStaffEmailRecipients(template);
   await ensureEscalationLog();
   const sentToday = new Set((await pool.query<{ issue_key: string }>(
     `SELECT issue_key FROM da_escalation_log WHERE sent_on = ${SG_TODAY}`)).rows.map((r) => r.issue_key));
   // A preview shows everything still open; a real send only what was not emailed today.
   const toSend = options.previewTo || options.dryRun ? open : open.filter((i) => !sentToday.has(escalationKey(i)));
+  // A failed SSG enrolment is also followed up by the Finance and Operations teams (Company Setting → Teams).
+  const recipients = options.previewTo ? baseRecipients
+    : recipientsWithEscalationTeams(baseRecipients, toSend.map((i) => i.kind), await loadStaffTeams().catch(() => ({})));
   const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
   const company = await getTrainingPartnerIdentifiers().catch(() => null);
   const mail = buildDaEscalationEmail({ items: toSend, siteUrl, template, companyName: company?.name || company?.companyShortname || '' });

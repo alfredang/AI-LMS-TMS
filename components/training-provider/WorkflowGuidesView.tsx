@@ -4,7 +4,7 @@ import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
 import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
-import { SopEmailsPanel, SopStatusBar, useSopFacts } from './SopEmailsPanel';
+import { FlowStatusChip, SopEmailsPanel, useSopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CLASS_PROCESS_PHASES } from './TrainingDeliveryFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
@@ -392,7 +392,7 @@ const WORKFLOWS: Workflow[] = [
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
       { title: 'Fetch & Enrol Direct Applications (9 AM, noon, 3 PM, 6 PM SGT)', detail: '', type: 'action' },
-      { title: 'No NRIC / ID: SWDA form emailed to the learner (link and QR code)', detail: '', type: 'email' },
+      { title: 'Learner details missing (NRIC / ID, date of birth): Personal SWDA form emailed to the learner (QR code or website link), Cc the Finance and Operations teams', detail: '', type: 'email' },
       { title: 'Auto-enrol on SSG', detail: '', type: 'action' },
       { title: 'Class found by course run ID, or created from TPGateway', detail: '', type: 'logic' },
       { title: 'Learner on the Admin Calendar class', detail: '', type: 'success' },
@@ -482,6 +482,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(targetWorkflow);
   const [selectedCategory, setSelectedCategory] = useState<SopCategoryId | null>(targetCategory);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   // Status bar and Email Alerts tab of the open workflow (the Direct Application chart has its own).
   const ownAlerts = selectedWorkflow === 'direct-application';
   const sopFacts = useSopFacts(selectedWorkflow && !ownAlerts ? selectedWorkflow : null);
@@ -628,6 +629,49 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
 
   if (!workflow) return null;
   const workflowCategory = SOP_CATEGORIES.find(c => c.id === workflow.category);
+  const hasChart = !!workflow.flowChart;
+  const shareLink = sopShareLink(workflow.id);
+  const shareText = `${workflow.title} (SOP)`;
+  // Share: copy the link, or hand it to email or WhatsApp. The link opens for staff signed in to the TMS.
+  const shareMenu = (
+    <div className="relative">
+      <button type="button" className="btn btn-outline" aria-haspopup="menu" aria-expanded={shareOpen} onClick={() => setShareOpen(o => !o)}>
+        {linkCopied ? '✓ Link copied' : '🔗 Share'}
+      </button>
+      {shareOpen && (
+        <div role="menu" className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-default bg-surface p-1 text-sm shadow-lg">
+          <button type="button" role="menuitem" className="block w-full rounded px-3 py-2 text-left hover:bg-surface-hover" onClick={() => { setShareOpen(false); copyShareLink(workflow.id); }}>
+            📋 Copy link
+          </button>
+          <a role="menuitem" className="block rounded px-3 py-2 hover:bg-surface-hover" onClick={() => setShareOpen(false)}
+            href={`mailto:?subject=${encodeURIComponent(shareText)}&body=${encodeURIComponent(`${shareText}\n${shareLink}`)}`}>
+            ✉ Send by email
+          </a>
+          <a role="menuitem" className="block rounded px-3 py-2 hover:bg-surface-hover" onClick={() => setShareOpen(false)} target="_blank" rel="noopener noreferrer"
+            href={`https://wa.me/?text=${encodeURIComponent(`${shareText} ${shareLink}`)}`}>
+            💬 Send by WhatsApp
+          </a>
+          <p className="px-3 py-1.5 text-[11px] text-muted">Opens for staff signed in to the TMS (Admin, Training Provider or Finance).</p>
+        </div>
+      )}
+    </div>
+  );
+  const sopTabs = (
+    <div className="tabs" role="tablist" aria-label="Workflow views">
+      <button type="button" role="tab" aria-selected={sopTab === 'flow'} className={`tab ${sopTab === 'flow' ? 'tab-active' : ''}`} onClick={() => setSopTab('flow')}>
+        {hasChart ? 'Flow Chart' : '▶ Workflow'}
+      </button>
+      <button type="button" role="tab" aria-selected={sopTab === 'alerts'} className={`tab ${sopTab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setSopTab('alerts')}>
+        ✉ Email Alerts and Escalation{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
+      </button>
+    </div>
+  );
+  const sopTrail = (
+    <>
+      <FlowStatusChip state={sopFacts.status?.state} detail={sopFacts.status?.detail} lastRunAt={sopFacts.status?.lastRunAt} />
+      {shareMenu}
+    </>
+  );
 
   // Detail view
   return (
@@ -636,20 +680,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         <button onClick={() => { setSelectedCategory(workflow.category); setSelectedWorkflow(null); }} className="text-primary hover:underline text-sm font-medium">
           ← Back to {workflowCategory ? `${workflowCategory.title} SOP` : 'SOP'}
         </button>
-        <button
-          type="button"
-          onClick={() => copyShareLink(workflow.id)}
-          className="btn btn-outline ml-auto"
-          title="Copy a link to this SOP. It opens for staff who are signed in to the TMS."
-        >
-          {linkCopied ? '✓ Link copied' : '🔗 Share'}
-        </button>
       </div>
-      {linkCopied && (
-        <p className="text-xs text-success text-right -mt-4" role="status">
-          Link copied. It opens this SOP for staff signed in to the TMS (Admin, Training Provider or Finance).
-        </p>
-      )}
 
       <div className="flex items-center gap-3">
         <span className="text-3xl">{workflow.icon}</span>
@@ -669,18 +700,16 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       </div>
 
-      {!ownAlerts && (
-        <>
-          <SopStatusBar status={sopFacts.status} />
-          <div className="tabs" role="tablist" aria-label="Workflow views">
-            <button type="button" role="tab" aria-selected={sopTab === 'flow'} className={`tab ${sopTab === 'flow' ? 'tab-active' : ''}`} onClick={() => setSopTab('flow')}>
-              ▶ Workflow
-            </button>
-            <button type="button" role="tab" aria-selected={sopTab === 'alerts'} className={`tab ${sopTab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setSopTab('alerts')}>
-              ✉ Email Alerts and Escalation{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
-            </button>
-          </div>
-        </>
+      {!ownAlerts && !(hasChart && sopTab === 'flow') && (
+        <div className="flex flex-wrap items-center gap-2">
+          {sopTabs}
+          <div className="ml-auto flex flex-wrap items-center gap-2">{sopTrail}</div>
+        </div>
+      )}
+      {!ownAlerts && sopFacts.status && sopFacts.status.state !== 'active' && (
+        <p className={`rounded-lg border px-3 py-1.5 text-xs ${sopFacts.status.state === 'stopped' ? 'border-danger text-danger' : 'border-default text-on-surface-secondary'}`} role="status">
+          {sopFacts.status.detail}
+        </p>
       )}
       {!ownAlerts && sopTab === 'alerts' && <SopEmailsPanel facts={sopFacts} />}
 
@@ -688,23 +717,20 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       {(ownAlerts || sopTab === 'flow') && (<>
       {workflow.flowChart === 'storefront-order' ? (
         <div>
-          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
-          <OrderEnrolmentFlowChart />
+          <OrderEnrolmentFlowChart lead={sopTabs} trail={sopTrail} />
         </div>
       ) : workflow.flowChart === 'direct-application' ? (
         <div>
-          <DirectApplicationFlowChart />
+          <DirectApplicationFlowChart trail={shareMenu} />
         </div>
       ) : workflow.flowChart === 'class-processes' ? (
         <div>
-          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
-          <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} />
+          <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} lead={sopTabs} trail={sopTrail} />
           <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists are the email templates in Training Provider → Templates.</p>
         </div>
       ) : workflow.flowChart === 'training-delivery' ? (
         <div>
-          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Flow Chart</h4>
-          <TrainingDeliveryFlowChart />
+          <TrainingDeliveryFlowChart lead={sopTabs} trail={sopTrail} />
         </div>
       ) : (
       <div>

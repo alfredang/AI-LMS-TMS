@@ -200,6 +200,15 @@ export async function runScheduledDirectApplicationAutomation() {
   } catch (error) {
     console.error('[da-id-form] failed:', error instanceof Error ? error.message : error);
   }
+  // A claim ID that arrived after the invoice was issued goes onto the QuickBooks invoice
+  // (lib/directApplicationInvoiceIdsRule.ts; does nothing while its switch is off).
+  try {
+    const { syncDaInvoiceClaimIds } = await import('./directApplicationInvoiceIds');
+    const ids = await syncDaInvoiceClaimIds({ dryRun: false });
+    if (ids.updated || ids.failed) console.log(`[da-invoice-ids] updated ${ids.updated}, failed ${ids.failed}, unchanged ${ids.unchanged}`);
+  } catch (error) {
+    console.error('[da-invoice-ids] failed:', error instanceof Error ? error.message : error);
+  }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');

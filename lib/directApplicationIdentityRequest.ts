@@ -1,3 +1,5 @@
+import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
+import { ccWithTeams } from './staffTeams/staffTeamRule';
 import crypto from 'crypto';
 import pool from './db';
 import { enrollableDaStatusSql } from './da-status';
@@ -75,7 +77,8 @@ export async function sendDaIdentityForms(options: { dryRun?: boolean; applicati
        ) cr ON TRUE
        LEFT JOIN da_identity_request r ON r.da_application_id = da.id
       WHERE da.auto_enrol_status = 'pending_identity'
-        AND NULLIF(TRIM(COALESCE(da.trainee_id, '')), '') IS NULL
+        AND (NULLIF(TRIM(COALESCE(da.trainee_id, '')), '') IS NULL OR da.date_of_birth IS NULL
+             OR NULLIF(TRIM(COALESCE(da.trainee_name, '')), '') IS NULL)
         AND ${enrollableDaStatusSql("LOWER(COALESCE(da.application_status, ''))")}
         AND ($1::text IS NULL OR da.application_id = $1 OR da.id::text = $1)
       ORDER BY da.course_start_date ASC NULLS LAST, da.created_at ASC`,
@@ -86,6 +89,8 @@ export async function sendDaIdentityForms(options: { dryRun?: boolean; applicati
 
   const template = (await loadOrderEmailTemplates()).da_swda_form_request;
   const templateCc = splitAddresses(template.cc).valid;
+  // Copied to the Finance and Operations teams (Company Setting → Teams), beside the template's own Cc.
+  const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
 
   for (const row of rows) {
     const item: DaIdFormItem = {
@@ -130,7 +135,7 @@ export async function sendDaIdentityForms(options: { dryRun?: boolean; applicati
       };
       const mail = renderOrderEmail(template, vars);
       const subject = due === 'reminder' ? `Reminder: ${mail.subject}` : mail.subject;
-      const sent = await sendViaGmailOAuth({ to: row.email, cc: templateCc.filter((a) => a !== String(row.email).toLowerCase()), subject, html: mail.html });
+      const sent = await sendViaGmailOAuth({ to: row.email, cc: ccWithTeams('da_swda_form_request', templateCc, teams, [String(row.email)]), subject, html: mail.html });
       if (!sent.ok) throw new Error(sent.error || 'The email could not be sent');
       await pool.query(
         `UPDATE da_identity_request SET sent_count = sent_count + 1, last_sent_at = NOW(), last_error = NULL, updated_at = NOW()
@@ -212,15 +217,15 @@ export async function onDaIdentityFormSubmitted(
     const daId: string = req.da_application_id;
     const updated = await pool.query(
       `UPDATE da_application
-          SET trainee_id = $2,
+          SET trainee_id = COALESCE(NULLIF(TRIM(trainee_id), ''), $2),
               date_of_birth = COALESCE(date_of_birth, $3::date),
               trainee_phone = COALESCE(NULLIF(TRIM(trainee_phone), ''), $4),
               auto_enrol_status = 'pending', auto_enrol_error = NULL, updated_at = NOW()
-        WHERE id = $1 AND NULLIF(TRIM(COALESCE(trainee_id, '')), '') IS NULL
+        WHERE id = $1 AND auto_enrol_status = 'pending_identity'
         RETURNING id`,
       [daId, details.nric, details.dateOfBirth || null, String(details.contactNumber || '').replace(/\D/g, '') || null],
     );
-    if (!updated.rows.length) return; // staff entered the ID meanwhile: their run handles it
+    if (!updated.rows.length) return; // staff completed the details meanwhile: their run handles it
     const { processDirectApplication } = await import('./autoEnrolDirectApplications');
     const result = await processDirectApplication(daId, undefined, { onlyUnenrolled: true });
     // The application's own enrolment covers this learner: take the form out of the staff queue

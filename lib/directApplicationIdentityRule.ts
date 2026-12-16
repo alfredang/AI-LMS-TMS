@@ -66,3 +66,36 @@ export function daIdFormEscalationNote(sentCount: number, lastSentAt: string | n
   if (skip === 'class_not_in_tms') return 'Class not in the TMS, so the SWDA form could not be sent';
   return 'SWDA form not emailed yet';
 }
+
+// ── What TPGateway's enrolment needs from the learner (user rule, 2026-12-16) ──────────────
+
+/**
+ * The learner details the SSG / TPGateway enrolment request carries (lib/ssg/buildEnrolmentPayload.ts).
+ * `blocks`: without it the request cannot be sent at all. The date of birth does not block: SSG
+ * accepts some enrolments without it, so the enrolment is tried first, and only when SSG refuses
+ * is the application held for the learner's details.
+ */
+export const DA_ENROLMENT_DETAILS: { key: 'trainee_id' | 'trainee_name' | 'trainee_email' | 'date_of_birth'; label: string; blocks: boolean }[] = [
+  { key: 'trainee_id', label: 'NRIC / FIN / ID', blocks: true },
+  { key: 'trainee_name', label: 'full name', blocks: true },
+  { key: 'trainee_email', label: 'email address', blocks: true },
+  { key: 'date_of_birth', label: 'date of birth', blocks: false },
+];
+
+const filled = (v: unknown) => {
+  if (v instanceof Date) return !Number.isNaN(v.getTime());
+  const s = String(v ?? '').trim();
+  return !!s && !/^(null|undefined|n\/a|-)$/i.test(s);
+};
+
+/** Which enrolment details an application lacks, and whether that stops the SSG enrolment before it is tried. */
+export function daMissingEnrolmentDetails(row: Record<string, unknown>): { missing: string[]; blocks: boolean } {
+  const lacking = DA_ENROLMENT_DETAILS.filter((d) => !filled(row[d.key]));
+  return { missing: lacking.map((d) => d.label), blocks: lacking.some((d) => d.blocks) };
+}
+
+/** The stored reason. Keeps the "identity:" prefix the Direct Applications page and the escalation read. */
+export function daIdentityError(missing: string[], ssgError?: string): string {
+  const list = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}` : missing[0] || 'learner details';
+  return `identity: Missing ${list} for SSG enrolment${ssgError ? ` (SSG refused: ${ssgError.slice(0, 300)})` : ''}`;
+}

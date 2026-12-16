@@ -166,3 +166,41 @@ test('Google Calendar stays one way: the flow only triggers the class calendar s
   }
   assert.match(read('lib/orderIntake/orderIntake.ts'), /triggerClassCalendarSync\(/);
 });
+
+// User request, 2026-12-16: an order that stops at Needs attention is emailed to staff.
+test('an order that stops at Needs attention is emailed to staff, each order once a day', async () => {
+  const rule = await import('../lib/orderIntake/orderIntakeRule');
+  const item = (id: string, reason: string | null) => ({
+    id, orderNumber: `SO-${id}`, buyerName: 'Jane <Tan>', buyerEmail: 'jane@example.com', courseCode: 'TGS-2024043854',
+    courseTitle: 'A course', startDate: '12 Jan 2027', sponsorship: 'self', reason, stoppedAt: null,
+  });
+  const open = [item('a', 'The form email could not be sent'), item('b', null)];
+
+  assert.equal(rule.ORDER_EMAIL_GROUP.order_review_alert, 'order');
+  assert.ok(rule.ORDER_EMAIL_STAFF_KEYS.includes('order_review_alert'));
+  assert.equal(rule.ORDER_EMAIL_REQUIRED_VARIABLE.order_review_alert?.name, 'ITEMS');
+  assert.ok(rule.DEFAULT_ORDER_EMAIL_TEMPLATES.order_review_alert.body.includes('{ITEMS}'));
+  // Recipients are data: the shipped template names nobody.
+  assert.equal(rule.DEFAULT_ORDER_EMAIL_TEMPLATES.order_review_alert.to, '');
+  assert.equal(rule.DEFAULT_ORDER_EMAIL_TEMPLATES.order_review_alert.cc, '');
+
+  // Once a day per order; a preview carries them all.
+  assert.deepEqual(rule.orderReviewItemsToSend(open, [rule.orderReviewAlertKey('a')]).map((i) => i.id), ['b']);
+  assert.equal(rule.orderReviewItemsToSend(open, [rule.orderReviewAlertKey('a')], true).length, 2);
+  assert.equal(rule.orderReviewSummary(1), '1 order stopped');
+  assert.equal(rule.orderReviewSummary(2), '2 orders stopped');
+
+  const html = rule.orderReviewItemsHtml(open);
+  assert.ok(html.includes('Jane &lt;Tan&gt;') && !html.includes('<Tan>'));
+  assert.ok(html.includes('The form email could not be sent') && html.includes('No reason recorded'));
+  const mail = rule.renderOrderEmail(rule.DEFAULT_ORDER_EMAIL_TEMPLATES.order_review_alert, {
+    SUMMARY: rule.orderReviewSummary(2), OPEN_COUNT: '2', ITEMS: html, ORDERS_LINK: 'https://x/?view=orderEnrolmentEmails', SITE_LINK: 'https://x', COMPANY_NAME: '',
+  });
+  assert.equal(mail.subject, 'Website orders need attention: 2 orders stopped');
+  assert.ok(mail.html.includes('<table') && !/\{[A-Z_]+\}/.test(mail.html));
+
+  // The alert follows every run of the flow, and the SOP page lists it.
+  assert.match(read('lib/orderIntake/orderIntake.ts'), /alertOrdersInReview\(\{ dryRun \}\)/);
+  assert.match(read('lib/sop/sopEmailRule.ts'), /template: 'order_review_alert', field: 'to'/);
+  assert.match(read('pages/api/external/order-review-alert.ts'), /withServiceAuth\(handler\)/);
+});

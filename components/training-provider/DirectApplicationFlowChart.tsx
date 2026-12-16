@@ -1,3 +1,4 @@
+import { FlowStatusChip } from './SopEmailsPanel';
 import React, { useEffect, useMemo, useState } from 'react';
 import { DA_ESCALATION_POINTS, splitRecipients, type DaEscalationKind } from '@lib/directApplicationEscalationRule';
 
@@ -44,16 +45,35 @@ const FLOW: FlowNode[] = [
     'An unchanged application is skipped',
   ] },
   { kind: 'decision', system: 'TMS', title: 'Saved?', escalate: 'import_failed' },
+  { kind: 'process', system: 'TMS', title: 'Check for cancellations', lines: [
+    'Every saved application is compared with its status on TPGateway',
+    'A cancellation made on TPGateway is followed in the TMS; no second cancel request is sent',
+  ] },
   { kind: 'decision', system: 'TPGateway', title: 'Cancelled on TPGateway?', side: {
-    label: 'Yes', title: 'Cancel in the TMS', escalate: 'cancellation_cleanup',
-    lines: ['TMS and SSG enrolment records set to Cancelled', 'Unpaid invoices removed', 'Learner removed from the Google event'],
+    label: 'Yes', title: '⚙ Automatic: cancel in the TMS', escalate: 'cancellation_cleanup',
+    lines: [
+      'TMS and SSG enrolment records set to Cancelled',
+      'Learner taken off the class\'s learner list on the Admin Calendar',
+      'Learner removed from the guest list of the class\'s Google Calendar events (no Google email)',
+      'Its invoices (learner, grant and SkillsFuture Credit) are cancelled in QuickBooks; one with a payment applied is kept for Finance',
+      '✉ The Finance team is emailed the invoices and the result of each (template Cancelled: Invoices to Finance)',
+    ],
   } },
-  { kind: 'decision', system: 'TMS', title: 'NRIC / ID?', escalate: 'missing_id', auto: {
+  { kind: 'process', system: 'TMS', title: 'Check the learner details', lines: [
+    'Applications still Confirmed carry on',
+    'Everything TPGateway needs to enrol the learner is checked: NRIC / FIN / ID and its type, date of birth, full name, email address, contact number',
+    'No NRIC / ID, name or email: the enrolment cannot be sent, so the application waits here',
+    'No date of birth: the enrolment is tried, and if SSG refuses it the application comes back here',
+    'Nationality is asked on the SWDA form and kept with the learner; TPGateway\'s enrolment request does not take it',
+  ] },
+  { kind: 'decision', system: 'TMS', title: 'Learner details complete?', escalate: 'missing_id', auto: {
     title: 'SWDA form emailed to the learner',
     lines: [
-      'A button link and a QR code to fill in on a phone: full name, NRIC/FIN, date of birth, nationality, contact number, who is paying',
+      'Two ways to fill it in: scan the QR code on a phone, or open the website link',
+      'It asks for the full name, NRIC/FIN, date of birth, nationality, contact number and who is paying',
+      'To the learner, Cc the Finance team and the Operations team (Company Setting → Teams)',
       'One reminder after 2 days if the form is not in',
-      'On submit the NRIC and date of birth are saved on the application and the flow carries on from Auto-enrol on SSG',
+      'On submit the missing details (NRIC, date of birth, contact number) are saved on the application and the flow carries on from Auto-enrol on SSG',
       'Switch and wording: Training Provider → Order Enrolment Emails',
     ],
     then: 'Form not filled in, no learner email, or the switch is off',
@@ -64,6 +84,16 @@ const FLOW: FlowNode[] = [
     'Enrolment ID (ENR-…) saved, grant looked up',
   ] },
   { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused' },
+  { kind: 'process', system: 'TMS', title: 'Save the SSG IDs', lines: [
+    'Enrolment ID (ENR-…) from the SSG enrolment',
+    'Grant ID from the SSG grant search',
+    'SkillsFuture Credit claim ID, once TPGateway gives it (read again at every pull)',
+    'The QuickBooks invoice made further down carries these IDs',
+    'A claim ID that arrives after the invoice was issued is added to that invoice in QuickBooks at the next run (switch in Order Enrolment Emails; no amount changes)',
+  ] },
+  { kind: 'process', system: 'Admin Calendar', title: 'Find the class', lines: [
+    'The class is looked up in the TMS by the application\'s course run ID',
+  ] },
   { kind: 'decision', system: 'Admin Calendar', title: 'Class in TMS?', escalate: 'class_missing', auto: {
     title: 'Class created from TPGateway',
     lines: [
@@ -128,20 +158,16 @@ function useFlowFacts(): { recipients: { to: string | null; cc: string[] } | nul
   return value;
 }
 
-const STATUS_CHIP: Record<FlowStatus['state'], string> = {
-  active: 'bg-success-bg text-success', inactive: 'bg-surface-elevated text-on-surface-secondary', stopped: 'bg-danger-bg text-danger',
-};
-const STATUS_DOT: Record<FlowStatus['state'], string> = { active: 'bg-success', inactive: 'bg-muted', stopped: 'bg-danger' };
 
 const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => (
   <div className="da-flow-connector relative mx-auto flex h-9 w-0.5 justify-center" aria-hidden="true">
     <span className={`absolute inset-0 rounded ${lit ? 'da-flow-dash' : 'da-flow-line'}`} />
     {label && <span className="absolute left-2 top-1.5 text-[10px] font-bold uppercase text-success">{label}</span>}
-    {lit && <span className="da-flow-packet absolute h-2.5 w-2.5 -translate-x-[0.2rem] rounded-full bg-primary" />}
+    {lit && <span className="da-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
   </div>
 );
 
-const DirectApplicationFlowChart: React.FC = () => {
+const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ trail }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
@@ -166,40 +192,36 @@ const DirectApplicationFlowChart: React.FC = () => {
     : 'To / Cc: the Escalation Alert template in Training Provider → Order Enrolment Emails';
 
   return (
-    <div className="space-y-4">
-      <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm ${status?.state === 'stopped' ? 'border-danger' : 'border-default'}`} role="status">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">Flow status</span>
-        {status ? (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="tabs" role="tablist" aria-label="Direct Application SOP">
+          <button type="button" role="tab" aria-selected={tab === 'flow'} className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => setTab('flow')}>
+            Flow Chart
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`tab ${tab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setTab('alerts')}>
+            ✉ Email Alerts and Escalation ({escalationCount})
+          </button>
+        </div>
+        {tab === 'flow' && (
           <>
-            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_CHIP[status.state]}`}>
-              <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status.state]}`} aria-hidden="true" />
-              {status.state === 'stopped' ? 'Stopped due to an issue' : status.label}
-            </span>
-            <span className="min-w-0 flex-1 basis-64 text-on-surface-secondary">{status.detail}</span>
-            {status.lastRunAt && (
-              <span className="text-xs text-muted">
-                Last run {new Date(status.lastRunAt).toLocaleString('en-GB', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-              </span>
-            )}
+            <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
+            <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
           </>
-        ) : <span className="text-xs text-muted">Checking…</span>}
+        )}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <FlowStatusChip state={status?.state} detail={status?.detail} lastRunAt={status?.lastRunAt} />
+          {trail}
+        </div>
       </div>
-      <div className="tabs" role="tablist" aria-label="Direct Application SOP">
-        <button type="button" role="tab" aria-selected={tab === 'flow'} className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => setTab('flow')}>
-          Flow Chart
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`tab ${tab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setTab('alerts')}>
-          ✉ Email Alerts and Escalation ({escalationCount})
-        </button>
-      </div>
+      {status && status.state !== 'active' && (
+        <p className={`rounded-lg border px-3 py-1.5 text-xs ${status.state === 'stopped' ? 'border-danger text-danger' : 'border-default text-on-surface-secondary'}`} role="status">
+          {status.state === 'stopped' ? 'Stopped due to an issue: ' : ''}{status.detail}
+        </p>
+      )}
 
       {tab === 'flow' && (
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>
-          {playing ? 'Pause' : 'Play'} flow
-        </button>
-        <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
-        <span className="text-xs text-muted">Click any box to stop the animation there.</span>
+        <span className="text-xs text-muted">{status?.state === 'active' ? `${status.detail} ` : ''}Click any box to stop the animation there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">▭ Step</span>
           <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">◆ Decision</span>
@@ -218,6 +240,7 @@ const DirectApplicationFlowChart: React.FC = () => {
               escalation point and what to do. Each open item is sent at most once a day; no email when nothing needs an admin.
               The flow itself is checked every hour: when it is Stopped (last run failed, TPGateway not read, a run hung, or no
               run for 26 hours), a Flow stopped alert goes to the same people, once a day for the same cause.
+              When an application is cancelled, its QuickBooks invoices are cancelled and the Finance team is emailed (its own To and Cc lists).
             </p>
           </div>
           <div className="text-sm">
@@ -239,7 +262,7 @@ const DirectApplicationFlowChart: React.FC = () => {
         </div>
         <p className="mt-2 text-xs text-muted">
           Every email of this flow, its wording and its To and Cc lists: Training Provider → Templates → Order Enrolment Emails → Direct Application flow
-          (SWDA Form, Escalation Alert, Flow Stopped Alert, Invoice to the learner). While an alert&apos;s To list is empty there, it goes to
+          (SWDA Form, Escalation Alert, Flow Stopped Alert, Cancelled: Invoices to Finance, Invoice to the learner). While an alert&apos;s To list is empty there, it goes to
           Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc).
         </p>
         <div className="mt-3 overflow-x-auto">
@@ -290,7 +313,7 @@ const DirectApplicationFlowChart: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => { setActive(i); setPlaying(false); }}
-                  className="relative flex justify-center focus:outline-none"
+                  className="relative flex items-center justify-center self-stretch focus:outline-none"
                   aria-label={node.title}
                 >
                   {/* The branch arrow starts at the node itself: this line runs from the node's right edge
@@ -300,6 +323,14 @@ const DirectApplicationFlowChart: React.FC = () => {
                       aria-hidden="true"
                       className={`da-flow-branch-stem hidden md:block ${node.kind === 'decision' ? 'da-flow-branch-stem-diamond' : ''} ${node.side ? 'da-flow-line-strong' : 'bg-danger'} ${isActive ? 'da-flow-branch-stem-live' : ''}`}
                     />
+                  )}
+                  {node.kind === 'decision' && (escalation || node.side) && (
+                    <span aria-hidden="true" className={`da-flow-branch-label hidden text-[10px] font-bold uppercase md:block ${node.side ? 'text-success' : 'text-danger'}`}>
+                      {node.side ? node.side.label : 'No'}
+                    </span>
+                  )}
+                  {node.kind === 'decision' && (
+                    <span aria-hidden="true" className={`da-flow-spine ${lit ? 'da-flow-dash' : 'da-flow-line'}`} />
                   )}
                   {node.kind === 'decision' ? (
                     <div className={`da-flow-diamond ${isActive ? 'da-flow-diamond-active' : ''} ${lit ? 'da-flow-lit' : ''}`}>
@@ -349,7 +380,9 @@ const DirectApplicationFlowChart: React.FC = () => {
                       {node.auto ? '' : 'No → '}✉ {escalation.title}
                     </p>
                     <p className="mt-0.5 text-xs text-on-surface-secondary">{escalation.action}</p>
-                    <p className="mt-1 text-[11px] font-semibold text-danger">✉ {mailLine}</p>
+                    <p className="mt-1 text-[11px] font-semibold text-danger">
+                      ✉ {mailLine}{node.escalate === 'enrolment_refused' ? ' · also Cc the Finance team and the Operations team (Company Setting → Teams)' : ''}
+                    </p>
                   </div>
                 ) : node.side && sideEsc ? (
                   <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${isActive ? 'da-flow-escalate' : ''}`}>
@@ -370,10 +403,13 @@ const DirectApplicationFlowChart: React.FC = () => {
       )}
 
       <style jsx global>{`
-        .da-flow-line { background: rgb(var(--c-border)); }
+        .da-flow-line { background: rgb(var(--c-border-strong)); }
+        /* Runs the full height of a decision row, behind the diamond: no gap when the side card is taller. */
+        .da-flow-spine { position: absolute; top: -1px; bottom: -1px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px; }
+        .da-flow-diamond { position: relative; }
         .da-flow-line-strong { background: rgb(var(--c-border-strong)); }
         .da-flow-diamond {
-          width: 9.5rem; height: 9.5rem; padding: 3px; display: flex;
+          width: 15rem; height: 7.5rem; padding: 3px 6px; display: flex;
           clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
           background: rgb(var(--c-border-strong)); transition: transform 0.4s, background 0.4s;
         }
@@ -382,7 +418,7 @@ const DirectApplicationFlowChart: React.FC = () => {
           flex: 1; display: flex; align-items: center; justify-content: center;
           clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); background: rgb(var(--c-warning-bg));
         }
-        .da-flow-diamond-text { max-width: 6.5rem; text-align: center; line-height: 1.15; }
+        .da-flow-diamond-text { max-width: 9rem; text-align: center; line-height: 1.15; }
         .da-flow-diamond-active { transform: scale(1.08); animation: daFlowBlink 1.2s ease-in-out infinite; }
         @keyframes daFlowBlink { 50% { background: rgb(var(--c-primary)); } }
         .da-flow-active { animation: daFlowPulse 1.2s ease-in-out infinite; }
@@ -396,7 +432,9 @@ const DirectApplicationFlowChart: React.FC = () => {
         .da-flow-branch-live span:first-child { animation: daFlowDash 0.6s linear infinite; }
         /* From the node's right edge to the end of the column, plus the grid gap (0.75rem). Boxes are at most 28rem wide. */
         .da-flow-branch-stem { position: absolute; top: 50%; height: 2px; transform: translateY(-50%); left: calc(50% + min(50%, 14rem)); right: -0.75rem; }
-        .da-flow-branch-stem-diamond { left: calc(50% + 4.75rem); }
+        /* Yes / No on the branch, just past the diamond's right corner. */
+        .da-flow-branch-label { position: absolute; top: calc(50% - 1.15rem); left: calc(50% + 7.5rem + 0.5rem); line-height: 1; }
+        .da-flow-branch-stem-diamond { left: calc(50% + 7.5rem); }
         .da-flow-branch-stem-live { animation: daFlowDash 0.6s linear infinite; }
         @keyframes daFlowPulse {
           0%, 100% { box-shadow: 0 0 0 0 rgb(var(--c-primary) / 0.45); }

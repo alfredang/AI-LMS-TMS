@@ -1,5 +1,7 @@
 import pool from '../db';
 import { safeDeleteInvoiceById, type InvoiceExpectation } from './cancelInvoiceSafety';
+import { daCancelledInvoices } from '../directApplicationCancelFinanceRule';
+import { alertFinanceOfDaCancellation } from '../directApplicationCancelFinance';
 
 interface DaInvoiceRow {
   application_id: string;
@@ -80,6 +82,9 @@ async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoi
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
   } finally { client.release(); }
+
+  // Finance is told which invoices were cancelled and which are still in QuickBooks (user rule, 2026-12-16).
+  await alertFinanceOfDaCancellation(da.application_id, daCancelledInvoices(da, { main: mainW, grant: grantW, sfc: sfcW }));
 
   return warnings;
 }

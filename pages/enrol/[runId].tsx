@@ -345,13 +345,13 @@ export default function EnrolmentRequestPage() {
   return (
     <>
       <Head>
-        <title>SWDA Enrolment</title>
+        <title>Personal SWDA Form</title>
         <meta name="robots" content="noindex" />
       </Head>
       <div className="min-h-screen bg-slate-50 py-6 px-4">
         <div className="max-w-md mx-auto bg-white rounded-xl shadow p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">SWDA Enrolment</h1>
+            <h1 className="text-2xl font-bold text-gray-900">Personal SWDA Form</h1>
             {course && <p className="text-sm text-gray-500 mt-1">{course.title}</p>}
           </div>
           {body}
