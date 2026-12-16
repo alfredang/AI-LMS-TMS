@@ -54,7 +54,6 @@ export default function CompanyEnrolmentPage() {
   const [company, setCompany] = useState<Company>(EMPTY);
   const [learners, setLearners] = useState<Learner[]>([newLearner()]);
   const [companyDocs, setCompanyDocs] = useState<File[]>([]);
-  const [learnerDocs, setLearnerDocs] = useState<Record<number, File | null>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,14 +83,9 @@ export default function CompanyEnrolmentPage() {
   };
   const removeLearner = (i: number) => {
     setLearners((rows) => rows.filter((_, n) => n !== i));
-    setLearnerDocs((d) => {
-      const next: Record<number, File | null> = {};
-      Object.entries(d).forEach(([k, f]) => { const n = Number(k); if (n < i) next[n] = f; else if (n > i) next[n - 1] = f; });
-      return next;
-    });
     setErrors({});
   };
-  const totalFiles = companyDocs.length + Object.values(learnerDocs).filter(Boolean).length;
+  const totalFiles = companyDocs.length;
   const dates = useMemo(() => (info
     ? [fmtDay(info.course.startDate), fmtDay(info.course.endDate)].filter(Boolean).filter((d, i, a) => a.indexOf(d) === i).join(' – ') : ''), [info]);
 
@@ -112,10 +106,6 @@ export default function CompanyEnrolmentPage() {
       body.append('token', token);
       body.append('payload', JSON.stringify({ ...company, learners }));
       companyDocs.forEach((f) => body.append('doc', f, f.name));
-      Object.entries(learnerDocs).forEach(([i, f]) => {
-        const nric = learners[Number(i)]?.nric;
-        if (f) body.append(/^[A-Z0-9]{5,20}$/.test(nric || '') ? `doc:${nric}` : 'doc', f, f.name);
-      });
       const res = await fetch('/api/public/company-enrolment', { method: 'POST', body });
       const json = await res.json();
       if (!res.ok || !json.success) {
@@ -190,11 +180,10 @@ export default function CompanyEnrolmentPage() {
         </section>
 
         <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-on-surface">2. Learners ({learners.length})</h2>
-            <button type="button" className="btn btn-outline" disabled={learners.length >= o.maxLearners}
-              onClick={() => setLearners((rows) => [...rows, newLearner()])}>+ Add learner</button>
-          </div>
+          <h2 className="text-lg font-bold text-on-surface">2. Learners ({learners.length})</h2>
+          <p className="text-sm text-on-surface-secondary">
+            Fill in one block for each learner the company is sending. Use <strong>Add another learner</strong> below the last learner to add more.
+          </p>
           {errors.learners && <p className="text-sm text-danger">{errors.learners}</p>}
           {learners.map((l, i) => {
             const k = (f: keyof Learner) => `learners.${i}.${f}`;
@@ -244,22 +233,30 @@ export default function CompanyEnrolmentPage() {
                       <option>No</option><option>Yes</option>
                     </select>
                   </Field>
-                  <Field id={id('doc')} label="Document for this learner (optional)" hint={learnerDocs[i] ? `${learnerDocs[i]!.name} · ${fmtSize(learnerDocs[i]!.size)}` : 'e.g. CPF statement or payslip'}>
-                    <input id={id('doc')} type="file" className="block w-full text-sm text-on-surface-secondary"
-                      onChange={(e) => { const f = e.target.files?.[0] || null; setLearnerDocs((d) => ({ ...d, [i]: f && f.size <= o.maxFileBytes ? f : null })); clear('documents'); }} />
-                  </Field>
                 </div>
               </fieldset>
             );
           })}
+          <button type="button" className="btn btn-outline w-full py-3" disabled={learners.length >= o.maxLearners}
+            onClick={() => setLearners((rows) => [...rows, newLearner()])}>+ Add another learner</button>
         </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-on-surface">3. Supporting documents</h2>
           <p className="text-sm text-on-surface-secondary">
-            Upload the documents that show each learner is employed by the company (for example CPF contribution statements or payslips).
-            You can choose several files. PDF, images, Word, Excel or ZIP, up to {fmtSize(o.maxFileBytes)} each.
+            Upload the documents for all the learners here, in one place. You can choose several files, or one file that covers every learner.
+            PDF, images, Word, Excel or ZIP, up to {fmtSize(o.maxFileBytes)} each.
           </p>
+          <div className="rounded-lg border border-default bg-surface-elevated p-3 text-sm text-on-surface">
+            <p className="font-semibold">Checklist</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-on-surface-secondary">
+              <li>
+                <strong className="text-on-surface">Evidence of employment for every learner</strong> (required): the latest CPF contribution statement,
+                the latest payslip, or an employment letter from the company, showing the learner is an employee of the company.
+              </li>
+              <li>Name each file with the learner&apos;s name where you can, so we can match it to the learner.</li>
+            </ul>
+          </div>
           <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
             aria-describedby={errors.documents ? 'docs-err' : undefined}
             onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />

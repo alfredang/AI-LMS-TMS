@@ -64,7 +64,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-form', kind: 'human', system: 'Company', title: 'Company fills in the form', lines: [
         'Company name, UEN and contact person',
         'As many learners as it is sending: name, NRIC / FIN, date of birth, email, mobile, qualification',
-        'Supporting documents, several files',
+        'One supporting documents section for all the learners: evidence of employment (CPF statement, payslip or employment letter)',
+        'Declaration, then Submit',
       ] },
       { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to Google Drive', lines: ['Tertiary WSQ Projects / WSQ Supporting Document /', '<date> - <company name>'] },
       { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
