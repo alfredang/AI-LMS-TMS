@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import { runOrderIntake, INTAKE_COLUMNS, type OrderIntakeRunReport } from '../../../lib/orderIntake/orderIntake';
 import { ensureOrderIntakeSchema } from '../../../lib/orderIntake/orderIntakeSchema';
 import { loadOrderIntakeSettings } from '../../../lib/orderIntake/orderIntakeSettings';
+import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../lib/orderIntake/historicalCalendarBackfill';
 
 /**
  * External API: a new storefront (ai-mms) order for a funded course → class → SWDA enrolment.
@@ -32,6 +33,8 @@ import { loadOrderIntakeSettings } from '../../../lib/orderIntake/orderIntakeSet
  *       pull      default true: also read the storefront's registration feed
  *       intakeId  optional: move only this saved order forward (retry)
  *       calendarOnly  optional: repair only the supplied orders or intakeId, with no email or SSG writes
+ *       historicalCalendar  preview an MMS placement window bounded by item IDs; include applyItemIds
+ *                           to replay only the selected calendar records
  *
  * GET /api/external/mms-order → the last 50 orders and their state (no personal details
  * beyond the buyer's name and email).
@@ -51,6 +54,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    if (body.historicalCalendar !== undefined) {
+      if (!isHistoricalCalendarScope(body.historicalCalendar)) {
+        return res.status(400).json({ success: false, error: 'Invalid historical calendar scope' });
+      }
+      const result = await historicalCalendarBackfill(body.historicalCalendar);
+      return res.status(result.conflict ? 409 : 200).json({ success: !result.conflict, ...result });
+    }
     const input = { ...req.query, ...body } as Record<string, unknown>;
     const off = (v: unknown) => v === false || v === 'false' || v === '0';
     const orders = [...(Array.isArray(body.orders) ? body.orders : []), ...(body.order && typeof body.order === 'object' ? [body.order] : [])];

@@ -35,7 +35,7 @@ export async function loadOrdersInReview(): Promise<OrderReviewItem[]> {
     `SELECT id, order_number, buyer_name, buyer_email, course_code, course_title,
             to_char(start_date, 'DD Mon YYYY') AS start_date, sponsorship, last_error, updated_at
        FROM order_intake
-      WHERE state = 'review' AND cancelled_at IS NULL
+      WHERE state = 'review' AND cancelled_at IS NULL AND NOT historical_calendar_only
       ORDER BY updated_at
       LIMIT 200`);
   return rows.map((r) => ({

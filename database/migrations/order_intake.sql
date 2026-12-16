@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS order_intake (
 CREATE INDEX IF NOT EXISTS order_intake_state_idx ON order_intake (state, updated_at);
 CREATE INDEX IF NOT EXISTS order_intake_run_idx ON order_intake (course_run_uuid);
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS calendar_result JSONB;
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS historical_calendar_only BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS order_intake_company_submission (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

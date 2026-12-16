@@ -54,6 +54,7 @@ export interface IntakeRow {
   company: any;
   course_run_uuid: string | null;
   calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
+  historical_calendar_only: boolean;
   token: string;
   state: OrderIntakeState;
   last_error: string | null;
@@ -70,7 +71,7 @@ export interface IntakeRow {
 
 export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
   start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
-  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, token, state, last_error, run_request, form_kind,
+  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, historical_calendar_only, token, state, last_error, run_request, form_kind,
   form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
 
 export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
@@ -98,7 +99,7 @@ export interface ReceiveResult { received: number; created: number; changed: num
  * Save orders. An order seen before keeps its token and progress; a cancellation closes it,
  * and a move to another course or date after its class was chosen goes to a person.
  */
-export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<number, unknown>): Promise<ReceiveResult> {
+export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<number, unknown>, historicalCalendarOnly = false): Promise<ReceiveResult> {
   await ensureOrderIntakeSchema();
   const result: ReceiveResult = { received: orders.length, created: 0, changed: 0, ids: [] };
   for (const order of orders) {
@@ -110,13 +111,13 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
       const state: OrderIntakeState = !orderHandledHere(order.courseCode) ? 'skipped' : order.cancelled ? 'cancelled' : 'received';
       const inserted = await pool.query<{ id: string }>(
         `INSERT INTO order_intake (source, order_item_id, order_number, course_code, course_title, start_date, end_date, date_label,
-           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload)
+           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload, historical_calendar_only)
          VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17,
-                 CASE WHEN $18 THEN NOW() END, $19::jsonb)
+                 CASE WHEN $18 THEN NOW() END, $19::jsonb, $20)
          ON CONFLICT (source, order_item_id) DO NOTHING RETURNING id`,
         [SOURCE, order.orderItemId, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate,
           order.dateLabel, order.externalRunId, order.sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone,
-          order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload],
+          order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload, historicalCalendarOnly],
       );
       if (inserted.rows[0]) { result.created++; result.ids.push(inserted.rows[0].id); }
       continue;
@@ -299,6 +300,7 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   const settings = options.settings ?? await loadOrderIntakeSettings();
   let row = await loadIntake({ id });
   if (!row) return { id, orderNumber: null, courseCode: '', startDate: null, sponsorship: 'unknown', state: 'review', steps: [], error: 'Order not found' };
+  const calendarOnly = options.calendarOnly || row.historical_calendar_only;
   const report: IntakeStepReport = {
     id: row.id, orderNumber: row.order_number, courseCode: row.course_code, startDate: row.start_date,
     sponsorship: row.sponsorship, state: row.state, steps: [],
@@ -318,7 +320,7 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   if (!row.course_run_uuid) {
     const resolved = await resolveOrderClass(
       { courseCode: row.course_code, startDate: row.start_date, endDate: row.end_date, externalRunId: row.external_run_id },
-      { dryRun, autoCreateRun: !options.calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
+      { dryRun, autoCreateRun: !calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
     );
     if (resolved.status === 'review') { await syncOrderCalendar(row, report, dryRun); return stop('review', resolved.reason); }
     if (resolved.status === 'waiting') { await syncOrderCalendar(row, report, dryRun); report.steps.push(resolved.detail); return stop('class_pending', null); }
@@ -335,7 +337,7 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
   }
   await syncOrderCalendar(row, report, dryRun);
-  if (options.calendarOnly || row.state === 'enrolled') return report;
+  if (calendarOnly || row.state === 'enrolled') return report;
   const ctx = await emailContext(row);
   if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
 
@@ -479,7 +481,7 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
       });
     }
   } else if (incoming.length) {
-    const saved = await receiveOrders(incoming, raw);
+    const saved = await receiveOrders(incoming, raw, options.calendarOnly === true);
     report.created = saved.created;
     ids = saved.ids;
   }
@@ -492,11 +494,13 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
   else if (!options.calendarOnly) {
     const open = await pool.query<{ id: string }>(
       `SELECT id FROM order_intake WHERE cancelled_at IS NULL AND (
-        state = ANY($1::text[]) OR (state IN ('review','enrolled') AND start_date >= $2::date
+        (NOT historical_calendar_only AND state = ANY($1::text[]))
+        OR (historical_calendar_only AND start_date >= $2::date AND calendar_result->>'status' IS DISTINCT FROM 'verified')
+        OR (NOT historical_calendar_only AND state IN ('review','enrolled') AND start_date >= $2::date
           AND (calendar_result->>'status' IS DISTINCT FROM 'verified')
           AND (state='enrolled' OR calendar_result->>'status'='retry'
             OR (course_run_uuid IS NULL AND calendar_result->>'status'='provisional'))))
-        ORDER BY (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`, [OPEN_ORDER_STATES, sgtToday()]);
+        ORDER BY historical_calendar_only, (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`, [OPEN_ORDER_STATES, sgtToday()]);
     ids = Array.from(new Set([...ids, ...open.rows.map((r) => r.id)]));
   }
   for (const id of ids) {
