@@ -1,13 +1,14 @@
 import pool from '../db';
 import { learnerMovedAwayFromRun } from './learnerRunGuard';
 import { loadBasicLmsClass, ensureMmsCalendarSchema } from './basicCalendarRuntime';
-import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
+import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { calendarWritesAllowed } from './calendarGuard';
 import { pendingFundedCalendar } from './mmsCalendarResolution';
 import { getCalendarClient } from './calendarClient';
 import { readCalendarCourseInfo } from './courseInfoDescription';
+import { RUN_COURSE_CODE_SQL } from '../courseCode';
 
 type PendingBooking = Omit<Parameters<typeof pendingFundedCalendar>[0], 'email'>;
 
@@ -32,6 +33,12 @@ export async function applicationCalendar(source: 'da' | 'ca' | 'native', email:
         // The scheduled source sync has already checked the application status under its row lock.
         const applied = await ensureClassCalendarEvent(pendingFundedCalendar({ ...pending, email }));
         if (applied.errors || applied.reviews || !applied.eventIds?.length) throw new Error('Provisional Calendar guest verification pending');
+        if (runId && applied.meetLink) {
+          const match = await pool.query<{ id: string }>(`SELECT cr.id FROM course_run cr JOIN course c ON c.id = cr.course_id
+            WHERE (cr.id::text = $1 OR cr.course_run_id = $1) AND cr.start_date::date = $2::date
+              AND ${RUN_COURSE_CODE_SQL} = $3 LIMIT 1`, [runId, pending.startDate, pending.courseCode]);
+          if (match.rows[0]) await storeClassMeetIfMissing(match.rows[0].id, applied.meetLink);
+        }
         return { totalSessions: 1, changed: 1, pendingEventId: applied.eventIds[0] };
       }
       if (options.throwOnError) throw new Error('Course mapping required for Calendar reconciliation');

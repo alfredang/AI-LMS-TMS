@@ -23,6 +23,7 @@ export interface BasicCalendarResult {
   status: 'ok'; created: number; adopted: number; kept: number; updated: number; attendeesAdded: number;
   notificationRequests: number; errors: number; reviews: number; eventIds: string[]; reasons: string[]; addedEmails: string[]; attendeesRemoved: number; unchanged: number;
   warnings: string[];
+  meetLink?: string;
   suppressedSessionKeys?: string[];
 }
 export const emptyBasicResult = (): BasicCalendarResult => ({ status: 'ok', created: 0, adopted: 0, kept: 0, updated: 0,
@@ -330,6 +331,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
   }
   if (await writeFundedSeries(input, deps, inventory, seriesStarts, out, !!options.dryRun)) return out;
   const owner = basicHash([deps.calendarId, input.key]);
+  const pendingSsgSchedule = input.warnings?.includes('ssg_schedule_pending');
   for (const [index, session] of input.sessions.entries()) {
     try {
       let createdHere = false;
@@ -399,7 +401,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           }
           try {
             event = (await deps.events.insert({ calendarId: deps.calendarId, sendUpdates: 'none', requestBody: {
-              id: eventId, summary: desired.summary, description, location: desired.location,
+              id: eventId, summary: desired.summary, description: pendingSsgSchedule ? stampCalendarDescriptionUpdate(description) : description, location: desired.location,
               colorId: desired.colorId, start:startField(session),end:endField(session), guestsCanInviteOthers: false, guestsCanModify: false, guestsCanSeeOtherGuests: false,
               extendedProperties: { private: { lmsClassOwner: owner,...(input.registrationFirst?{lmsBookingClassKey:input.key,lmsClassStartDate:input.classStartDate || input.sessions[0].date}:{}) } },
             } })).data;
@@ -414,6 +416,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         }
       } else out.kept++;
       if (!event?.id || !binding) throw new Error('missing_calendar_binding');
+      const eventId = event.id;
       if(input.registrationFirst) {
         if(inventory.some(other=>other.id!==event!.id && candidate(other,input,session,seriesStarts)))out.warnings.push('duplicate_events_for_human_review');
         if(!options.dryRun)await deps.save(session,binding);
@@ -473,13 +476,38 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
             snapshot: correctSsgTime && binding.snapshot ? { ...binding.snapshot,start:desired.start,end:desired.end } : binding.snapshot ? desired : undefined });
         }
         // Learners are never notified of a calendar change (user rule, 2026-12-14): options.notify is ignored.
+        event = verified;
+      }
+      if (!options.dryRun && pendingSsgSchedule && !event.recurringEventId && !event.recurrence?.length && !preserveBasic) {
+        const calendarId = deps.calendarId;
+        const get = async (eventId: string) => (await deps.events.get({ calendarId, eventId })).data;
+        try {
+          const meet = await ensureEventMeet(event, {
+            calendarId, get,
+            request: async (eventId, etag, requestId) => {
+              await deps.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+                requestBody: { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } },
+              }, { headers: { 'If-Match': etag } });
+            },
+          });
+          if (meet.link && meet.event.etag) {
+            const currentDescription = meet.event.description || '';
+            const descriptionWithMeet = addCalendarMeetDescription(currentDescription, meet.link);
+            if (descriptionWithMeet !== currentDescription) {
+              await deps.events.patch({ calendarId, eventId, sendUpdates: 'none',
+                requestBody: { description: descriptionWithMeet },
+              }, { headers: { 'If-Match': meet.event.etag } });
+            }
+            out.meetLink = meet.link;
+          } else out.warnings.push(`provisional_meet_${meet.status}`);
+        } catch { out.warnings.push('provisional_meet_retry'); }
       }
       out.attendeesAdded += missing.length;
       out.attendeesRemoved += removed;
       out.addedEmails.push(...missing);
       if (missing.length || removed || update.start || update.description) out.updated++;
       else if (!createdHere) out.unchanged++;
-      out.eventIds.push(event.id);
+      out.eventIds.push(eventId);
     } catch (error) {
       out.errors++; out.reasons.push(errorCode(error) === 412 ? 'calendar_event_changed' : 'calendar_write_requires_reconciliation');
     }

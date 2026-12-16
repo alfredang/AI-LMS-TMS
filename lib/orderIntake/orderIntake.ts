@@ -14,7 +14,7 @@ import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDet
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
-import { ensureClassCalendarEvent, syncExistingCalendarCourseInfo } from '../calendar/ensureClassCalendarEvent';
+import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncExistingCalendarCourseInfo } from '../calendar/ensureClassCalendarEvent';
 import { loadBasicLmsClass } from '../calendar/basicCalendarRuntime';
 import { pendingFundedCalendar } from '../calendar/mmsCalendarResolution';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
@@ -267,6 +267,7 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
     } else {
       result.status = native && adminReady ? 'verified' : 'provisional';
       result.reason = applied.warnings?.join(', ') || undefined;
+      if (!native && adminReady && runUuid && applied.meetLink) await storeClassMeetIfMissing(runUuid, applied.meetLink);
       if (native) {
         const enriched = await syncExistingCalendarCourseInfo({ courseRunId: native.lmsRunId }).catch(() => null);
         if (!enriched || enriched.errors || enriched.details.some(detail => result.eventIds.includes(detail.eventId)

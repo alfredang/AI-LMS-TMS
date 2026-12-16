@@ -73,7 +73,13 @@ async function withRunLock<T>(runUuid: string, fn: () => Promise<T>): Promise<T>
 }
 
 export interface EnsureResult { status: 'ok' | 'skipped'; created: number; adopted: number; kept: number; errors: number; reason?: string;
-  descriptionsUpdated?: number; descriptionConflicts?: number; }
+  descriptionsUpdated?: number; descriptionConflicts?: number; meetLink?: string; }
+
+export async function storeClassMeetIfMissing(runId: string, link: string): Promise<void> {
+  await pool.query(`UPDATE course_run SET virtual_meeting_link = $2, virtual_meeting_provider = 'google_meet',
+      virtual_meeting_synced_at = NOW(), updated_at = NOW()
+    WHERE id = $1 AND COALESCE(virtual_meeting_link, '') = ''`, [runId, link]);
+}
 
 /** Shared by existing ensure/reconcile and trainer-confirmation paths. No attendee changes. */
 export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, calendarId: string,
@@ -222,11 +228,7 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
       await calendar.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
         requestBody: { conferenceData, ...(description === undefined ? {} : { description }) } }, { headers: { 'If-Match': etag } });
     },
-    storeMeet: async (runId, link) => {
-      await pool.query(`UPDATE course_run SET virtual_meeting_link = $2, virtual_meeting_provider = 'google_meet',
-          virtual_meeting_synced_at = NOW(), updated_at = NOW()
-        WHERE id = $1 AND COALESCE(virtual_meeting_link, '') = ''`, [runId, link]);
-    },
+    storeMeet: storeClassMeetIfMissing,
     lock: withRunLock,
   }, { courseRunId: options.courseRunId, now: options.now, dryRun: options.dryRun });
 }
