@@ -144,8 +144,8 @@ const OrderEnrolmentSettingsView: React.FC = () => {
         <h2 className="page-title">Order Enrolment Emails</h2>
         <p className="mt-1 text-sm text-muted">
           When a website order for a funded (TGS) course arrives, the TMS finds or creates the class, emails the enrolment form, enrols the learners on
-          TPGateway and emails the form data to staff. The steps are drawn in SOP → Admin → Website Order to SWDA Enrolment. Every email the
-          Direct Application flow sends is listed here too, with its To and Cc lists (SOP → Admin → Direct Application Workflow).
+          TPGateway and emails the form data to staff. The steps are drawn in Agentic Workflows → Admin → Website Order to SWDA Enrolment. Every email the
+          Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Workflow).
         </p>
       </div>
 

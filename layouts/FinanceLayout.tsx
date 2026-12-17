@@ -663,7 +663,7 @@ const FinanceLayout: React.FC = () => {
               showSopHome(sopCategory);
               if (!openSections[sectionKey]) toggleSection(sectionKey);
             }}
-            title={`Open ${title} SOP`}
+            title={`Open ${title} Workflows`}
             className="flex-1 text-left text-xs font-semibold uppercase tracking-wider cursor-pointer text-muted hover:text-primary"
           >
             {title}
@@ -692,7 +692,7 @@ const FinanceLayout: React.FC = () => {
       <NavItem target="dashboard" label="Financial Dashboard" />
       <NavItem target="allCourseRuns" label="Consolidated Finance Data" />
 
-      <NavSection title="SOP" sectionKey="workflowGuides" landingPage="workflowGuides" onOpen={() => { setSelectedWorkflowId(null); showSopHome(); }}>
+      <NavSection title="Agentic Workflows" sectionKey="workflowGuides" landingPage="workflowGuides" onOpen={() => { setSelectedWorkflowId(null); showSopHome(); }}>
         <SubSection title="Admin" sectionKey="wfAdmin" sopCategory="admin">
           {[
             { id: 'direct-application', label: 'Direct Application', icon: '📋' },

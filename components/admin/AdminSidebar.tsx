@@ -327,7 +327,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                     className="flex items-center gap-2 rounded-md pl-8 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors"
                     title="How Company Application works — step by step"
                 >
-                    <span className="flex-1 truncate">SOP</span>
+                    <span className="flex-1 truncate">Workflow</span>
                 </a>
                 <NavItem page={AdminPage.UploadCompanyApplication} label="Upload Company Application" isSubItem />
                 <NavItem page={AdminPage.CheckSupportingDocument} label="Check Supporting Document" isSubItem />
@@ -414,7 +414,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 <NavItem page={AdminPage.MicrosoftCertificate} label="Microsoft Certificate" isSubItem />
             </NavSection>
 
-            <NavSection title="SOP" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')} onSelect={openSopHome} active={adminPage === AdminPage.WorkflowGuides}>
+            <NavSection title="Agentic Workflows" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')} onSelect={openSopHome} active={adminPage === AdminPage.WorkflowGuides}>
                 <SubSection title="Admin" isOpen={openSections.wfAdmin} onToggle={() => toggleSection('wfAdmin')} onSelect={() => openSop('admin')}>
                     {[
                         { id: 'direct-application', label: 'Direct Application', icon: '📋' },

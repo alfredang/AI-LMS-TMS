@@ -61,7 +61,7 @@ const TP_ITEMS: TpItem[] = [
   { id: 'acceptable-use-policy', label: 'Acceptable Use Policy', section: 'Policies', view: View.AcceptableUsePolicy },
 
   // Workflow Guides
-  { id: 'workflow-guides', label: 'SOP', section: 'Workflows', view: View.WorkflowGuides, keywords: ['sop', 'standard operating procedures', 'workflow guides', 'guides'] },
+  { id: 'workflow-guides', label: 'Agentic Workflows', section: 'Workflows', view: View.WorkflowGuides, keywords: ['agentic workflows', 'sop', 'standard operating procedures', 'workflow guides', 'guides'] },
 ];
 
 interface TrainingProviderSearchPaletteProps {

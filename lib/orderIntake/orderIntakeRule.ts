@@ -452,7 +452,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
   },
   workflow_stopped: {
-    title: 'Workflow stopped alert (every SOP workflow)',
+    title: 'Workflow stopped alert (every agentic workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
     when: 'Checked every hour: sent when a workflow is Stopped (a scheduled job failed or hung), once a day for the same cause',
   },

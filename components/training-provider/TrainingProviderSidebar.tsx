@@ -198,11 +198,11 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
             <div>
                 <button
                     onClick={() => { setWorkflowsOpen(!workflowsOpen); handleClick(View.WorkflowGuides); onSelectWorkflow?.(''); showSopHome(); }}
-                    title={collapsed ? 'SOP' : undefined}
+                    title={collapsed ? 'Agentic Workflows' : undefined}
                     className={linkClass(View.WorkflowGuides)}
                 >
                     <Icon name={IconName.BookOpen} className={`w-[18px] h-[18px] flex-shrink-0 transition-colors ${activeView === View.WorkflowGuides ? 'text-primary' : 'text-muted'}`} />
-                    {!collapsed && <span className="truncate flex-1 text-left">SOP</span>}
+                    {!collapsed && <span className="truncate flex-1 text-left">Agentic Workflows</span>}
                     {!collapsed && <Icon name={IconName.ChevronDown} className={`w-4 h-4 flex-shrink-0 transition-transform ${workflowsOpen ? 'rotate-180' : ''}`} />}
                 </button>
                 {!collapsed && workflowsOpen && (

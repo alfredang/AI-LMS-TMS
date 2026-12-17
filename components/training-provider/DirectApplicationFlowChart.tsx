@@ -220,7 +220,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="tabs" role="tablist" aria-label="Direct Application SOP">
+        <div className="tabs" role="tablist" aria-label="Direct Application Workflow">
           <button type="button" role="tab" aria-selected={tab === 'flow'} className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => setTab('flow')}>
             Flow Chart
           </button>

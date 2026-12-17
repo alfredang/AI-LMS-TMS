@@ -631,9 +631,9 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-3xl font-bold text-on-surface">SOP</h2>
+          <h2 className="text-3xl font-bold text-on-surface">Agentic Workflows</h2>
           <p className="text-sm text-muted mt-1">
-            Standard operating procedures: how each process works in this system, step by step. Pick a category.
+            How each process works in this system, step by step, and what runs it automatically. Pick a category.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -654,7 +654,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
                     <li key={w.id} className="truncate"><span className="mr-2">{w.icon}</span>{w.title}</li>
                   ))}
                 </ul>
-                <p className="text-sm text-primary mt-4 font-semibold">{items.length} SOP{items.length === 1 ? '' : 's'} →</p>
+                <p className="text-sm text-primary mt-4 font-semibold">{items.length} workflow{items.length === 1 ? '' : 's'} →</p>
               </button>
             );
           })}
@@ -669,10 +669,10 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
     return (
       <div className="space-y-6">
         <button onClick={() => setSelectedCategory(null)} className="text-primary hover:underline text-sm font-medium">
-          ← Back to SOP
+          ← Back to Agentic Workflows
         </button>
         <div>
-          <h2 className="text-3xl font-bold text-on-surface">{category.icon} {category.title} SOP</h2>
+          <h2 className="text-3xl font-bold text-on-surface">{category.icon} {category.title} Workflows</h2>
           <p className="text-sm text-muted mt-1">{category.description}</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -710,7 +710,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const workflowCategory = SOP_CATEGORIES.find(c => c.id === workflow.category);
   const hasChart = !!workflow.flowChart;
   const shareLink = sopShareLink(workflow.id);
-  const shareText = `${workflow.title} (SOP)`;
+  const shareText = `${workflow.title} (Agentic Workflow)`;
   // Share: copy the link, or hand it to email or WhatsApp. The link opens for staff signed in to the TMS.
   const shareMenu = (
     <div className="relative">
@@ -757,7 +757,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <button onClick={() => { setSelectedCategory(workflow.category); setSelectedWorkflow(null); }} className="text-primary hover:underline text-sm font-medium">
-          ← Back to {workflowCategory ? `${workflowCategory.title} SOP` : 'SOP'}
+          ← Back to {workflowCategory ? `${workflowCategory.title} Workflows` : 'Agentic Workflows'}
         </button>
       </div>
 

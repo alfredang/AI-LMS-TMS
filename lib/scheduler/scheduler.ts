@@ -217,7 +217,7 @@ async function seedDefaults() {
         {
             id: 'da_flow_status_check',
             name: 'Direct Application Flow Status Check',
-            description: 'Every hour: checks whether the Direct Application flow (Fetch & Enrol Direct Applications) is Active, Inactive or Stopped. Stopped = the last run failed, TPGateway could not be read, a run has hung for over an hour, or no run has finished for 26 hours. When it is Stopped, one alert email goes to the To and Cc lists of Training Provider → Templates → Order Enrolment Emails → Flow stopped alert (while that To list is empty: the Escalation Recipients of Fetch & Enrol Direct Applications), once a day for the same cause. The same status shows on SOP → Admin → Direct Application Workflow. Reports only; it changes nothing. Off by default; enable per tenant.',
+            description: 'Every hour: checks whether the Direct Application flow (Fetch & Enrol Direct Applications) is Active, Inactive or Stopped. Stopped = the last run failed, TPGateway could not be read, a run has hung for over an hour, or no run has finished for 26 hours. When it is Stopped, one alert email goes to the To and Cc lists of Training Provider → Templates → Order Enrolment Emails → Flow stopped alert (while that To list is empty: the Escalation Recipients of Fetch & Enrol Direct Applications), once a day for the same cause. The same status shows on Agentic Workflows → Admin → Direct Application Workflow. Reports only; it changes nothing. Off by default; enable per tenant.',
             cron_expression: '40 * * * *', // hourly at :40
             api_endpoint: '/api/external/da-flow-status',
             // Tenant opt-in: it emails staff (user rule for Tertiary, 2026-12-16).
@@ -226,7 +226,7 @@ async function seedDefaults() {
         {
             id: 'sop_flow_status_check',
             name: 'Workflow Status Check',
-            description: 'Every hour: checks whether each SOP workflow (website orders, class emails, attendance, trainer invitations, certificates, proforma invoices) is Active, Inactive or Stopped. Stopped = one of its scheduled jobs failed on its last run or started over 60 minutes ago and has not finished. A Stopped workflow is emailed to the admin once a day for the same cause (template: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert). Changes nothing.',
+            description: 'Every hour: checks whether each agentic workflow (website orders, class emails, attendance, trainer invitations, certificates, proforma invoices) is Active, Inactive or Stopped. Stopped = one of its scheduled jobs failed on its last run or started over 60 minutes ago and has not finished. A Stopped workflow is emailed to the admin once a day for the same cause (template: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert). Changes nothing.',
             cron_expression: '45 * * * *', // hourly at :45
             api_endpoint: '/api/external/sop-flow-status',
             // Tenant opt-in: it emails staff (user rule for Tertiary, 2026-12-16).
