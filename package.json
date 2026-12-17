@@ -5,15 +5,16 @@
   "scripts": {
     "dev": "cross-env ENABLE_APP_SCHEDULER=false NODE_OPTIONS=--max-old-space-size=8192 next dev -p 3000",
     "dev:scheduler": "cross-env ENABLE_APP_SCHEDULER=true NODE_OPTIONS=--max-old-space-size=8192 next dev -p 3000",
-    "build": "node scripts/check-api-auth.js && node scripts/check-design-tokens.js && cross-env NODE_OPTIONS=--max-old-space-size=6144 next build --webpack",
+    "build": "node scripts/check-api-auth.js && node scripts/check-design-tokens.js && node scripts/check-ssg-course-run-writer.js && cross-env NODE_OPTIONS=--max-old-space-size=6144 next build --webpack",
     "start": "cross-env NODE_OPTIONS=--max-old-space-size=4096 next start",
-    "lint": "node scripts/check-api-auth.js && node scripts/check-design-tokens.js && next lint",
+    "lint": "node scripts/check-api-auth.js && node scripts/check-design-tokens.js && node scripts/check-ssg-course-run-writer.js && next lint",
     "type-check": "tsc --noEmit",
     "test": "node --import tsx --test tests/**/*.test.ts",
     "db:migrate": "node scripts/migrate.js",
     "db:seed": "node scripts/seed.js",
     "check:api-auth": "node scripts/check-api-auth.js",
     "check:design-tokens": "node scripts/check-design-tokens.js",
+    "check:ssg-course-run-writer": "node scripts/check-ssg-course-run-writer.js",
     "tpg:renewal-sync": "node scripts/tpg-renewal-sync.mjs"
   },
   "dependencies": {

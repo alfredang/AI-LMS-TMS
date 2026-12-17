@@ -3,10 +3,7 @@ import pool from '../../../lib/db';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { OptionalSelector } from '../../../lib/ssg/models/course-runs';
-import { EditRunInfo } from '../../../lib/ssg/models/edit-delete-course-run';
-import { buildDeleteSessionsPayload } from '../../../lib/ssg/sessionEditHelpers';
 import { fetchAndSyncRunSessions } from '../../../lib/ssg/syncRunSessions';
-import { pushTrainerToTpgForRun, resolveRunTrainerEditPayloads } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { reconcileRunCalendar } from '../../../lib/calendar/reconcileRunCalendar';
 
 /**
@@ -17,7 +14,7 @@ import { reconcileRunCalendar } from '../../../lib/calendar/reconcileRunCalendar
  * then the GCal event is reconciled to drop the deleted session day.
  *
  * Commit ordering: SSG delete first → LMS local sync → GCal reconcile (best-effort).
- * SSG wipes the run's trainer on session edits; it is re-asserted afterwards.
+ * The shared SSG writer preserves the run?s trainer assignments in the session edit.
  *
  * Body:
  * {
@@ -83,7 +80,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const runUuid = runRow.id;
     const ssgRunId = runRow.course_run_id;
     const courseReferenceNumber = runRow.course_code;
-    const adminEmail = runRow.admin_email || 'admin@tia.sg';
 
     // 2. Resolve session from local DB
     const sessRow = (await pool.query<{
@@ -117,42 +113,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const apiClient = createSSGCourseAPI(credentials.ssgApiBaseUrl, credentials);
 
-    // 4. Fetch live run data from SSG (needed for venue/registration fields in the delete payload)
-    const runDataRes = await apiClient.viewCourseRun(ssgRunId, OptionalSelector.YES);
-    const rdErr = runDataRes.error;
-    if (rdErr && (rdErr.code || rdErr.message || rdErr.details?.length)) {
-      const em = rdErr.message || rdErr.details?.[0]?.message || rdErr.code || JSON.stringify(rdErr);
-      return res.status(502).json({ success: false, error: `Failed to fetch run data from SSG: ${em}` });
-    }
-    if (!runDataRes.data) {
-      return res.status(502).json({ success: false, error: 'SSG returned no run data — the run may not exist in SSG' });
-    }
-    const runData = (runDataRes.data as any)?.course?.run || {};
-
-    // 5. Build SSG delete-sessions payload
-    const payload = buildDeleteSessionsPayload({
-      courseReferenceNumber,
-      runData,
-      sessions: [{
-        id: sessRow.ssg_session_id,
-        startDate: sessRow.start_date ? String(sessRow.start_date).slice(0, 10) : undefined,
-        endDate: sessRow.end_date ? String(sessRow.end_date).slice(0, 10) : undefined,
-        startTime: sessRow.start_time || undefined,
-        endTime: sessRow.end_time || undefined,
-        modeOfTraining: sessRow.mode_of_training || '1',
-        venue: sessRow.venue || undefined,
-      }],
-      currentUserEmail: adminEmail,
-    });
-    const { sessions: sessionsArr, ...runInfo } = payload;
-
-    const trainerPayloads = await resolveRunTrainerEditPayloads(runUuid).catch(() => undefined);
-
     console.log(`[external/cancel-session] ${session_id} on ${ssgRunId}`);
 
     // 6. Call SSG delete
     const ssgResult = await apiClient.deleteSessionsFromCourseRun(
-      ssgRunId, runInfo as EditRunInfo, sessionsArr, OptionalSelector.YES, trainerPayloads
+      ssgRunId, { courseReferenceNumber },
+      [{ sessionId: sessRow.ssg_session_id, expectedStartDate: sessRow.start_date ? String(sessRow.start_date).slice(0, 10) : undefined }], OptionalSelector.YES
     );
     const ssgErr2 = ssgResult.error;
     if (ssgErr2 && (ssgErr2.code || ssgErr2.message || ssgErr2.details?.length)) {
@@ -173,14 +139,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     )).rows[0];
     const was_last_session = (remainingRow?.cnt ?? 0) === 0;
 
-    // 8. Re-assert trainer (SSG wipes trainer on any session edit)
-    let tpgTrainer: any = { status: 'skipped', message: 'no trainer assigned' };
-    try {
-      const tr = await pushTrainerToTpgForRun(runUuid);
-      tpgTrainer = { status: tr.status, message: tr.message };
-    } catch (e: any) {
-      tpgTrainer = { status: 'error', message: e?.message };
-    }
+    const tpgTrainer = { status: 'synced', method: 'preserved' };
 
     // 9. GCal reconcile (best-effort last — removes stale session-day events)
     let calendar: any = { status: 'skipped', message: 'sync_calendar disabled' };

@@ -2,7 +2,8 @@ import pool from '../db';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { getSSGCredentialsService } from './services/credentials-service';
 import { createSSGCourseAPI } from './api/course-api';
-import { TrainerType, type RunTrainerEditInfo } from './models/course-runs';
+import { TrainerType } from './models/course-runs';
+import type { RunTrainerEditInfo } from './models/edit-delete-course-run';
 import { classifySsgError } from '../../pages/api/external/sync-trainer-to-tpg';
 import { editRunTrainersWithAutoAdd, ssgErrorText } from './tpProfileAutoAdd';
 
@@ -31,62 +32,6 @@ export interface PushTrainerResult {
  * unreachable — failures are recorded on `tpg_sync_status` and returned
  * to the caller; never throws.
  */
-/**
- * Resolve a run's trainers into SSG edit payloads (with real NRIC from trainer_profile), so they
- * can be INCLUDED in a session add/update/delete edit — otherwise SSG drops the run's trainer
- * whenever the run is edited without `linkCourseRunTrainer`. Trainers with no NRIC are skipped
- * (they can't exist on SSG anyway). Mirrors the resolution in pushTrainerToTpgForRun.
- */
-export async function resolveRunTrainerEditPayloads(courseRunUuid: string): Promise<any[]> {
-  interface Candidate { name: string; email: string | null; trainerId: string | null; }
-  const run = (await pool.query<{
-    tpg_assigned_trainer_id: string | null;
-    tpg_assigned_trainer_name: string | null;
-    tpg_assigned_trainer_email: string | null;
-    tpg_sync_status: string | null;
-  }>(
-    `SELECT tpg_assigned_trainer_id, tpg_assigned_trainer_name, tpg_assigned_trainer_email, tpg_sync_status
-       FROM course_run WHERE id = $1`,
-    [courseRunUuid]
-  )).rows[0];
-
-  // Session edits should preserve a trainer already synced to TPG, but should
-  // not try to assign an LMS-only trainer. SSG rejects the whole session edit
-  // when linkCourseRunTrainer contains someone missing from TP Profile.
-  if (!run || run.tpg_sync_status !== 'synced' || !run.tpg_assigned_trainer_name) return [];
-
-  const candidates: Candidate[] = [{
-    name: run.tpg_assigned_trainer_name,
-    email: run.tpg_assigned_trainer_email,
-    trainerId: run.tpg_assigned_trainer_id,
-  }];
-
-  const payloads: any[] = [];
-  for (const cand of candidates) {
-    let nric: string | null = null;
-    if (cand.trainerId) {
-      const r = await pool.query<{ nric: string | null }>(`SELECT tp.nric FROM trainer_profile tp WHERE tp.user_id = $1 LIMIT 1`, [cand.trainerId]);
-      if (r.rows[0]) nric = r.rows[0].nric;
-    }
-    if (!nric && cand.email) {
-      const r = await pool.query<{ nric: string | null }>(
-        `SELECT tp.nric FROM trainer_profile tp JOIN app_user au ON au.id = tp.user_id
-          WHERE LOWER(au.email) = LOWER($1) OR LOWER(au.secondary_email) = LOWER($1) LIMIT 1`, [cand.email]);
-      if (r.rows[0]) nric = r.rows[0].nric;
-    }
-    if (!nric && cand.name) {
-      const r = await pool.query<{ nric: string | null }>(
-        `SELECT tp.nric FROM trainer_profile tp JOIN app_user au ON au.id = tp.user_id
-          WHERE LOWER(au.full_name) LIKE '%' || LOWER($1) || '%' OR LOWER($1) LIKE '%' || LOWER(au.full_name) || '%' LIMIT 1`, [cand.name]);
-      if (r.rows[0]) nric = r.rows[0].nric;
-    }
-    const hasNric = !!(nric && nric.trim() && nric.trim().toUpperCase() !== 'NA');
-    if (!hasNric) continue;
-    payloads.push({ trainerTypeCode: TrainerType.EXISTING, trainerTypeDescription: 'Existing', trainerIdNumber: nric!.trim() });
-  }
-  return payloads;
-}
-
 export async function pushTrainerToTpgForRun(courseRunUuid: string, opts?: { onlyEmail?: string }): Promise<PushTrainerResult> {
   try {
     const crResult = await pool.query<{

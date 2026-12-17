@@ -1,15 +1,3 @@
-/**
- * Shared, framework-agnostic helpers for editing SSG course-run SESSIONS.
- *
- * Extracted from components/admin/ClassManagementViews.tsx so the (buried) Edit
- * Class → Sessions tab AND the new top-level "Reschedule & Cancel" page build the
- * exact same SSG payloads — single source of truth, no divergence.
- *
- * The SSG run-edit endpoint (`/api/ssg/courses/courseRuns/{runId}?action=update-sessions
- * | delete-sessions`) expects a FLAT body carrying the run window + venue +
- * registration fields (not just the session). Those run-detail fields come from
- * `ssgApiResponse.data.course.run` (fetched via `GET /api/ssg/courses?runId=`).
- */
 import { OptionalSelector } from './models/course-runs';
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -60,6 +48,8 @@ export const getModeLabel = (modeValue: string | number): string => {
 
 /** A session row, as carried by the Sessions tab / class-sessions endpoint. */
 export interface EditableSession {
+  expectedStartDate?: string;
+  moveToDate?: string;
   id?: string;                 // SSG sessionId (required for update/delete)
   startDate?: string;          // YYYY-MM-DD or YYYYMMDD
   endDate?: string;
@@ -100,157 +90,36 @@ export function computeRunWindow(runData: any, overrides: RunFormOverrides, sess
   return { origRunStart, origRunEnd, newRunStart, newRunEnd, runDatesChanged };
 }
 
-// ── Payload builders (flat shape expected by the API route) ────────────────────
-
-const regOpening = (runData: any, o: RunFormOverrides) =>
-  (runData?.registrationOpeningDate ?? runData?.registrationDates?.opening)
-    ? convertSsgDateToHtml(runData.registrationOpeningDate ?? runData.registrationDates?.opening)
-    : (o.openingRegistrationDate || '');
-const regClosing = (runData: any, o: RunFormOverrides) =>
-  (runData?.registrationClosingDate ?? runData?.registrationDates?.closing)
-    ? convertSsgDateToHtml(runData.registrationClosingDate ?? runData.registrationDates?.closing)
-    : (o.closingRegistrationDate || '');
-
-interface BuildArgs {
-  courseReferenceNumber: string;
-  runData: any;                 // ssgApiResponse.data.course.run
-  session: EditableSession;
-  currentUserEmail: string;
-  overrides?: RunFormOverrides;
+/** Send only the session fields the operator changed. The writer reads all other fields from SSG. */
+export function sessionEditPatch(session: EditableSession, original?: EditableSession | null): EditableSession {
+  const patch: EditableSession = { id: session.id, expectedStartDate: original?.startDate };
+  for (const key of ['startDate', 'endDate'] as const) {
+    const date = convertSsgDateToHtml(session[key] ?? '');
+    if (date && date !== convertSsgDateToHtml(original?.[key] ?? '')) patch[key] = date;
+  }
+  // The Calendar and Reschedule screens offer a single date field, so the
+  // writer shifts the live end date by the same number of days.
+  if (original && original.endDate === undefined) {
+    patch.moveToDate = patch.startDate;
+    delete patch.startDate;
+    delete patch.endDate;
+  }
+  for (const key of ['startTime', 'endTime'] as const) {
+    if (session[key] != null && session[key] !== original?.[key]) patch[key] = session[key];
+  }
+  if (session.modeOfTraining != null && String(session.modeOfTraining) !== String(original?.modeOfTraining ?? '')) {
+    patch.modeOfTraining = session.modeOfTraining;
+  }
+  if (session.venue && original?.venue) {
+    const venue = Object.fromEntries(Object.entries(session.venue).filter(([key, value]) => value !== original.venue[key]));
+    if (Object.keys(venue).length) patch.venue = venue;
+  }
+  return patch;
 }
 
-/** Map one session into the flat update-session shape the API route expects. */
-function mapUpdateSession(session: EditableSession, runData: any, o: RunFormOverrides) {
-  return {
-    action: 'update',
-    sessionId: session.id || '',
-    startDate: session.startDate ? String(session.startDate).replace(/-/g, '') : '',
-    endDate: session.endDate ? String(session.endDate).replace(/-/g, '') : '',
-    startTime: session.startTime || '',
-    endTime: session.endTime || '',
-    modeOfTraining: session.modeOfTraining || '',
-    sessionBlock: session.venue?.block || o.block || runData?.venue?.block || '',
-    sessionStreet: session.venue?.street || o.street || runData?.venue?.street || '',
-    sessionFloor: session.venue?.floor || o.floor || runData?.venue?.floor || '',
-    sessionUnit: session.venue?.unit || o.unit || runData?.venue?.unit || '',
-    sessionBuilding: session.venue?.building || o.building || runData?.venue?.building || '',
-    sessionPostalCode: session.venue?.postalCode || o.postalCode || runData?.venue?.postalCode || '',
-    sessionRoom: session.venue?.room || o.room || runData?.venue?.room || '',
-  };
-}
-
-/** Flat body for `action=update-sessions` covering one OR many sessions. */
-export function buildUpdateSessionsPayload(
-  args: Omit<BuildArgs, 'session'> & { sessions: EditableSession[]; newRunStart: string; newRunEnd: string }
-) {
-  const { courseReferenceNumber, runData, sessions, currentUserEmail, newRunStart, newRunEnd } = args;
-  const o: RunFormOverrides = args.overrides || {};
+export function buildDeleteSessionsPayload(courseReferenceNumber: string, sessions: EditableSession[]) {
   return {
     courseReferenceNumber,
-    openingRegistrationDate: regOpening(runData, o),
-    closingRegistrationDate: regClosing(runData, o),
-    // Widened to encompass the session(s) (SSG rejects sessions outside the run window).
-    courseStartDate: newRunStart,
-    courseEndDate: newRunEnd,
-    scheduleInfoTypeCode: '01',
-    scheduleInfoTypeDescription: 'Description',
-    block: o.block || runData?.venue?.block || '',
-    street: o.street || runData?.venue?.street || '',
-    floor: o.floor || runData?.venue?.floor || '',
-    unit: o.unit || runData?.venue?.unit || '',
-    building: o.building || runData?.venue?.building || '',
-    postalCode: o.postalCode || runData?.venue?.postalCode || '',
-    room: o.room || runData?.venue?.room || '',
-    wheelChairAccess: o.wheelChairAccess || (runData?.venue?.wheelChairAccess ? OptionalSelector.YES : OptionalSelector.NO),
-    courseAdminEmail: currentUserEmail,
-    courseVacancy: o.courseVacancy || runData?.courseVacancy || { code: 'A', description: 'Available' },
-    fileName: '',
-    fileContent: '',
-    sessions: sessions.map((s) => mapUpdateSession(s, runData, o)),
-  };
-}
-
-/** Flat body for `action=update-sessions` (one session, action="update"). */
-export function buildUpdateSessionPayload(
-  args: BuildArgs & { newRunStart: string; newRunEnd: string }
-) {
-  const { session, ...rest } = args;
-  return buildUpdateSessionsPayload({ ...rest, sessions: [session] });
-}
-
-/** Flat body for `action=delete-sessions` (one session, action="delete"). */
-export function buildDeleteSessionPayload(args: BuildArgs) {
-  const { courseReferenceNumber, runData, session, currentUserEmail } = args;
-  const o: RunFormOverrides = args.overrides || {};
-  const courseStartDate = (runData?.courseStartDate ?? runData?.courseDates?.start)
-    ? convertSsgDateToHtml(runData.courseStartDate ?? runData.courseDates?.start) : (o.courseStartDate || '');
-  const courseEndDate = (runData?.courseEndDate ?? runData?.courseDates?.end)
-    ? convertSsgDateToHtml(runData.courseEndDate ?? runData.courseDates?.end) : (o.courseEndDate || '');
-  return {
-    courseReferenceNumber,
-    openingRegistrationDate: regOpening(runData, o),
-    closingRegistrationDate: regClosing(runData, o),
-    courseStartDate,
-    courseEndDate,
-    scheduleInfoTypeCode: '01',
-    scheduleInfoTypeDescription: 'Description',
-    scheduleInfo: generateScheduleInfo(courseStartDate, courseEndDate),
-    block: o.block || runData?.venue?.block || '',
-    street: o.street || runData?.venue?.street || '',
-    floor: o.floor || runData?.venue?.floor || '',
-    unit: o.unit || runData?.venue?.unit || '',
-    building: o.building || runData?.venue?.building || '',
-    postalCode: o.postalCode || runData?.venue?.postalCode || '',
-    room: o.room || runData?.venue?.room || '',
-    wheelChairAccess: o.wheelChairAccess || (runData?.venue?.wheelChairAccess ? OptionalSelector.YES : OptionalSelector.NO),
-    courseAdminEmail: currentUserEmail,
-    courseVacancy: o.courseVacancy || runData?.courseVacancy || { code: 'A', description: 'Available' },
-    fileName: '',
-    fileContent: '',
-    sessions: [
-      {
-        action: 'delete',
-        sessionId: session.id || '',
-        startDate: session.startDate ? String(session.startDate) : '20251025',
-        endDate: session.endDate ? String(session.endDate) : '20251025',
-        startTime: session.startTime || '15:30',
-        endTime: session.endTime || '18:30',
-        modeOfTraining: session.modeOfTraining || '8',
-        sessionBlock: session.venue?.block || '12',
-        sessionStreet: session.venue?.street || 'WOODLANDS SQUARE',
-        sessionFloor: session.venue?.floor || '07',
-        sessionUnit: session.venue?.unit || '86',
-        sessionBuilding: session.venue?.building || 'WOODS SQUARE',
-        sessionPostalCode: session.venue?.postalCode || '737715',
-        sessionRoom: session.venue?.room || '',
-      },
-    ],
-  };
-}
-
-/** Flat body for `action=delete-sessions` covering one OR many sessions (e.g. a whole day). */
-export function buildDeleteSessionsPayload(
-  args: Omit<BuildArgs, 'session'> & { sessions: EditableSession[] }
-) {
-  const { sessions, ...rest } = args;
-  const base = buildDeleteSessionPayload({ ...rest, session: sessions[0] });
-  return {
-    ...base,
-    sessions: sessions.map((s) => ({
-      action: 'delete',
-      sessionId: s.id || '',
-      startDate: s.startDate ? String(s.startDate) : '20251025',
-      endDate: s.endDate ? String(s.endDate) : '20251025',
-      startTime: s.startTime || '15:30',
-      endTime: s.endTime || '18:30',
-      modeOfTraining: s.modeOfTraining || '8',
-      sessionBlock: s.venue?.block || '12',
-      sessionStreet: s.venue?.street || 'WOODLANDS SQUARE',
-      sessionFloor: s.venue?.floor || '07',
-      sessionUnit: s.venue?.unit || '86',
-      sessionBuilding: s.venue?.building || 'WOODS SQUARE',
-      sessionPostalCode: s.venue?.postalCode || '737715',
-      sessionRoom: s.venue?.room || '',
-    })),
+    sessions: sessions.map(({ id, startDate }) => ({ sessionId: id, expectedStartDate: startDate })),
   };
 }

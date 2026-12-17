@@ -3,11 +3,7 @@
  * Converted from Python core/courses modules
  */
 
-import { withVenueRooms } from '../venueRoom';
 import { 
-  AddRunInfo as BaseAddRunInfo, 
-  EditRunInfo as BaseEditRunInfo, 
-  DeleteRunInfo as BaseDeleteRunInfo, 
   CourseRunResponse, 
   CourseSessionResponse,
   OptionalSelector,
@@ -15,13 +11,13 @@ import {
 } from '../models/course-runs';
 import { 
   AddRunInfo,
-  AddCourseRunPayload,
   AddCourseRunResponse,
   AddCourseRunUtils
 } from '../models/add-course-run';
 import {
   EditRunInfo,
   DeleteRunInfo,
+  RunSessionEditInfo,
   EditDeleteCourseRunUtils
 } from '../models/edit-delete-course-run';
 import { HttpClient, HTTPRequestBuilder, HttpMethod, handleRequest } from '../utils/http-utils';
@@ -33,6 +29,15 @@ import {
   DuplicateCourseRunDateError,
 } from '../courseRunDuplicateGuard';
 import { CourseRunPublishBusyError, withCourseRunPublishLock } from '../courseRunPublishLock';
+
+import { getDirectApplicationInstantConfirmSettings } from '../../directApplicationInstantConfirmSettings';
+import { extractCourseRun } from '../course-run-response';
+import { buildCourseRunEdit, buildSessionChange, prepareNewCourseRun } from '../courseRunWritePayload';
+import { preserveCourseRunTrainers } from '../preserveCourseRunTrainers';
+
+export type CourseRunPublisher = (runs: Record<string, any>[]) => Promise<SSGApiResponse<AddCourseRunResponse>>;
+const hasSsgError = (result: SSGApiResponse) => result.status >= 300 || result.status < 200
+  || Boolean(result.error?.code || result.error?.message || result.error?.details?.length);
 
 export class SSGCourseAPI {
   private httpClient: HttpClient;
@@ -132,575 +137,217 @@ export class SSGCourseAPI {
     }
   }
 
-  /**
-   * Add/publish course run
-   * Equivalent to Python AddCourseRun class
-   */
-  async addCourseRun(
-    runInfo: AddRunInfo,
-    includeExpired: OptionalSelector = OptionalSelector.NO
+  /** Publish the flat TMS form through the shared SSG writer. */
+  async addCourseRun(runInfo: AddRunInfo, includeExpired = OptionalSelector.NO) {
+    const validation = AddCourseRunUtils.validateAddRunInfo(runInfo);
+    if (validation.errors.length) {
+      return this.writeFailure('ADD_COURSE_RUN_ERROR', new Error(validation.errors.join(', ')), 400);
+    }
+    return this.publishCourseRuns(runInfo.courseReferenceNumber, runInfo.runs, includeExpired);
+  }
+
+  async publishCourseRuns(
+    courseReferenceNumber: string, runs: Record<string, any>[], includeExpired = OptionalSelector.NO,
   ): Promise<SSGApiResponse<AddCourseRunResponse>> {
+    if (typeof courseReferenceNumber !== 'string' || !courseReferenceNumber.trim() || !Array.isArray(runs) || !runs.length) {
+      return this.writeFailure('ADD_COURSE_RUN_ERROR', new Error('A course reference and at least one run are required.'), 400);
+    }
     try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for adding course runs');
-      }
-
-      if (!this.credentials.uen) {
-        throw new Error('UEN is required for adding course runs');
-      }
-
-      // Validate the run info
-      const validation = AddCourseRunUtils.validateAddRunInfo(runInfo);
-      if (validation.errors.length > 0) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      // Check, publish and re-check under one per-course lock, so two LMS paths
-      // publishing the same course at once cannot both pass the check.
-      return await withCourseRunPublishLock(runInfo.courseReferenceNumber, async () => {
-        await assertNoDuplicateCourseRunDates({
-          api: this,
-          courseReferenceNumber: runInfo.courseReferenceNumber,
-          runs: runInfo.runs,
-          uen: this.credentials.uen,
-        });
-
-        const builder = new HTTPRequestBuilder()
-          .withEndpoint(this.baseUrl, '/courses/courseRuns/publish')
-          .withMethod(HttpMethod.POST)
-          .withHeader('Content-Type', 'application/json');
-
-        // Add certificate authentication
-        if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-          builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-        }
-
-        // Add query parameter
-        switch (includeExpired) {
-          case OptionalSelector.YES:
-            builder.withParam('includeExpiredCourses', 'true');
-            break;
-          case OptionalSelector.NO:
-            builder.withParam('includeExpiredCourses', 'false');
-            break;
-        }
-
-        // Create and clean the payload
-        const payload = AddCourseRunUtils.toPayload(runInfo, this.credentials.uen);
-        const cleanedPayload = AddCourseRunUtils.removeNullFields(payload, ['runs']);
-
-        // Encrypt the payload
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(cleanedPayload));
-
-        builder.withBody(encryptedPayload);
-
-        const config = builder.build();
-        const result = await handleRequest<AddCourseRunResponse>(this.httpClient, config);
-        await this.warnIfDuplicatedAfterPublish(runInfo, result);
+      return await this.withCourseRunPublisher(courseReferenceNumber, includeExpired, async (publish) => {
+        await assertNoDuplicateCourseRunDates({ api: this, courseReferenceNumber, runs, uen: this.credentials.uen });
+        const result = await publish(runs);
+        if (!hasSsgError(result)) await this.warnIfDuplicatedAfterPublish(courseReferenceNumber, runs);
         return result;
       });
     } catch (error) {
-      if (error instanceof CourseRunPublishBusyError) {
-        return { error: { code: 'COURSE_RUN_PUBLISH_BUSY', message: error.message }, status: error.status };
-      }
       if (error instanceof DuplicateCourseRunDateError) {
         return {
-          error: {
-            code: 'DUPLICATE_COURSE_RUN_DATE',
-            message: error.message,
-            details: [{
-              field: 'courseRunDates',
-              message: `Existing run ${error.existingRunId} for ${error.courseReferenceNumber} on ${error.startDate} to ${error.endDate}`,
-            }],
-          },
           status: error.status,
+          error: {
+            code: 'DUPLICATE_COURSE_RUN_DATE', message: error.message,
+            details: [{ field: 'courseRunDates', message: `Existing run ${error.existingRunId} for ${error.courseReferenceNumber} on ${error.startDate} to ${error.endDate}` }],
+          },
         };
       }
-
-      return {
-        error: {
-          code: 'ADD_COURSE_RUN_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
-        },
-        status: 0
-      };
+      return this.writeFailure('ADD_COURSE_RUN_ERROR', error);
     }
   }
 
-  /** Re-check SSG after a successful publish; log loudly if the dates now hold more than one run. */
-  private async warnIfDuplicatedAfterPublish(runInfo: AddRunInfo, result: SSGApiResponse<any>) {
-    const failed = result.error && (result.error.code || result.error.message);
-    if (failed) return;
-    for (const run of runInfo.runs as any[]) {
-      const start = String(run?.courseStartDate ?? run?.courseDates?.start ?? '');
-      const end = String(run?.courseEndDate ?? run?.courseDates?.end ?? '');
-      const iso = (s: string) => (/^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s.slice(0, 10));
+  /** WSQ sync keeps its existing duplicate check and local save within this lock. */
+  async withCourseRunPublisher<T>(
+    courseReferenceNumber: string, includeExpired: OptionalSelector,
+    action: (publish: CourseRunPublisher) => Promise<T>,
+  ): Promise<T> {
+    return withCourseRunPublishLock(courseReferenceNumber, async (db) => action(async (runs) => {
+      const settings = await getDirectApplicationInstantConfirmSettings(db);
+      return this.writeCourseRun<AddCourseRunResponse>('publish', courseReferenceNumber, {
+        runs: runs.map((run) => prepareNewCourseRun(run, settings)),
+      }, includeExpired);
+    }));
+  }
+
+  private async warnIfDuplicatedAfterPublish(courseReferenceNumber: string, runs: Record<string, any>[]) {
+    for (const run of runs) {
+      const iso = (value: unknown) => String(value ?? '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+      const start = iso(run.courseStartDate ?? run.courseDates?.start);
+      const end = iso(run.courseEndDate ?? run.courseDates?.end);
       if (!start || !end) continue;
       try {
-        const { count, runIds } = await countRunsOnDates(this, runInfo.courseReferenceNumber, iso(start), iso(end), this.credentials.uen);
-        if (count > 1) {
-          console.error(`🚨 [course-run-publish] ${runInfo.courseReferenceNumber} ${iso(start)}..${iso(end)} now has ${count} runs on SSG: ${runIds.join(', ')}`);
+        const { count, runIds } = await countRunsOnDates(this, courseReferenceNumber, start, end, this.credentials.uen);
+        if (count > 1) console.warn(`[course-run-publish] ${courseReferenceNumber} ${start}..${end} has ${count} SSG runs: ${runIds.join(', ')}`);
+      } catch (error) {
+        console.warn('[course-run-publish] post-publish duplicate check failed:', error instanceof Error ? error.message : error);
+      }
+    }
+  }
+
+  /** A run edit accepts only the fields the caller intends to change. */
+  async editCourseRun(runId: string, patch: EditRunInfo, includeExpired = OptionalSelector.NO) {
+    const validation = EditDeleteCourseRunUtils.validateEditRunInfo(patch);
+    if (!validation.isValid) return this.writeFailure('EDIT_COURSE_RUN_ERROR', new Error(validation.errors.join(', ')), 400);
+    return this.updateExistingRun(runId, patch, patch.sessions ?? [], includeExpired);
+  }
+
+  async editCourseRunTrainerOnly(runId: string, info: EditRunInfo, includeExpired = OptionalSelector.NO) {
+    if (!Array.isArray(info.linkCourseRunTrainer)) {
+      return this.writeFailure('EDIT_COURSE_RUN_ERROR', new Error('Specify the trainer list for a trainer assignment or removal.'), 400);
+    }
+    return this.editCourseRun(runId, {
+      courseReferenceNumber: info.courseReferenceNumber,
+      linkCourseRunTrainer: info.linkCourseRunTrainer,
+    }, includeExpired);
+  }
+
+  async addSessionsToCourseRun(runId: string, info: EditRunInfo, includeExpired = OptionalSelector.NO) {
+    return this.updateExistingRun(runId, { courseReferenceNumber: info.courseReferenceNumber },
+      (info.sessions ?? []).map((session) => ({ ...session, action: 'add' })), includeExpired);
+  }
+
+  async updateSessionsFromCourseRun(runId: string, info: EditRunInfo, sessions: RunSessionEditInfo[], includeExpired = OptionalSelector.NO) {
+    return this.updateExistingRun(runId, { courseReferenceNumber: info.courseReferenceNumber },
+      sessions.map((session) => ({ ...session, action: 'update' })), includeExpired);
+  }
+
+  async deleteSessionsFromCourseRun(runId: string, info: EditRunInfo, sessions: RunSessionEditInfo[], includeExpired = OptionalSelector.NO) {
+    return this.updateExistingRun(runId, { courseReferenceNumber: info.courseReferenceNumber },
+      sessions.map((session) => ({ ...session, action: 'delete' })), includeExpired);
+  }
+
+  private async updateExistingRun(runId: string, patch: EditRunInfo, sessions: RunSessionEditInfo[], includeExpired: OptionalSelector) {
+    try {
+      return await withCourseRunPublishLock(`run:${String(runId).trim()}`, async (db) => {
+        const view = await this.viewCourseRun(runId, includeExpired);
+        const existing = extractCourseRun(view);
+        if (hasSsgError(view) || !existing) {
+          return this.writeFailure('SSG_RUN_SNAPSHOT_REQUIRED', new Error('The live SSG course run could not be read for preservation.'), 502);
         }
-      } catch (e) {
-        console.warn('[course-run-publish] post-publish duplicate check failed:', e instanceof Error ? e.message : e);
-      }
-    }
-  }
-
-  /**
-   * Edit course run
-   * Equivalent to Python EditCourseRun class
-   */
-  async editCourseRun(
-    runId: string,
-    runInfo: EditRunInfo,
-    includeExpired: OptionalSelector = OptionalSelector.NO
-  ): Promise<SSGApiResponse<any>> {
-    try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for editing course runs');
-      }
-
-      // Validate the run info
-      const validation = EditDeleteCourseRunUtils.validateEditRunInfo(runInfo);
-      if (!validation.isValid) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      // Add certificate authentication
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      // Add query parameter
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Convert to payload and encrypt
-      const payload = EditDeleteCourseRunUtils.toEditPayload(runInfo, this.credentials.uen);
-      console.log('🔄 Transformed payload for SSG API:', JSON.stringify(payload, null, 2));
-      
-      console.log('🔐 Encryption key available:', !!this.credentials.encryptionKey);
-      console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
-      
-      try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
-        console.log('🔐 Payload encrypted successfully, length:', encryptedPayload.length);
-        console.log('🔐 Encrypted payload sample:', encryptedPayload.substring(0, 100) + '...');
-        
-        builder.withBody(encryptedPayload);
-      } catch (encryptionError) {
-        console.error('❌ Encryption failed:', encryptionError);
-        throw new Error(`Payload encryption failed: ${encryptionError instanceof Error ? encryptionError.message : 'Unknown error'}`);
-      }
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
+        if (String(existing.id ?? existing.runId ?? existing.courseRunId ?? runId).trim() !== String(runId).trim()) {
+          return this.writeFailure('SSG_RUN_MISMATCH', new Error('SSG returned a different course run.'), 409);
+        }
+        const courseReferenceNumber = String(existing.referenceNumber ?? existing.courseReferenceNumber ?? patch.courseReferenceNumber).trim();
+        if (courseReferenceNumber.toUpperCase() !== patch.courseReferenceNumber.trim().toUpperCase()) {
+          return this.writeFailure('SSG_COURSE_MISMATCH', new Error('The course reference does not match this SSG run.'), 409);
+        }
+        const trainers = patch.linkCourseRunTrainer === undefined
+          ? await preserveCourseRunTrainers(existing.linkCourseRunTrainer, db)
+          : patch.linkCourseRunTrainer.map((trainer) => EditDeleteCourseRunUtils.trainerToPayload(trainer));
+        const sessionChanges = await this.prepareSessionChanges(runId, courseReferenceNumber, sessions, includeExpired, existing.venue);
+        const run = buildCourseRunEdit(existing, patch, trainers, sessionChanges);
+        return this.writeCourseRun('edit', courseReferenceNumber, { run }, includeExpired, runId);
+      });
     } catch (error) {
-      return {
-        error: {
-          code: 'EDIT_COURSE_RUN_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
-        },
-        status: 0
-      };
+      return this.writeFailure('EDIT_COURSE_RUN_ERROR', error, 409);
     }
   }
 
-  /**
-   * Update ONLY the linkCourseRunTrainer for a course run.
-   * 1. Views the existing course run from SSG to get current dates/venue/etc.
-   * 2. Fails if SSG view returns no data — does not proceed with empty fields.
-   * 3. Submits a full edit payload so no existing fields are zeroed out.
-   */
-  async editCourseRunTrainerOnly(
-    runId: string,
-    runInfo: EditRunInfo,
-    includeExpired: OptionalSelector = OptionalSelector.NO
-  ): Promise<SSGApiResponse<any>> {
+  private async prepareSessionChanges(
+    runId: string, courseReferenceNumber: string, sessions: RunSessionEditInfo[], includeExpired: OptionalSelector,
+    runVenue: unknown,
+  ) {
+    if (!sessions.length) return [];
+    let existing: Record<string, any>[] = [];
+    if (sessions.some((session) => session.action !== 'add')) {
+      const result = await this.viewCourseSessions(courseReferenceNumber, runId, includeExpired);
+      const data = result.data as any;
+      const values = data?.sessions ?? data?.result?.sessions ?? data?.data?.sessions ?? data?.data?.result?.sessions;
+      if (hasSsgError(result) || !Array.isArray(values)) throw new Error('The live SSG sessions could not be read for preservation.');
+      existing = values;
+    }
+    const seen = new Set<string>();
+    return sessions.map((session) => {
+      const action = session.action ?? 'update';
+      if (action === 'add') {
+        const change = buildSessionChange(session, action, { venue: runVenue });
+        if (!change.startDate || !change.endDate || !change.startTime || !change.endTime || !change.modeOfTraining) {
+          throw new Error('A new session needs dates, times and a mode of training.');
+        }
+        return change;
+      }
+      if (action !== 'update' && action !== 'delete') throw new Error('Invalid SSG session operation.');
+      const id = String(session.sessionId ?? session.id ?? '').trim();
+      const current = existing.find((entry) => String(entry.sessionId ?? entry.id) === id);
+      if (!id || !current || seen.has(id)) throw new Error('A targeted SSG session could not be uniquely verified.');
+      if (session.expectedStartDate &&
+          String(session.expectedStartDate).replace(/-/g, '') !== String(current.startDate ?? '').replace(/-/g, '')) {
+        throw new Error('The SSG session date has changed. Refresh the schedule before making this edit.');
+      }
+      seen.add(id);
+      return buildSessionChange(action === 'delete' ? { sessionId: id } : { ...session, sessionId: id }, action, current);
+    });
+  }
+
+  async deleteCourseRun(runId: string, info: DeleteRunInfo, includeExpired = OptionalSelector.NO) {
     try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for editing course runs');
-      }
-
-      // Step 1 — fetch existing run data from SSG (required — fail if unavailable)
-      const viewRes = await this.viewCourseRun(runId, includeExpired);
-      // SSG returns error as {} (empty object) on success — only treat as error if it has a code/message
-      const hasViewError = viewRes.error && (viewRes.error.code || viewRes.error.message);
-      if (hasViewError || !viewRes.data) {
-        return {
-          error: {
-            code: 'VIEW_COURSE_RUN_FAILED',
-            message: `viewCourseRun failed for ${runId}: ${viewRes.error?.message || 'no data returned'}`,
-          },
-          status: viewRes.status || 0,
-        };
-      }
-      // SSG response: data.course.run (run is nested under course, not top-level)
-      const existingRun = (viewRes.data as any)?.course?.run ?? {};
-
-      console.log(`🔍 SSG view existingRun for ${runId}:`, JSON.stringify(existingRun, null, 2));
-
-      // Step 2 — replace SSG trainer list with our local trainers
-      const mergedTrainers = (runInfo.linkCourseRunTrainer || []).map(t =>
-        EditDeleteCourseRunUtils.trainerToPayload(t)
-      );
-
-      // Step 3 — build full payload using existing SSG data
-      // SSG view response uses flat date integers (courseStartDate, registrationOpeningDate)
-      // but edit payload expects nested objects (courseDates.start, registrationDates.opening)
-      // modeOfTraining may be returned as a string "1" or an object {code, description} — normalise to string code
-      const rawMode = existingRun.modeOfTraining;
-      const modeOfTraining = typeof rawMode === 'object' && rawMode !== null
-        ? rawMode.code ?? rawMode
-        : rawMode ?? '1';
-
-      // scheduleInfoType: pass through as-is if present, else use safe default
-      const scheduleInfoType = existingRun.scheduleInfoType ?? { code: '01', description: 'Description' };
-
-      const payload = {
-        course: {
-          courseReferenceNumber: runInfo.courseReferenceNumber,
-          trainingProvider: { uen: this.credentials.uen },
-          run: {
-            action: 'update',
-            registrationDates: {
-              opening: existingRun.registrationOpeningDate ?? 0,
-              closing: existingRun.registrationClosingDate ?? 0,
-            },
-            courseDates: {
-              start: existingRun.courseStartDate ?? 0,
-              end: existingRun.courseEndDate ?? 0,
-            },
-            scheduleInfoType,
-            scheduleInfo: existingRun.scheduleInfo ?? '',
-            venue: existingRun.venue ?? { block: '', street: '', floor: '', unit: '', building: '', postalCode: '', room: '', wheelChairAccess: false },
-            modeOfTraining,
-            courseAdminEmail: existingRun.courseAdminEmail ?? '',
-            courseVacancy: existingRun.courseVacancy ?? { code: 'A', description: 'Available' },
-            file: { Name: '', content: '' },
-            linkCourseRunTrainer: mergedTrainers,
-          },
-        },
-      };
-
-      console.log('🎓 Trainer-only payload for SSG API:', JSON.stringify(payload, null, 2));
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
-      builder.withBody(encryptedPayload);
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
+      const validation = EditDeleteCourseRunUtils.validateDeleteRunInfo(info);
+      if (!validation.isValid) return this.writeFailure('DELETE_COURSE_RUN_ERROR', new Error(validation.errors.join(', ')), 400);
+      return await withCourseRunPublishLock(`run:${String(runId).trim()}`, () =>
+        this.writeCourseRun('edit', info.courseReferenceNumber, { run: { action: 'delete' } }, includeExpired, runId));
     } catch (error) {
-      return {
-        error: {
-          code: 'EDIT_COURSE_RUN_TRAINER_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error',
-        },
-        status: 0,
-      };
+      return this.writeFailure('DELETE_COURSE_RUN_ERROR', error);
     }
   }
 
-  /**
-   * Add sessions to course run - SEPARATE method for session addition
-   * Uses the specialized toAddSessionPayload function
-   */
-  async addSessionsToCourseRun(
-    runId: string,
-    runInfo: EditRunInfo,
-    includeExpired: OptionalSelector = OptionalSelector.NO,
-    linkCourseRunTrainer?: any[]
-  ): Promise<SSGApiResponse<any>> {
-    try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for adding sessions to course runs');
-      }
-
-      // Validate the run info for session addition
-      const validation = EditDeleteCourseRunUtils.validateAddSessionInfo(runInfo, runInfo.sessions || []);
-      if (!validation.isValid) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      // Add certificate authentication
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      // Add query parameter
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Use the specialized session addition payload transformer
-      const payload = EditDeleteCourseRunUtils.toAddSessionPayload(runInfo, this.credentials.uen, linkCourseRunTrainer);
-      console.log('🔄 Transformed ADD SESSION payload for SSG API:', JSON.stringify(payload, null, 2));
-      
-      console.log('🔐 Encryption key available:', !!this.credentials.encryptionKey);
-      console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
-      
-      try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
-        console.log('🔐 ADD SESSION payload encrypted successfully, length:', encryptedPayload.length);
-        console.log('🔐 Encrypted ADD SESSION payload sample:', encryptedPayload.substring(0, 100) + '...');
-        
-        builder.withBody(encryptedPayload);
-      } catch (encryptionError) {
-        console.error('❌ ADD SESSION encryption failed:', encryptionError);
-        throw new Error(`ADD SESSION payload encryption failed: ${encryptionError instanceof Error ? encryptionError.message : 'Unknown error'}`);
-      }
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
-    } catch (error) {
+  /** The only TMS transport for SSG course-run mutations. */
+  private async writeCourseRun<T>(
+    operation: 'publish' | 'edit', courseReferenceNumber: string, body: Record<string, unknown>,
+    includeExpired?: OptionalSelector, runId?: string,
+  ): Promise<SSGApiResponse<T>> {
+    if (!this.credentials.encryptionKey || !this.credentials.uen) throw new Error('SSG encryption key and UEN are required.');
+    const endpoint = operation === 'publish' ? '/courses/courseRuns/publish' : `/courses/courseRuns/edit/${encodeURIComponent(String(runId).trim())}`;
+    const builder = new HTTPRequestBuilder()
+      .withEndpoint(this.baseUrl, endpoint)
+      .withMethod(HttpMethod.POST)
+      .withHeader('Content-Type', 'application/json');
+    if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
+      builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
+    }
+    if (includeExpired !== undefined) builder.withParam('includeExpiredCourses', String(includeExpired === OptionalSelector.YES));
+    builder.withBody(Cryptography.encryptJSON(this.credentials.encryptionKey, {
+      course: { courseReferenceNumber, trainingProvider: { uen: this.credentials.uen }, ...body },
+    }));
+    const result = await handleRequest<T>(this.httpClient, builder.build());
+    const status = Number(result.status);
+    if (hasSsgError(result)) {
       return {
+        ...result,
+        status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502,
         error: {
-          code: 'ADD_SESSION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
+          ...result.error,
+          code: result.error?.code || 'SSG_COURSE_RUN_WRITE_REJECTED',
+          message: result.error?.message || 'SSG rejected the course-run write.',
         },
-        status: 0
       };
     }
+    return { ...result, status };
   }
 
-  /**
-   * Delete sessions from course run - SEPARATE method for session deletion
-   * Uses the specialized toDeleteSessionPayload function
-   */
-  async deleteSessionsFromCourseRun(
-    runId: string,
-    runInfo: EditRunInfo,
-    sessionsToDelete: any[],
-    includeExpired: OptionalSelector = OptionalSelector.NO,
-    linkCourseRunTrainer?: any[]
-  ): Promise<SSGApiResponse<any>> {
-    try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for deleting sessions from course runs');
-      }
-
-      // Validate the run info for session deletion
-      const validation = EditDeleteCourseRunUtils.validateDeleteSessionInfo(runInfo, sessionsToDelete);
-      if (!validation.isValid) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      // Add certificate authentication
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      // Add query parameter
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Use the specialized session deletion payload transformer
-      const payload = EditDeleteCourseRunUtils.toDeleteSessionPayload(runInfo, sessionsToDelete, this.credentials.uen, linkCourseRunTrainer);
-      console.log('🔄 Transformed DELETE SESSION payload for SSG API:', JSON.stringify(payload, null, 2));
-      
-      console.log('🔐 Encryption key available:', !!this.credentials.encryptionKey);
-      console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
-      
-      try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
-        console.log('🔐 DELETE SESSION payload encrypted successfully, length:', encryptedPayload.length);
-        console.log('🔐 Encrypted DELETE SESSION payload sample:', encryptedPayload.substring(0, 100) + '...');
-        
-        builder.withBody(encryptedPayload);
-      } catch (encryptionError) {
-        console.error('❌ DELETE SESSION encryption failed:', encryptionError);
-        throw new Error(`DELETE SESSION payload encryption failed: ${encryptionError instanceof Error ? encryptionError.message : 'Unknown error'}`);
-      }
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
-    } catch (error) {
-      return {
-        error: {
-          code: 'DELETE_SESSION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
-        },
-        status: 0
-      };
+  private writeFailure(code: string, error: unknown, status = 502): SSGApiResponse<any> {
+    if (error instanceof CourseRunPublishBusyError) {
+      return { status: 409, error: { code: 'COURSE_RUN_WRITE_BUSY', message: 'Another SSG course-run write is in progress.' } };
     }
+    return { status, error: { code, message: error instanceof Error ? error.message : 'SSG course-run write failed.' } };
   }
 
-  /**
-   * Update sessions from course run - SEPARATE method for session update
-   * Uses the specialized toUpdateSessionPayload function
-   */
-  async updateSessionsFromCourseRun(
-    runId: string,
-    runInfo: EditRunInfo,
-    sessionsToUpdate: any[],
-    includeExpired: OptionalSelector = OptionalSelector.NO,
-    linkCourseRunTrainer?: any[]
-  ): Promise<SSGApiResponse<any>> {
-    try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for updating sessions from course runs');
-      }
-
-      // Validate the run info for session update
-      const validation = EditDeleteCourseRunUtils.validateUpdateSessionInfo(runInfo, sessionsToUpdate);
-      if (!validation.isValid) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      // Add certificate authentication
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      // Add query parameter
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Use the specialized session update payload transformer
-      const payload = EditDeleteCourseRunUtils.toUpdateSessionPayload(runInfo, sessionsToUpdate, this.credentials.uen, linkCourseRunTrainer);
-      console.log('🔄 Transformed UPDATE SESSION payload for SSG API:', JSON.stringify(payload, null, 2));
-      
-      console.log('🔐 Encryption key available:', !!this.credentials.encryptionKey);
-      console.log('🔐 Encryption key length:', this.credentials.encryptionKey ? this.credentials.encryptionKey.length : 0);
-      
-      try {
-        const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, withVenueRooms(payload));
-        console.log('🔐 UPDATE SESSION payload encrypted successfully, length:', encryptedPayload.length);
-        console.log('🔐 Encrypted UPDATE SESSION payload sample:', encryptedPayload.substring(0, 100) + '...');
-        
-        builder.withBody(encryptedPayload);
-      } catch (encryptionError) {
-        console.error('❌ UPDATE SESSION encryption failed:', encryptionError);
-        throw new Error(`UPDATE SESSION payload encryption failed: ${encryptionError instanceof Error ? encryptionError.message : 'Unknown error'}`);
-      }
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
-    } catch (error) {
-      return {
-        error: {
-          code: 'UPDATE_SESSION_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
-        },
-        status: 0
-      };
-    }
-  }
-
-  /**
-   * Delete course run
-   * Equivalent to Python DeleteCourseRun class
-   */
-  async deleteCourseRun(
-    runId: string,
-    runInfo: DeleteRunInfo,
-    includeExpired: OptionalSelector = OptionalSelector.NO
-  ): Promise<SSGApiResponse<any>> {
-    try {
-      if (!this.credentials.encryptionKey) {
-        throw new Error('Encryption key is required for deleting course runs');
-      }
-
-      // Validate the run info
-      const validation = EditDeleteCourseRunUtils.validateDeleteRunInfo(runInfo);
-      if (!validation.isValid) {
-        throw new Error(`Validation failed: ${validation.errors.join(', ')}`);
-      }
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(this.baseUrl, `/courses/courseRuns/edit/${runId}`)
-        .withMethod(HttpMethod.POST);
-
-      // Add certificate authentication
-      if (this.credentials.certificateContent && this.credentials.privateKeyContent) {
-        builder.withCertificate(this.credentials.certificateContent, this.credentials.privateKeyContent);
-      }
-
-      // Add query parameter
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Convert to payload and encrypt
-      const payload = EditDeleteCourseRunUtils.toDeletePayload(runInfo, this.credentials.uen);
-      const encryptedPayload = Cryptography.encryptJSON(this.credentials.encryptionKey, payload);
-      
-      builder.withBody(encryptedPayload);
-
-      const config = builder.build();
-      return await handleRequest(this.httpClient, config);
-    } catch (error) {
-      return {
-        error: {
-          code: 'DELETE_COURSE_RUN_ERROR',
-          message: error instanceof Error ? error.message : 'Unknown error'
-        },
-        status: 0
-      };
-    }
-  }
 
   /**
    * View course sessions
@@ -771,41 +418,6 @@ export class SSGCourseAPI {
    */
   getCurrentUEN(): string {
     return this.credentials.uen;
-  }
-
-  /**
-   * Validates and cleans payload by removing null/undefined fields
-   */
-  private validateAndCleanPayload(payload: any): any {
-    return this.removeNullFields(payload);
-  }
-
-  /**
-   * Recursively removes null and undefined fields from an object
-   */
-  private removeNullFields(obj: any): any {
-    if (obj === null || obj === undefined) {
-      return undefined;
-    }
-
-    if (Array.isArray(obj)) {
-      return obj
-        .map(item => this.removeNullFields(item))
-        .filter(item => item !== undefined);
-    }
-
-    if (typeof obj === 'object') {
-      const cleaned: any = {};
-      for (const [key, value] of Object.entries(obj)) {
-        const cleanedValue = this.removeNullFields(value);
-        if (cleanedValue !== undefined) {
-          cleaned[key] = cleanedValue;
-        }
-      }
-      return Object.keys(cleaned).length > 0 ? cleaned : undefined;
-    }
-
-    return obj;
   }
 }
 

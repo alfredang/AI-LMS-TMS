@@ -118,8 +118,8 @@ const transformComplexPayloadToAddRunInfo = (complexPayload: ComplexCoursePayloa
       modeOfTraining: run.modeOfTraining as ModeOfTraining,
       courseAdminEmail: run.courseAdminEmail,
       courseVacancy: run.courseVacancy.code as Vacancy,
-      fileName: run.file.Name,
-      fileContent: run.file.content,
+      fileName: run.file?.Name || '',
+      fileContent: run.file?.content || '',
       sessions: run.sessions ? run.sessions.map(session => ({
         modeOfTraining: session.modeOfTraining as ModeOfTraining,
         startDate: session.startDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'),
@@ -137,8 +137,8 @@ const transformComplexPayloadToAddRunInfo = (complexPayload: ComplexCoursePayloa
         trainerTypeCode: link.trainer.trainerType.code as TrainerType,
         trainerTypeDescription: link.trainer.trainerType.description,
         trainerIdNumber: link.trainer.idNumber,
-        photoName: link.trainer.photo.name,
-        photoContent: link.trainer.photo.content
+        photoName: link.trainer.photo?.name,
+        photoContent: link.trainer.photo?.content
       })) : []
     }))
   };
@@ -226,9 +226,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const includeExpiredOption = getOptionalSelector(includeExpiredCourses);
     
     // Call the API method
-    const result = await ssgAPI.addCourseRun(runInfo, includeExpiredOption);
+    const result = requestBody.course?.runs
+      ? await ssgAPI.publishCourseRuns(runInfo.courseReferenceNumber, requestBody.course.runs, includeExpiredOption)
+      : await ssgAPI.addCourseRun(runInfo, includeExpiredOption);
 
-    if (result.error) {
+    if (result.status < 200 || result.status >= 300 || result.error?.code || result.error?.message || result.error?.details?.length) {
       return res.status(result.status || 400).json(result);
     }
 

@@ -3,9 +3,8 @@
  * only. SSG's course-run API still expects a room on every venue, so the room sent is
  * the unit itself, "#<floor>-<unit>" (e.g. "#07-86"), unless a room was given.
  *
- * `withVenueRooms` fills the room on every venue-shaped object of an outgoing SSG
- * course-run payload (run venue, session venues, flat run fields). Every payload a class
- * sends to SSG goes through it just before encryption.
+ * Publishers fill the room on new runs and sessions. Edits preserve the live room
+ * unless venue changes require deriving it from the new floor and unit.
  */
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : String(v).trim());

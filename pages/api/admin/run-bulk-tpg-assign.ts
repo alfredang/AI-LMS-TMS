@@ -3,7 +3,8 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
 import { getSSGCredentialsService } from '@lib/ssg/services/credentials-service';
 import { createSSGCourseAPI } from '@lib/ssg/api/course-api';
-import { RunTrainerEditInfo, TrainerType } from '@lib/ssg/models/course-runs';
+import { TrainerType } from '@lib/ssg/models/course-runs';
+import type { RunTrainerEditInfo } from '@lib/ssg/models/edit-delete-course-run';
 import { classifySsgError } from '../external/sync-trainer-to-tpg';
 import { RUN_COURSE_CODE_SQL } from '@lib/courseCode';
 import { editRunTrainersWithAutoAdd, ssgErrorText } from '@lib/ssg/tpProfileAutoAdd';
@@ -24,6 +25,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     const credentials = await getSSGCredentialsService().getSSGCredentials();
+    if (!credentials) return res.status(500).json({ success: false, error: 'SSG credentials not configured' });
     const ssgBaseUrl = process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
     const courseApi = createSSGCourseAPI(ssgBaseUrl, credentials);
 

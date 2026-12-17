@@ -3,14 +3,10 @@ import pool from '../../../lib/db';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { OptionalSelector } from '../../../lib/ssg/models/course-runs';
-import { EditRunInfo } from '../../../lib/ssg/models/edit-delete-course-run';
 import {
-  buildUpdateSessionsPayload,
-  computeRunWindow,
   convertSsgDateToHtml,
 } from '../../../lib/ssg/sessionEditHelpers';
 import { fetchAndSyncRunSessions } from '../../../lib/ssg/syncRunSessions';
-import { pushTrainerToTpgForRun, resolveRunTrainerEditPayloads } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { reconcileRunCalendar } from '../../../lib/calendar/reconcileRunCalendar';
 import { checkSiblingRunDateConflicts } from '../../../lib/rescheduleHelpers';
 
@@ -19,7 +15,7 @@ import { checkSiblingRunDateConflicts } from '../../../lib/rescheduleHelpers';
  *
  * Move a single SSG session to a new date/time within the same course run.
  * Commit ordering: SSG edit first → LMS local sync → GCal reconcile (best-effort).
- * SSG wipes the run's trainer on any session edit; it is re-asserted afterwards.
+ * The shared SSG writer preserves the run?s trainer assignments in the session edit.
  *
  * Body:
  * {
@@ -109,7 +105,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const courseId = runRow.course_id;
     const ssgRunId = runRow.course_run_id;
     const courseReferenceNumber = runRow.course_code;
-    const adminEmail = runRow.admin_email || 'admin@tia.sg';
 
     // 2. Resolve session from local DB
     const sessRow = (await pool.query<{
@@ -129,18 +124,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!credentials.encryptionKey) return res.status(500).json({ success: false, error: 'SSG encryption key not configured' });
 
     const apiClient = createSSGCourseAPI(credentials.ssgApiBaseUrl, credentials);
-
-    // 4. Fetch live run data from SSG (needed for venue, registration dates in the payload)
-    const runDataRes = await apiClient.viewCourseRun(ssgRunId, OptionalSelector.YES);
-    const ssgErr = runDataRes.error;
-    if (ssgErr && (ssgErr.code || ssgErr.message || ssgErr.details?.length)) {
-      const errMsg = ssgErr.message || ssgErr.details?.[0]?.message || ssgErr.code || JSON.stringify(ssgErr);
-      return res.status(502).json({ success: false, error: `Failed to fetch run data from SSG: ${errMsg}` });
-    }
-    if (!runDataRes.data) {
-      return res.status(502).json({ success: false, error: 'SSG returned no run data — the run may not exist in SSG' });
-    }
-    const runData = (runDataRes.data as any)?.course?.run || {};
 
     // 5. Derive original dates and check for no-op / past date
     const origStart = sessRow.start_date ? String(sessRow.start_date).slice(0, 10) : '';
@@ -173,45 +156,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ? new Date(parsedDate.getTime() + spanMs).toISOString().slice(0, 10)
       : dateTrimmed;
 
-    // Compute widened run window (SSG rejects sessions outside the run window)
-    const { newRunStart, newRunEnd } = computeRunWindow(runData, {}, dateTrimmed, newEndDate);
-
     // Advisory: does another active run of the SAME course already have a session on the
     // new date(s)? Soft warning only — does not block the move.
     const siblingRunConflicts = await checkSiblingRunDateConflicts(
       courseId, runUuid, [dateTrimmed, newEndDate], (sql, params) => pool.query(sql, params)
     );
 
-    // 6. Build session object (preserve existing time/mode/venue if not overridden)
-    const sessionObj = {
-      id: sessRow.ssg_session_id,
-      startDate: dateTrimmed,
-      endDate: newEndDate,
-      startTime: newStartTime,
-      endTime: newEndTime,
-      modeOfTraining: sessRow.mode_of_training || '1',
-      venue: sessRow.venue || undefined,
-    };
-
-    // 7. Build SSG update-sessions payload and split sessions from run metadata
-    const payload = buildUpdateSessionsPayload({
-      courseReferenceNumber,
-      runData,
-      sessions: [sessionObj],
-      currentUserEmail: adminEmail,
-      newRunStart,
-      newRunEnd,
-    });
-    const { sessions: sessionsArr, ...runInfo } = payload;
-
-    // 8. Include trainer payloads so SSG doesn't wipe on session edit
-    const trainerPayloads = await resolveRunTrainerEditPayloads(runUuid).catch(() => undefined);
-
     console.log(`[external/reschedule-session] ${session_id} on ${ssgRunId}: ${origStart} → ${dateTrimmed}${spanMs > 0 ? ` (multi-day, end: ${newEndDate})` : ''}`);
 
     // 9. Call SSG
     const ssgResult = await apiClient.updateSessionsFromCourseRun(
-      ssgRunId, runInfo as EditRunInfo, sessionsArr, OptionalSelector.YES, trainerPayloads
+      ssgRunId, { courseReferenceNumber }, [{
+        sessionId: sessRow.ssg_session_id,
+        expectedStartDate: origStart,
+        moveToDate: dateTrimmed,
+        startTime: new_start_time?.trim() || undefined,
+        endTime: new_end_time?.trim() || undefined,
+      }], OptionalSelector.YES
     );
     const ssgUpdateErr = ssgResult.error;
     if (ssgUpdateErr && (ssgUpdateErr.code || ssgUpdateErr.message || ssgUpdateErr.details?.length)) {
@@ -225,14 +186,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // 10. Sync local DB from SSG (sessions, run window)
     const lmsSync = await fetchAndSyncRunSessions(runUuid);
 
-    // 11. Re-assert trainer (SSG wipes trainer on any session edit)
-    let tpgTrainer: any = { status: 'skipped', message: 'no trainer assigned' };
-    try {
-      const tr = await pushTrainerToTpgForRun(runUuid);
-      tpgTrainer = { status: tr.status, message: tr.message };
-    } catch (e: any) {
-      tpgTrainer = { status: 'error', message: e?.message };
-    }
+    const tpgTrainer = { status: 'synced', method: 'preserved' };
 
     // 12. GCal reconcile (best-effort last)
     let calendar: any = { status: 'skipped', message: 'sync_calendar disabled' };

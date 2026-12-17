@@ -2,15 +2,12 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../../lib/db';
 import { getSSGCredentialsService, SSGCredentials } from '../../../../lib/ssg/services/credentials-service';
-import { HTTPRequestBuilder, HttpMethod, handleRequest, HttpClient } from '../../../../lib/ssg/utils/http-utils';
-import { Cryptography } from '../../../../lib/ssg/utils/cryptography';
-import { withVenueRooms } from '../../../../lib/ssg/venueRoom';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../../lib/courseCode';
-import { createSSGCourseAPI } from '../../../../lib/ssg/api/course-api';
+import { createSSGCourseAPI, type CourseRunPublisher } from '../../../../lib/ssg/api/course-api';
 import { getTrainingPartnerIdentifiers } from '../../../../lib/trainingPartnerIdentifiers';
-import { getDirectApplicationInstantConfirmSettings } from '../../../../lib/directApplicationInstantConfirmSettings';
+import { OptionalSelector } from '../../../../lib/ssg/models/course-runs';
 import { fetchMagentoSchedules, futureScheduleItems } from '../../../../lib/wsqScheduleSync';
-import { CourseRunPublishBusyError, withCourseRunPublishLock } from '../../../../lib/ssg/courseRunPublishLock';
+import { CourseRunPublishBusyError } from '../../../../lib/ssg/courseRunPublishLock';
 
 /**
  * POST /api/admin/wsq-schedule-sync/run-sync
@@ -691,8 +688,8 @@ async function processItem(
 ): Promise<ItemResult> {
   const code = (item.course_code ?? '').trim();
   try {
-    return await withCourseRunPublishLock(code, () =>
-      processItemLocked(item, credentials, ssgBaseUrl, companyEmail, todaySg, published, soldDates));
+    return await createSSGCourseAPI(ssgBaseUrl, credentials).withCourseRunPublisher(code, OptionalSelector.NO, (publish) =>
+      processItemLocked(item, credentials, ssgBaseUrl, companyEmail, todaySg, published, soldDates, publish));
   } catch (e: any) {
     return { course_code: code, start_date: item.start_date, end_date: item.end_date, status: 'ssg_error',
       message: e instanceof CourseRunPublishBusyError ? e.message : `Could not lock course for publishing, nothing submitted: ${e?.message || e}` };
@@ -707,6 +704,7 @@ async function processItemLocked(
   todaySg: string,
   published: JobPublished,
   soldDates: Set<string>,
+  publish: CourseRunPublisher,
 ): Promise<ItemResult> {
   const { start_date, end_date } = item;
   // MMS can send course codes with stray whitespace (e.g. a trailing tab) that
@@ -790,47 +788,26 @@ async function processItemLocked(
   const regClosing = addDays(start_date, -1);
   const regOpening = todaySg > regClosing ? regClosing : todaySg;
   const toInt = (d: string) => parseInt(d.replace(/-/g, ''), 10);
-  const instantConfirmSettings = await getDirectApplicationInstantConfirmSettings();
-
-  const payload = {
-    course: {
-      courseReferenceNumber: course_code,
-      trainingProvider: { uen: credentials.uen },
-      runs: [{
-        sequenceNumber: 1,
-        registrationDates: { opening: toInt(regOpening), closing: toInt(regClosing) },
-        courseDates: { start: toInt(start_date), end: toInt(end_date) },
-        scheduleInfoType: { code: '01', description: 'Description' },
-        scheduleInfo: 'Refer to our website for course schedule details.',
-        venue: VENUE,
-        modeOfTraining: sessions[0].modeOfTraining,
-        courseAdminEmail: companyEmail,
-        courseVacancy: { code: 'A', description: 'Available' },
-        intakeSize: instantConfirmSettings.intakeSize,
-        threshold: instantConfirmSettings.threshold,
-        registeredUserCount: 0,
-        sessions: sessions.map(s => ({
-          modeOfTraining: s.modeOfTraining, startDate: s.startDate, endDate: s.endDate,
-          startTime: s.startTime, endTime: s.endTime, venue: VENUE,
-        })),
-      }],
-    },
-  };
+  const runs = [{
+    sequenceNumber: 1,
+    registrationDates: { opening: toInt(regOpening), closing: toInt(regClosing) },
+    courseDates: { start: toInt(start_date), end: toInt(end_date) },
+    scheduleInfoType: { code: '01', description: 'Description' },
+    scheduleInfo: 'Refer to our website for course schedule details.',
+    venue: VENUE,
+    modeOfTraining: sessions[0].modeOfTraining,
+    courseAdminEmail: companyEmail,
+    courseVacancy: { code: 'A', description: 'Available' },
+    registeredUserCount: 0,
+    sessions: sessions.map(s => ({
+      modeOfTraining: s.modeOfTraining, startDate: s.startDate, endDate: s.endDate,
+      startTime: s.startTime, endTime: s.endTime, venue: VENUE,
+    })),
+  }];
 
   let ssgRunId: string | null = null;
   try {
-    const builder = new HTTPRequestBuilder()
-      .withEndpoint(ssgBaseUrl, '/courses/courseRuns/publish')
-      .withMethod(HttpMethod.POST)
-      .withHeader('Content-Type', 'application/json')
-      .withParam('includeExpiredCourses', 'false');
-    if (credentials.certificateContent && credentials.privateKeyContent) {
-      builder.withCertificate(credentials.certificateContent, credentials.privateKeyContent);
-    }
-    builder.withBody(Cryptography.encryptJSON(credentials.encryptionKey, withVenueRooms(payload)));
-    const config = builder.build();
-    const httpClient = new HttpClient(ssgBaseUrl, { 'Content-Type': 'application/json', Accept: 'application/json' });
-    const result = await handleRequest(httpClient, config);
+    const result = await publish(runs);
 
     const hasError = result.error && (
       result.error.code || result.error.message ||

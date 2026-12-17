@@ -4,7 +4,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { useLms } from '@contexts/LmsContext';
 import { AdminPage } from '@app-types';
-import { useSessionReschedule } from '@/hooks/useSessionReschedule';
+import { useSessionReschedule, type RescheduleArgs } from '@/hooks/useSessionReschedule';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import ClassRecordsPanel from './ClassRecordsPanel';
@@ -199,7 +199,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     const [editingOriginalStartDate, setEditingOriginalStartDate] = useState<string>('');
     // Full snapshot of the session as it was when editing began, so the confirm
     // dialog can show the Old → New change.
-    const [editingOriginalSession, setEditingOriginalSession] = useState<{ startDate: string; startTime: string; endTime: string; modeOfTraining: string } | null>(null);
+    const [editingOriginalSession, setEditingOriginalSession] = useState<RescheduleArgs['originalSession']>(null);
     // Defaults ON (overridable) so confirming a learner / editing a session keeps
     // Google Calendar caught up automatically instead of relying on an admin to tick it.
     const [syncCalendarOnSave, setSyncCalendarOnSave] = useState(true);
@@ -548,12 +548,9 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     };
 
     // Helper functions
-    const updateEditField = (field: keyof EditRunInfo, value: any) => {
-        setEditFormData(prev => ({ ...prev, [field]: value }));
-    };
-
-    // Memoized callback to prevent unnecessary re-renders
+    const editedCourseRunFields = useRef(new Set<keyof EditRunInfo>());
     const handleInputChange = useCallback((field: keyof EditRunInfo, value: any) => {
+        editedCourseRunFields.current.add(field);
         setEditFormData(prev => ({ ...prev, [field]: value }));
     }, []);
 
@@ -859,22 +856,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         return '';
     };
 
-    // Helper function to convert HTML date format (YYYY-MM-DD) to SSG date format (YYYYMMDD)
-    const convertHtmlDateToSsg = (htmlDate: string): number => {
-        if (!htmlDate) return 0;
-        return parseInt(htmlDate.replace(/-/g, ''));
-    };
-
-    // Helper function to generate schedule info from course dates (same logic as CreateNewClassView.tsx)
-    const generateScheduleInfo = (startDate: string, endDate: string) => {
-        if (!startDate || !endDate) return 'Course dates not specified';
-        if (startDate === endDate) {
-            return `${startDate} - ${endDate}`; // Single day course
-        } else {
-            return `${startDate} - ${endDate}`; // Multi-day course
-        }
-    };
-
     // Function to fetch enrolled learners
     const fetchEnrolledLearners = async () => {
         if (!courseToEdit?.id) return;
@@ -1095,127 +1076,20 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             return;
         }
 
-        // Validate that SSG data is available for populating course run details
-        if (!ssgApiResponse?.data?.course?.run) {
-            showErrorPopup('Course run data is required. Please fetch SSG data first before adding sessions.');
-            return;
-        }
-
-        const runData = ssgApiResponse.data.course.run;
-
-        // Generate schedule info from course dates
-        const courseStartDateForSchedule = (runData.courseStartDate ?? runData.courseDates?.start) ? convertSsgDateToHtml(runData.courseStartDate ?? runData.courseDates?.start) : (editFormData.courseStartDate || '');
-        const courseEndDateForSchedule = (runData.courseEndDate ?? runData.courseDates?.end) ? convertSsgDateToHtml(runData.courseEndDate ?? runData.courseDates?.end) : (editFormData.courseEndDate || '');
-        const scheduleInfo = generateScheduleInfo(courseStartDateForSchedule, courseEndDateForSchedule);
-
-        // Build the request body that will be sent to API (flat structure with all required run data)
         const requestBody = {
-            // Required field at root level (as expected by backend)
-            courseReferenceNumber: courseReferenceNumber,
-
-            // Course run dates (required for proper SSG API payload) - convert YYYYMMDD to YYYY-MM-DD format
-            openingRegistrationDate: (runData.registrationOpeningDate ?? runData.registrationDates?.opening) ? convertSsgDateToHtml(runData.registrationOpeningDate ?? runData.registrationDates?.opening) : (editFormData.openingRegistrationDate || ''),
-            closingRegistrationDate: (runData.registrationClosingDate ?? runData.registrationDates?.closing) ? convertSsgDateToHtml(runData.registrationClosingDate ?? runData.registrationDates?.closing) : (editFormData.closingRegistrationDate || ''),
-            courseStartDate: (runData.courseStartDate ?? runData.courseDates?.start) ? convertSsgDateToHtml(runData.courseStartDate ?? runData.courseDates?.start) : (editFormData.courseStartDate || ''),
-            courseEndDate: (runData.courseEndDate ?? runData.courseDates?.end) ? convertSsgDateToHtml(runData.courseEndDate ?? runData.courseDates?.end) : (editFormData.courseEndDate || ''),
-
-            // Schedule info (required by backend)
-            scheduleInfoTypeCode: "01",
-            scheduleInfoTypeDescription: "New Info Type Description",
-            scheduleInfo: scheduleInfo,
-
-            // Venue information (required for proper SSG API payload)
-            block: editFormData.block || runData.venue?.block || "",
-            street: editFormData.street || runData.venue?.street || "",
-            floor: editFormData.floor || runData.venue?.floor || "",
-            unit: editFormData.unit || runData.venue?.unit || "",
-            building: editFormData.building || runData.venue?.building || "",
-            postalCode: editFormData.postalCode || runData.venue?.postalCode || "",
-            room: editFormData.room || runData.venue?.room || "",
-            wheelChairAccess: editFormData.wheelChairAccess || (runData.venue?.wheelChairAccess ? OptionalSelector.YES : OptionalSelector.NO),
-
-            // Course admin and vacancy (required for proper SSG API payload)
-            courseAdminEmail: currentUserEmail,
-            courseVacancy: editFormData.courseVacancy || runData.courseVacancy || { code: "A", description: "Available" },
-
-            // File information (required by API)
-            fileName: "",
-            fileContent: "",
-
-            // Sessions array at root level (as expected by backend)
+            courseReferenceNumber,
             sessions: newSessions.map((session) => ({
-                action: "add", // Action for each session is "add"
-                sessionId: "", // Backend will generate the session ID
-                startDate: session.startDate ? session.startDate.replace(/-/g, '') : "",
-                endDate: session.endDate ? session.endDate.replace(/-/g, '') : "",
-                startTime: session.startTime || "",
-                endTime: session.endTime || "",
-                modeOfTraining: session.modeOfTraining || "",
-                // Use flat venue fields for sessions (matching backend expectation)
-                sessionBlock: editFormData.block || runData.venue?.block || "",
-                sessionStreet: editFormData.street || runData.venue?.street || "",
-                sessionFloor: session.floor || editFormData.floor || runData.venue?.floor || "",
-                sessionUnit: session.unit || editFormData.unit || runData.venue?.unit || "",
-                sessionBuilding: editFormData.building || runData.venue?.building || "",
-                sessionPostalCode: session.postalCode || editFormData.postalCode || runData.venue?.postalCode || "",
-                sessionRoom: session.room || editFormData.room || runData.venue?.room || ""
-            }))
-        };
-
-        // Also prepare the display version for the popup (showing the intended structure from user request)
-        const displayRequestBody = {
-            course: {
-                courseReferenceNumber: courseReferenceNumber,
-                trainingProvider: {
-                    uen: runData.organizationKey
+                startDate: session.startDate, endDate: session.endDate,
+                startTime: session.startTime, endTime: session.endTime, modeOfTraining: session.modeOfTraining,
+                venue: {
+                    floor: session.floor || undefined,
+                    unit: session.unit || undefined,
+                    postalCode: session.postalCode || undefined,
+                    room: session.room || undefined,
                 },
-                run: {
-                    action: "update", // Action under "run" is "update" 
-                    registrationDates: {
-                        opening: runData.registrationOpeningDate ?? runData.registrationDates?.opening ?? convertHtmlDateToSsg(editFormData.openingRegistrationDate || ''),
-                        closing: runData.registrationClosingDate ?? runData.registrationDates?.closing ?? convertHtmlDateToSsg(editFormData.closingRegistrationDate || '')
-                    },
-                    courseDates: {
-                        start: runData.courseStartDate ?? runData.courseDates?.start ?? convertHtmlDateToSsg(editFormData.courseStartDate || ''),
-                        end: runData.courseEndDate ?? runData.courseDates?.end ?? convertHtmlDateToSsg(editFormData.courseEndDate || '')
-                    },
-                    scheduleInfoType: {
-                        code: "01",
-                        description: "New Info Type Description"
-                    },
-                    scheduleInfo: scheduleInfo,
-                    venue: {
-                        floor: editFormData.floor || runData.venue?.floor || "",
-                        unit: editFormData.unit || runData.venue?.unit || "",
-                        postalCode: editFormData.postalCode || runData.venue?.postalCode || "",
-                        room: editFormData.room || runData.venue?.room || ""
-                    },
-                    courseAdminEmail: currentUserEmail,
-                    courseVacancy: {
-                        code: editFormData.courseVacancy?.code || runData.courseVacancy?.code || "A",
-                        description: editFormData.courseVacancy?.description || runData.courseVacancy?.description || "Available"
-                    },
-                    file: {},
-                    sessions: newSessions.map((session) => ({
-                        action: "add", // Action under "sessions" is "add"
-                        sessionId: "",
-                        startDate: session.startDate ? session.startDate.replace(/-/g, '') : "",
-                        endDate: session.endDate ? session.endDate.replace(/-/g, '') : "",
-                        startTime: session.startTime || "",
-                        endTime: session.endTime || "",
-                        modeOfTraining: session.modeOfTraining || "",
-                        venue: {
-                            floor: session.floor || editFormData.floor || runData.venue?.floor || "",
-                            unit: session.unit || editFormData.unit || runData.venue?.unit || "",
-                            postalCode: session.postalCode || editFormData.postalCode || runData.venue?.postalCode || "",
-                            room: session.room || editFormData.room || runData.venue?.room || ""
-                        }
-                    }))
-                }
-            }
+            })),
         };
 
-        // Show confirmation popup with the display request body for review
         const confirmMessage = `Are you sure you want to add ${newSessions.length} new session(s)?`;
 
         showConfirmPopup(
@@ -1223,11 +1097,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             async () => {
                 try {
                     setLoading(true);
-
-                    console.log('=== ADD NEW SESSIONS REQUEST DEBUG ===');
-                    console.log('Sessions to add:', newSessions);
-                    console.log('=== SENDING REQUEST BODY ===');
-                    console.log(JSON.stringify(requestBody, null, 2));
 
                     const response = await fetch(`/api/ssg/courses/courseRuns/${courseRunId}?includeExpiredCourses=false&action=add-sessions`, {
                         method: 'POST',
@@ -1325,9 +1194,11 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         setEditingOriginalStartDate(convertSsgDateToHtml(session.startDate));
         setEditingOriginalSession({
             startDate: convertSsgDateToHtml(session.startDate),
+            endDate: convertSsgDateToHtml(session.endDate),
             startTime: session.startTime || '',
             endTime: session.endTime || '',
             modeOfTraining: session.modeOfTraining || '',
+            venue: { ...session.venue },
         });
         setSessionData({
             0: {
@@ -1465,99 +1336,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     };
 
     // Function to handle course run update
-    const handleUpdateCourseRun = async () => {
-        if (!courseRunId.trim() || !courseReferenceNumber.trim()) {
-            showErrorPopup('Course Run ID and Course Reference Number are required for updating');
-            return;
-        }
-
-        // Generate schedule info from course dates
-        const scheduleInfo = generateScheduleInfo(editFormData.courseStartDate || '', editFormData.courseEndDate || '');
-
-        setLoading(true);
-        try {
-            const requestBody = {
-                courseReferenceNumber: courseReferenceNumber, // Move to root level
-                course: {
-                    trainingProvider: {
-                        uen: ssgApiResponse?.data?.course?.run?.organizationKey
-                    },
-                    run: {
-                        action: "update",
-                        registrationDates: {
-                            opening: editFormData.openingRegistrationDate ? convertHtmlDateToSsg(editFormData.openingRegistrationDate) : 0,
-                            closing: editFormData.closingRegistrationDate ? convertHtmlDateToSsg(editFormData.closingRegistrationDate) : 0
-                        },
-                        courseDates: {
-                            start: editFormData.courseStartDate ? convertHtmlDateToSsg(editFormData.courseStartDate) : 0,
-                            end: editFormData.courseEndDate ? convertHtmlDateToSsg(editFormData.courseEndDate) : 0
-                        },
-                        scheduleInfoType: {
-                            code: "01",
-                            description: "Description"
-                        },
-                        scheduleInfo: scheduleInfo,
-                        venue: {
-                            block: editFormData.block || "",
-                            street: editFormData.street || "",
-                            floor: editFormData.floor || "",
-                            unit: editFormData.unit || "",
-                            building: editFormData.building || "",
-                            postalCode: editFormData.postalCode || "",
-                            room: editFormData.room || "",
-                            wheelChairAccess: editFormData.wheelChairAccess === OptionalSelector.YES
-                        },
-                        courseAdminEmail: currentUserEmail,
-                        courseVacancy: {
-                            code: editFormData.courseVacancy?.code || "A",
-                            description: editFormData.courseVacancy?.description || "Available"
-                        },
-                        file: {
-                            Name: "",
-                            content: ""
-                        }
-                        // TODO: Re-implement linkCourseRunTrainer in a better way in the future
-                        // Include linkCourseRunTrainer if it exists in the SSG response
-                        // ...(ssgApiResponse?.data?.course?.run?.linkCourseRunTrainer && {
-                        //     linkCourseRunTrainer: ssgApiResponse.data.course.run.linkCourseRunTrainer
-                        // })
-                    }
-                }
-            };
-
-            console.log('Sending update request:', requestBody);
-
-            const response = await fetch(`/api/ssg/courses/courseRuns/${courseRunId}?includeExpiredCourses=false&action=edit`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(requestBody)
-            });
-
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-
-            const data = await response.json();
-            console.log('Update response:', data);
-
-            if (response.status === 200) {
-                showSuccessPopup('Course run updated successfully!');
-                // Re-fetch the updated data
-                fetchCourseRunData(courseRunId);
-            } else {
-                showInfoPopup('Update completed with status: ' + response.status);
-            }
-        } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : 'An error occurred during update';
-            console.error('Update error:', error);
-            showErrorPopup('Failed to update course run: ' + errorMessage);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     // Function to handle course run update — pushes to SSG first, then saves locally
     const handleUpdateCourseRunOnly = async () => {
         if (!courseRunId.trim()) {
@@ -1571,37 +1349,11 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
 
         try {
             // ── Step 1: Push to SSG (mirrors EditCourseRunView.handleSubmit) ──
-            if (courseReferenceNumber.trim()) {
-                const scheduleInfo = (editFormData.courseStartDate && editFormData.courseEndDate)
-                    ? (editFormData.courseStartDate === editFormData.courseEndDate
-                        ? editFormData.courseStartDate
-                        : `${editFormData.courseStartDate} - ${editFormData.courseEndDate}`)
-                    : '';
-
-                const ssgBody: any = {
+            if (courseReferenceNumber.trim() && editedCourseRunFields.current.size) {
+                const ssgBody = {
+                    ...Object.fromEntries([...editedCourseRunFields.current].map((field) => [field, editFormData[field]])),
                     courseReferenceNumber,
-                    openingRegistrationDate: editFormData.openingRegistrationDate || undefined,
-                    closingRegistrationDate: editFormData.closingRegistrationDate || undefined,
-                    courseStartDate: editFormData.courseStartDate || undefined,
-                    courseEndDate: editFormData.courseEndDate || undefined,
-                    scheduleInfoTypeCode: '01',
-                    scheduleInfoTypeDescription: 'Description',
-                    scheduleInfo,
-                    block: editFormData.block || '',
-                    street: editFormData.street || '',
-                    floor: editFormData.floor || '',
-                    unit: editFormData.unit || '',
-                    building: editFormData.building || '',
-                    postalCode: editFormData.postalCode || '',
-                    room: editFormData.room || '',
-                    wheelChairAccess: editFormData.wheelChairAccess || OptionalSelector.NO,
-                    courseAdminEmail: editFormData.courseAdminEmail || currentUserEmail,
-                    courseVacancy: editFormData.courseVacancy || { code: 'A', description: 'Available' },
-                    fileName: '',
-                    fileContent: '',
                 };
-
-                console.log('📦 [Edit Class] Pushing to SSG:', JSON.stringify(ssgBody, null, 2));
 
                 const ssgRes = await fetch(
                     `/api/ssg/courses/courseRuns/${encodeURIComponent(courseRunId.trim())}?action=edit`,
@@ -1617,15 +1369,13 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                         console.error('❌ [Edit Class] SSG update failed:', ssgError);
                     } else {
                         ssgSuccess = true;
-                        console.log('✅ [Edit Class] SSG update succeeded');
+                        editedCourseRunFields.current.clear();
                     }
                 } else {
                     const text = await ssgRes.text();
                     ssgError = `Server error ${ssgRes.status}: ${text.slice(0, 300)}`;
                     console.error('❌ [Edit Class] SSG non-JSON response:', ssgError);
                 }
-            } else {
-                console.warn('⚠️ [Edit Class] No course reference number — skipping SSG update');
             }
 
             // ── Step 2: Save locally (always runs) ──
@@ -2049,98 +1799,27 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             return;
         }
 
-        // Get SSG run data for populating course run details
-        const runData = ssgApiResponse.data.course.run;
-
-        // Generate schedule info from course dates
-        const courseStartDateForSchedule = (runData.courseStartDate ?? runData.courseDates?.start) ? convertSsgDateToHtml(runData.courseStartDate ?? runData.courseDates?.start) : (editFormData.courseStartDate || '');
-        const courseEndDateForSchedule = (runData.courseEndDate ?? runData.courseDates?.end) ? convertSsgDateToHtml(runData.courseEndDate ?? runData.courseDates?.end) : (editFormData.courseEndDate || '');
-        const scheduleInfo = generateScheduleInfo(courseStartDateForSchedule, courseEndDateForSchedule);
-
-        // Build the request body with the exact structure required by the API
         const requestBody = {
             course: {
-                courseReferenceNumber: courseReferenceNumber,
-                trainingProvider: {
-                    uen: runData.organizationKey
-                },
+                courseReferenceNumber,
                 run: {
-                    action: "update",
-                    registrationDates: {
-                        opening: runData.registrationOpeningDate ?? runData.registrationDates?.opening ?? convertHtmlDateToSsg(editFormData.openingRegistrationDate || ''),
-                        closing: runData.registrationClosingDate ?? runData.registrationDates?.closing ?? convertHtmlDateToSsg(editFormData.closingRegistrationDate || '')
-                    },
-                    courseDates: {
-                        start: runData.courseStartDate ?? runData.courseDates?.start ?? convertHtmlDateToSsg(editFormData.courseStartDate || ''),
-                        end: runData.courseEndDate ?? runData.courseDates?.end ?? convertHtmlDateToSsg(editFormData.courseEndDate || '')
-                    },
-                    scheduleInfoType: {
-                        code: "01",
-                        description: "New Info Type Description"
-                    },
-                    scheduleInfo: scheduleInfo,
-                    venue: {
-                        floor: editFormData.floor || runData.venue?.floor || "",
-                        unit: editFormData.unit || runData.venue?.unit || "",
-                        postalCode: editFormData.postalCode || runData.venue?.postalCode || "",
-                        room: editFormData.room || runData.venue?.room || "",
-                        building: editFormData.building || runData.venue?.building || "",
-                        street: editFormData.street || runData.venue?.street || "",
-                        block: editFormData.block || runData.venue?.block || ""
-                    },
-                    courseAdminEmail: currentUserEmail,
-                    courseVacancy: {
-                        code: editFormData.courseVacancy?.code || runData.courseVacancy?.code || "A",
-                        description: editFormData.courseVacancy?.description || runData.courseVacancy?.description || "Available"
-                    },
-                    file: {
-                        Name: "",
-                        content: ""
-                    },
-                    linkCourseRunTrainer: [
-                        {
-                            trainer: {
-                                photo: {
-                                    name: "",
-                                    content: ""
-                                },
-                                trainerType: {
-                                    code: "1",
-                                    description: "Existing"
-                                },
-                                idNumber: trainerInfo.trainerIdNumber.trim()
-                            }
-                        }
-                    ]
-                }
-            }
+                    linkCourseRunTrainer: [{
+                        trainer: {
+                            trainerType: { code: '1', description: 'Existing' },
+                            idNumber: trainerInfo.trainerIdNumber.trim(),
+                        },
+                    }],
+                },
+            },
         };
 
-        // Show confirmation popup with the request body for review
-        const confirmMessage = `Are you sure you want to assign trainer ${trainerInfo.trainerIdNumber} to this course run?
-
-📋 **Request Body to be sent to API:**
-\`\`\`json
-${JSON.stringify(requestBody, null, 2)}
-\`\`\`
-
-🔍 **API Endpoint:**
-POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
-
-ℹ️ This will assign the existing trainer to the course run. Please review the request body above before proceeding.`;
+        const confirmMessage = "Assign this trainer (NRIC: " + maskNricFirstDigits(trainerInfo.trainerIdNumber.trim()) + ") to the SSG course run?";
 
         showConfirmPopup(
             confirmMessage,
             async () => {
                 try {
                     setLoading(true);
-
-                    console.log('=== ASSIGN TRAINER REQUEST DEBUG ===');
-                    console.log('Trainer to assign:', trainerInfo.trainerIdNumber);
-                    console.log('Course Run ID:', courseRunId);
-                    console.log('Course Reference Number:', courseReferenceNumber);
-                    console.log('=== SENDING REQUEST BODY ===');
-                    console.log(JSON.stringify(requestBody, null, 2));
 
                     const response = await fetch(`/api/ssg/courses/courseRuns/${courseRunId}?includeExpiredCourses=false&action=assign-trainer`, {
                         method: 'POST',
@@ -2164,7 +1843,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
                     console.log('Assign Trainer Success Response:', JSON.stringify(data, null, 2));
 
                     if (response.status === 200) {
-                        showSuccessPopup(`Trainer ${trainerInfo.trainerIdNumber} assigned successfully to course run!`);
+                        showSuccessPopup('Trainer assigned to the SSG course run.');
 
                         // After successful trainer assignment, fetch course run data again to get trainer name
                         console.log('🔄 Fetching updated course run data to get trainer name...');
@@ -2280,6 +1959,7 @@ POST /api/ssg/courses/courseRuns/${courseRunId}?action=assign-trainer
         const runId = courseToEdit.courseRunId || courseToEdit.id || '';
         const refNumber = courseToEdit.courseCode || courseToEdit.referenceNumber || ''; // Use courseCode (TGS REF)
 
+        editedCourseRunFields.current.clear();
         setCourseRunId(runId);
         setCourseReferenceNumber(refNumber);
         setStartDate(courseToEdit.startDate || '');

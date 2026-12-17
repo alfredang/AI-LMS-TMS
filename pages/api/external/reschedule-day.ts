@@ -3,13 +3,7 @@ import pool from '../../../lib/db';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { OptionalSelector } from '../../../lib/ssg/models/course-runs';
-import { EditRunInfo } from '../../../lib/ssg/models/edit-delete-course-run';
-import {
-  buildUpdateSessionsPayload,
-  computeRunWindow,
-} from '../../../lib/ssg/sessionEditHelpers';
 import { fetchAndSyncRunSessions } from '../../../lib/ssg/syncRunSessions';
-import { pushTrainerToTpgForRun, resolveRunTrainerEditPayloads } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { reconcileRunCalendar } from '../../../lib/calendar/reconcileRunCalendar';
 import { checkSiblingRunDateConflicts } from '../../../lib/rescheduleHelpers';
 
@@ -21,7 +15,7 @@ import { checkSiblingRunDateConflicts } from '../../../lib/rescheduleHelpers';
  * and updates them to to_date in a single SSG call.
  *
  * Commit ordering: SSG edit first → LMS local sync → GCal reconcile (best-effort).
- * SSG wipes the run's trainer on any session edit; it is re-asserted afterwards.
+ * The shared SSG writer preserves the run?s trainer assignments in the session edit.
  *
  * Body:
  * {
@@ -122,7 +116,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const courseId = runRow.course_id;
     const ssgRunId = runRow.course_run_id;
     const courseReferenceNumber = runRow.course_code;
-    const adminEmail = runRow.admin_email || 'admin@tia.sg';
 
     // 2. Find all sessions on from_date
     const sessRows = (await pool.query<{
@@ -170,18 +163,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const apiClient = createSSGCourseAPI(credentials.ssgApiBaseUrl, credentials);
 
-    // 4. Fetch live run data from SSG
-    const runDataRes = await apiClient.viewCourseRun(ssgRunId, OptionalSelector.YES);
-    const rdErr = runDataRes.error;
-    if (rdErr && (rdErr.code || rdErr.message || rdErr.details?.length)) {
-      const em = rdErr.message || rdErr.details?.[0]?.message || rdErr.code || JSON.stringify(rdErr);
-      return res.status(502).json({ success: false, error: `Failed to fetch run data from SSG: ${em}` });
-    }
-    if (!runDataRes.data) {
-      return res.status(502).json({ success: false, error: 'SSG returned no run data — the run may not exist in SSG' });
-    }
-    const runData = (runDataRes.data as any)?.course?.run || {};
-
     // 5. Compute date offset for multi-day sessions (from_date → to_date)
     const daysDiffMs = parsedTo.getTime() - parsedFrom.getTime();
 
@@ -193,21 +174,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ? toTrimmed
         : new Date(new Date(origEnd + 'T00:00:00Z').getTime() + daysDiffMs).toISOString().slice(0, 10);
       return {
-        id: s.ssg_session_id,
+        sessionId: s.ssg_session_id,
+        expectedStartDate: origStart,
         startDate: toTrimmed,
         endDate: newEndDate,
-        startTime: new_start_time?.trim() || s.start_time || '',
-        endTime: new_end_time?.trim() || s.end_time || '',
-        modeOfTraining: s.mode_of_training || '1',
-        venue: s.venue || undefined,
+        startTime: new_start_time?.trim() || undefined,
+        endTime: new_end_time?.trim() || undefined,
       };
     });
 
-    // 7. Compute widened run window across all new session dates
-    const allNewDates = sessionObjects.map((s) => s.startDate).concat(sessionObjects.map((s) => s.endDate));
-    const minDate = allNewDates.reduce((a, b) => (a < b ? a : b));
-    const maxDate = allNewDates.reduce((a, b) => (a > b ? a : b));
-    const { newRunStart, newRunEnd } = computeRunWindow(runData, {}, minDate, maxDate);
+    const allNewDates = sessionObjects.flatMap((session) => [session.startDate, session.endDate]);
 
     // Advisory: does another active run of the SAME course already have a session on any
     // of the new date(s)? Soft warning only — does not block the move.
@@ -215,24 +191,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       courseId, runUuid, allNewDates, (sql, params) => pool.query(sql, params)
     );
 
-    // 8. Build SSG update-sessions payload and split sessions from run metadata
-    const payload = buildUpdateSessionsPayload({
-      courseReferenceNumber,
-      runData,
-      sessions: sessionObjects,
-      currentUserEmail: adminEmail,
-      newRunStart,
-      newRunEnd,
-    });
-    const { sessions: sessionsArr, ...runInfo } = payload;
-
-    const trainerPayloads = await resolveRunTrainerEditPayloads(runUuid).catch(() => undefined);
-
     console.log(`[external/reschedule-day] ${ssgRunId}: ${fromTrimmed} → ${toTrimmed} (${sessRows.length} sessions)`);
 
     // 9. Call SSG
     const ssgResult = await apiClient.updateSessionsFromCourseRun(
-      ssgRunId, runInfo as EditRunInfo, sessionsArr, OptionalSelector.YES, trainerPayloads
+      ssgRunId, { courseReferenceNumber }, sessionObjects.map(({ startDate, endDate, ...session }) => ({
+        ...session, moveToDate: startDate,
+      })), OptionalSelector.YES
     );
     const ssgErr2 = ssgResult.error;
     if (ssgErr2 && (ssgErr2.code || ssgErr2.message || ssgErr2.details?.length)) {
@@ -246,14 +211,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // 10. Sync local DB from SSG
     const lmsSync = await fetchAndSyncRunSessions(runUuid);
 
-    // 11. Re-assert trainer
-    let tpgTrainer: any = { status: 'skipped', message: 'no trainer assigned' };
-    try {
-      const tr = await pushTrainerToTpgForRun(runUuid);
-      tpgTrainer = { status: tr.status, message: tr.message };
-    } catch (e: any) {
-      tpgTrainer = { status: 'error', message: e?.message };
-    }
+    const tpgTrainer = { status: 'synced', method: 'preserved' };
 
     // 12. GCal reconcile (best-effort last)
     let calendar: any = { status: 'skipped', message: 'sync_calendar disabled' };

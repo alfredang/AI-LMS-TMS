@@ -97,9 +97,9 @@ If the user already specified sync flags (e.g. `sync_tpg: false`) in their origi
 | Assign trainer | trainer record added | official trainer updated | attendee added |
 | Unassign trainer | trainer record removed | official trainer cleared | attendee removed |
 | Move class (all learners + trainer) | enrollments re-pointed, trainer moved | enrolments re-pointed/cancelled, trainer moved | events synced on both runs |
-| Session reschedule | session cache updated | session date changed + trainer re-asserted | event updated |
-| Day reschedule | session cache updated | session dates changed + trainer re-asserted | events updated |
-| Cancel session/day | session removed | session deleted + trainer re-asserted | event removed |
+| Session reschedule | session cache updated | session date changed + trainer preserved | event updated |
+| Day reschedule | session cache updated | session dates changed + trainer preserved | events updated |
+| Cancel session/day | session removed | session deleted + trainer preserved | event removed |
 
 **After-the-fact advisory — sibling run date conflict:** `POST /session` and `POST /day` both return an optional `sibling_run_conflict` field when the move lands a session on a date another active run of the *same course* already has a session on. This is discovered only after the move executes (it does not block the operation). When present, tell the user in plain language — e.g. "Heads up: this new date now overlaps with another run of the same course (run TGS-...-02) that's already scheduled that day. Did you mean to consolidate into that run instead, using `/move-class`?" — and let them decide whether to follow up.
 
@@ -314,9 +314,9 @@ Call with `refresh=true` before any session mutation if the local data may be ou
 
 Reschedule a single session to a new date. Commit order: SSG → LMS sync → GCal reconcile.
 
-> SSG wipes the run's official trainer on any session edit. This endpoint automatically re-asserts it afterwards.
+> The session edit preserves the trainer assignments already on the SSG run.
 
-`tpg_trainer` non-error values: `synced` (pushed OK), `skipped` (no trainer assigned to this run — not an error), `skipped_no_nric` (trainer has no NRIC on file — push TPG manually), `no_tpg_profile` (trainer not registered as TP on SSG — manual step). Only `error` warrants a retry via `POST /assign-trainer`.
+`tpg_trainer` returns `status: "synced"` and `method: "preserved"` after SSG accepts a session edit.
 
 ```json
 {
@@ -345,7 +345,7 @@ Reschedule a single session to a new date. Commit order: SSG → LMS sync → GC
   ],
   "ssg":        { "status": "ok" },
   "lms_sync":   { "ok": true, "upserted": 3 },
-  "tpg_trainer":{ "status": "synced" },
+  "tpg_trainer":{ "status": "synced", "method": "preserved" },
   "calendar":   { "status": "ok" }
 }
 ```
@@ -384,7 +384,7 @@ Reschedule all sessions on `from_date` to `to_date`. Same commit order as `/sess
   ],
   "ssg": { "status": "ok" },
   "lms_sync": { "ok": true },
-  "tpg_trainer": { "status": "synced" },
+  "tpg_trainer": { "status": "synced", "method": "preserved" },
   "calendar": { "status": "ok" }
 }
 ```
@@ -405,7 +405,7 @@ Permanently deletes one session from SSG. **Irreversible.**
   "was_last_session": false,
   "ssg":        { "status": "ok" },
   "lms_sync":   { "ok": true },
-  "tpg_trainer":{ "status": "synced" },
+  "tpg_trainer":{ "status": "synced", "method": "preserved" },
   "calendar":   { "status": "ok" }
 }
 ```
@@ -432,7 +432,7 @@ Permanently deletes all sessions on `date` from SSG. **Irreversible.**
   "was_last_day_of_run": false,
   "ssg":        { "status": "ok" },
   "lms_sync":   { "ok": true },
-  "tpg_trainer":{ "status": "synced" },
+  "tpg_trainer":{ "status": "synced", "method": "preserved" },
   "calendar":   { "status": "ok" }
 }
 ```
@@ -579,12 +579,7 @@ POST /run-attendee { run_id, email, action: "drop" }
 
   ssg.status != 'ok'           → SSG rejected; surface error to staff; do not auto-retry
   warnings[]                   → inform user (double-booking, window narrowing, past date)
-  tpg_trainer.status:
-    'synced'              → OK
-    'skipped'             → no trainer on this run; no action needed
-    'skipped_no_nric'     → trainer has no NRIC; push to TPG manually
-    'no_tpg_profile'      → trainer not registered on SSG; manual step
-    'error'               → POST /assign-trainer to re-push
+  tpg_trainer.status = "synced", method = "preserved": existing SSG trainer assignments preserved
   calendar.status='error'      → LMS/SSG already updated; retry GCal via POST /calendar-attendees
 ```
 

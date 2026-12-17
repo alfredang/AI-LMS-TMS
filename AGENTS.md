@@ -36,6 +36,15 @@ instructions or enquiries:
 
 Repository architecture and existing operational conventions are in `CLAUDE.md`.
 
+# SSG course-run writes
+
+All TMS course-run publishing, editing, trainer and session changes, and deletion
+go through `lib/ssg/api/course-api.ts`. Pass an explicit patch for the fields the
+operation intends to change. Session operations carry only their targeted session
+changes. The writer reads and preserves the live run before edits, and applies
+Company Settings capacity defaults to publishes. Keep existing zero capacity
+values on edits. The lint and build check rejects new direct SSG write endpoints.
+
 # Calendar class identity and timing (user rule, 3 December 2026)
 
 For funded classes, matching course code, course title and class start date identify

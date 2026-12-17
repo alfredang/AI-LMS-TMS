@@ -8,14 +8,6 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { getSSGCredentialsService } from '../../../../../lib/ssg/services/credentials-service';
 import { OptionalSelector } from '../../../../../lib/ssg/models/course-runs';
 import { createSSGCourseAPI } from '../../../../../lib/ssg/api/course-api';
-import {
-  assertNoDuplicateCourseRunDates,
-  DuplicateCourseRunDateError,
-} from '../../../../../lib/ssg/courseRunDuplicateGuard';
-import { CourseRunPublishBusyError, withCourseRunPublishLock } from '../../../../../lib/ssg/courseRunPublishLock';
-import { withVenueRooms } from '../../../../../lib/ssg/venueRoom';
-import { getDirectApplicationInstantConfirmSettings } from '../../../../../lib/directApplicationInstantConfirmSettings';
-
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed. Use POST for creating course runs.' });
@@ -70,106 +62,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(400).json({ error: 'Training Provider UEN is required in course.trainingProvider.uen' });
     }
 
-    const instantConfirmSettings = await getDirectApplicationInstantConfirmSettings();
-
-    // Clean up the runs data to remove empty trainer arrays as requested
-    const cleanedRuns = requestData.course.runs.map((run: any) => {
-      const cleanedRun = { ...run };
-      const intakeSize = Number(cleanedRun.intakeSize);
-      const threshold = Number(cleanedRun.threshold);
-
-      cleanedRun.intakeSize = Number.isFinite(intakeSize) && intakeSize > 0
-        ? intakeSize
-        : instantConfirmSettings.intakeSize;
-      cleanedRun.threshold = Number.isFinite(threshold) && threshold >= 0
-        ? threshold
-        : instantConfirmSettings.threshold;
-      
-      // Remove linkCourseRunTrainer if it's empty or doesn't exist
-      if (!cleanedRun.linkCourseRunTrainer || cleanedRun.linkCourseRunTrainer.length === 0) {
-        delete cleanedRun.linkCourseRunTrainer;
-      }
-      
-      // Remove empty file fields if they're empty
-      if (cleanedRun.file && cleanedRun.file.Name === "" && cleanedRun.file.content === "") {
-        delete cleanedRun.file;
-      }
-      
-      return cleanedRun;
-    });
-
-    // Build AddRunInfo structure that matches the Python format and TypeScript interface expectations
-    const addRunInfo = {
-      courseReferenceNumber: requestData.course.courseReferenceNumber,
-      runs: cleanedRuns // Use the original nested structure from frontend
-    };
-
-
-    // Build the final payload structure that matches Python AddRunInfo.payload()
-    const finalPayload = {
-      course: {
-        courseReferenceNumber: requestData.course.courseReferenceNumber,
-        trainingProvider: {
-          uen: credentials.uen  // Use UEN from credentials (database)
-        },
-        runs: cleanedRuns
-      }
-    };
-
     const baseUrl = credentials.ssgApiBaseUrl || process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
-    // Check + publish under the per-course lock shared with every other publish path.
-    const result = await withCourseRunPublishLock(requestData.course.courseReferenceNumber, async () => {
-      await assertNoDuplicateCourseRunDates({
-        api: createSSGCourseAPI(baseUrl, credentials),
-        courseReferenceNumber: requestData.course.courseReferenceNumber,
-        runs: cleanedRuns,
-        uen: credentials.uen,
-      });
-
-      // Build the request manually to bypass TypeScript validation issues
-      // This matches exactly what the Python add_course_run.py does
-      const { HTTPRequestBuilder, HttpMethod, handleRequest } = await import('../../../../../lib/ssg/utils/http-utils');
-      const { Cryptography } = await import('../../../../../lib/ssg/utils/cryptography');
-
-      const builder = new HTTPRequestBuilder()
-        .withEndpoint(baseUrl, '/courses/courseRuns/publish')
-        .withMethod(HttpMethod.POST)
-        .withHeader('Content-Type', 'application/json');
-
-      // Add certificate authentication
-      if (credentials.certificateContent && credentials.privateKeyContent) {
-        builder.withCertificate(credentials.certificateContent, credentials.privateKeyContent);
-      }
-
-      // Add query parameter based on includeExpired
-      switch (includeExpired) {
-        case OptionalSelector.YES:
-          builder.withParam('includeExpiredCourses', 'true');
-          break;
-        case OptionalSelector.NO:
-          builder.withParam('includeExpiredCourses', 'false');
-          break;
-      }
-
-      // Encrypt the payload (matches Python post_encrypted method)
-      const encryptedPayload = Cryptography.encryptJSON(credentials.encryptionKey, withVenueRooms(finalPayload));
-      builder.withBody(encryptedPayload);
-
-      const config = builder.build();
-
-      // Create HTTP client and make the request
-      const { HttpClient } = await import('../../../../../lib/ssg/utils/http-utils');
-      const httpClient = new HttpClient(baseUrl, {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      });
-
-      return handleRequest(httpClient, config);
-    });
+    const result = await createSSGCourseAPI(baseUrl, credentials).publishCourseRuns(
+      requestData.course.courseReferenceNumber, requestData.course.runs, includeExpired,
+    );
 
     // SSG always returns "error": {} even on success — only treat as error if code/message/details present
-    const hasError = result.error && (result.error.code || result.error.message ||
-      (result.error.details && result.error.details.length > 0));
+    const hasError = result.status < 200 || result.status >= 300 || (result.error && (result.error.code || result.error.message ||
+      (result.error.details && result.error.details.length > 0)));
 
     if (hasError) {
       const errMsg = result.error?.details?.[0]?.message || result.error?.message;
@@ -182,20 +82,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   } catch (error) {
     console.error('Course run creation error:', error);
 
-    if (error instanceof CourseRunPublishBusyError) {
-      return res.status(error.status).json({ error: 'Course run publish busy', message: error.message });
-    }
-    if (error instanceof DuplicateCourseRunDateError) {
-      return res.status(error.status).json({
-        error: 'Duplicate course run blocked',
-        message: error.message,
-        existingRunId: error.existingRunId,
-        courseReferenceNumber: error.courseReferenceNumber,
-        startDate: error.startDate,
-        endDate: error.endDate,
-      });
-    }
-    
     res.status(500).json({ 
       error: 'Internal server error',
       message: error instanceof Error ? error.message : 'Unknown error'

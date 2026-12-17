@@ -17,8 +17,7 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import { applyAttendeeDiffs } from '@/lib/calendar/attendeeDiffs';
 import { verifyRunCalendarAttendees, describeVerify } from '@/lib/calendar/verifyAttendees';
 import {
-  buildUpdateSessionsPayload,
-  buildDeleteSessionPayload,
+  sessionEditPatch,
   buildDeleteSessionsPayload,
   computeRunWindow,
   convertSsgDateToHtml,
@@ -66,7 +65,7 @@ interface CommonArgs {
 
 export interface RescheduleArgs extends CommonArgs {
   session: EditableSession;
-  originalSession?: { startDate: string; startTime?: string; endTime?: string; modeOfTraining?: string | number } | null;
+  originalSession?: (EditableSession & { startDate: string }) | null;
   allSessions: EditableSession[];
   syncCalendar: boolean;
   /** Offer (after a confirmed apply) to email confirmed learners + accepted trainer(s). Manual — never auto. */
@@ -245,8 +244,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
    * its day" resolution prompt when the old day empties.
    */
   const runUpdate = async (p: {
-    courseRunId: string; courseReferenceNumber: string; currentUserEmail: string;
-    runData: any; overrides?: RunFormOverrides;
+    courseRunId: string; courseReferenceNumber: string;
     sessionsToUpdate: EditableSession[];  // carry NEW values
     oldDate: string; newDate: string;
     allSessions: EditableSession[];
@@ -256,17 +254,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     changeType: ScheduleChangeType;
     onApplied?: () => void;
   }) => {
-    // New window = encompass all updated sessions' new dates.
-    const newStarts = p.sessionsToUpdate.map((s) => convertSsgDateToHtml(s.startDate || '')).filter(Boolean).sort();
-    const newEnds = p.sessionsToUpdate.map((s) => convertSsgDateToHtml(s.endDate || s.startDate || '')).filter(Boolean).sort();
-    const spanStart = newStarts[0] || '';
-    const spanEnd = newEnds[newEnds.length - 1] || spanStart;
-    const { newRunStart, newRunEnd } = computeRunWindow(p.runData, p.overrides || {}, spanStart, spanEnd);
-
-    const requestBody = buildUpdateSessionsPayload({
-      courseReferenceNumber: p.courseReferenceNumber, runData: p.runData, sessions: p.sessionsToUpdate,
-      currentUserEmail: p.currentUserEmail, overrides: p.overrides, newRunStart, newRunEnd,
-    });
+    const requestBody = { courseReferenceNumber: p.courseReferenceNumber, sessions: p.sessionsToUpdate };
 
     const updatedIds = new Set(p.sessionsToUpdate.map((s) => s.id));
     const dateChanged = !!(p.oldDate && p.newDate && p.oldDate !== p.newDate);
@@ -284,14 +272,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody),
         });
         if (!response.ok) throw new Error(friendlySsgError(response.status, await response.text()));
-        const updBody = await response.json().catch(() => null);
-
         const extras: string[] = [];
-        // The SSG session edit wipes the run's trainer; the server re-asserts it to TPG. Surface failures.
-        const ra = updBody?.tpgTrainerReassert;
-        if (ra && !['synced', 'skipped_no_trainer', 'skipped'].includes(ra.status)) {
-          extras.push(`⚠ TPG trainer not restored (${ra.status}${ra.message ? `: ${ra.message}` : ''})`);
-        }
         try {
           const sresp = await fetch(`/api/ssg/courses/runs/${p.courseRunId}/sessions?courseCode=${encodeURIComponent(p.courseReferenceNumber)}`);
           const sdata = await sresp.json();
@@ -425,8 +406,8 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     const confirmMessage = `${args.sessionLabel ? args.sessionLabel + ' · ' : ''}run ${args.courseRunId}\n\n${oldLine ? oldLine + '\n' : ''}${newLine}${runWarn}`;
 
     await runUpdate({
-      courseRunId: args.courseRunId, courseReferenceNumber: args.courseReferenceNumber, currentUserEmail: args.currentUserEmail,
-      runData, overrides: args.overrides, sessionsToUpdate: [args.session], oldDate, newDate: sessStart,
+      courseRunId: args.courseRunId, courseReferenceNumber: args.courseReferenceNumber,
+      sessionsToUpdate: [sessionEditPatch(args.session, args.originalSession)], oldDate, newDate: sessStart,
       allSessions: args.allSessions, syncCalendar: args.syncCalendar, confirmTitle: 'Reschedule session', confirmMessage,
       notifyAttendees: args.notifyAttendees, changeType: 'session_reschedule',
       changeSummary: `Rescheduled to ${fmtD(sessStart)}${args.session.startTime ? ` (${args.session.startTime}${args.session.endTime ? '–' + args.session.endTime : ''})` : ''}.`,
@@ -445,7 +426,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
 
     // Move every session on the day to newDate, preserving its time/mode/venue.
     const sessionsToUpdate = args.sessionsOnDay.map((s) => ({
-      id: s.id, startDate: args.newDate, endDate: args.newDate, startTime: s.startTime, endTime: s.endTime, modeOfTraining: s.modeOfTraining, venue: s.venue,
+      id: s.id, expectedStartDate: args.oldDate, moveToDate: args.newDate,
     }));
 
     const { origRunStart, origRunEnd, newRunStart, newRunEnd, runDatesChanged } = computeRunWindow(runData, args.overrides || {}, args.newDate, args.newDate);
@@ -454,8 +435,8 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     const confirmMessage = `Move the whole day · run ${args.courseRunId}\n\n${n} session${n === 1 ? '' : 's'}: ${fmtD(args.oldDate)} → ${fmtD(args.newDate)}${runWarn}`;
 
     await runUpdate({
-      courseRunId: args.courseRunId, courseReferenceNumber: args.courseReferenceNumber, currentUserEmail: args.currentUserEmail,
-      runData, overrides: args.overrides, sessionsToUpdate, oldDate: args.oldDate, newDate: args.newDate,
+      courseRunId: args.courseRunId, courseReferenceNumber: args.courseReferenceNumber,
+      sessionsToUpdate, oldDate: args.oldDate, newDate: args.newDate,
       allSessions: args.allSessions, syncCalendar: args.syncCalendar, confirmTitle: 'Reschedule entire day', confirmMessage,
       notifyAttendees: args.notifyAttendees, changeType: 'day_reschedule',
       changeSummary: `${n} session${n === 1 ? '' : 's'} moved from ${fmtD(args.oldDate)} to ${fmtD(args.newDate)}.`,
@@ -465,15 +446,12 @@ export function useSessionReschedule(cb: PopupCallbacks) {
 
   // ── Cancel (delete) one session ─────────────────────────────────────────────
   const cancelSession = async (args: CancelArgs) => {
-    const { courseRunId, courseReferenceNumber, currentUserEmail, session, sessionLabel } = args;
+    const { courseRunId, courseReferenceNumber, session, sessionLabel } = args;
     const syncCalendar = !!args.syncCalendar;
     if (!courseRunId?.trim() || !courseReferenceNumber?.trim()) {
       cb.showErrorPopup('Course Run ID and Course Reference Number are required for cancelling sessions'); return;
     }
-    const runData = await resolveRun(args);
-    if (!runData) { cb.showErrorPopup("Couldn't load the class details. Please try again."); return; }
-
-    const requestBody = buildDeleteSessionPayload({ courseReferenceNumber, runData, session, currentUserEmail, overrides: args.overrides });
+    const requestBody = buildDeleteSessionsPayload(courseReferenceNumber, [session]);
     const dateLabel = convertSsgDateToHtml(session.startDate || '') || (session.startDate ?? '');
 
     // Deletes the session from SSG + local sync + (opt-in) calendar reconcile.
@@ -557,16 +535,13 @@ export function useSessionReschedule(cb: PopupCallbacks) {
 
   // ── Cancel (delete) every session on a day ──────────────────────────────────
   const cancelDay = async (args: CancelDayArgs) => {
-    const { courseRunId, courseReferenceNumber, currentUserEmail, date, sessionsOnDay } = args;
+    const { courseRunId, courseReferenceNumber, date, sessionsOnDay } = args;
     const syncCalendar = !!args.syncCalendar;
     if (!courseRunId?.trim() || !courseReferenceNumber?.trim()) {
       cb.showErrorPopup('Course Run ID and Course Reference Number are required for cancelling sessions'); return;
     }
     if (!sessionsOnDay.length) { cb.showErrorPopup('No sessions on that day to cancel.'); return; }
-    const runData = await resolveRun(args);
-    if (!runData) { cb.showErrorPopup("Couldn't load the class details. Please try again."); return; }
-
-    const requestBody = buildDeleteSessionsPayload({ courseReferenceNumber, runData, sessions: sessionsOnDay, currentUserEmail, overrides: args.overrides });
+    const requestBody = buildDeleteSessionsPayload(courseReferenceNumber, sessionsOnDay);
     const n = sessionsOnDay.length;
 
     const doDelete = async (sync: boolean): Promise<string | null> => {

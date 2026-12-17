@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { useLms } from '@contexts/LmsContext';
@@ -58,6 +58,11 @@ export const EditCourseRunView: React.FC = () => {
     const [isFetching, setIsFetching] = useState(false);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [isDataLoaded, setIsDataLoaded] = useState(false);
+    const editedFields = useRef(new Set<string>());
+    function editField<T>(key: string, setter: (value: T) => void, value: T) {
+        editedFields.current.add(key);
+        setter(value);
+    }
 
     // ── Read-only info ───────────────────────────────────────────────────────
     const [courseReferenceNumber, setCourseReferenceNumber] = useState('');
@@ -75,8 +80,6 @@ export const EditCourseRunView: React.FC = () => {
     const [floor, setFloor] = useState('');
     const [unit, setUnit] = useState('');
     const [postalCode, setPostalCode] = useState('');
-    // No Room box: an existing class keeps the room SSG has; with none, SSG gets the unit (lib/ssg/venueRoom.ts).
-    const [room, setRoom] = useState('');
     const [wheelchairAccess, setWheelchairAccess] = useState(OptionalSelector.YES);
 
     const [modeOfTraining, setModeOfTraining] = useState('1');
@@ -183,13 +186,13 @@ export const EditCourseRunView: React.FC = () => {
             setFloor(venue.floor ?? '');
             setUnit(venue.unit ?? '');
             setPostalCode(venue.postalCode ?? '');
-            setRoom(venue.room ?? '');
             setWheelchairAccess(venue.wheelChairAccess ? OptionalSelector.YES : OptionalSelector.NO);
 
             setModeOfTraining(run.modeOfTraining ?? '1');
             setCourseAdminEmail(run.courseAdminEmail ?? '');
             setCourseVacancy(run.courseVacancy?.code ?? 'A');
 
+            editedFields.current.clear();
             setIsDataLoaded(true);
 
             // Also look up the local DB UUID so we can display assigned trainer(s)
@@ -218,65 +221,37 @@ export const EditCourseRunView: React.FC = () => {
         const missing: string[] = [];
         if (!courseRunId.trim()) missing.push('Course Run ID');
         if (!courseReferenceNumber.trim()) missing.push('Course Reference Number (fetch data first)');
-        if (!openingRegistrationDate) missing.push('Opening Registration Date');
-        if (!closingRegistrationDate) missing.push('Closing Registration Date');
-        if (!courseStartDate) missing.push('Course Start Date');
-        if (!courseEndDate) missing.push('Course End Date');
-        if (!floor.trim()) missing.push('Floor');
-        if (!unit.trim()) missing.push('Unit');
-        if (!postalCode.trim()) missing.push('Postal Code');
-        if (!modeOfTraining) missing.push('Mode of Training');
-        if (!courseAdminEmail.trim()) missing.push('Course Admin Email');
-        if (!courseVacancy) missing.push('Course Vacancy');
-
+        const requiredEdits = [
+            ['openingRegistrationDate', openingRegistrationDate, 'Opening Registration Date'],
+            ['closingRegistrationDate', closingRegistrationDate, 'Closing Registration Date'],
+            ['courseStartDate', courseStartDate, 'Course Start Date'],
+            ['courseEndDate', courseEndDate, 'Course End Date'],
+            ['floor', floor, 'Floor'], ['unit', unit, 'Unit'], ['postalCode', postalCode, 'Postal Code'],
+            ['modeOfTraining', modeOfTraining, 'Mode of Training'],
+            ['courseAdminEmail', courseAdminEmail, 'Course Admin Email'],
+            ['courseVacancy', courseVacancy, 'Course Vacancy'],
+        ];
+        for (const [key, value, label] of requiredEdits) {
+            if (editedFields.current.has(key) && !value.trim()) missing.push(label);
+        }
 
         if (missing.length > 0) {
             alert(`Please fill in the following required fields:\n\n${missing.map(f => `• ${f}`).join('\n')}`);
             return;
         }
 
-        // Date validation
-        if (new Date(closingRegistrationDate) < new Date(openingRegistrationDate)) {
-            alert('Closing Registration Date cannot be earlier than Opening Registration Date');
-            return;
-        }
-        if (new Date(courseEndDate) < new Date(courseStartDate)) {
-            alert('Course End Date cannot be earlier than Course Start Date');
-            return;
-        }
-
         try {
             setIsSubmitting(true);
 
-            const scheduleInfo = courseStartDate === courseEndDate
-                ? courseStartDate
-                : `${courseStartDate} - ${courseEndDate}`;
-
-            const body: any = {
+            const form = {
+                openingRegistrationDate, closingRegistrationDate, courseStartDate, courseEndDate,
+                block, street, floor, unit, building, postalCode, wheelChairAccess: wheelchairAccess,
+                modeOfTraining, courseAdminEmail,
+                courseVacancy: { code: courseVacancy, description: courseVacancy === 'A' ? 'Available' : 'Full' },
+            };
+            const body: Record<string, unknown> = {
                 courseReferenceNumber,
-                openingRegistrationDate,
-                closingRegistrationDate,
-                courseStartDate,
-                courseEndDate,
-                scheduleInfoTypeCode: '01',
-                scheduleInfoTypeDescription: 'Description',
-                scheduleInfo,
-                block,
-                street,
-                floor,
-                unit,
-                building,
-                postalCode,
-                room,
-                wheelChairAccess: wheelchairAccess,
-                modeOfTraining,
-                courseAdminEmail,
-                courseVacancy: {
-                    code: courseVacancy,
-                    description: courseVacancy === 'A' ? 'Available' : 'Full',
-                },
-                fileName: '',
-                fileContent: '',
+                ...Object.fromEntries(Object.entries(form).filter(([key]) => editedFields.current.has(key))),
             };
 
             const validAssignments = trainerAssignments.filter(a => a.nric.trim());
@@ -288,7 +263,10 @@ export const EditCourseRunView: React.FC = () => {
                 }));
             }
 
-            console.log('📦 Edit Course Run payload:', JSON.stringify(body, null, 2));
+            if (Object.keys(body).length === 1) {
+                setSubmissionResult({ success: true, message: 'No course run changes to save.' });
+                return;
+            }
 
             const res = await fetch(
                 `/api/ssg/courses/courseRuns/${encodeURIComponent(courseRunId.trim())}?action=edit`,
@@ -466,11 +444,11 @@ export const EditCourseRunView: React.FC = () => {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Opening Registration Date</label>
-                                <input type="date" value={openingRegistrationDate} onChange={e => setOpeningRegistrationDate(e.target.value)} className={inputClasses} />
+                                <input type="date" value={openingRegistrationDate} onChange={e => editField('openingRegistrationDate', setOpeningRegistrationDate, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Closing Registration Date</label>
-                                <input type="date" value={closingRegistrationDate} onChange={e => setClosingRegistrationDate(e.target.value)} className={inputClasses} />
+                                <input type="date" value={closingRegistrationDate} onChange={e => editField('closingRegistrationDate', setClosingRegistrationDate, e.target.value)} className={inputClasses} />
                             </div>
                         </div>
                     </FormSection>
@@ -480,19 +458,11 @@ export const EditCourseRunView: React.FC = () => {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Course Start Date</label>
-                                <input type="date" value={courseStartDate} onChange={e => {
-                                    setCourseStartDate(e.target.value);
-                                    if (e.target.value) {
-                                        setOpeningRegistrationDate(new Date().toISOString().split('T')[0]);
-                                        const dayBefore = new Date(e.target.value);
-                                        dayBefore.setDate(dayBefore.getDate() - 1);
-                                        setClosingRegistrationDate(dayBefore.toISOString().split('T')[0]);
-                                    }
-                                }} className={inputClasses} />
+                                <input type="date" value={courseStartDate} onChange={e => editField('courseStartDate', setCourseStartDate, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Course End Date</label>
-                                <input type="date" value={courseEndDate} onChange={e => setCourseEndDate(e.target.value)} className={inputClasses} />
+                                <input type="date" value={courseEndDate} onChange={e => editField('courseEndDate', setCourseEndDate, e.target.value)} className={inputClasses} />
                             </div>
                         </div>
                     </FormSection>
@@ -502,31 +472,31 @@ export const EditCourseRunView: React.FC = () => {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Block</label>
-                                <input type="text" value={block} onChange={e => setBlock(e.target.value)} className={inputClasses} />
+                                <input type="text" value={block} onChange={e => editField('block', setBlock, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Street</label>
-                                <input type="text" value={street} onChange={e => setStreet(e.target.value)} className={inputClasses} />
+                                <input type="text" value={street} onChange={e => editField('street', setStreet, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Building</label>
-                                <input type="text" value={building} onChange={e => setBuilding(e.target.value)} className={inputClasses} />
+                                <input type="text" value={building} onChange={e => editField('building', setBuilding, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Floor</label>
-                                <input type="text" value={floor} onChange={e => setFloor(e.target.value)} className={inputClasses} />
+                                <input type="text" value={floor} onChange={e => editField('floor', setFloor, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Unit</label>
-                                <input type="text" value={unit} onChange={e => setUnit(e.target.value)} className={inputClasses} />
+                                <input type="text" value={unit} onChange={e => editField('unit', setUnit, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Postal Code</label>
-                                <input type="text" value={postalCode} onChange={e => setPostalCode(e.target.value)} className={inputClasses} />
+                                <input type="text" value={postalCode} onChange={e => editField('postalCode', setPostalCode, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">Wheelchair Access</label>
-                                <select value={wheelchairAccess} onChange={e => setWheelchairAccess(e.target.value as OptionalSelector)} className={inputClasses}>
+                                <select value={wheelchairAccess} onChange={e => editField('wheelChairAccess', setWheelchairAccess, e.target.value as OptionalSelector)} className={inputClasses}>
                                     <option value={OptionalSelector.YES}>Yes</option>
                                     <option value={OptionalSelector.NO}>No</option>
                                 </select>
@@ -539,17 +509,17 @@ export const EditCourseRunView: React.FC = () => {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Mode of Training</label>
-                                <select value={modeOfTraining} onChange={e => setModeOfTraining(e.target.value)} className={inputClasses}>
+                                <select value={modeOfTraining} onChange={e => editField('modeOfTraining', setModeOfTraining, e.target.value)} className={inputClasses}>
                                     {modeOfTrainingOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                                 </select>
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Course Admin Email</label>
-                                <input type="email" value={courseAdminEmail} onChange={e => setCourseAdminEmail(e.target.value)} className={inputClasses} />
+                                <input type="email" value={courseAdminEmail} onChange={e => editField('courseAdminEmail', setCourseAdminEmail, e.target.value)} className={inputClasses} />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">* Course Vacancy</label>
-                                <select value={courseVacancy} onChange={e => setCourseVacancy(e.target.value)} className={inputClasses}>
+                                <select value={courseVacancy} onChange={e => editField('courseVacancy', setCourseVacancy, e.target.value)} className={inputClasses}>
                                     {vacancyOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                                 </select>
                             </div>

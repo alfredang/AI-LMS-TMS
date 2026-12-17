@@ -444,8 +444,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         wheelChairAccess: venue.wheelChair ? OptionalSelector.YES : OptionalSelector.NO,
         // Required for TPGateway Direct Applications Instant Confirm.
         // Explicit request values win; otherwise prefer useful template values, then defaults.
-        intakeSize: Number.isFinite(Number(body.intake_size)) ? Number(body.intake_size) : (templateIntake.intakeSize ?? instantConfirmSettings.intakeSize),
-        threshold: Number.isFinite(Number(body.threshold)) ? Number(body.threshold) : (templateIntake.threshold ?? instantConfirmSettings.threshold),
+        intakeSize: body.intake_size != null && String(body.intake_size).trim() && Number.isFinite(Number(body.intake_size))
+          ? Number(body.intake_size) : (templateIntake.intakeSize ?? instantConfirmSettings.intakeSize),
+        threshold: body.threshold != null && String(body.threshold).trim() && Number.isFinite(Number(body.threshold))
+          ? Number(body.threshold) : (templateIntake.threshold ?? instantConfirmSettings.threshold),
         registeredUserCount: 0,
         modeOfTraining: modeCode as ModeOfTraining,
         courseAdminEmail: adminEmail,

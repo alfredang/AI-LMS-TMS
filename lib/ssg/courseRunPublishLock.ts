@@ -1,4 +1,5 @@
 import pool from '../db';
+import type { PoolClient } from 'pg';
 
 /**
  * One SSG course-run publish per course at a time, across every LMS path and
@@ -31,7 +32,7 @@ export class CourseRunPublishBusyError extends Error {
 const g = globalThis as unknown as { __courseRunPublishQueues?: Map<string, Promise<unknown>> };
 const queues = (g.__courseRunPublishQueues ??= new Map());
 
-async function withDbLock<T>(code: string, fn: () => Promise<T>, deadline: number): Promise<T> {
+async function withDbLock<T>(code: string, fn: (client: PoolClient) => Promise<T>, deadline: number): Promise<T> {
   const client = await pool.connect();
   let unlocked = true; // nothing to unlock until acquired
   try {
@@ -45,7 +46,7 @@ async function withDbLock<T>(code: string, fn: () => Promise<T>, deadline: numbe
       await new Promise((r) => setTimeout(r, 500));
     }
     try {
-      return await fn();
+      return await fn(client);
     } finally {
       try {
         await client.query('SELECT pg_advisory_unlock($1, hashtext($2))', [LOCK_NAMESPACE, code]);
@@ -59,7 +60,7 @@ async function withDbLock<T>(code: string, fn: () => Promise<T>, deadline: numbe
 
 export async function withCourseRunPublishLock<T>(
   courseCode: string,
-  fn: () => Promise<T>,
+  fn: (client: PoolClient) => Promise<T>,
   waitMs = 60_000,
 ): Promise<T> {
   const code = String(courseCode || '').trim().toUpperCase();

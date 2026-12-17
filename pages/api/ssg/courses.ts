@@ -15,6 +15,7 @@ import {
   OptionalSelector 
 } from '../../../lib/ssg/models/course-runs';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
+import { courseRunEditInfo } from '../../../lib/ssg/courseRunWritePayload';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import {
   extractCourseRun,
@@ -224,16 +225,16 @@ async function handleAddCourseRun(
   }
 
   // Basic validation
-  if (!runInfo.course?.courseReferenceNumber || !runInfo.course?.trainingProvider?.uen) {
+  if (!runInfo.course?.courseReferenceNumber || !runInfo.course?.trainingProvider?.uen || !Array.isArray(runInfo.runs)) {
     return res.status(400).json({ 
       error: 'Course reference number and training provider UEN are required' 
     });
   }
 
   const includeExpiredOption = getOptionalSelector(includeExpired);
-  const result = await ssgAPI.addCourseRun(runInfo, includeExpiredOption);
+  const result = await ssgAPI.publishCourseRuns(runInfo.course.courseReferenceNumber, runInfo.runs, includeExpiredOption);
 
-  if (result.error) {
+  if (result.status < 200 || result.status >= 300 || result.error?.code || result.error?.message || result.error?.details?.length) {
     return res.status(result.status || 400).json(result);
   }
 
@@ -260,9 +261,9 @@ async function handleEditCourseRun(
   }
 
   const includeExpiredOption = getOptionalSelector(includeExpired);
-  const result = await ssgAPI.editCourseRun(runInfo, includeExpiredOption);
+  const result = await ssgAPI.editCourseRun(String(runInfo.run.id), courseRunEditInfo(runInfo), includeExpiredOption);
 
-  if (result.error) {
+  if (result.status < 200 || result.status >= 300 || result.error?.code || result.error?.message || result.error?.details?.length) {
     return res.status(result.status || 400).json(result);
   }
 
@@ -289,9 +290,11 @@ async function handleDeleteCourseRun(
   }
 
   const includeExpiredOption = getOptionalSelector(includeExpired);
-  const result = await ssgAPI.deleteCourseRun(runInfo, includeExpiredOption);
+  const result = await ssgAPI.deleteCourseRun(String(runInfo.run.id), {
+    courseReferenceNumber: runInfo.course.courseReferenceNumber,
+  }, includeExpiredOption);
 
-  if (result.error) {
+  if (result.status < 200 || result.status >= 300 || result.error?.code || result.error?.message || result.error?.details?.length) {
     return res.status(result.status || 400).json(result);
   }
 

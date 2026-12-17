@@ -403,14 +403,14 @@ const sections: EndpointSection[] = [
   "new_date": "2026-09-15",
   "sibling_run_conflict": [{ "course_run_id": "TGS-123456-02", "matched_dates": ["2026-09-15"] }],
   "ssg": { "status": "ok" }, "lms_sync": { "ok": true, "upserted": 3 },
-  "tpg_trainer": { "status": "synced" }, "calendar": { "status": "ok" }
+  "tpg_trainer": { "status": "synced", "method": "preserved" }, "calendar": { "status": "ok" }
 }`,
       },
       {
         method: 'POST',
         path: '/api/external/reschedule-day',
         title: 'Reschedule an Entire Training Day',
-        description: 'Reschedules every session on from_date to to_date. Same commit order and trainer re-assertion as the single-session endpoint. 404 if no active sessions exist on from_date.',
+        description: 'Reschedules every session on from_date to to_date. Same commit order and trainer preservation as the single-session endpoint. 404 if no active sessions exist on from_date.',
         headers: [
           { name: 'x-api-key', value: '<API_KEY>', description: 'API key for authentication' },
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
@@ -427,7 +427,7 @@ const sections: EndpointSection[] = [
   "from_date": "2026-08-04", "to_date": "2026-08-11", "sessions_moved": 2,
   "warnings": [], "sibling_run_conflict": [],
   "ssg": { "status": "ok" }, "lms_sync": { "ok": true },
-  "tpg_trainer": { "status": "synced" }, "calendar": { "status": "ok" }
+  "tpg_trainer": { "status": "synced", "method": "preserved" }, "calendar": { "status": "ok" }
 }`,
       },
       {
@@ -447,7 +447,7 @@ const sections: EndpointSection[] = [
         exampleResponse: `{
   "session_id": "TGS-123456-01-S001", "was_last_session": false,
   "ssg": { "status": "ok" }, "lms_sync": { "ok": true },
-  "tpg_trainer": { "status": "synced" }, "calendar": { "status": "ok" }
+  "tpg_trainer": { "status": "synced", "method": "preserved" }, "calendar": { "status": "ok" }
 }`,
       },
       {
@@ -467,7 +467,7 @@ const sections: EndpointSection[] = [
         exampleResponse: `{
   "date": "2026-08-04", "sessions_cancelled": 2, "was_last_day_of_run": false,
   "ssg": { "status": "ok" }, "lms_sync": { "ok": true },
-  "tpg_trainer": { "status": "synced" }, "calendar": { "status": "ok" }
+  "tpg_trainer": { "status": "synced", "method": "preserved" }, "calendar": { "status": "ok" }
 }`,
       },
       {

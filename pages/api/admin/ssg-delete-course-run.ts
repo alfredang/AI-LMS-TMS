@@ -1,10 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
-import { HTTPRequestBuilder, HttpMethod, handleRequest } from '../../../lib/ssg/utils/http-utils';
-import { Cryptography } from '../../../lib/ssg/utils/cryptography';
-import { HttpClient } from '../../../lib/ssg/utils/http-utils';
 import pool from '../../../lib/db';
+import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 
 /**
  * POST /api/admin/ssg-delete-course-run
@@ -40,32 +38,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const runId = String(courseRunId).trim();
 
-    // Payload matches Python DeleteRunInfo.payload() — run ID goes in the URL path, not the body
-    const payload = {
-      course: {
-        courseReferenceNumber: String(courseReferenceNumber).trim(),
-        trainingProvider: { uen: credentials.uen },
-        run: {
-          action: 'delete',
-        },
-      },
-    };
-
-    const builder = new HTTPRequestBuilder()
-      .withEndpoint(ssgBaseUrl, `/courses/courseRuns/edit/${runId}`)
-      .withMethod(HttpMethod.POST)
-      .withHeader('Content-Type', 'application/json')
-      .withCertificate(credentials.certificateContent, credentials.privateKeyContent);
-
-    const encryptedPayload = Cryptography.encryptJSON(credentials.encryptionKey, payload);
-    builder.withBody(encryptedPayload);
-
-    const httpClient = new HttpClient(ssgBaseUrl, {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
+    const result = await createSSGCourseAPI(ssgBaseUrl, credentials).deleteCourseRun(runId, {
+      courseReferenceNumber: String(courseReferenceNumber).trim(),
     });
-
-    const result = await handleRequest(httpClient, builder.build());
 
     const isRecordNotFound = result.error?.details?.some(
       (d: any) => d.message?.toLowerCase().includes('record not found')

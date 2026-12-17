@@ -1,4 +1,5 @@
 import pool from './db';
+import type { PoolClient } from 'pg';
 
 export const DEFAULT_DIRECT_APPLICATION_INTAKE_SIZE = 50;
 export const DEFAULT_DIRECT_APPLICATION_THRESHOLD = 20;
@@ -9,8 +10,8 @@ export type DirectApplicationInstantConfirmSettings = {
 };
 
 function positiveInt(value: unknown, fallback: number): number {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+  const n = Math.floor(Number(value));
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
 }
 
 export function normalizeDirectApplicationInstantConfirmSettings(settings?: any): DirectApplicationInstantConfirmSettings {
@@ -20,8 +21,8 @@ export function normalizeDirectApplicationInstantConfirmSettings(settings?: any)
   };
 }
 
-export async function getDirectApplicationInstantConfirmSettings(): Promise<DirectApplicationInstantConfirmSettings> {
-  const result = await pool.query(
+export async function getDirectApplicationInstantConfirmSettings(db: Pick<PoolClient, 'query'> = pool): Promise<DirectApplicationInstantConfirmSettings> {
+  const result = await db.query(
     `SELECT admin_settings
        FROM training_provider
       LIMIT 1`
