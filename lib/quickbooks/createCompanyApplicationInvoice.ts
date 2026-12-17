@@ -34,6 +34,7 @@ import {
   buildCaGrantInvoicePdfFileName,
   createCompanyApplicationGrantInvoice,
 } from './createCompanyApplicationGrantInvoice';
+import { processSfecInvoicesForGroup } from './createCompanyApplicationSfecInvoice';
 import { driveFileExists, uploadInvoicePdfToDrive } from '../services/invoiceDriveUpload';
 import { lookupAcraEntity, acraAddressFields } from '../services/acraEntityLookup';
 import { findEnrolmentsAwaitingGrants } from '../services/caExistingInvoice';
@@ -2735,6 +2736,11 @@ async function processGrantInvoicesForGroup(
       await appendPipelineWarning(applicationId, 'grant_invoice_generation', err);
     }
   }
+
+  // The third invoice (user rule, 2026-12-17): a learner whose company claims Enhanced SFEC gets the
+  // claim's SFEC invoice, like a personal learner's SkillsFuture Credit invoice. Data-gated: nothing
+  // happens until Finance has recorded the SFEC claim ID. Never fatal.
+  await processSfecInvoicesForGroup(rows);
 }
 
 async function uploadInvoicePdfForRowGroup(opts: {

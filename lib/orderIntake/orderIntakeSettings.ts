@@ -28,7 +28,8 @@ export interface OrderIntakeSettings {
 }
 
 export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert',
-  'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped'];
+  'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped',
+  'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
 
 export async function loadOrderIntakeSettings(): Promise<OrderIntakeSettings> {
   await ensureOrderIntakeSchema();

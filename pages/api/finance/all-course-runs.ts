@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { queryWithTimeout, STATEMENT_TIMEOUT_CODE } from '../../../lib/dbSchemaGuard';
 import { ensureInvoiceJobsTable } from '../../../lib/services/invoiceJobs';
+import { ensureSfecClaimTables } from '../../../lib/finance/sfecClaims';
 import { upsertSsgEnrolmentFromLocalEnrollment } from '../../../lib/services/billingSync';
 import { ensureSsgEnrolmentGrantRollupColumns } from '../../../lib/services/grantImport/ensureSsgEnrolmentGrantRollups';
 import { reconcileConsolidatedFinanceEnrolmentsThrottled } from '../../../lib/services/consolidatedFinanceSync';
@@ -38,6 +39,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     await ensureInvoiceJobsTable();
+    await ensureSfecClaimTables();
     await ensureSsgEnrolmentGrantRollupColumns();
     // Learners enrolled through any LMS path (or pulled by the scheduler) but never written
     // to ssg_enrolments would otherwise be invisible here. Insert-only, throttled to 1/min.
@@ -225,10 +227,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         nbl.status AS nbl_status,
         nbl.estimated_grant_amount AS nbl_amount,
         nbl.funding_scheme_code AS nbl_scheme,
-        sc.claim_id AS sfc_claim_id,
-        sc.claim_amount AS sfc_amount,
+        -- A company's Enhanced SFEC claim shows in the same columns as a personal SFC claim.
+        COALESCE(sc.claim_id, sfe.claim_id) AS sfc_claim_id,
+        COALESCE(sc.claim_amount, sfe.claim_amount) AS sfc_amount,
         sc.payment_date AS sfc_payment_date,
-        sc.claim_status AS sfc_status,
+        COALESCE(sc.claim_status, sfe.claim_status) AS sfc_status,
         sc.claim_payment_status AS sfc_claim_payment_status,
         sc.qb_payment_id AS sfc_qb_payment_id,
         NULLIF(TRIM(COALESCE(ij.qbo_invoice_id::text, '')), '') AS invoice_id,
@@ -306,6 +309,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ORDER BY claim_id DESC
         LIMIT 1
       ) sc ON true
+      LEFT JOIN LATERAL (
+        SELECT c.claim_id, t.claim_amount, c.claim_status
+        FROM sfec_claim_trainee t JOIN sfec_claim c ON c.id = t.sfec_claim_id
+        WHERE LOWER(t.enrolment_id) = LOWER(TRIM(COALESCE(se.enrolment_id::text, '')))
+        ORDER BY (c.claim_status = 'Withdrawn'), c.claim_id DESC
+        LIMIT 1
+      ) sfe ON true
       LEFT JOIN LATERAL (
         SELECT 1 AS found,
                da.id AS da_application_id,

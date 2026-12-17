@@ -44,12 +44,16 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   da_swda_form_request: ['finance', 'operations'],
   // The learner's invoice email is copied to Finance (user rule, 2026-12-16).
   da_invoice_learner: ['finance'],
+  // The company's net-fee invoice after an Enhanced SFEC claim is copied to Finance (user rule, 2026-12-17).
+  ca_sfec_invoice_company: ['finance'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */
 export const EMAIL_TEAM_TO_FALLBACK: Record<string, StaffTeamId> = {
   da_cancellation_finance: 'finance',
   da_invoice_finance: 'finance',
+  // The Enhanced SFEC invoice goes to the Finance team (user rule, 2026-12-17).
+  ca_sfec_invoice_finance: 'finance',
 };
 
 /**

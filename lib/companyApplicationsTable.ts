@@ -66,6 +66,10 @@ const ORDERED_COLUMNS: Array<{ name: string; type: string }> = [
   { name: 'grant_invoice_doc_number', type: 'text' },
   { name: 'grant_invoice_drive_file_id', type: 'text' },
   { name: 'grant_invoice_drive_web_view_link', type: 'text' },
+  // The same two fields a personal (Direct Application) row has. For a company they hold the
+  // Enhanced SFEC offset and its claim ID (SFEC-…), written by lib/finance/sfecClaims.ts.
+  { name: 'skillsfuture_credit', type: 'numeric(10,2)' },
+  { name: 'skillsfuture_credit_claim_id', type: 'character varying(100)' },
   // Non-blocking step failures from the auto-enrol pipeline (grant fetch,
   // calendar sync, native LMS enrolment, partial grant upsert). Each entry:
   // { step, error, at }. The View page surfaces rows with non-empty

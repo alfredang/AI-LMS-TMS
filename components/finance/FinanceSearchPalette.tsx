@@ -63,6 +63,7 @@ const FINANCE_ITEMS: SearchPaletteItem[] = [
   { id: 'viewClaim', label: 'View Claim', section: 'Claim Management → Claim' },
   { id: 'cancelClaim', label: 'Cancel Claim', section: 'Claim Management → Claim' },
   { id: 'uploadDocument', label: 'Supporting Document', section: 'Claim Management → Claim' },
+  { id: 'sfecClaim', label: 'Enhanced SFEC Claim', section: 'Claim Management → Claim' },
   { id: 'grantImport', label: 'Bulk Grant Payment Sync', section: 'Claim Management → Grant Payment' },
   { id: 'sfcPaymentSync', label: 'SFC Payment Sync', section: 'Claim Management → Grant Payment' },
   { id: 'receivablesRecon', label: 'Receivables Reconciliation', section: 'Claim Management → Grant Payment' },

@@ -39,6 +39,7 @@ import TrainerAttendanceDashboard from '../components/trainer/TrainerAttendanceD
 import ClaimCheckView from '../components/training-provider/ClaimCheckView';
 import GrantCalculatorView from '../components/finance/GrantCalculatorView';
 import ViewClaimView from '../components/finance/ViewClaimView';
+import SfecClaimView from '../components/finance/SfecClaimView';
 import CancelClaimView from '../components/finance/CancelClaimView';
 import UploadDocumentView from '../components/finance/UploadDocumentView';
 import ProcessGrantsView from '../components/finance/automation/ProcessGrantsView';
@@ -70,7 +71,7 @@ type FinancePage =
   | 'dashboard' | 'allCourseRuns'
   | 'grantImport' | 'sfcPaymentSync' | 'receivablesRecon'
   | 'grantCalculator' | 'searchGrant' | 'viewGrant'
-  | 'claimManagement' | 'claimCheck' | 'viewClaim' | 'cancelClaim' | 'uploadDocument'
+  | 'claimManagement' | 'claimCheck' | 'viewClaim' | 'cancelClaim' | 'uploadDocument' | 'sfecClaim'
   | 'proformaInvoice' | 'taxInvoice' | 'receipt'
   // Finance automation (migrated from Google Sheets "Start Processing")
   | 'autoProcessEnrolments' | 'autoManualEnrolment' | 'autoCreateEnrolmentsErrorStatus' | 'autoCreateEmployerEnrolment' | 'autoAppendCancelledClassTrainees'
@@ -128,7 +129,7 @@ const FinanceLayout: React.FC = () => {
     if (page.startsWith('tpg')) {
       setOpenSections(prev => ({ ...prev, tpgManagement: true }));
     }
-    if (['claimCheck', 'viewClaim', 'cancelClaim', 'uploadDocument'].includes(page)) {
+    if (['claimCheck', 'viewClaim', 'cancelClaim', 'uploadDocument', 'sfecClaim'].includes(page)) {
       setOpenSections(prev => ({ ...prev, claimManagement: true, claimSub: true }));
     }
     if (['proformaInvoice', 'taxInvoice', 'receipt'].includes(page)) {
@@ -268,6 +269,7 @@ const FinanceLayout: React.FC = () => {
               { key: 'viewClaim', label: 'View Claim', icon: IconName.InfoCircle, description: 'View claim details and status' },
               { key: 'cancelClaim', label: 'Cancel Claim', icon: IconName.Close, description: 'Cancel an existing claim' },
               { key: 'uploadDocument', label: 'Supporting Document', icon: IconName.Upload, description: 'Upload supporting documents' },
+              { key: 'sfecClaim', label: 'Enhanced SFEC Claim', icon: IconName.DollarSign, description: 'Record an employer\'s SFEC claim ID and its trainees' },
             ].map(item => (
               <button key={item.key} onClick={() => setPage(item.key as FinancePage)} className="block w-full">
                 <Card className="p-6 flex flex-col text-center items-center dark:bg-gray-800 dark:border-gray-700 hover:shadow-lg transition-shadow cursor-pointer h-full">
@@ -310,6 +312,8 @@ const FinanceLayout: React.FC = () => {
         return <CancelClaimView />;
       case 'uploadDocument':
         return <UploadDocumentView />;
+      case 'sfecClaim':
+        return <SfecClaimView />;
       case 'proformaInvoice':
         return <ProFormaInvoiceView />;
       case 'taxInvoice':
@@ -798,6 +802,7 @@ const FinanceLayout: React.FC = () => {
           <NavItem target="viewClaim" label="View Claim" isSubItem />
           <NavItem target="cancelClaim" label="Cancel Claim" isSubItem />
           <NavItem target="uploadDocument" label="Supporting Document" isSubItem />
+          <NavItem target="sfecClaim" label="Enhanced SFEC Claim" isSubItem />
         </SubSection>
         <SubSection title="Grant Payment" sectionKey="grantPaymentSync">
           <NavItem target="grantImport" label="Bulk Grant Payment Sync" isSubItem />

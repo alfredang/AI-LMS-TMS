@@ -362,17 +362,19 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 
 export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_review_alert'
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
-  | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped';
+  | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
+  | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
   swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_review_alert: 'order',
   da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
+  ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -386,6 +388,8 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   da_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
   da_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
+  ca_sfec_invoice_company: { name: 'NET_FEE', why: 'or the email does not say what the company still has to pay' },
+  ca_sfec_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
 };
 
 export interface OrderEmailTemplate {
@@ -452,6 +456,16 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
     when: 'Checked every hour: sent when a workflow is Stopped (a scheduled job failed or hung), once a day for the same cause',
   },
+  ca_sfec_invoice_company: {
+    title: 'Enhanced SFEC: net fee invoice to the company',
+    sentTo: 'The company contact of the application, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made and the SFEC offset is on the company\'s invoice. The updated invoice PDF is attached',
+  },
+  ca_sfec_invoice_finance: {
+    title: 'Enhanced SFEC invoice to Finance',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
+    when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made in QuickBooks. The invoice PDF is attached',
+  },
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
@@ -466,6 +480,8 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
+  ca_sfec_invoice_company: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'INVOICE_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'GST_AMOUNT', 'NET_FEE', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
 };
 
 /** Shipped wording. Company name, phone and email come from Company Settings through the variables. */
@@ -636,6 +652,35 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p><strong>What to do:</strong> open Scheduler, read the job\'s last status and run it again. Tell the developer when it fails a second time.</p>',
       '<p><a href="{FLOW_LINK}">Open the workflow</a></p>',
       '<p style="color:#6b7280;font-size:12px;">Checked every hour. This alert is sent once a day for the same cause until the workflow is Active again.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ca_sfec_invoice_company: {
+    subject: 'Updated invoice {INVOICE_NUMBER}: {COURSE_TITLE} (Enhanced SFEC applied)',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {CONTACT_NAME},</p>',
+      '<p>Your SkillsFuture Enterprise Credit (SFEC) claim <strong>{SFEC_CLAIM_ID}</strong> has been applied to invoice <strong>{INVOICE_NUMBER}</strong> for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}. The updated invoice is attached.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAMES}<br><strong>SFEC offset:</strong> {SFEC_AMOUNT}<br><strong>Net fee payable by {EMPLOYER_NAME}:</strong> {NET_FEE}</p>',
+      '<p>Please note that SFEC cannot be used to pay GST. The GST of {GST_AMOUNT} is included in the net fee and remains payable by the company.</p>',
+      '<p>If anything on the invoice is not right, reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ca_sfec_invoice_finance: {
+    subject: 'Enhanced SFEC invoice {SFEC_CLAIM_ID}: {EMPLOYER_NAME}, run {COURSE_RUN_ID}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>The TMS made the Enhanced SFEC invoice below in QuickBooks. It is attached.</p>',
+      '<p><strong>Company:</strong> {EMPLOYER_NAME}<br><strong>Learner:</strong> {LEARNER_NAMES}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>SFEC claim ID:</strong> {SFEC_CLAIM_ID}<br><strong>SFEC offset:</strong> {SFEC_AMOUNT}<br><strong>Company invoice:</strong> {COMPANY_INVOICE_NUMBER}, net fee {NET_FEE}</p>',
+      '{ITEMS}',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once per SFEC claim. SFEC does not pay GST: the company invoice keeps its GST.</p>',
       '</div>',
     ].join('\n'),
     to: '',

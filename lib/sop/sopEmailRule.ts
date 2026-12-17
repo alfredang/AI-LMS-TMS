@@ -117,6 +117,12 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'company-invoice': [
     { name: 'Company invoice email', kind: 'email', when: 'When the company invoice is sent',
       to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+    { name: 'Enhanced SFEC: net fee invoice to the company', kind: 'email', when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made and the SFEC offset is on the company invoice',
+      to: { text: 'The company contact' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
+      note: 'Also copied to the Finance team (Company Setting → Teams). SFEC cannot pay the GST, and the email says so', configure: ORDER_TEMPLATES },
+    { name: 'Enhanced SFEC invoice to Finance', kind: 'alert', when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made in QuickBooks; the invoice is attached',
+      to: { template: 'ca_sfec_invoice_finance', field: 'to' }, cc: { template: 'ca_sfec_invoice_finance', field: 'cc' },
+      note: 'While To is empty: the Finance team of Company Setting → Teams', configure: ORDER_TEMPLATES },
   ],
   receipt: [],
   'billing-history': [],

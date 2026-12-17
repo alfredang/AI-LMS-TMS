@@ -29,7 +29,7 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
@@ -39,6 +39,7 @@ const TAB_LABEL: Record<OrderEmailKey, string> = {
   swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_review_alert: 'Needs Attention Alert',
   da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
   da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
+  ca_sfec_invoice_company: 'SFEC: Net Fee Invoice to Company', ca_sfec_invoice_finance: 'SFEC Invoice to Finance',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },
@@ -231,7 +232,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <div>
             <label htmlFor="oe-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list <span className="font-normal text-muted">(optional)</span></label>
             <input id="oe-cc" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.cc} onChange={(e) => setT('cc', e.target.value)} />
-            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {data.groups[tab] === 'da' ? 'the learner of the application' : 'the person who placed the order'}.</p>}
+            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : 'the person who placed the order'}.</p>}
           </div>
           <div>
             <label htmlFor="oe-subject" className="mb-1 block text-sm font-semibold text-on-surface">Subject</label>
