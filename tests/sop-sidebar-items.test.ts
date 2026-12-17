@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LABEL_MAX } from '../lib/sop/sopSidebarItems';
+import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LABEL_MAX } from '../lib/sop/sopSidebarItems';
 import { SOP_WORKFLOW_TITLES } from '../lib/sop/sopFlowStatus';
 
 // User request, 2026-12-17: the sidebar shows a short name on one row ("Web Registration"),
@@ -35,10 +35,41 @@ test('a main workflow is titled "... Agentic Flow", a subflow "... Subflow", and
   }
 });
 
-test('all three sidebars take the shared list, never their own', () => {
+test('all three sidebars loop over the shared categories and list, never their own', () => {
   for (const file of ['components/admin/AdminSidebar.tsx', 'components/training-provider/TrainingProviderSidebar.tsx', 'layouts/FinanceLayout.tsx']) {
     const src = read(file);
-    for (const cat of ['admin', 'training', 'finance']) assert.match(src, new RegExp(`SOP_SIDEBAR_ITEMS\\.${cat}\\.map`), `${file} ${cat}`);
+    assert.match(src, /SOP_SIDEBAR_CATEGORIES\.map\(/, `${file} does not loop over the categories`);
+    assert.match(src, /SOP_SIDEBAR_ITEMS\[cat\.id\]\.map/, `${file} does not take each category's list`);
     assert.doesNotMatch(src, /\{ id: 'storefront-order', label:/, file);
+    assert.doesNotMatch(src, /title="(Admin|Training)"/, `${file} still names a category by hand`);
   }
+});
+
+// User request, 2026-12-17: Admin → Enrollment & Grant, Training → Class Delivery, a General category after
+// Finance for Support Ticketing and SSG Process Steps, and Payroll under Finance.
+test('the categories, their names, their order and their flows', () => {
+  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'General']);
+  const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
+  assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'Enhanced SFEC']);
+  assert.deepEqual(labels('training'), ['Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Certificate Subflow']);
+  assert.deepEqual(labels('finance'), ['Proforma Invoice', 'Personal Invoice', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
+  assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
+});
+
+test('each workflow on the page sits in the same category as in the sidebar, and every Finance one is an animated chart', () => {
+  const view = read('components/training-provider/WorkflowGuidesView.tsx');
+  for (const [cat, list] of Object.entries(SOP_SIDEBAR_ITEMS)) {
+    for (const item of list) {
+      const at = view.indexOf(`    id: '${item.id}',`);
+      assert.equal(/\n    category: '([^']+)'/.exec(view.slice(at))?.[1], cat, `${item.id} is in another category on the page`);
+      if (cat === 'finance') assert.equal(/\n    flowChart: '([^']+)'/.exec(view.slice(at, view.indexOf('\n  },', at)))?.[1], 'phases', `${item.id} has no animated chart`);
+    }
+  }
+});
+
+test('every box that opens another workflow names one that exists', () => {
+  const ids = new Set(items.map((i) => i.id));
+  const opens = [...read('components/training-provider/financeFlowPhases.ts').matchAll(/opens: \{ id: '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(opens.length > 0);
+  for (const id of opens) assert.ok(ids.has(id), `${id} is not a workflow`);
 });

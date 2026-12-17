@@ -520,6 +520,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     trainerName: trainer.full_name || nextTrainerName,
     trainerEmail: trainer.email,
     kind: 'invitation',
+    expiresOn: replacements.INVITATION_EXPIRES,
   }).catch(() => { /* logged inside; never blocks the invitation */ });
 
   // Re-arm the exhausted-list alert: a fresh invitation means the run is no

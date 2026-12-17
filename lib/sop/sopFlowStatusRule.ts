@@ -33,6 +33,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'proforma-invoice': ['auto_generate_proforma_invoices'],
   'support-ticketing': [], 'ssg-process-steps': [],
   'personal-invoice': [], 'company-invoice': [], receipt: [], 'billing-history': [],
+  // Trainer Payroll: payouts are made when Payroll opens the Payout List, no job.
+  payroll: [],
 };
 
 export const SOP_FLOW_HUNG_MINUTES = 60;

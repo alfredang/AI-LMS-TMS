@@ -10,9 +10,10 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  *    is to schedule trigger, every Monday, check the next 3 weeks upcoming classes, if the class has
  *    no confirmed trainer, trigger the Trainer Assignment subflow."
  *   "when a new class is created, it will auto trigger the Trainer Assignment Subflow to invite the
- *    approved trainer, if the trainer reject, it will auto trigger to the next trainer, if the trainer
- *    did not respond, then send a reminder on Thursday"
+ *    approved trainer, if the trainer reject, it will auto trigger to the next trainer"
  *   "if the default trainer did not accept within a week, then send the invitation to the next trainer"
+ *   "after the invite sent to a new trainer, the invitation link will expire in 7 days, send a reminder
+ *    to the trainer 3 days later if the trainer did not respond. Invite and Remind via email and whatsapp"
  *   "Treat the default trainer as the star of the star, the system still needs to send the invitation
  *    to the default trainer to accept or decline. Order: Default Trainer, Starred Trainers (1 to 3),
  *    Ranked Trainers based on the score"
@@ -25,7 +26,7 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  * (shared NodeBox, Connector and styles): the event trigger lib/trainers/trainerInvitationTrigger.ts,
  * the Monday sweep pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts
  * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
- * (Thursday), lib/trainers/expireTrainerInvitations.ts (no answer in a week, daily 9:30 AM),
+ * (3 days after the invitation, daily 10 AM), lib/trainers/expireTrainerInvitations.ts (no answer in a week, daily 9:30 AM),
  * pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
  * lib/trainers/trainerInvitationTriggerRule.ts and database/migrations/confirmed_class_needs_trainer.sql.
  * Change the chart with the code.
@@ -49,7 +50,6 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
     'First, an invitation unanswered for a week expires (the daily 9:30 AM job does this every day too)',
     'Then checks the classes starting in the next 3 weeks (the job\'s Days ahead, default 21)',
     'Every class with no confirmed trainer runs the subflow',
-    'Thursday, 10 AM: a reminder to every trainer who has not answered',
   ] },
 ];
 
@@ -74,10 +74,11 @@ const SUBFLOW: TaNode[] = [
   { id: 'invite', kind: 'email', system: 'Email', title: 'Invitation emailed to the trainer', lines: [
     'Template: Trainer Invitation Email, with Accept and Decline buttons; Cc the template\'s CC',
     'A WhatsApp message to the trainer as well',
+    'Both say when the invitation expires: 7 days after it was sent',
     'Recorded as a pending invitation for the class',
   ] },
-  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered within a week?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Thursday reminder, next trainer after a week', lines: [
-    'Thursday 10 AM: a reminder to the same trainer (email and WhatsApp), with the same Accept and Decline links; one sent that day waits for next Thursday',
+  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered within a week?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Reminder after 3 days, next trainer after 7', lines: [
+    'No answer 3 days after it was sent: one reminder to the same trainer by email and WhatsApp, with the same Accept and Decline links (job Remind Pending Trainer Invitations, daily 10 AM)',
     'No answer 7 days after it was sent (the default trainer too): the invitation expires at 9:30 AM and its links stop working',
     'The next approved trainer is invited at once (job Expire Unanswered Trainer Invitations, daily 9:30 AM)',
   ] } },
@@ -301,7 +302,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
                     <li>3. Declined: the next trainer at once</li>
-                    <li>4. No answer: Thursday reminder; after a week, the next trainer</li>
+                    <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
                   </ol>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">

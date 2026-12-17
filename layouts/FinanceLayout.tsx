@@ -66,7 +66,7 @@ import ReceivablesReconView from '../components/finance/ReceivablesReconView';
 import { ProfilePage } from '../components/ProfilePage';
 import { useLms } from '@contexts/LmsContext';
 import { View } from '@app-types/index';
-import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
+import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
 type FinancePage =
   | 'dashboard' | 'allCourseRuns'
@@ -115,9 +115,6 @@ const FinanceLayout: React.FC = () => {
     bizfile: false,
     quickbooks: false,
     workflowGuides: false,
-    wfTraining: false,
-    wfAdmin: false,
-    wfFinance: false,
     usefulLinks: false,
   });
 
@@ -694,30 +691,16 @@ const FinanceLayout: React.FC = () => {
       <NavItem target="allCourseRuns" label="Consolidated Finance Data" />
 
       <NavSection title="Agentic Workflows" sectionKey="workflowGuides" landingPage="workflowGuides" onOpen={() => { setSelectedWorkflowId(null); showSopHome(); }}>
-        <SubSection title="Admin" sectionKey="wfAdmin" sopCategory="admin">
-          {SOP_SIDEBAR_ITEMS.admin.map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-              <span className="text-sm shrink-0">{item.icon}</span>
-              <span className="truncate">{item.label}</span>
-            </a>
-          ))}
-        </SubSection>
-        <SubSection title="Training" sectionKey="wfTraining" sopCategory="training">
-          {SOP_SIDEBAR_ITEMS.training.map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-              <span className="text-sm shrink-0">{item.icon}</span>
-              <span className="truncate">{item.label}</span>
-            </a>
-          ))}
-        </SubSection>
-        <SubSection title="Finance" sectionKey="wfFinance" sopCategory="finance">
-          {SOP_SIDEBAR_ITEMS.finance.map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-              <span className="text-sm shrink-0">{item.icon}</span>
-              <span className="truncate">{item.label}</span>
-            </a>
-          ))}
-        </SubSection>
+        {SOP_SIDEBAR_CATEGORIES.map(cat => (
+          <SubSection key={cat.id} title={cat.title} sectionKey={`wf:${cat.id}`} sopCategory={cat.id}>
+            {SOP_SIDEBAR_ITEMS[cat.id].map(item => (
+              <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                <span className="text-sm shrink-0">{item.icon}</span>
+                <span className="truncate">{item.label}</span>
+              </a>
+            ))}
+          </SubSection>
+        ))}
       </NavSection>
 
       <NavSection title="FMS (n8n)" sectionKey="courseRunAutomations">

@@ -4,7 +4,7 @@ import { useAppVersion } from '@hooks/useAppVersion';
 import { View, AdminPage } from '@app-types';
 import { Icon, IconName } from '../ui/Icon';
 import { showSopHome, sopCategoryTarget, type SopCategoryId } from './WorkflowGuidesView';
-import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
+import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
 interface TrainingProviderSidebarProps {
     onNavigate?: () => void;
@@ -20,9 +20,8 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
     const cronJobsViews = [View.Scheduler, View.SchedulerSummary, View.GoogleAutomations];
     const [templatesOpen, setTemplatesOpen] = useState(templateViews.includes(currentView));
     const [workflowsOpen, setWorkflowsOpen] = useState(currentView === View.WorkflowGuides);
-    const [wfTrainingOpen, setWfTrainingOpen] = useState(false);
-    const [wfAdminOpen, setWfAdminOpen] = useState(false);
-    const [wfFinanceOpen, setWfFinanceOpen] = useState(false);
+    /** Which Agentic Workflows categories are open, by category id. */
+    const [wfOpen, setWfOpen] = useState<Record<string, boolean>>({});
     const [usefulLinksOpen, setUsefulLinksOpen] = useState(false);
     const [cronJobsOpen, setCronJobsOpen] = useState(cronJobsViews.includes(currentView));
     const [loggingOpen, setLoggingOpen] = useState(false);
@@ -97,7 +96,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
         }
     };
 
-    // A category heading under SOP (Training, Admin, Finance) opens that category's SOP cards.
+    // A category heading under Agentic Workflows (SOP_SIDEBAR_CATEGORIES) opens that category's SOP cards.
     const openSopCategory = (category: SopCategoryId) => {
         handleClick(View.WorkflowGuides);
         onSelectWorkflow?.(sopCategoryTarget(category));
@@ -208,44 +207,21 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                 </button>
                 {!collapsed && workflowsOpen && (
                     <div className="ml-4 mt-1 space-y-1">
-                        {/* Admin */}
-                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
-                            <button type="button" onClick={() => { openSopCategory('admin'); if (!wfAdminOpen) setWfAdminOpen(true); }} title="Open Admin SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Admin</button>
-                            <button type="button" onClick={() => setWfAdminOpen(!wfAdminOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfAdminOpen ? 'Collapse' : 'Expand'} Admin`}>
-                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfAdminOpen ? 'rotate-180' : ''}`} />
-                            </button>
-                        </div>
-                        {wfAdminOpen && SOP_SIDEBAR_ITEMS.admin.map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                                <span className="text-sm shrink-0">{item.icon}</span>
-                                <span className="truncate">{item.label}</span>
-                            </a>
-                        ))}
-                        {/* Training */}
-                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
-                            <button type="button" onClick={() => { openSopCategory('training'); if (!wfTrainingOpen) setWfTrainingOpen(true); }} title="Open Training SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Training</button>
-                            <button type="button" onClick={() => setWfTrainingOpen(!wfTrainingOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfTrainingOpen ? 'Collapse' : 'Expand'} Training`}>
-                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfTrainingOpen ? 'rotate-180' : ''}`} />
-                            </button>
-                        </div>
-                        {wfTrainingOpen && SOP_SIDEBAR_ITEMS.training.map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                                <span className="text-sm shrink-0">{item.icon}</span>
-                                <span className="truncate">{item.label}</span>
-                            </a>
-                        ))}
-                        {/* Finance */}
-                        <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
-                            <button type="button" onClick={() => { openSopCategory('finance'); if (!wfFinanceOpen) setWfFinanceOpen(true); }} title="Open Finance SOP" className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">Finance</button>
-                            <button type="button" onClick={() => setWfFinanceOpen(!wfFinanceOpen)} className="p-0.5 cursor-pointer" aria-label={`${wfFinanceOpen ? 'Collapse' : 'Expand'} Finance`}>
-                                <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfFinanceOpen ? 'rotate-180' : ''}`} />
-                            </button>
-                        </div>
-                        {wfFinanceOpen && SOP_SIDEBAR_ITEMS.finance.map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                                <span className="text-sm shrink-0">{item.icon}</span>
-                                <span className="truncate">{item.label}</span>
-                            </a>
+                        {SOP_SIDEBAR_CATEGORIES.map(cat => (
+                            <React.Fragment key={cat.id}>
+                                <div className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-surface-hover rounded-md">
+                                    <button type="button" onClick={() => { openSopCategory(cat.id); setWfOpen(prev => ({ ...prev, [cat.id]: true })); }} title={`Open ${cat.title} Agentic Workflows`} className="flex-1 text-left text-xs font-semibold uppercase text-muted hover:text-primary tracking-wider cursor-pointer">{cat.title}</button>
+                                    <button type="button" onClick={() => setWfOpen(prev => ({ ...prev, [cat.id]: !prev[cat.id] }))} className="p-0.5 cursor-pointer" aria-label={`${wfOpen[cat.id] ? 'Collapse' : 'Expand'} ${cat.title}`}>
+                                        <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfOpen[cat.id] ? 'rotate-180' : ''}`} />
+                                    </button>
+                                </div>
+                                {wfOpen[cat.id] && SOP_SIDEBAR_ITEMS[cat.id].map(item => (
+                                    <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                                        <span className="text-sm shrink-0">{item.icon}</span>
+                                        <span className="truncate">{item.label}</span>
+                                    </a>
+                                ))}
+                            </React.Fragment>
                         ))}
                     </div>
                 )}

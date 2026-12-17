@@ -7,10 +7,11 @@ import React, { useEffect, useMemo, useState } from 'react';
  * trainer's class routine: both attendances every session, quiz per topic, CF and TRAQOM, the
  * assessment, ASR, the roster ticks before Competent. Change it with the process.
  */
-type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive';
+export type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive'
+  | 'Finance' | 'Payroll' | 'Company' | 'QuickBooks' | 'SSG TPGateway';
 /** The No branch of a decision diamond: what happens instead, and whether staff are alerted (escalate). */
-interface FlowBranch { title: string; lines: string[]; escalate?: boolean }
-interface FlowNode {
+export interface FlowBranch { title: string; lines: string[]; escalate?: boolean }
+export interface FlowNode {
   id: string; kind: 'start' | 'step' | 'check' | 'store' | 'end' | 'decision'; who: Who; title: string; lines: string[];
   /** Decision only: the No branch, drawn beside the diamond; Yes carries on down the flow. */
   no?: FlowBranch;
@@ -22,7 +23,7 @@ interface FlowNode {
    */
   routes?: [FlowRoute, FlowRoute];
 }
-interface FlowRoute { label: string; node: FlowNode }
+export interface FlowRoute { label: string; node: FlowNode }
 export interface FlowPhase { id: string; title: string; hint: string; nodes: FlowNode[] }
 
 /** Delivery and Assessment Agentic Flow, Certificate Subflow: a failed job is escalated, Cc the Operations team (user rule, 2026-12-17; SOP_STOPPED_TEAM_CC). */
@@ -224,7 +225,18 @@ export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
 const WHO_CHIP: Record<Who, string> = {
   Trainer: 'bg-info-bg text-info', Learner: 'bg-warning-bg text-warning', Developer: 'bg-surface-elevated text-on-surface-secondary',
   Admin: 'bg-surface-elevated text-on-surface-secondary', TMS: 'bg-success-bg text-success', 'Google Drive': 'bg-success-bg text-success',
+  Finance: 'bg-danger-bg text-danger', Payroll: 'bg-danger-bg text-danger', Company: 'bg-warning-bg text-warning',
+  QuickBooks: 'bg-primary/10 text-primary', 'SSG TPGateway': 'bg-primary/10 text-primary',
 };
+/** Legend groups, in order: a group shows only when the chart has a box for one of its roles. */
+const WHO_LEGEND: { label: string; who: Who[] }[] = [
+  { label: 'Trainer', who: ['Trainer'] },
+  { label: 'Learner / Company', who: ['Learner', 'Company'] },
+  { label: 'Finance / Payroll', who: ['Finance', 'Payroll'] },
+  { label: 'QuickBooks / SSG TPGateway', who: ['QuickBooks', 'SSG TPGateway'] },
+  { label: 'TMS / Google Drive', who: ['TMS', 'Google Drive'] },
+  { label: 'Admin / Developer', who: ['Admin', 'Developer'] },
+];
 const KIND_ICON: Record<FlowNode['kind'], string> = { start: '▶', step: '', check: '📖', store: '💾', end: '✓', decision: '' };
 const STEP_MS = 1700;
 
@@ -416,10 +428,9 @@ const TrainingDeliveryFlowChart: React.FC<{
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted">Click any box to stop the animation there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
-          <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">Trainer</span>
-          <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">Learner</span>
-          <span className="rounded-full bg-success-bg px-2 py-0.5 text-success">TMS / Google Drive</span>
-          <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface-secondary">Admin / Developer</span>
+          {WHO_LEGEND.filter((g) => ALL.some((n) => g.who.includes(n.who))).map((g) => (
+            <span key={g.label} className={`rounded-full px-2 py-0.5 ${WHO_CHIP[g.who[0]]}`}>{g.label}</span>
+          ))}
           {phases.some((p) => p.nodes.some((n) => n.kind === 'decision')) && <>
             <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface">◆ Checkpoint</span>
             <span className="rounded-full bg-danger-bg px-2 py-0.5 text-danger">⚠ Escalation</span>

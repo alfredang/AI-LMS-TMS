@@ -154,7 +154,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     CERTIFICATE,
   ],
   'trainer-invitation': [
-    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 3 weeks; Thursday reminder to the same trainer; no answer within a week: the next trainer',
+    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 3 weeks; one reminder to the same trainer 3 days after it was sent (email and WhatsApp); no answer within 7 days: the link expires and the next trainer is invited',
       to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation accepted', kind: 'email', when: 'When the trainer accepts',
       to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },
@@ -171,16 +171,28 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   },
   certificate: [CERTIFICATE],
   'proforma-invoice': [
-    { name: 'Proforma invoice email', kind: 'email', when: 'When the proforma invoice is sent',
-      to: { text: 'The customer on the invoice' }, cc: { column: 'proforma_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+    { name: 'Proforma invoice email', kind: 'email', when: 'When Finance presses Send Email on Finance → Claim Management → Invoices → ProForma Invoice (never sent automatically)',
+      to: { text: 'The learner (account email, else the enrolment email), with the proforma PDF' }, cc: { column: 'proforma_invoice_email_cc' },
+      configure: 'Training Provider → Templates → Proforma Invoice Email' },
   ],
-  'personal-invoice': [
-    { name: 'Invoice to the learner (Direct Application)', kind: 'email', when: 'When the QuickBooks invoice is sent (Auto-send invoice email)',
-      to: { text: 'The learner' }, cc: { column: 'da_invoice_email_cc' }, note: 'Sent by QuickBooks', configure: ORDER_TEMPLATES },
-  ],
+  // A getter, like the subflows: pickSopEmails reads SOP_EMAILS, which is not there yet while this object is built.
+  get 'personal-invoice'(): SopEmailDef[] {
+    return [
+      { name: 'Invoice to the learner (Direct Application)', kind: 'email' as const, when: 'After a scheduled Direct Application run, once the invoices are made and the IDs are in (a learner using SkillsFuture Credit waits for the claim ID); once per invoice',
+        to: { text: 'The learner, with their invoice PDF, enrolment ID, grant ID, claim ID and net fee' }, cc: { template: 'da_invoice_learner', field: 'cc' },
+        note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while the Direct Application invoice email switch is on; while it is off, QuickBooks sends the learner invoice when Auto-send invoice email is on (Cc da_invoice_email_cc)',
+        configure: `${ORDER_TEMPLATES} → Direct Application flow` },
+      { name: 'Grant and SFC invoices to Finance (Direct Application)', kind: 'alert' as const, when: 'Once the grant invoice and, for a learner using SkillsFuture Credit, the SkillsFuture Credit invoice are made; one email, once per invoice',
+        to: { template: 'da_invoice_finance', field: 'to' }, cc: { template: 'da_invoice_finance', field: 'cc' },
+        note: 'While To is empty: the Finance team (Company Setting → Teams)', configure: `${ORDER_TEMPLATES} → Direct Application flow` },
+      ...pickSopEmails('storefront-order', ['Invoice to the learner (website order)', 'Grant and SFC invoices to Finance (website order)']),
+    ];
+  },
   'company-invoice': [
-    { name: 'Company invoice email', kind: 'email', when: 'When the company invoice is sent',
-      to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
+    { name: 'Company invoice email', kind: 'email', when: 'After the learners are enrolled and the QuickBooks invoices are made, once the supporting documents are verified; held while a planned Enhanced SFEC claim is not recorded',
+      to: { text: 'The company contact, with the invoice PDF' }, cc: { column: 'da_invoice_email_cc' },
+      note: 'Only while Company Application → Auto-send invoice email is on. The Cc is the invoice email Cc shared with Direct Applications (else the QuickBooks preference); the Cc saved with the Company Application email switch is not used when sending',
+      configure: 'Company Application → Auto-send invoice email' },
     { name: 'Enhanced SFEC: net fee invoice to the company', kind: 'email', when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made and the SFEC offset is on the company invoice',
       to: { text: 'The company contact' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
       note: 'Also copied to the Finance team (Company Setting → Teams). SFEC cannot pay the GST, and the email says so', configure: ORDER_TEMPLATES },
@@ -190,6 +202,8 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   ],
   receipt: [],
   'billing-history': [],
+  // Trainer Payroll Agentic Flow: no email is sent (user request, 2026-12-17: Finance charts draw the code as it is).
+  payroll: [],
 };
 
 /** Split a stored list: commas, semicolons or new lines; trimmed, lower-cased, no duplicates. */

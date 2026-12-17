@@ -13,7 +13,7 @@ import pool from './db';
  *   pending → sent | failed        (reported by the agent)
  *   no_phone                       (trainer has no usable number on file)
  *
- * Queued fire-and-forget from the invitation sender and the Thursday
+ * Queued fire-and-forget from the invitation sender and the 3-day
  * reminder — a failure here never blocks the email path.
  */
 
@@ -215,8 +215,10 @@ export async function queueTrainerWhatsAppNotification(opts: {
   trainerName: string;
   trainerEmail: string;
   kind: TrainerWhatsAppKind;
+  /** The day the invitation's links stop working, e.g. "Monday, 21 Dec 2026" (formatSgtDay). */
+  expiresOn?: string;
 }): Promise<void> {
-  const { courseRunUuid, trainerName, trainerEmail, kind } = opts;
+  const { courseRunUuid, trainerName, trainerEmail, kind, expiresOn } = opts;
   try {
     await ensureTrainerWhatsappTable();
 
@@ -241,10 +243,12 @@ export async function queueTrainerWhatsAppNotification(opts: {
     const classLine =
       `${run.title} (Run ${run.course_run_id})\n` +
       `${fmtDate(run.start_date)} - ${fmtDate(run.end_date)}`;
+    // The expiry date, as in the email (user rule, 2026-12-17: the link expires in 7 days).
+    const expiryLine = expiresOn ? ` The invitation expires on ${expiresOn}.` : '';
     const message =
       kind === 'invitation'
-        ? `Hi ${trainerName}, Tertiary Infotech Academy has just emailed you a trainer invitation for:\n\n${classLine}\n\nPlease check your email (${trainerEmail}) and click Accept or Decline. Thank you!`
-        : `Hi ${trainerName}, gentle reminder from Tertiary Infotech Academy — we are still awaiting your response to the trainer invitation for:\n\n${classLine}\n\nPlease check your email (${trainerEmail}) and click Accept or Decline. Thank you!`;
+        ? `Hi ${trainerName}, Tertiary Infotech Academy has just emailed you a trainer invitation for:\n\n${classLine}\n\nPlease check your email (${trainerEmail}) and click Accept or Decline.${expiryLine} Thank you!`
+        : `Hi ${trainerName}, gentle reminder from Tertiary Infotech Academy — we are still awaiting your response to the trainer invitation for:\n\n${classLine}\n\nPlease check your email (${trainerEmail}) and click Accept or Decline.${expiryLine} Thank you!`;
 
     await pool.query(
       `INSERT INTO trainer_whatsapp_notification

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { formatSgtDay, invitationAnswerBy, invitationExpiresOn, INVITATION_ANSWER_DAYS } from './trainers/trainerInvitationTriggerRule';
 
 export const DEFAULT_TRAINER_INVITATION_SUBJECT = '{COMPANY_SHORT_NAME} LMS - Trainer Invitation for {COURSE_TITLE} ({COURSE_RUN_ID})';
 
@@ -190,6 +191,8 @@ export function buildInvitationReplacements(opts: {
   companyEmail?: string;
   acceptUrl: string;
   declineUrl: string;
+  /** When the invitation was first sent (the reminder passes the original time); default now. */
+  sentAt?: Date | string | null;
 }): Record<string, string> {
   const { classRow, trainerName, companyShortName, companyPhone, companyEmail, acceptUrl, declineUrl } = opts;
 
@@ -197,14 +200,17 @@ export function buildInvitationReplacements(opts: {
   // (see resolveClassDurationDays for the preference order).
   const { label: durationLabel } = resolveClassDurationDays(classRow);
 
-  // Confirmation deadline: 2 days from now at 23:59 SGT. Formatted as
-  // DD-MM-YYYY with hyphens to match the agreed copy.
-  const confirmBy = new Date();
-  confirmBy.setDate(confirmBy.getDate() + 2);
-  const dd = String(confirmBy.getDate()).padStart(2, '0');
-  const mm = String(confirmBy.getMonth() + 1).padStart(2, '0');
-  const yyyy = confirmBy.getFullYear();
-  const confirmByLabel = `${dd}-${mm}-${yyyy}, 23:59 PM`;
+  // Confirmation deadline (user rule, 2026-12-17): the links expire on the 7th day after the
+  // invitation was sent, so the last day to answer is the day before, 23:59 SGT. Counted from the
+  // ORIGINAL send, so the 3-day reminder carries the same date. DD-MM-YYYY with hyphens.
+  const sentAt = opts.sentAt ? new Date(opts.sentAt) : new Date();
+  const answerBy = invitationAnswerBy(Number.isNaN(sentAt.getTime()) ? new Date() : sentAt);
+  const answerByParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Singapore', day: '2-digit', month: '2-digit', year: 'numeric',
+  }).formatToParts(answerBy);
+  const part = (t: string) => answerByParts.find((p) => p.type === t)?.value || '';
+  const confirmByLabel = `${part('day')}-${part('month')}-${part('year')}, 23:59`;
+  const expiresLabel = formatSgtDay(invitationExpiresOn(Number.isNaN(sentAt.getTime()) ? new Date() : sentAt));
 
   // Course hours: show as "Xh" when a positive numeric value is present
   const trainingVal = classRow.training_hours != null ? Number(classRow.training_hours) : 0;
@@ -225,6 +231,7 @@ export function buildInvitationReplacements(opts: {
     DURATION: durationLabel,
     COURSE_HOURS: courseHoursLabel,
     CONFIRM_BY: confirmByLabel,
+    INVITATION_EXPIRES: expiresLabel,
     TPG_TRAINER: classRow.tpg_assigned_trainer_name || 'N/A',
     ACCEPT_URL: acceptUrl,
     DECLINE_URL: declineUrl,
@@ -379,14 +386,20 @@ export function renderInvitationHtmlEmail(template: string, replacements: Record
     </tr>
   </table>`;
 
-  htmlBody = htmlBody.replace(/\{PRESERVED_ACTIONS\}/g, actionButtonsHtml);
+  // The link expiry under the buttons, whatever the saved template says (user rule, 2026-12-17:
+  // "the invitation link will expire in 7 days").
+  const expiryNoteHtml = replacements.INVITATION_EXPIRES
+    ? `<p style="margin:0 0 16px;font-size:13px;color:#475569;">These Accept and Decline links stop working on <strong>${replacements.INVITATION_EXPIRES}</strong>, ${INVITATION_ANSWER_DAYS} days after this invitation was sent.</p>`
+    : '';
+
+  htmlBody = htmlBody.replace(/\{PRESERVED_ACTIONS\}/g, actionButtonsHtml + expiryNoteHtml);
   htmlBody = htmlBody.replace(/\{PRESERVED_ACCEPT\}/g, acceptButtonHtml);
-  htmlBody = htmlBody.replace(/\{PRESERVED_DECLINE\}/g, declineButtonHtml);
-  htmlBody = htmlBody.replace(/\{ACTION_BUTTONS\}/g, actionButtonsHtml);
+  htmlBody = htmlBody.replace(/\{PRESERVED_DECLINE\}/g, declineButtonHtml + expiryNoteHtml);
+  htmlBody = htmlBody.replace(/\{ACTION_BUTTONS\}/g, actionButtonsHtml + expiryNoteHtml);
   htmlBody = htmlBody.replace(/\{ACCEPT_BUTTON\}/g, acceptButtonHtml);
-  htmlBody = htmlBody.replace(/\{DECLINE_BUTTON\}/g, declineButtonHtml);
+  htmlBody = htmlBody.replace(/\{DECLINE_BUTTON\}/g, declineButtonHtml + expiryNoteHtml);
   htmlBody = htmlBody.replace(/\{ACCEPT_URL\}/g, acceptButtonHtml);
-  htmlBody = htmlBody.replace(/\{DECLINE_URL\}/g, declineButtonHtml);
+  htmlBody = htmlBody.replace(/\{DECLINE_URL\}/g, declineButtonHtml + expiryNoteHtml);
 
   return `
 <div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.55;background-color:#ffffff;">

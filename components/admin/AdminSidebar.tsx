@@ -3,7 +3,7 @@ import { useLms } from '@contexts/LmsContext';
 import { AdminPage } from '@app-types';
 import { Icon, IconName } from '@components/ui/Icon';
 import { showSopHome, sopCategoryTarget, type SopCategoryId } from '@components/training-provider/WorkflowGuidesView';
-import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
+import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
 interface NavSectionProps {
     title: string;
@@ -180,9 +180,6 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
         certificate: false,
         supportTickets: false,
         workflowGuides: false,
-        wfTraining: false,
-        wfAdmin: false,
-        wfFinance: false,
         referenceLinks: false,
         usefulLinks: false,
     });
@@ -202,7 +199,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
     };
     const isClassManagementHub = adminPage === AdminPage.ClassManagement;
 
-    // The SOP heading opens the SOP page on its three category cards (Training, Admin, Finance);
+    // The SOP heading opens the SOP page on its category cards (SOP_SIDEBAR_CATEGORIES);
     // a category heading opens that category's SOP cards.
     const openSop = (category?: SopCategoryId) => {
         setSelectedCourse(null);
@@ -309,30 +306,16 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
             </NavSection>
 
             <NavSection title="Agentic Workflows" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')} onSelect={openSopHome} active={adminPage === AdminPage.WorkflowGuides}>
-                <SubSection title="Admin" isOpen={openSections.wfAdmin} onToggle={() => toggleSection('wfAdmin')} onSelect={() => openSop('admin')}>
-                    {SOP_SIDEBAR_ITEMS.admin.map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                            <span className="text-sm shrink-0">{item.icon}</span>
-                            <span className="truncate">{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
-                <SubSection title="Training" isOpen={openSections.wfTraining} onToggle={() => toggleSection('wfTraining')} onSelect={() => openSop('training')}>
-                    {SOP_SIDEBAR_ITEMS.training.map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                            <span className="text-sm shrink-0">{item.icon}</span>
-                            <span className="truncate">{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
-                <SubSection title="Finance" isOpen={openSections.wfFinance} onToggle={() => toggleSection('wfFinance')} onSelect={() => openSop('finance')}>
-                    {SOP_SIDEBAR_ITEMS.finance.map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
-                            <span className="text-sm shrink-0">{item.icon}</span>
-                            <span className="truncate">{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
+                {SOP_SIDEBAR_CATEGORIES.map(cat => (
+                    <SubSection key={cat.id} title={cat.title} isOpen={!!openSections[`wf:${cat.id}`]} onToggle={() => toggleSection(`wf:${cat.id}`)} onSelect={() => openSop(cat.id)}>
+                        {SOP_SIDEBAR_ITEMS[cat.id].map(item => (
+                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                                <span className="text-sm shrink-0">{item.icon}</span>
+                                <span className="truncate">{item.label}</span>
+                            </a>
+                        ))}
+                    </SubSection>
+                ))}
             </NavSection>
 
             <NavItem page={AdminPage.RescheduleCancel} label="Reschedule & Cancel" icon={IconName.Calendar} />

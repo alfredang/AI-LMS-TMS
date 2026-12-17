@@ -9,7 +9,7 @@ import {
   TrainingProviderEmailConfig,
 } from '../../../lib/trainerInvitationSender';
 import { queueTrainerWhatsAppNotification } from '../../../lib/trainerWhatsapp';
-import { invitationDueReminderSql } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import { formatSgtDay, invitationDueReminderSql, invitationExpiresOn } from '../../../lib/trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
   DEFAULT_TRAINER_INVITATION_BODY,
@@ -25,27 +25,31 @@ import {
  * External API — Remind Pending Trainer Invitations
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * SCHEDULE: Thursday 10:00 AM SGT (scheduler task `auto_remind_trainer_invitations`)
- *           — the follow-up to the Monday invitation sweep.
+ * SCHEDULE: daily 10:00 AM SGT (scheduler task `auto_remind_trainer_invitations`).
  * ─────────────────────────────────────────────────────────────────────────────
  *
+ * RULE (user rule, 2026-12-17): "after the invite sent to a new trainer, the invitation link will
+ * expire in 7 days, send a reminder to the trainer 3 days later if the trainer did not respond.
+ * Invite and Remind via email and whatsapp". Timing in lib/trainers/trainerInvitationTriggerRule.ts.
+ *
  * FLOW:
- *   1. Find every trainer_invitation still 'pending' whose course run:
+ *   1. Find the class's latest trainer_invitation that is still 'pending', was sent 3 or more days
+ *      ago (SGT dates), has not been reminded and has not expired, whose course run:
  *        - starts today or later (SGT)
  *        - has no locally-assigned trainer yet
  *        - is not invitation-paused
  *   2. Re-send the invitation email to the SAME trainer, re-using the SAME
  *      token — the accept/decline links in the reminder are identical to the
- *      original email, so either message works.
- *   3. Stamp reminder_sent_at / reminder_count on the invitation row and log
- *      into auto_send_trainer_invitation_log (status 'reminder_sent') so the
- *      admin log view shows the batch.
- *
- * Idempotent per day: an invitation reminded in the last 24h is skipped, so a
- * manual re-run right after the cron doesn't double-email trainers.
+ *      original email, so either message works. The answer-by and expiry dates
+ *      are counted from the original send. A WhatsApp reminder goes with it.
+ *   3. Stamp reminder_sent_at / reminder_count on the invitation row (one reminder
+ *      per invitation, never two) and log into auto_send_trainer_invitation_log
+ *      (status 'reminder_sent') so the admin log view shows the batch.
  *
  * POST /api/external/auto-remind-trainer-invitations
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
+ * Body: { dryRun?: boolean }. dryRun defaults to TRUE: lists who would be reminded and sends
+ *       nothing. Send { "dryRun": false } to send. The Scheduler calls runAutomation() directly.
  */
 
 interface ReminderResult {
@@ -132,6 +136,7 @@ async function sendReminderForInvitation(
     companyEmail: tp.support_email || tp.company_email || '',
     acceptUrl,
     declineUrl,
+    sentAt: inv.sent_at, // the original send: the reminder shows the same answer-by date
   });
 
   // Render the latest class details with the original Accept/Decline links.
@@ -177,9 +182,79 @@ async function sendReminderForInvitation(
     trainerName: inv.trainer_name,
     trainerEmail: inv.trainer_email,
     kind: 'reminder',
+    expiresOn: replacements.INVITATION_EXPIRES,
   }).catch(() => { /* logged inside; never blocks the reminder */ });
 
   return { ...base, message: `Reminder sent to ${inv.trainer_name}` };
+}
+
+/**
+ * The invitations due their one reminder: for each class, its LATEST pending invitation (older ones
+ * pile up from before the one-at-a-time rule and are never reminded), sent 3 or more days ago (SGT),
+ * not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer.
+ * Carries every field buildInvitationReplacements needs (same aliases as the sender's classRow
+ * query) so the reminder renders identically.
+ */
+export function dueRemindersSql(): string {
+  return `SELECT
+        ti.id, ti.course_run_id, ti.trainer_name, ti.trainer_email, ti.token,
+        ti.sent_at, ti.reminder_sent_at,
+        cr.course_run_id AS external_course_run_id,
+        cr.start_date, cr.end_date,
+        cr.class_type,
+        cr.mode_of_learning AS course_mode,
+        cr.tpg_assigned_trainer_name,
+        c.title AS course_title,
+        c.course_code,
+        c.course_type,
+        c.training_hours,
+        c.assessment_hours,
+        c.num_of_days,
+        (
+          SELECT COUNT(DISTINCT cs.start_date)::int
+          FROM course_session cs
+          WHERE cs.course_run_id = cr.id
+            AND COALESCE(cs.deleted, false) = false
+            AND cs.start_date IS NOT NULL
+        ) AS session_days
+     FROM trainer_invitation ti
+     JOIN course_run cr ON cr.id = ti.course_run_id
+     JOIN course c ON c.id = cr.course_id
+     WHERE ti.status = 'pending'
+       AND NOT EXISTS (
+         SELECT 1 FROM trainer_invitation newer
+          WHERE newer.course_run_id = ti.course_run_id AND newer.status = 'pending'
+            AND newer.created_at > ti.created_at
+       )
+       -- One reminder, 3 days after it was sent, before it expires (user rule, 2026-12-17).
+       AND ${invitationDueReminderSql('ti')}
+       AND cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+       AND COALESCE(cr.invitation_paused, false) = false
+       AND COALESCE(cr.invitation_replies_blocked, false) = false
+       AND COALESCE(cr.is_deleted, false) = false
+       AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+       AND NOT EXISTS (
+         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
+       )
+     ORDER BY cr.start_date ASC, ti.created_at DESC`;
+}
+
+/** Read-only: who the next real run would remind. Sends and stamps nothing. */
+export async function previewReminders() {
+  await ensureReminderColumns();
+  const rows = (await pool.query(dueRemindersSql())).rows;
+  return {
+    dryRun: true,
+    wouldRemind: rows.length,
+    reminders: rows.map((r: any) => ({
+      courseRunId: r.external_course_run_id,
+      courseTitle: r.course_title,
+      startDate: r.start_date,
+      trainerName: r.trainer_name,
+      sentAt: r.sent_at,
+      expiresOn: r.sent_at ? formatSgtDay(invitationExpiresOn(new Date(r.sent_at))) : null,
+    })),
+  };
 }
 
 // ── Global in-flight lock ─────────────────────────────────────────────────────
@@ -212,55 +287,7 @@ async function _runInner(): Promise<ReminderSummary> {
     throw new Error('Training provider Gmail OAuth is not configured');
   }
 
-  // Pending invitations for upcoming runs that still have no local trainer.
-  // DISTINCT ON: only the LATEST pending invitation per course run is reminded
-  // — that's the trainer invited in the most recent Monday sweep. Older
-  // invitations can pile up pending (each weekly sweep invites the next
-  // trainer without superseding earlier ones); those trainers already received
-  // their own reminder in their week, so re-blasting all of them every
-  // Thursday would spam the approved list.
-  // Carries every field buildInvitationReplacements needs (same aliases as the
-  // sender's classRow query) so the reminder renders identically.
-  const pendingRes = await pool.query(
-    `SELECT DISTINCT ON (ti.course_run_id)
-        ti.id, ti.course_run_id, ti.trainer_name, ti.trainer_email, ti.token,
-        ti.reminder_sent_at,
-        cr.course_run_id AS external_course_run_id,
-        cr.start_date, cr.end_date,
-        cr.class_type,
-        cr.mode_of_learning AS course_mode,
-        cr.tpg_assigned_trainer_name,
-        c.title AS course_title,
-        c.course_code,
-        c.course_type,
-        c.training_hours,
-        c.assessment_hours,
-        c.num_of_days,
-        (
-          SELECT COUNT(DISTINCT cs.start_date)::int
-          FROM course_session cs
-          WHERE cs.course_run_id = cr.id
-            AND COALESCE(cs.deleted, false) = false
-            AND cs.start_date IS NOT NULL
-        ) AS session_days
-     FROM trainer_invitation ti
-     JOIN course_run cr ON cr.id = ti.course_run_id
-     JOIN course c ON c.id = cr.course_id
-     WHERE ti.status = 'pending'
-       -- Sent before today (SGT): an invitation sent this Thursday waits for next Thursday (user rule, 2026-12-17).
-       AND ${invitationDueReminderSql('ti')}
-       AND cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
-       AND COALESCE(cr.invitation_paused, false) = false
-       AND COALESCE(cr.invitation_replies_blocked, false) = false
-       AND NOT EXISTS (
-         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
-       )
-     ORDER BY ti.course_run_id, ti.created_at DESC`
-  );
-  // (DISTINCT ON requires its expression to lead ORDER BY; re-sort for humans.)
-  pendingRes.rows.sort((a: any, b: any) =>
-    String(a.start_date).localeCompare(String(b.start_date))
-  );
+  const pendingRes = await pool.query(dueRemindersSql());
 
   console.log(
     `🔔 [auto-remind-trainer-invitations] starting ${runId} — ${pendingRes.rows.length} pending invitation(s)`
@@ -356,8 +383,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    // dryRun defaults to true: only an explicit dryRun:false sends (2026-12-17: a preview call to
+    // the sweep endpoint, which ignored the flag, sent 17 real invitations).
+    if (req.body?.dryRun !== false) {
+      return res.status(200).json({ success: true, ...(await previewReminders()) });
+    }
     const summary = await runAutomation();
-    return res.status(200).json({ success: true, ...summary });
+    return res.status(200).json({ success: true, dryRun: false, ...summary });
   } catch (err) {
     console.error('❌ auto-remind-trainer-invitations error:', err);
     return res.status(500).json({
