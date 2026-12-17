@@ -80,7 +80,7 @@ const SAMPLE: Record<string, string> = {
   DRIVE_FOLDER_LINK: '<em>[link to the Google Drive folder]</em>',
   SUMMARY: '1 no nric / id; 2 ssg refused the enrolment', OPEN_COUNT: '3', SITE_LINK: '#', FLOW_LINK: '#',
   ITEMS: '<p><em>[One section per decision point: what happened, what to do, and a table of the applications]</em></p>',
-  WORKFLOW: 'Class Info Agentic Workflow', REASON: 'TPGateway could not be read on the last run: certificate expired', LAST_RUN: '16 Dec 2026, 12:00 (Singapore time)',
+  WORKFLOW: 'Class Info Agentic Flow', REASON: 'TPGateway could not be read on the last run: certificate expired', LAST_RUN: '16 Dec 2026, 12:00 (Singapore time)',
 };
 const fmtDate = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
@@ -147,7 +147,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
         <p className="mt-1 text-sm text-muted">
           When a website order for a funded (TGS) course arrives, the TMS finds or creates the class, emails the enrolment form, enrols the learners on
           TPGateway and emails the form data to staff. The steps are drawn in Agentic Workflows → Admin → Website Course Registration. Every email the
-          Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Agentic Workflow).
+          Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Agentic Flow).
         </p>
       </div>
 

@@ -831,7 +831,7 @@ export const OeFlowStyles: React.FC = () => (
     .oe-flow-diamond-active { transform: scale(1.08); animation: oeFlowBlink 1.2s ease-in-out infinite; }
     @keyframes oeFlowBlink { 50% { background: rgb(var(--c-primary)); } }
     .oe-flow-active { animation: oeFlowPulse 1.2s ease-in-out infinite; }
-    /* A finished step gets a green tick that pops in as the flow passes it (as on the Class Info Agentic Workflow). */
+    /* A finished step gets a green tick that pops in as the flow passes it (as on the Class Info Agentic Flow). */
     .oe-flow-tick { display: inline-block; animation: oeTickPop 0.45s ease-out both; }
     @keyframes oeTickPop { 0% { transform: scale(0); opacity: 0; } 60% { transform: scale(1.45); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
     .oe-flow-side-live { animation: oeFlowPulse 1.2s ease-in-out infinite; }

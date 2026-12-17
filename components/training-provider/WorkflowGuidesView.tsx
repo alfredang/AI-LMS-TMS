@@ -173,7 +173,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Certificate Subflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
-    description: 'Called by Delivery and Assessment Flow after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
+    description: 'Called by Delivery and Assessment Agentic Flow after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
     flowChart: 'certificate-subflow',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CERTIFICATE_SUBFLOW_PHASES, which is the source of truth.
@@ -202,7 +202,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'proforma-invoice',
     category: 'finance',
-    title: 'Proforma Invoice Workflow',
+    title: 'Proforma Invoice Agentic Flow',
     icon: '🧾',
     color: 'border-amber-500 bg-warning-bg',
     description: 'Generate proforma invoices BEFORE enrollment for learners to claim SkillsFuture Credit.',
@@ -222,7 +222,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'personal-invoice',
     category: 'finance',
-    title: 'Personal Invoice Workflow',
+    title: 'Personal Invoice Agentic Flow',
     icon: '📄',
     color: 'border-blue-500 bg-info-bg',
     description: 'End-to-end personal invoice flow: create enrollment & grant on SSG, generate QuickBooks invoice, store in Google Drive, and record in billing history.',
@@ -241,7 +241,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'company-invoice',
     category: 'finance',
-    title: 'Company Invoice Workflow',
+    title: 'Company Invoice Agentic Flow',
     icon: '🏢',
     color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
     description: 'Bulk company invoice flow: receive Excel from company, create enrollments & grants on SSG, generate consolidated QuickBooks invoice, and store in billing history.',
@@ -263,7 +263,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'receipt',
     category: 'finance',
-    title: 'Receipt Workflow',
+    title: 'Receipt Agentic Flow',
     icon: '🧾',
     color: 'border-emerald-500 bg-success-bg',
     description: 'Generate receipts for learners who have paid the net fee, store in Google Drive and billing history.',
@@ -284,7 +284,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'billing-history',
     category: 'finance',
-    title: 'Billing History Workflow',
+    title: 'Billing History Agentic Flow',
     icon: '💰',
     color: 'border-orange-500 bg-warning-bg',
     description: 'End-to-end billing journey from course enquiry to class-ready, covering proforma, enrollment, SkillsFuture, invoice, and receipt.',
@@ -306,7 +306,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'lesson-delivery',
     category: 'training',
-    title: 'Delivery and Assessment Flow',
+    title: 'Delivery and Assessment Agentic Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
     description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; it then calls the Certificate Subflow, every day at 6:30 PM.',
@@ -337,7 +337,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'support-ticketing',
     category: 'admin',
-    title: 'Support Ticketing Workflow',
+    title: 'Support Ticketing Agentic Flow',
     icon: '🎫',
     color: 'border-pink-500 bg-pink-50 dark:bg-pink-900/10',
     description: 'Provide learners with a channel to report queries and administrators a centralized way to resolve them efficiently.',
@@ -364,7 +364,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'ssg-process-steps',
     category: 'admin',
-    title: 'SSG Process Steps',
+    title: 'SSG Process Steps Agentic Flow',
     icon: '🏛️',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
     description: 'Complete SSG WSQ process from Course Dashboards to Certificates — all 13 stages of the WSQ workflow.',
@@ -388,7 +388,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'class-processes',
     category: 'admin',
-    title: 'Class Info Agentic Workflow',
+    title: 'Class Info Agentic Flow',
     icon: '📅',
     color: 'border-sky-500 bg-info-bg',
     description: 'The scheduled emails of a Confirmed class: Class Confirmation 7 days ahead, Welcome to TMS 3 days ahead, Congratulations and Certificate of Achievement at 6:30 PM after the class.',
@@ -586,7 +586,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'direct-application',
     category: 'admin',
-    title: 'Direct Application Agentic Workflow',
+    title: 'Direct Application Agentic Flow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → enrolment ID, grant ID and SkillsFuture claim ID checked → learner invoice emailed to the learner (Cc Finance team), grant and SkillsFuture Credit invoices emailed to the Finance team, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',

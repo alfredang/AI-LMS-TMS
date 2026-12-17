@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LABEL_MAX } from '../lib/sop/sopSidebarItems';
+import { SOP_WORKFLOW_TITLES } from '../lib/sop/sopFlowStatus';
 
 // User request, 2026-12-17: the sidebar shows a short name on one row ("Web Registration"),
 // the workflow page the full title ("Website Course Registration Agentic Flow").
@@ -23,6 +24,14 @@ test('each workflow appears once and its full title is the title on the workflow
     assert.ok(at >= 0, `${item.id} is not a workflow on the page`);
     const title = /\n    title: '([^']+)'/.exec(view.slice(at))?.[1];
     assert.equal(title, item.title, `${item.id}: sidebar tooltip and page title differ`);
+  }
+});
+
+test('a main workflow is titled "... Agentic Flow", a subflow "... Subflow", and the stopped alert uses the same title', () => {
+  for (const item of items) assert.match(item.title, /( Agentic Flow| Subflow)$/, item.id);
+  for (const [id, title] of Object.entries(SOP_WORKFLOW_TITLES)) {
+    const item = items.find((i) => i.id === id);
+    if (item) assert.equal(title, item.title, `${id}: alert title differs from the page title`);
   }
 });
 

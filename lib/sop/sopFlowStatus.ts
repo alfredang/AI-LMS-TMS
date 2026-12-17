@@ -35,7 +35,7 @@ export interface SopFlowCheckSummary {
  * When a workflow is Stopped, email the admin, once a day for the same workflow, job and cause.
  * Wording, To and Cc: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert;
  * while its To is empty, the Escalation Recipients of the Direct Application job in Scheduler.
- * A workflow in SOP_STOPPED_TEAM_CC (Delivery and Assessment Flow, Certificate Subflow) also copies its team.
+ * A workflow in SOP_STOPPED_TEAM_CC (Delivery and Assessment Agentic Flow, Certificate Subflow) also copies its team.
  * dryRun sends nothing; previewTo sends the wording to that address only.
  */
 export async function checkSopFlowStatuses(
@@ -97,10 +97,10 @@ export async function checkSopFlowStatuses(
 
 /** Names for the alert email; the SOP page holds the same titles. */
 export const SOP_WORKFLOW_TITLES: Record<string, string> = {
-  'storefront-order': 'Website Course Registration Agentic Flow', 'class-processes': 'Class Info Agentic Workflow',
+  'storefront-order': 'Website Course Registration Agentic Flow', 'class-processes': 'Class Info Agentic Flow',
   'storefront-order-personal': 'Website Registration - Personal Subflow', 'storefront-order-company': 'Website Registration - Company Subflow',
   'enhanced-sfec': 'Enhanced SFEC Subflow',
-  'lesson-delivery': 'Delivery and Assessment Flow', 'trainer-invitation': 'Trainer Assignment Agentic Flow',
+  'lesson-delivery': 'Delivery and Assessment Agentic Flow', 'trainer-invitation': 'Trainer Assignment Agentic Flow',
   'trainer-assignment-subflow': 'Trainer Assignment Subflow', 'trainer-ranking-subflow': 'Trainer Ranking Subflow',
-  certificate: 'Certificate Subflow', 'proforma-invoice': 'Proforma Invoice',
+  certificate: 'Certificate Subflow', 'proforma-invoice': 'Proforma Invoice Agentic Flow',
 };

@@ -20,28 +20,28 @@ export const SOP_SIDEBAR_LABEL_MAX = 22;
 
 export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
   admin: [
-    { id: 'direct-application', label: 'Direct Application', title: 'Direct Application Agentic Workflow', icon: '📋' },
+    { id: 'direct-application', label: 'Direct Application', title: 'Direct Application Agentic Flow', icon: '📋' },
     { id: 'storefront-order', label: 'Web Registration', title: 'Website Course Registration Agentic Flow', icon: '🛒' },
     { id: 'storefront-order-personal', label: 'Web Reg - Personal', title: 'Website Registration - Personal Subflow', icon: '👤' },
     { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
-    { id: 'class-processes', label: 'Class Info', title: 'Class Info Agentic Workflow', icon: '📅' },
-    { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Workflow', icon: '🎫' },
-    { id: 'ssg-process-steps', label: 'SSG Process Steps', title: 'SSG Process Steps', icon: '🏛️' },
+    { id: 'class-processes', label: 'Class Info', title: 'Class Info Agentic Flow', icon: '📅' },
+    { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Agentic Flow', icon: '🎫' },
+    { id: 'ssg-process-steps', label: 'SSG Process Steps', title: 'SSG Process Steps Agentic Flow', icon: '🏛️' },
   ],
   training: [
-    { id: 'lesson-delivery', label: 'Delivery & Assessment', title: 'Delivery and Assessment Flow', icon: '📚' },
+    { id: 'lesson-delivery', label: 'Delivery & Assessment', title: 'Delivery and Assessment Agentic Flow', icon: '📚' },
     { id: 'trainer-invitation', label: 'Trainer Assignment', title: 'Trainer Assignment Agentic Flow', icon: '📨' },
     { id: 'trainer-assignment-subflow', label: 'Assignment Subflow', title: 'Trainer Assignment Subflow', icon: '🔁' },
     { id: 'trainer-ranking-subflow', label: 'Ranking Subflow', title: 'Trainer Ranking Subflow', icon: '⭐' },
     { id: 'certificate', label: 'Certificate', title: 'Certificate Subflow', icon: '🎓' },
   ],
   finance: [
-    { id: 'billing-history', label: 'Billing History', title: 'Billing History Workflow', icon: '💰' },
-    { id: 'proforma-invoice', label: 'Proforma Invoice', title: 'Proforma Invoice Workflow', icon: '🧾' },
-    { id: 'personal-invoice', label: 'Personal Invoice', title: 'Personal Invoice Workflow', icon: '📄' },
-    { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Workflow', icon: '🏢' },
-    { id: 'receipt', label: 'Receipt', title: 'Receipt Workflow', icon: '🧾' },
+    { id: 'billing-history', label: 'Billing History', title: 'Billing History Agentic Flow', icon: '💰' },
+    { id: 'proforma-invoice', label: 'Proforma Invoice', title: 'Proforma Invoice Agentic Flow', icon: '🧾' },
+    { id: 'personal-invoice', label: 'Personal Invoice', title: 'Personal Invoice Agentic Flow', icon: '📄' },
+    { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Agentic Flow', icon: '🏢' },
+    { id: 'receipt', label: 'Receipt', title: 'Receipt Agentic Flow', icon: '🧾' },
   ],
 };
 
