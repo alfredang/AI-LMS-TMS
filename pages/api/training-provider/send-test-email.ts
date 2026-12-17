@@ -7,6 +7,7 @@ import { renderInvitationHtmlEmail, renderInvitationTemplate, parseCcList } from
 import { passwordSectionHtml } from '@lib/learner/welcomeSigninEmailTemplate';
 import { loginUrlFrom } from '@lib/learner/selfEnrolment';
 import { confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail, ConfirmationTemplateError } from '@lib/email/confirmationEmailTemplate';
+import { withTrainerClassRoutine } from '@lib/email/trainerClassRoutine';
 import { COURSEWARE_SCENARIOS, CoursewareTemplateError, coursewareSample, renderCoursewareEmail, type CoursewareScenario } from '@lib/learner/coursewareEmailTemplate';
 import {
   DEFAULT_MMS_ACCESS_EMAIL_BODY,
@@ -206,7 +207,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } else if (templateType === 'trainer-welcome' || templateType === 'trainer-confirmation') {
       // Trainer Class Confirmation / Welcome to TIA TMS: the sender's own renderer, with a sample class and trainer.
       const kind = confirmationScenario === 'virtual' ? 'virtual' : 'physical';
-      const rendered = renderConfirmationEmail(subject || '', emailBody || '', {
+      const trainerBody = templateType === 'trainer-welcome' ? withTrainerClassRoutine(emailBody || '') : (emailBody || '');
+      const rendered = renderConfirmationEmail(subject || '', trainerBody, {
         ...confirmationSample(kind, {
           companyName, companyShortName, companyWebsite, companyEmail: tp.supportEmail || tp.companyEmail, companyPhone: tp.contactTel,
         }),

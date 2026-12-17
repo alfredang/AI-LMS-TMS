@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
 import pool from '@lib/db';
 import { getTrainingPartnerIdentifiers } from '@lib/trainingPartnerIdentifiers';
+import { withAfterCourseSupport } from '@lib/email/certificateAfterCourse';
 
 /**
  * POST /api/training-provider/send-test-certificate-email
@@ -56,7 +57,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       .replace(/\{COMPANY_WEBSITE\}/g, companyWebsite)
       .replace(/\{CERTIFICATE_URL\}/g, 'https://drive.google.com/file/d/example/view');
 
-    const sampleBody = (emailBody || '')
+    const sampleBody = withAfterCourseSupport(emailBody || '', { siteUrl: tp.siteUrl, enquiryEmail: tp.supportEmail })
       .replace(/\{STUDENT_NAME\}/g, 'John Doe')
       .replace(/\{COURSE_NAME\}/g, 'WSQ Advanced Certificate in AI')
       .replace(/\{COMPANY_NAME\}/g, companyName)

@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
 import pool from '@lib/db';
 import { getTrainingPartnerIdentifiers } from '@lib/trainingPartnerIdentifiers';
+import { withAfterCourseSupport } from '@lib/email/certificateAfterCourse';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -161,7 +162,7 @@ Support Team
 {COMPANY_SHORT_NAME}
 Tel: ${tp.contactTel} | Email: ${tp.supportEmail || tp.companyEmail} | WhatsApp: https://wa.me/${tp.contactTel.replace(/[^0-9]/g, '')}`;
 
-    const bodyText = (dbBody || defaultBody)
+    const bodyText = withAfterCourseSupport(dbBody || defaultBody, { siteUrl: tp.siteUrl, enquiryEmail: tp.supportEmail || replyToEmail })
       .replace(/\{STUDENT_NAME\}/g, studentName)
       .replace(/\{COURSE_NAME\}/g, courseName)
       .replace(/\{COMPANY_NAME\}/g, tp.name || 'Training Provider')

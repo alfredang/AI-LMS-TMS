@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { CONFIRMATION_CONDITION_HELP, confirmationSample, renderConfirmationEmail } from '@lib/email/confirmationEmailTemplate';
+import { withTrainerClassRoutine } from '@lib/email/trainerClassRoutine';
 
 /**
  * Trainer class email templates (lib/email/fundedClassEmails.ts), one view for both:
@@ -20,12 +21,7 @@ const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
 <p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records. The class is on your Trainer Calendar in the TMS, and you will receive a Google Calendar invitation for it.</p>
-<p><strong>Attendance for every session (AM and PM)</strong></p>
-<ul>
-<li>Your SWDA e-attendance: scan the class's SWDA e-attendance QR code and take your attendance as <strong>Trainer</strong> with the Singpass app. Like the learners', your e-attendance is required for every session.</li>
-<li>Check in as Trainer on the TMS: on the class page, open E-Attendance and tap <strong>Trainer Check In</strong>, or scan the session's attendance QR code with your phone and choose <strong>Trainer</strong>. You register yourself as the class's trainer and sign the session.</li>
-<li>Your learners: show the E-Attendance QR code so learners check in on the TMS, and remind them to take their SWDA e-attendance with the Singpass app.</li>
-</ul>
+{TRAINER_CLASS_ROUTINE}
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;
 
@@ -166,6 +162,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
     { name: '{MEET_LINK}', desc: "The class's Google Meet link" },
     { name: '{LEARNER_COUNT}', desc: 'Learners on the class when the email is sent' },
     { name: '{SITE_URL}', desc: 'The TMS address' },
+    ...(kind === 'welcome' ? [{ name: '{TRAINER_CLASS_ROUTINE}', desc: 'The class routine as a step-by-step flow (attendance, Course Feedback and TRAQOM, assessment, grading). Added before the Tel line when the template leaves it out' }] : []),
     { name: '{COMPANY_SHORT_NAME}', desc: 'Your short company name' },
     { name: '{COMPANY_PHONE}', desc: 'Your company phone' },
     { name: '{COMPANY_EMAIL}', desc: 'Your support email' },
@@ -174,7 +171,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
   let preview: { subject: string; html: string } | null = null;
   let previewError = '';
   try {
-    preview = renderConfirmationEmail(subject, body, {
+    preview = renderConfirmationEmail(subject, kind === 'welcome' ? withTrainerClassRoutine(body) : body, {
       ...confirmationSample(previewKind),
       trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12,
       siteUrl: typeof window !== 'undefined' ? window.location.origin : '',

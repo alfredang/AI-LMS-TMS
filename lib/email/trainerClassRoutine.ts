@@ -1,0 +1,81 @@
+/**
+ * The trainer's class routine, drawn as a flow in the Trainer Welcome to TIA TMS email (user request,
+ * 2026-12-17: "show the visuals on the email so the trainer understands the flow"). Course Feedback and
+ * TRAQOM are mandatory for every learner (user rule, 2026-12-17).
+ *
+ * One source for the email: the template carries {TRAINER_CLASS_ROUTINE}, and a saved template without it
+ * gets the routine before its contact line (withTrainerClassRoutine), so no live template has to be edited.
+ * The SOP chart that draws the same routine is components/training-provider/TrainingDeliveryFlowChart.tsx
+ * (Lesson Delivery and Assessment): change both together.
+ *
+ * Pure and DB-free (client-safe): the template editor's preview uses it too.
+ */
+export const TRAINER_CLASS_ROUTINE_VARIABLE = 'TRAINER_CLASS_ROUTINE';
+
+export interface RoutineStep { text: string; mandatory?: boolean }
+export interface RoutineStage { title: string; when: string; steps: RoutineStep[] }
+
+export const TRAINER_CLASS_ROUTINE: RoutineStage[] = [
+  { title: 'Every session', when: 'Morning and afternoon, every day', steps: [
+    { text: 'Take your own SWDA e-attendance as Trainer with the Singpass app.' },
+    { text: 'Check in as Trainer on the TMS: Trainer Check In on the class page, or scan the attendance QR and choose Trainer.' },
+    { text: 'Show the E-Attendance QR: every learner checks in on the TMS and signs digitally on their mobile phone.' },
+    { text: 'Check that every learner has both attendances: SWDA e-attendance and the TMS manual attendance.' },
+  ] },
+  { title: 'Before the assessment', when: 'Assessment session', steps: [
+    { text: 'Course Feedback: every learner completes it.', mandatory: true },
+    { text: 'TRAQOM survey: every learner completes it.', mandatory: true },
+    { text: 'Brief the learners on the assessment.' },
+  ] },
+  { title: 'Assessment grading', when: 'On Assessment Grading in the TMS', steps: [
+    { text: 'Make sure every learner has submitted all their assessments.' },
+    { text: 'Check every learner has done the Course Feedback and TRAQOM and signed their Assessment Summary Record (ASR) digitally.' },
+    { text: 'Countersign each learner\'s ASR as the trainer.' },
+    { text: 'Sign the grading digitally and mark the learner Competent.' },
+  ] },
+];
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/** Email-safe HTML: tables and inline styles only, so Gmail and Outlook draw the same flow. */
+export function renderTrainerClassRoutineHtml(stages: RoutineStage[] = TRAINER_CLASS_ROUTINE): string {
+  let n = 0;
+  const font = 'font-family:Arial,Helvetica,sans-serif;';
+  const stage = (s: RoutineStage, i: number) => {
+    const rows = s.steps.map((step) => {
+      n += 1;
+      const badge = step.mandatory
+        ? ' <span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;background:#fde8e8;color:#b42318;font-size:11px;font-weight:bold;">MANDATORY</span>'
+        : '';
+      return `<tr>
+<td width="30" valign="top" style="padding:6px 0 6px 12px;"><span style="display:inline-block;width:22px;height:22px;line-height:22px;border-radius:11px;background:#1f5f8b;color:#ffffff;text-align:center;font-size:12px;font-weight:bold;${font}">${n}</span></td>
+<td valign="top" style="padding:8px 12px 6px 8px;color:#1f2937;font-size:14px;line-height:1.4;${font}">${escapeHtml(step.text)}${badge}</td>
+</tr>`;
+    }).join('\n');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:2px solid #1f5f8b;border-radius:10px;border-collapse:separate;">
+<tr><td colspan="2" style="background:#e8f1f8;padding:8px 12px;border-radius:8px 8px 0 0;${font}"><span style="font-size:14px;font-weight:bold;color:#1f5f8b;">${i + 1}. ${escapeHtml(s.title)}</span> <span style="font-size:12px;color:#4b5563;">&nbsp;${escapeHtml(s.when)}</span></td></tr>
+${rows}
+<tr><td colspan="2" style="height:6px;line-height:6px;font-size:0;">&nbsp;</td></tr>
+</table>`;
+  };
+  const arrow = `<tr><td align="center" style="padding:4px 0;color:#1f5f8b;font-size:18px;line-height:18px;${font}">&#9660;</td></tr>`;
+  const body = stages.map((s, i) => `<tr><td>${stage(s, i)}</td></tr>`).join(`\n${arrow}\n`);
+  return (`<p style="margin:16px 0 6px 0;${font}"><strong>Your class routine, step by step</strong></p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;border-collapse:collapse;">
+${body}
+<tr><td style="padding:8px 2px 0 2px;color:#4b5563;font-size:12px;line-height:1.4;${font}">A learner is marked Competent only when every box on the grading roster is ticked: assessments submitted, Course Feedback, TRAQOM and the ASR signed by the learner and countersigned by you.</td></tr>
+</table>`).replace(/\n/g, '');
+}
+
+/**
+ * A Trainer Welcome body with the routine placeholder: the body as it is when it already has
+ * {TRAINER_CLASS_ROUTINE}, else the placeholder goes before the contact line ("Tel: …"), else at the end.
+ */
+export function withTrainerClassRoutine(body: string): string {
+  const token = `{${TRAINER_CLASS_ROUTINE_VARIABLE}}`;
+  if (!body || body.includes(token)) return body;
+  const contact = body.search(/<p[^>]*>\s*Tel\s*:/i);
+  if (contact >= 0) return `${body.slice(0, contact)}${token}\n${body.slice(contact)}`;
+  return `${body}\n${token}`;
+}

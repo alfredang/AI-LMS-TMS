@@ -17,6 +17,7 @@ import { google } from 'googleapis';
 import pool from '../db';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { renderConfirmationEmail } from './confirmationEmailTemplate';
+import { withTrainerClassRoutine } from './trainerClassRoutine';
 import { coursewareDates, renderCoursewareEmail } from '../learner/coursewareEmailTemplate';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
@@ -263,7 +264,9 @@ export async function runFundedClassEmails(
         courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
         classType: run.class_type, meetLink: run.virtual_meeting_link, ...company,
       };
-      const renderFor = (trainerName?: string | null, trainerEmail?: string | null) => renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', {
+      // The Trainer Welcome always carries the trainer's class routine (user request, 2026-12-17).
+      const trainerBody = kind === 'trainer_welcome' ? withTrainerClassRoutine(tpRow.body || '') : (tpRow.body || '');
+      const renderFor = (trainerName?: string | null, trainerEmail?: string | null) => renderConfirmationEmail(tpRow.subject || '', trainerBody, {
         ...classValues, trainerName: trainerName || 'Trainer', trainerEmail: trainerEmail || '', learnerCount: learners.length, siteUrl: tp.siteUrl,
       });
       const rendered = forTrainers

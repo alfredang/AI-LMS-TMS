@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { withAfterCourseSupport } from '../email/certificateAfterCourse';
 import type { Pool } from 'pg';
 
 import pool from '../db';
@@ -387,7 +388,10 @@ async function sendIssuedCertificate(
 
   const subject = replace(row.certificate_email_subject || 'Certificate for Completing {COURSE_NAME}', false);
   const defaultBody = `Dear {STUDENT_NAME},\n\nCongratulations on successfully completing {COURSE_NAME}.\n\nYour Certificate of Achievement is attached. You can also download it here: {CERTIFICATE_URL}\n\nBest regards,\n{COMPANY_SHORT_NAME}`;
-  const template = row.certificate_email_body || defaultBody;
+  // After your course: the TMS for the latest materials, the trainer for help, a free refresher on request (user request, 2026-12-17).
+  const template = withAfterCourseSupport(row.certificate_email_body || defaultBody, {
+    siteUrl: tp.siteUrl, enquiryEmail: row.support_email || row.company_email || '',
+  });
   const isHtml = /<[a-z][\s\S]*>/i.test(template);
   const body = replace(template, isHtml);
   const html = isHtml

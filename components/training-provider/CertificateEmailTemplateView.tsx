@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { withAfterCourseSupport } from '@lib/email/certificateAfterCourse';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
@@ -170,6 +171,7 @@ const CertificateEmailTemplateView: React.FC = () => {
     { name: '{CERTIFICATE_URL}', desc: 'Google Drive download link for the certificate' },
     { name: '{COMPANY_PHONE}', desc: 'Your company phone' },
     { name: '{COMPANY_SUPPORT_EMAIL}', desc: 'Your support email' },
+    { name: '{AFTER_COURSE_SUPPORT}', desc: 'After your course: the TMS for the latest materials, the trainer for help, a free refresher on request. Added before the sign-off when the template leaves it out' },
   ];
 
   const companyName = trainingProviderProfile?.companyName || 'Training Provider';
@@ -192,7 +194,9 @@ const CertificateEmailTemplateView: React.FC = () => {
       .replace(/\{CERTIFICATE_URL\}/g, 'https://drive.google.com/file/d/example/view');
 
   const previewSubject = replaceVars(subject);
-  const previewBody = replaceVars(body);
+  const previewBody = replaceVars(withAfterCourseSupport(body, {
+    siteUrl: typeof window !== 'undefined' ? window.location.origin : '', enquiryEmail: companySupportEmail,
+  }));
 
   return (
     <div className="space-y-6">
