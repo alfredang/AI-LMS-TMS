@@ -432,6 +432,32 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
     const ITEMS_PER_PAGE = 20;
     const totalUnassignedTrainers = Math.max(stats.totalClasses - stats.totalAssignedLocalClasses, 0);
+    // Only the latest request may set the list: dragging the days slider fires
+    // several fetches, and an older answer must not land after a newer one.
+    const fetchSeqRef = useRef(0);
+    // Upcoming window as a number of days (the slider shows 1–30; the Advanced
+    // Filters' 60 / 90 / custom windows can go further).
+    const UPCOMING_SLIDER_MAX = 30;
+    const upcomingWindowDays = (() => {
+        if (selectedUpcomingWindow !== 'custom') return parseInt(selectedUpcomingWindow, 10);
+        const parsed = parseInt(customUpcomingWindowDays, 10);
+        return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 730) : 30;
+    })();
+    const setUpcomingWindowDays = (days: number) => {
+        const n = Math.min(Math.max(Math.round(days), 1), UPCOMING_SLIDER_MAX);
+        if (n === 30) {
+            setSelectedUpcomingWindow('30');
+            setCustomUpcomingWindowDays('');
+        } else {
+            setSelectedUpcomingWindow('custom');
+            setCustomUpcomingWindowDays(String(n));
+        }
+    };
+    const upcomingWindowEndLabel = (() => {
+        const d = new Date();
+        d.setDate(d.getDate() + upcomingWindowDays);
+        return d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+    })();
     const getUpcomingThresholdDays = () => {
         if (selectedUpcomingWindow !== 'custom') return selectedUpcomingWindow;
         const parsed = parseInt(debouncedCustomUpcomingWindowDays, 10);
@@ -462,6 +488,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const fetchUpcomingClasses = async () => {
         try {
             console.log('🔄 Fetching upcoming classes...');
+            const seq = ++fetchSeqRef.current;
             setLoading(true);
             const params = new URLSearchParams({
                 page: currentPageRef.current.toString(),
@@ -499,6 +526,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
             const response = await fetch(getApiUrl(`/api/admin/upcoming-classes?${params}`));
             const result = await response.json();
+            if (seq !== fetchSeqRef.current) return; // a newer request is on its way
 
             console.log('📊 Upcoming classes API response:', result);
 
@@ -957,6 +985,53 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                         </Button>
                     </div>
                 </div>
+            )}
+
+            {/* Upcoming window slider: the KPI cards and the list both follow it */}
+            {showTitle && !includeOngoing && (
+                <Card className="p-4 mb-6">
+                    <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-6">
+                        <label htmlFor="upcoming-window-slider" className="text-sm font-medium text-on-surface whitespace-nowrap">
+                            Classes starting in the next{' '}
+                            <span className="inline-block min-w-[2.5rem] text-center px-2 py-0.5 rounded-md bg-primary text-on-primary font-bold">
+                                {upcomingWindowDays}
+                            </span>{' '}
+                            day{upcomingWindowDays === 1 ? '' : 's'}
+                        </label>
+                        <div className="flex-1 flex items-center gap-3">
+                            <span className="text-xs text-muted">1</span>
+                            <input
+                                id="upcoming-window-slider"
+                                type="range"
+                                min={1}
+                                max={UPCOMING_SLIDER_MAX}
+                                step={1}
+                                value={Math.min(upcomingWindowDays, UPCOMING_SLIDER_MAX)}
+                                onChange={(e) => setUpcomingWindowDays(Number(e.target.value))}
+                                className="flex-1 h-2 cursor-pointer accent-primary"
+                                aria-valuetext={`${upcomingWindowDays} days`}
+                                title="Show only classes starting within this many days (1–30)"
+                            />
+                            <span className="text-xs text-muted">{UPCOMING_SLIDER_MAX}</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                            {[7, 14, 21, 30].map(d => (
+                                <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setUpcomingWindowDays(d)}
+                                    className={`px-2 py-1 text-xs rounded-md border ${upcomingWindowDays === d ? 'bg-primary text-on-primary border-primary' : 'border-default text-on-surface-secondary hover:bg-surface-hover'}`}
+                                >
+                                    {d}d
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    <p className="text-xs text-muted mt-2">
+                        From tomorrow to {upcomingWindowEndLabel}.
+                        {upcomingWindowDays > UPCOMING_SLIDER_MAX && ' Set to a longer window in Advanced Filters; move the slider to return to 1–30 days.'}
+                    </p>
+                </Card>
             )}
 
             {/* KPI Stats */}
