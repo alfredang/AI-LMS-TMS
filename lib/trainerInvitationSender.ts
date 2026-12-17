@@ -3,7 +3,9 @@
  *
  * Used by three call sites:
  *   1. Admin manual "Send Invitation" (pages/api/admin/send-trainer-invitation.ts)
- *   2. Auto-escalation on decline (pages/api/public/trainer-invitation/respond.ts)
+ *   2. The event trigger (lib/trainers/trainerInvitationTrigger.ts), which also carries a
+ *      decline or a "Class at the Same Time" refusal (pages/api/public/trainer-invitation/respond.ts)
+ *      and an expired invitation on to the next trainer, while Auto Send Trainer Invitations is on
  *   3. Weekly auto-sweep for classes missing a trainer
  *      (pages/api/external/auto-send-trainer-invitations.ts)
  *
@@ -26,6 +28,7 @@ import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
 import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
 import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
 import { rankedApprovedTrainerNames } from './trainers/approvedTrainerStats';
+import { resolveClassHasTrainerSql } from './trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
   createInvitationToken,
@@ -74,6 +77,33 @@ export type TrainerInvitationSendStatus =
   | 'skipped_no_learners'
   | 'exhausted_alert_sent'
   | 'error';
+
+/**
+ * The sender's answers that mean nobody is left to invite for the class: every approved trainer was
+ * invited, declined, let the invitation expire, has no Trainer account or teaches a class at the same
+ * time (`skipped_all_invited`), or the course has no approved trainer at all
+ * (`skipped_no_approved_trainers`). Each one calls sendExhaustedListAlert (escalation E1), which
+ * checks the class and sends at most once per round.
+ */
+export const NOBODY_LEFT_TO_INVITE: ReadonlySet<TrainerInvitationSendStatus> = new Set<TrainerInvitationSendStatus>([
+  'skipped_all_invited',
+  'skipped_no_approved_trainers',
+]);
+
+/** What happened to one approved trainer of the class, for the E1 alert (pure). */
+export function approvedTrainerOutcome(t: { invitationStatus?: string | null; hasAccount: boolean; clashes: boolean }): string {
+  switch (t.invitationStatus) {
+    case 'declined': return 'invited, declined';
+    case 'expired': return 'invited, no answer within a week';
+    case 'blocked': return 'invited, answered after the class was taken';
+    case 'resent': return 'invited, invitation replaced';
+    default: break;
+  }
+  if (t.invitationStatus) return `invited (${t.invitationStatus})`;
+  if (!t.hasAccount) return 'not invited: no Trainer account with an email on the TMS';
+  if (t.clashes) return 'not invited: teaches another class at the same time';
+  return 'not invited';
+}
 
 export interface TrainerInvitationSendResult {
   status: TrainerInvitationSendStatus;
@@ -158,6 +188,10 @@ export async function sendGmail(
 /**
  * Core logic: for a given course_run, pick the next eligible trainer from the
  * approved trainers_list and send them an invitation email.
+ *
+ * Nobody is invited when the class already has a trainer on the TMS (course_run_trainer,
+ * assigned_trainer_*) or TPGateway (tpg_assigned_trainer_*): the database's Confirmed definition
+ * (resolveClassHasTrainerSql in ./trainers/trainerInvitationTriggerRule.ts).
  *
  * Trainers are skipped if they:
  *   - are already locally assigned (course_run_trainer row exists)
@@ -244,9 +278,12 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
 
   // No learners, no trainer invitation (user rule, 2026-12-09): the same learner
   // test that decides Confirmed (lib/class/confirmedClassRule.ts). Withdrawn,
-  // removed and cancelled enrolments do not count.
+  // removed and cancelled enrolments do not count. The trainer half of Confirmed is read
+  // here too: a trainer on the TMS or TPGateway, as the database counts it.
   const learnerRes = await pool.query(
-    `SELECT ${runHasLearnersSql('cr')} AS has_learners FROM course_run cr WHERE cr.id = $1`,
+    `SELECT ${runHasLearnersSql('cr')} AS has_learners,
+            ${await resolveClassHasTrainerSql(pool, 'cr')} AS has_trainer
+       FROM course_run cr WHERE cr.id = $1`,
     [courseRunUuid]
   );
   if (learnerRes.rows[0]?.has_learners !== true) {
@@ -275,14 +312,16 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
   const declinedSet = new Set<string>(declinedResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
   const pendingSet = new Set<string>(pendingResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
 
-  // If ANY trainer is already locally assigned to this course run, stop immediately.
-  // The course is covered, so we shouldn't send invitations to the next person.
-  if (localSet.size > 0) {
+  // If the class already has ANY trainer (TMS or TPGateway, the database's Confirmed
+  // definition), stop immediately: the class is covered, so nobody else is invited.
+  if (localSet.size > 0 || learnerRes.rows[0]?.has_trainer === true) {
     return {
       ...baseResult,
       status: 'skipped_already_assigned',
       courseRunUuid,
-      message: 'A trainer is already locally assigned to this course run',
+      message: localSet.size > 0
+        ? 'A trainer is already locally assigned to this course run'
+        : 'The class already has a trainer (TMS or TPGateway)',
     };
   }
 
@@ -561,20 +600,23 @@ export type ExhaustedAlertResult =
   | 'error';
 
 /**
- * Alert the trainer-assignment owners (Ms Tan + See Shiang, per config) when a
- * course run's approved-trainer list is **exhausted** — every approved trainer
- * who maps to an account has DECLINED and none accepted, with no trainer
- * assigned. The course now needs manual intervention.
+ * Escalation E1: alert the Training team (Cc Operations) when nobody is left to
+ * invite for a class with no trainer: every approved trainer was invited and none
+ * took it (declined, blocked, or no answer within a week), none of them could be
+ * invited (no Trainer account, or a class at the same time), or the course has no
+ * approved trainer at all. The class needs a person.
  *
  * Safe / idempotent by design:
- *   - Sends only when the run is genuinely exhausted (all declined, none
- *     pending/accepted, no assignment) — NOT merely "everyone currently invited".
- *   - Sends **once** per exhaustion (course_run.exhausted_alert_sent_at), and
- *     re-arms when a fresh invitation later goes out (see sender above).
- *   - No-ops when no recipients are configured (trainer_exhausted_alert_recipients).
+ *   - Sends only when no trainer is assigned and no invitation is pending or
+ *     accepted for the class.
+ *   - Sends **once per round** (course_run.exhausted_alert_sent_at), and re-arms
+ *     when a fresh invitation later goes out (see sender above) or an admin resets
+ *     the class's invitations.
+ *   - No-ops when no recipients are configured (Training team / trainer_exhausted_alert_recipients).
  *
- * Call it at every exhaustion point (decline-cascade + Mon/Thu sweep) whenever
- * the cascade returns `skipped_all_invited`; this function decides whether to act.
+ * Call it whenever the sender returns a NOBODY_LEFT_TO_INVITE status (the event
+ * trigger, the decline and clash cascade through it, the Monday sweep); this
+ * function decides whether to act.
  */
 export async function sendExhaustedListAlert(
   courseRunUuid: string,
@@ -595,12 +637,13 @@ export async function sendExhaustedListAlert(
       return { status: 'skipped_no_recipients', message: 'No Training team member (Company Setting → Teams) and no exhausted-alert recipients configured' };
     }
 
-    // Load run + course + assignment + invitation tallies in one go.
+    // Load run + course + assignment + invitation tallies in one go. has_trainer = a trainer on
+    // the TMS or TPGateway (the database's Confirmed definition): such a class needs no alert.
     const r = await pool.query(
       `SELECT cr.id, cr.course_run_id, cr.start_date, cr.end_date,
               cr.exhausted_alert_sent_at,
-              c.title AS course_title, c.course_code, c.trainers_list,
-              (SELECT COUNT(*) FROM course_run_trainer crt WHERE crt.course_run_id = cr.id) AS local_cnt,
+              c.title AS course_title, c.course_code, c.trainers_list, c.id::text AS course_id,
+              ${await resolveClassHasTrainerSql(pool, 'cr')} AS has_trainer,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id) AS inv_total,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('pending','accepted')) AS inv_open,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('declined','blocked','expired')) AS inv_declined
@@ -616,28 +659,75 @@ export async function sendExhaustedListAlert(
       return { status: 'skipped_already_alerted' };
     }
 
-    // True exhaustion: no trainer assigned, at least one invitation sent, and none of them still
-    // pending or accepted: every approved trainer declined, was blocked, or let the invitation
-    // expire unanswered (user rule, 2026-12-17: "no trainer is assigned after all the trainers invited").
+    // Nobody left: no trainer assigned and no invitation still pending or accepted (user rule,
+    // 2026-12-17: "no trainer is assigned after all the trainers invited"). The caller only asks when
+    // the sender found nobody to invite, so this also covers a class none of whose approved trainers
+    // could be invited (no Trainer account, a class at the same time) and a course with no approved
+    // trainer: those classes used to wait without anyone being told.
     const exhausted =
-      Number(run.local_cnt) === 0 &&
-      Number(run.inv_total) > 0 &&
+      run.has_trainer !== true &&
       Number(run.inv_open) === 0;
     if (!exhausted) return { status: 'skipped_not_exhausted' };
 
+    // What happened to each approved trainer, in the order they are invited.
+    const approved = await rankedApprovedTrainerNames(run.course_id, run.trainers_list).catch(() => splitTrainerList(run.trainers_list));
+    const invRes = await pool.query(
+      `SELECT DISTINCT ON (LOWER(BTRIM(trainer_name))) trainer_name, status
+         FROM trainer_invitation WHERE course_run_id = $1 AND status <> 'reset'
+        ORDER BY LOWER(BTRIM(trainer_name)), COALESCE(responded_at, updated_at, created_at) DESC NULLS LAST`,
+      [courseRunUuid]
+    ).catch(() => ({ rows: [] as any[] }));
+    const invitationOf = new Map<string, string>(invRes.rows.map((r: any) => [normalizeTrainerName(r.trainer_name), String(r.status)]));
+    const accRes = approved.length
+      ? await pool.query(
+          `SELECT DISTINCT ON (LOWER(au.full_name)) au.id, au.full_name,
+                  COALESCE(NULLIF(au.email, ''), NULLIF(au.secondary_email, '')) AS email
+             FROM app_user au JOIN user_role_map urm ON urm.user_id = au.id
+            WHERE urm.role = 'Trainer' AND LOWER(au.full_name) = ANY ($1::text[])
+            ORDER BY LOWER(au.full_name), au.created_at ASC`,
+          [approved.map((n) => n.toLowerCase())]
+        ).catch(() => ({ rows: [] as any[] }))
+      : { rows: [] as any[] };
+    const accountOf = new Map<string, { id: string; email: string }>(
+      accRes.rows.filter((r: any) => r.email).map((r: any) => [normalizeTrainerName(r.full_name), { id: r.id, email: r.email }])
+    );
+    const outcomes: Array<{ name: string; invited: boolean; text: string }> = [];
+    for (const name of approved) {
+      const key = normalizeTrainerName(name);
+      if (!key) continue;
+      const invitationStatus = invitationOf.get(key) || null;
+      const account = accountOf.get(key);
+      const clashes = !invitationStatus && account
+        ? (await findTrainerClashes(courseRunUuid, { id: account.id, email: account.email }).catch(() => [])).length > 0
+        : false;
+      outcomes.push({ name, invited: !!invitationStatus, text: approvedTrainerOutcome({ invitationStatus, hasAccount: !!account, clashes }) });
+    }
+    const invitedCount = outcomes.filter((o) => o.invited).length;
+
     const fmt = (v: any) => formatDateLabel(v);
-    const subject = `⚠ Trainer needed — invite list exhausted: ${run.course_title} (${run.course_run_id})`;
-    const declinedList = splitTrainerList(run.trainers_list).map((n) => `&bull; ${n}`).join('<br/>');
+    const subject = approved.length === 0
+      ? `⚠ Trainer needed — no approved trainer to invite: ${run.course_title} (${run.course_run_id})`
+      : invitedCount === 0
+      ? `⚠ Trainer needed — no approved trainer could be invited: ${run.course_title} (${run.course_run_id})`
+      : `⚠ Trainer needed — invite list exhausted: ${run.course_title} (${run.course_run_id})`;
+    const why = approved.length === 0
+      ? 'this course has no approved trainers, so the automatic invitations had no one to invite'
+      : invitedCount === 0
+      ? 'none of the course\'s approved trainers could be invited (no Trainer account with an email on the TMS, or a class at the same time)'
+      : invitedCount === outcomes.length
+      ? 'every approved trainer for this course run was invited and none took the class (declined, or no answer within a week)'
+      : `${invitedCount} of the ${outcomes.length} approved trainers were invited and none took the class; the others could not be invited`;
+    const declinedList = outcomes.map((o) => `&bull; ${o.name}: ${o.text}`).join('<br/>');
     const htmlBody = `
 <div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.6;">
-  <p><strong>Action needed:</strong> every approved trainer for this course run was invited and none took the class (declined, or no answer within a week), so no trainer is assigned. The automatic invitations have no one left to invite.</p>
+  <p><strong>Action needed:</strong> ${why}, so no trainer is assigned. The automatic invitations have no one left to invite.</p>
   <table style="border-collapse:collapse;margin:12px 0;">
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course</td><td style="padding:2px 0;"><strong>${run.course_title}</strong></td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course code</td><td style="padding:2px 0;">${run.course_code || 'N/A'}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course run ID</td><td style="padding:2px 0;">${run.course_run_id || 'N/A'}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Dates</td><td style="padding:2px 0;">${fmt(run.start_date)} &rarr; ${fmt(run.end_date)}</td></tr>
   </table>
-  <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers (all invited):</p>
+  <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers, in invitation order:</p>
   <p style="margin:0 0 12px;">${declinedList || '<em>none configured</em>'}</p>
   <p><strong>Next step:</strong> add or reorder approved trainers for this course, assign a trainer manually, or reschedule/cancel the run.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:12px;margin-top:20px;">

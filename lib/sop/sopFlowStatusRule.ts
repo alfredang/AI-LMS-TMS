@@ -22,20 +22,25 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],
-  'lesson-delivery': ['sync_ssg_attendance_live', 'attendance_tally_followup', 'auto_sync_attendance', 'sync_attendance_sheets',
+  // auto_create_trainer_folders (2 PM): the class's Assessment Records folder on its first day.
+  'lesson-delivery': ['auto_create_trainer_folders', 'sync_ssg_attendance_live', 'attendance_tally_followup', 'auto_sync_attendance', 'sync_attendance_sheets',
     'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'auto_create_certificates'],
   // Trainer Assignment Agentic Flow (its two triggers and what follows) and its subflow (user rule, 2026-12-17).
-  'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
+  // sync_trainer_to_tpg (3 AM): pushes each class's TMS trainer to TPGateway.
+  'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder', 'sync_trainer_to_tpg'],
   'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'expire_trainer_invitations'],
   // Trainer Ranking Subflow: a rule the invitation uses, no job of its own (user rule, 2026-12-17).
   'trainer-ranking-subflow': [],
+  // Class Evaluation Subflow, called by Delivery and Assessment (user request, 2026-12-18).
+  'class-evaluation': ['auto_send_class_evaluation'],
   certificate: ['auto_create_certificates'],
-  // Proforma Invoice Subflow: the Personal form and each new enrolment start it, so it is Active with no job
-  // (user rule, 2026-12-18: "make it active"). The 4 AM sweep stays an optional Scheduler job, off: it has no
-  // date limit and would make a QuickBooks Estimate for every old enrolment without a proforma.
+  // Proforma Invoice Subflow: the SkillsFuture Credit step of the Personal form is its only trigger, so it is
+  // Active with no job (user rule, 2026-12-18: "make it active").
   'proforma-invoice': [],
   'support-ticketing': [], 'ssg-process-steps': [],
-  'personal-invoice': [], 'company-invoice': [], receipt: [], 'billing-history': [],
+  // Invoice Creation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
+  // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
+  'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
   // Trainer Payroll: payouts are made when Payroll opens the Payout List, no job.
   payroll: [],
 };
@@ -69,6 +74,14 @@ const ms = (v?: string | Date | null): number | null => {
 };
 const jobName = (j: SopFlowJob) => `"${j.name || j.id}"`;
 
+/**
+ * A run that finished but left some items at a decision point (the Direct Application run records
+ * "error: Direct application automation: N issue(s); see …"). The run itself finished and each
+ * stopped application has its own escalation email, so the workflow is Active, as the Direct
+ * Application chart's own rule says (`completed_with_errors` in directApplicationFlowStatusRule.ts).
+ */
+export const SOP_FINISHED_WITH_ITEM_ISSUES = /:\s*\d+ issue\(s\); see /i;
+
 export function sopFlowStatus(input: { workflowId: string; jobs: SopFlowJob[]; runtimeEnabled: boolean; now?: Date }): SopFlowStatus {
   const now = (input.now ?? new Date()).getTime();
   const wanted = SOP_FLOW_JOBS[input.workflowId] ?? [];
@@ -91,7 +104,7 @@ export function sopFlowStatus(input: { workflowId: string; jobs: SopFlowJob[]; r
     return !!started && started > (ms(j.last_run_at) ?? 0) && now - started > SOP_FLOW_HUNG_MINUTES * 60_000;
   });
   if (hung) return make('stopped', 'job_hung', `The job ${jobName(hung)} started more than ${SOP_FLOW_HUNG_MINUTES} minutes ago and has not finished.`, hung.id);
-  const failed = on.find((j) => /^(error|failed)/i.test(String(j.last_status ?? '')));
+  const failed = on.find((j) => /^(error|failed)/i.test(String(j.last_status ?? '')) && !SOP_FINISHED_WITH_ITEM_ISSUES.test(String(j.last_status)));
   if (failed) {
     const why = String(failed.last_status).replace(/^(error|failed)\s*:?\s*/i, '').slice(0, 250);
     return make('stopped', 'job_failed', `The job ${jobName(failed)} failed on its last run${why ? `: ${why}` : '.'}`, failed.id);

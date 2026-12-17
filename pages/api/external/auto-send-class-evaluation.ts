@@ -22,7 +22,8 @@ if (g.__classEvaluationEmailRunning === undefined) g.__classEvaluationEmailRunni
 /**
  * External API — Auto Send Class Evaluation to Trainers
  *
- * SCHEDULE: Run daily at 6:30 PM SGT.
+ * SCHEDULE: Run daily at 9 PM SGT (6:30 PM until 2026-12-18, when feedback sent after the class
+ *   ended, e.g. run 1362589 at 7:29 PM, missed the run; user request: "send at later time").
  *
  * PURPOSE:
  *   Compiles the learner feedback (Course Feedback form responses) for every
@@ -46,7 +47,7 @@ if (g.__classEvaluationEmailRunning === undefined) g.__classEvaluationEmailRunni
  *   trainer_emailed_at is stamped, so tomorrow's run only picks up new
  *   responses. Only classes that ended today are emailed (user rule
  *   2026-11-28): a class that ended on an earlier day is never emailed,
- *   including feedback that arrives after its 6:30 PM run.
+ *   including feedback that arrives after its 9 PM run.
  *
  * RECIPIENTS (user rule 2026-11-27): To = the class trainer(s); Cc = this
  *   task's CC list (scheduler_config.alert_recipients, edited in Scheduler),

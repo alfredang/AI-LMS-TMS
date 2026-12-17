@@ -28,7 +28,8 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
  * (3 days after the invitation, daily 10 AM), lib/trainers/expireTrainerInvitations.ts (no answer in a week, daily 9:30 AM),
  * pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
- * lib/trainers/trainerInvitationTriggerRule.ts and database/migrations/confirmed_class_needs_trainer.sql.
+ * lib/trainers/trainerInvitationTriggerRule.ts, database/migrations/confirmed_class_needs_trainer.sql and
+ * database/migrations/default_trainer_is_invited.sql.
  * Change the chart with the code.
  */
 
@@ -44,7 +45,8 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
   { id: 'event', kind: 'trigger', system: 'TMS', badge: 'Event trigger', title: 'A learner joins a class with no confirmed trainer', lines: [
     'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer',
     'A learner is added to an existing class on the Admin Calendar that has no confirmed trainer: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
-    'Invited at once: no waiting for Monday',
+    'Invited at once, while Auto Send Trainer Invitations is switched on: no waiting for Monday',
+    'No confirmed trainer means no trainer on the TMS and none on TPGateway (the database\'s course_run_has_trainer, as on the Admin Calendar)',
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
     'First, an invitation unanswered for a week expires (the daily 9:30 AM job does this every day too)',
@@ -67,9 +69,9 @@ const SUBFLOW: TaNode[] = [
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
     side: { label: 'No', title: '', lines: [] },
     escalation: {
-      no: 'E1', title: 'Every approved trainer was invited and none took the class (declined, or no answer)',
+      no: 'E1', title: 'Nobody left to invite: every approved trainer was invited and none took the class (declined, or no answer), none could be invited (no Trainer account, a class at the same time), or the course has no approved trainer',
       action: 'Add or reorder approved trainers on the course, assign a trainer by hand, or reschedule or cancel the class',
-      mail: 'To the Training team (Company Setting → Teams) and the saved exhausted-alert recipients, Cc the Operations team; once per class. The Mon–Fri 9:30 AM trainer reminder also lists the class until it has a trainer',
+      mail: 'To the Training team (Company Setting → Teams) and the saved exhausted-alert recipients, Cc the Operations team; once per round (again only after a new invitation goes out or the invitations are reset). It lists each approved trainer and what happened. The Mon–Fri 9:30 AM trainer reminder also lists the class until it has a trainer',
     } },
   { id: 'invite', kind: 'email', system: 'Email', title: 'Invitation emailed to the trainer', lines: [
     'Template: Trainer Invitation Email, with Accept and Decline buttons; Cc the template\'s CC',
@@ -83,9 +85,9 @@ const SUBFLOW: TaNode[] = [
     'The next approved trainer is invited at once (job Expire Unanswered Trainer Invitations, daily 9:30 AM)',
   ] } },
   { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next trainer at once', lines: [
-    'Template: Trainer Decline Email to the trainer',
-    'The next approved trainer is invited at once, not waiting for Monday',
-    'A trainer already on another class at that time is declined for them ("Class at the Same Time")',
+    'Declined: the Trainer Decline Email template goes to the trainer',
+    'A trainer who accepts but already teaches another class at that time is declined for them ("Class at the Same Time"): no email, the page tells them why',
+    'Either way the next approved trainer is invited at once, not waiting for Monday, while Auto Send Trainer Invitations is switched on (the same checks as Ready to invite?)',
   ] } },
   { id: 'assign', kind: 'process', system: 'TMS', title: 'Trainer assigned to the class', lines: [
     'Template: Trainer Accept Email to the trainer',
@@ -103,13 +105,15 @@ const TAIL: TaNode[] = [
     'The trainer\'s TMS account on the class: My Classes and the Trainer Calendar',
     'The trainer\'s email is added to every class day on Google Calendar with no Google notice, and they co-host the class\'s Google Meet',
   ] },
-  { id: 'late', kind: 'decision', system: 'TMS', title: 'Joined within 3 days of the class?', down: 'Yes', side: { label: 'No', title: 'The daily 10 AM jobs send the emails', lines: [
-    '7 days before: Trainer Class Confirmation; 3 days before: Trainer Welcome to TIA TMS',
-    'Learners get the Welcome to TIA TMS 3 days before, trainer or not',
+  { id: 'late', kind: 'decision', system: 'TMS', title: 'Joined within 3 days of the class?', down: 'Yes', side: { label: 'No', title: 'The daily jobs send the emails', lines: [
+    '7 days before: Trainer Class Confirmation (10 AM); 3 days before: Trainer Welcome to TIA TMS (7 AM and 10 AM)',
+    'Learners get the Welcome to TIA TMS 3 days before (7 AM and 10 AM), trainer or not',
   ] } },
   { id: 'catchup', kind: 'email', system: 'Email', title: 'Late catch-up: Welcome to TIA TMS at once', lines: [
+    'Sent when the trainer is first set up on the class by Set Up Trainers on Confirmed Classes (setup_class_trainers, a tenant opt-in switch), right after the accept or at its hourly run',
+    'Funded (TGS) Confirmed classes only, and only while the Welcome to TIA TMS jobs are switched on',
     'Up to 9 AM on the first class day; after that the class is under way and nothing is sent',
-    'Trainer Welcome to TIA TMS to the new trainer, Cc the template\'s CC',
+    'Trainer Welcome to TIA TMS to the new trainer, Cc the template\'s CC and the Operations team',
     'Welcome to TIA TMS again to every learner ("Updated: ..."), once per class, learners in Bcc',
   ] },
   { id: 'done', kind: 'end', system: 'TMS', title: 'Trainer confirmed', lines: [
@@ -310,7 +314,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
-                    <li>3. Declined: the next trainer at once</li>
+                    <li>3. Declined, or a class at the same time: the next trainer at once</li>
                     <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
                     <li>6. Joined within 3 days of the class: Welcome to TIA TMS to the trainer and again to the learners at once, until 9 AM on day one</li>

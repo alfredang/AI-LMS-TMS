@@ -1,8 +1,8 @@
 import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
-import { sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun } from '../trainerInvitationSender';
+import { NOBODY_LEFT_TO_INVITE, sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun } from '../trainerInvitationSender';
 import { ensureCourseDefaultTrainerSchema } from './courseDefaultTrainer';
-import { inviteDecision, pendingInvitationSql, TRAINER_INVITATION_TASK_ID, type InviteDecision } from './trainerInvitationTriggerRule';
+import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINER_INVITATION_TASK_ID, type InviteDecision } from './trainerInvitationTriggerRule';
 
 /**
  * The EVENT trigger of the Trainer Assignment Agentic Flow (user rule, 2026-12-17): "once a new class
@@ -15,8 +15,12 @@ import { inviteDecision, pendingInvitationSql, TRAINER_INVITATION_TASK_ID, type 
  * enrolment, an SSG enrolment made on TMS or found on TPGateway, a learner moved to another class.
  * A new class gets its invitation with its first learner (no learners, no trainer), and the first
  * invitation goes to the course's default trainer, who accepts or declines like every trainer. Runs only while
- * the Auto Send Trainer Invitations job is switched on (tenant opt-in), never throws, and sends the
- * Training team alert when every approved trainer was already invited.
+ * the Auto Send Trainer Invitations job is switched on (tenant opt-in), and sends the Training team
+ * alert (E1, once per round) when nobody is left to invite: every approved trainer already invited,
+ * none who could be invited (no Trainer account, a class at the same time), or no approved trainer.
+ * A decline and a "Class at the Same Time" refusal (pages/api/public/trainer-invitation/respond.ts)
+ * and an expired invitation (./expireTrainerInvitations.ts) invite the next trainer through here, so
+ * they pass the same checks.
  *
  * `runRef` is the course_run UUID or the SSG course run ID.
  */
@@ -26,12 +30,14 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   if (!on) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
   // The default trainer is invited, never assigned without asking: make sure the database agrees.
   await ensureCourseDefaultTrainerSchema().catch((e) => console.warn('[trainerInvitationTrigger] default-trainer schema:', e instanceof Error ? e.message : e));
+  // A trainer on the TMS or TPGateway, the database's Confirmed definition (classHasTrainerSql).
+  const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'cr');
   const row = (await pool.query(
     `SELECT cr.course_run_id,
             (COALESCE(cr.is_deleted, false) OR cr.class_status = 'Cancelled') AS cancelled,
             (cr.end_date IS NOT NULL AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS ended,
             ${runHasLearnersSql('cr')} AS has_learners,
-            EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id) AS has_trainer,
+            ${hasTrainerSql} AS has_trainer,
             ${pendingInvitationSql('cr')} AS pending,
             COALESCE(cr.invitation_paused, false) AS paused, cr.id::text AS uuid
        FROM course_run cr WHERE cr.id::text = $1 OR cr.course_run_id = $1
@@ -45,7 +51,7 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   const runUuid: string = row.uuid;
   const result = await sendNextTrainerInvitationForCourseRun({ courseRunUuid: runUuid });
   console.log(`[trainerInvitationTrigger] ${why}: run=${row.course_run_id} ${result.status}${result.trainerName ? ` (${result.trainerName})` : ''}`);
-  if (result.status !== 'skipped_all_invited') return { decision, status: result.status };
+  if (!NOBODY_LEFT_TO_INVITE.has(result.status)) return { decision, status: result.status };
   const alert = await sendExhaustedListAlert(runUuid);
   return { decision, status: result.status, alert: alert.status };
 }

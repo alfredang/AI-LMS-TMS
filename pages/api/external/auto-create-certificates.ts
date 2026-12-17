@@ -84,6 +84,182 @@ async function logResult(
     ]);
 }
 
+/**
+ * The classes and attendance sessions of one certificate run ($1 = the class end date, NULL = today
+ * SGT): funded TGS classes ending that day, not Cancelled, not deleted, and the sessions where
+ * attendance was taken (a session nobody was marked on does not count against anyone).
+ */
+const CERTIFICATE_RUNS_CTE = `
+            runs AS (
+                SELECT cr.id, cr.course_run_id, c.title AS course_title,
+                       COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code
+                  FROM course_run cr
+                  JOIN course c ON c.id = cr.course_id
+                 WHERE cr.end_date = COALESCE($1::date, (NOW() AT TIME ZONE 'Asia/Singapore')::date)
+                   AND COALESCE(NULLIF(c.new_course_code, ''), c.course_code) LIKE 'TGS-%'
+                   AND COALESCE(cr.class_status::text, '') NOT ILIKE 'cancelled'
+                   AND cr.is_deleted IS NOT TRUE
+            ),
+            taken AS (
+                SELECT cs.id, cs.course_run_id
+                  FROM course_session cs
+                  JOIN runs r ON r.id = cs.course_run_id
+                 WHERE cs.deleted IS NOT TRUE
+                   AND EXISTS (SELECT 1 FROM course_attendance ca WHERE ca.session_id = cs.id)
+            )`;
+
+/** Two upper-cased, trimmed NRICs are the same person: equal, or (one masked) same first letter and last four. */
+function nricMatchSql(a: string, b: string): string {
+    return `(${a} IS NOT NULL AND ${b} IS NOT NULL AND (${a} = ${b}
+        OR ((${a} LIKE '%*%' OR ${a} ~* '^[A-Z]X' OR ${b} LIKE '%*%' OR ${b} ~* '^[A-Z]X')
+            AND LEFT(${a}, 1) = LEFT(${b}, 1) AND RIGHT(${a}, 4) = RIGHT(${b}, 4))))`;
+}
+
+/**
+ * Class members of the certificate run's classes who have NO `enrollment` row for the class.
+ * A learner joins a class through any of three sources (lib/enrolment/classMembership.ts):
+ * self-registration, digital attendance or an SWDA (TPGateway) enrolment. `classMemberSql` reads
+ * the `enrollment` row those sources normally create, and the certificate (issueCertificate) is
+ * made on and stored in that row, so a member known only from an SSG enrolment record, a
+ * self-registration request or a present mark cannot be issued one here. The job does not create
+ * accounts or enrolments (that is the learner import and check-in's work, with their own emails),
+ * so these members are reported in auto_create_certificates_log as skipped, with the reason and
+ * their attendance, rather than missed in silence. One row per person (by TMS account, else NRIC,
+ * else email); a person with any `enrollment` row on the class, whatever its status, is not here
+ * (a member was processed above; Admin Removed / Withdrawn was a staff decision). The class's
+ * trainers, and present marks on any trainer's NRIC, are left out. Needs ensureClassMembershipTables() first.
+ */
+const CLASS_MEMBERS_WITHOUT_ENROLMENT_SQL = `
+            WITH ${CERTIFICATE_RUNS_CTE},
+            candidates AS (
+                -- SWDA (TPGateway) enrolment
+                SELECT r.id AS run_id, 'SSG enrolment' AS source, NULL::uuid AS user_id,
+                       NULLIF(UPPER(BTRIM(s.learner_nric)), '') AS nric,
+                       NULLIF(BTRIM(s.learner_name), '') AS name,
+                       NULLIF(LOWER(BTRIM(s.learner_email)), '') AS email
+                  FROM runs r
+                  JOIN ssg_enrolment_record s ON s.course_run_id = r.course_run_id::text
+                 WHERE LOWER(COALESCE(s.status, '')) NOT IN ('cancelled', 'withdrawn')
+                UNION ALL
+                -- self-registration: SWDA Enrolment QR form
+                SELECT r.id, 'Self-registration (SWDA form)', q.user_id,
+                       NULLIF(UPPER(BTRIM(q.nric)), ''), NULLIF(BTRIM(q.trainee_name), ''),
+                       NULLIF(LOWER(BTRIM(q.email)), '')
+                  FROM runs r
+                  JOIN enrolment_detail_request q ON q.course_run_uuid = r.id
+                 WHERE q.status <> 'dismissed'
+                UNION ALL
+                -- self-registration: sign-in help form
+                SELECT r.id, 'Self-registration (sign-in help)', NULL::uuid, NULL,
+                       NULLIF(BTRIM(h.full_name), ''), NULLIF(LOWER(BTRIM(h.email)), '')
+                  FROM runs r
+                  JOIN signin_help_request h ON h.course_run_uuid = r.id
+                 WHERE h.status <> 'dismissed'
+                UNION ALL
+                -- digital attendance: marked present in a session of the class
+                SELECT DISTINCT r.id, 'Digital attendance', ca.user_id,
+                       NULLIF(UPPER(BTRIM(ca.nric)), ''), NULLIF(BTRIM(au.full_name), ''),
+                       NULLIF(LOWER(BTRIM(au.email)), '')
+                  FROM runs r
+                  JOIN course_session cs ON cs.course_run_id = r.id AND cs.deleted IS NOT TRUE
+                  JOIN course_attendance ca ON ca.session_id = cs.id AND ca.is_present
+                  LEFT JOIN app_user au ON au.id = ca.user_id
+                 WHERE ca.user_id IS NOT NULL OR NULLIF(BTRIM(ca.nric), '') IS NOT NULL
+            ),
+            with_account AS (
+                SELECT c.*, COALESCE(c.user_id, acct.id) AS account_id
+                  FROM candidates c
+                  LEFT JOIN LATERAL (
+                      SELECT u.id FROM app_user u
+                       WHERE c.user_id IS NULL AND c.email IS NOT NULL
+                         AND (LOWER(u.email) = c.email OR LOWER(u.secondary_email) = c.email
+                              OR c.email = ANY (SELECT LOWER(BTRIM(x)) FROM unnest(COALESCE(u.additional_emails, '{}')) AS x))
+                       ORDER BY (LOWER(u.email) = c.email) DESC
+                       LIMIT 1
+                  ) acct ON true
+            ),
+            enrolled AS (
+                SELECT e.course_run_id AS run_id, e.user_id, NULLIF(UPPER(BTRIM(e.nric)), '') AS nric,
+                       ARRAY_REMOVE(ARRAY[
+                           NULLIF(LOWER(BTRIM(e.email)), ''), NULLIF(LOWER(BTRIM(au.email)), ''),
+                           NULLIF(LOWER(BTRIM(au.secondary_email)), '')
+                       ] || COALESCE(ARRAY(SELECT LOWER(BTRIM(x)) FROM unnest(au.additional_emails) AS x), '{}'), NULL) AS emails
+                  FROM enrollment e
+                  JOIN runs r ON r.id = e.course_run_id
+                  LEFT JOIN app_user au ON au.id = e.user_id
+            ),
+            trainer_links AS (
+                SELECT t.course_run_id AS run_id, t.trainer_id AS user_id, NULLIF(LOWER(BTRIM(t.trainer_email)), '') AS email
+                  FROM course_run_trainer t JOIN runs r ON r.id = t.course_run_id
+                UNION ALL
+                SELECT cr.id, cr.assigned_trainer_id, NULL
+                  FROM course_run cr JOIN runs r ON r.id = cr.id
+                UNION ALL
+                SELECT cr.id, cr.tpg_assigned_trainer_id, NULLIF(LOWER(BTRIM(cr.tpg_assigned_trainer_email)), '')
+                  FROM course_run cr JOIN runs r ON r.id = cr.id
+            ),
+            trainers AS (
+                SELECT tl.run_id, tl.user_id,
+                       COALESCE(tl.email, NULLIF(LOWER(BTRIM(au.email)), '')) AS email,
+                       NULLIF(UPPER(BTRIM(tp.nric)), '') AS nric
+                  FROM trainer_links tl
+                  LEFT JOIN app_user au ON au.id = tl.user_id
+                  LEFT JOIN trainer_profile tp ON tp.user_id = tl.user_id
+                 WHERE tl.user_id IS NOT NULL OR tl.email IS NOT NULL
+            ),
+            orphans AS (
+                SELECT w.*, COALESCE(w.account_id::text, w.nric, w.email) AS person_key
+                  FROM with_account w
+                 WHERE COALESCE(w.account_id::text, w.nric, w.email) IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM enrolled en
+                        WHERE en.run_id = w.run_id
+                          AND ((w.account_id IS NOT NULL AND en.user_id = w.account_id)
+                               OR ${nricMatchSql('en.nric', 'w.nric')}
+                               OR (w.email IS NOT NULL AND w.email = ANY (en.emails)))
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM trainers tr
+                        WHERE tr.run_id = w.run_id
+                          AND ((w.account_id IS NOT NULL AND tr.user_id = w.account_id)
+                               OR (w.email IS NOT NULL AND tr.email = w.email)
+                               OR (w.nric IS NOT NULL AND tr.nric = w.nric))
+                   )
+                   -- A present mark on a trainer's NRIC is the trainer's own SSG e-attendance, which
+                   -- older SSG syncs stored with the learners' marks: not a learner.
+                   AND NOT (w.source = 'Digital attendance' AND w.nric IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM trainer_profile tp WHERE UPPER(BTRIM(tp.nric)) = w.nric
+                   ))
+            ),
+            people AS (
+                SELECT o.run_id, o.person_key,
+                       STRING_AGG(DISTINCT o.source, ', ' ORDER BY o.source) AS sources,
+                       (ARRAY_AGG(o.account_id) FILTER (WHERE o.account_id IS NOT NULL))[1] AS account_id,
+                       (ARRAY_AGG(o.nric ORDER BY (o.nric LIKE '%*%')) FILTER (WHERE o.nric IS NOT NULL))[1] AS nric,
+                       (ARRAY_AGG(o.name ORDER BY (o.source = 'SSG enrolment') DESC) FILTER (WHERE o.name IS NOT NULL))[1] AS name,
+                       (ARRAY_AGG(o.email ORDER BY (o.source = 'SSG enrolment') DESC) FILTER (WHERE o.email IS NOT NULL))[1] AS email,
+                       ARRAY_REMOVE(ARRAY_AGG(DISTINCT o.nric), NULL) AS nrics
+                  FROM orphans o
+                 GROUP BY o.run_id, o.person_key
+            )
+            SELECT r.course_run_id, r.course_title, r.course_code,
+                   p.sources, p.account_id, p.nric, p.name, p.email,
+                   (SELECT COUNT(*) FROM taken t WHERE t.course_run_id = r.id) AS sessions_taken,
+                   (SELECT COUNT(DISTINCT ca.session_id) FROM course_attendance ca
+                     JOIN taken t ON t.id = ca.session_id AND t.course_run_id = r.id
+                    WHERE ca.is_present = true
+                      AND (UPPER(BTRIM(ca.nric)) = ANY (p.nrics)
+                           OR (p.account_id IS NOT NULL AND ca.user_id = p.account_id))) AS attended
+              FROM people p
+              JOIN runs r ON r.id = p.run_id
+             ORDER BY r.course_run_id, p.name`;
+
+/** Attendance share, the same sum for an enrolled learner and a member with no enrolment row. */
+function attendancePercent(attended: unknown, sessionsTaken: unknown): number {
+    const sessions = Number(sessionsTaken) || 0;
+    return sessions > 0 ? Math.round((Number(attended) / sessions) * 100) : 0;
+}
+
 export async function runAutomation(targetDate?: string) {
     // ── Duplicate-run guard ────────────────────────────────────────────────
     // If another invocation is already in progress, bail out immediately.
@@ -121,23 +297,7 @@ async function _runAutomationInner(targetDate?: string) {
         // One row per class member without a certificate, with their share of the sessions where
         // attendance was taken (a session nobody was marked on does not count against anyone).
         const { rows } = await pool.query(`
-            WITH runs AS (
-                SELECT cr.id, cr.course_run_id, c.title AS course_title,
-                       COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code
-                  FROM course_run cr
-                  JOIN course c ON c.id = cr.course_id
-                 WHERE cr.end_date = COALESCE($1::date, (NOW() AT TIME ZONE 'Asia/Singapore')::date)
-                   AND COALESCE(NULLIF(c.new_course_code, ''), c.course_code) LIKE 'TGS-%'
-                   AND COALESCE(cr.class_status::text, '') NOT ILIKE 'cancelled'
-                   AND cr.is_deleted IS NOT TRUE
-            ),
-            taken AS (
-                SELECT cs.id, cs.course_run_id
-                  FROM course_session cs
-                  JOIN runs r ON r.id = cs.course_run_id
-                 WHERE cs.deleted IS NOT TRUE
-                   AND EXISTS (SELECT 1 FROM course_attendance ca WHERE ca.session_id = cs.id)
-            )
+            WITH ${CERTIFICATE_RUNS_CTE}
             SELECT r.course_run_id, r.course_title, r.course_code,
                    e.id AS enrolment_id, e.nric,
                    COALESCE(reg.ssg_name, NULLIF(BTRIM(au.full_name), ''), 'Learner') AS learner_name,
@@ -161,8 +321,7 @@ async function _runAutomationInner(targetDate?: string) {
         let totalErrors = 0;
 
         for (const learner of rows) {
-            const sessions = Number(learner.sessions_taken) || 0;
-            const percent = sessions > 0 ? Math.round((Number(learner.attended) / sessions) * 100) : 0;
+            const percent = attendancePercent(learner.attended, learner.sessions_taken);
             const context = {
                 courseRunId: learner.course_run_id,
                 courseTitle: learner.course_title,
@@ -207,8 +366,52 @@ async function _runAutomationInner(targetDate?: string) {
             }
         }
 
-        console.log(`[auto-create-certificates] Run ${runId}: ${totalGenerated} sent, ${totalSkipped} skipped, ${totalErrors} errors.`);
-        return { success: true, runId, stats: { totalGenerated, totalSkipped, totalErrors } };
+        // Class members with no TMS enrolment for the class (SSG-only, self-registered or attendance
+        // only): reported as skipped, never missed in silence. A failed check is a run error.
+        let totalNoEnrolment = 0;
+        let eligibleNoEnrolment = 0;
+        try {
+            const orphans = await pool.query(CLASS_MEMBERS_WITHOUT_ENROLMENT_SQL, [day]);
+            for (const member of orphans.rows) {
+                const percent = attendancePercent(member.attended, member.sessions_taken);
+                const why = member.account_id
+                    ? 'TMS account but no enrolment for this class'
+                    : 'no TMS account';
+                await logResult(runId, 'skipped', {
+                    courseRunId: member.course_run_id,
+                    courseTitle: member.course_title,
+                    courseCode: member.course_code,
+                    nric: member.nric || undefined,
+                    learnerName: member.name || 'Learner',
+                    learnerEmail: member.email || undefined,
+                    errorMessage: `Skipped: ${why} (class member from ${member.sources}); attendance ${percent}% (minimum ${threshold}%). `
+                        + 'Add the learner to the class on the TMS, then issue the certificate.',
+                });
+                totalNoEnrolment++;
+                totalSkipped++;
+                if (percent >= threshold) eligibleNoEnrolment++;
+            }
+        } catch (err: any) {
+            console.error('[auto-create-certificates] Class members without an enrolment could not be checked:', err);
+            await logResult(runId, 'error', { errorMessage: `Could not check for class members with no TMS enrolment: ${err.message}` });
+            totalErrors++;
+        }
+
+        console.log(`[auto-create-certificates] Run ${runId}: ${totalGenerated} sent, ${totalSkipped} skipped (${totalNoEnrolment} with no TMS enrolment), ${totalErrors} errors.`);
+        const warning = eligibleNoEnrolment > 0
+            ? `${eligibleNoEnrolment} class member(s) met the attendance minimum but have no TMS enrolment for the class, so no certificate was made. See auto_create_certificates_log run ${runId}.`
+            : undefined;
+        // A learner whose certificate or email failed fails the run (success: false + error), so the
+        // Scheduler stores last_status 'error: ...' (jobResultFailure) and the Certificate workflow shows
+        // Stopped. No classes, or no errors, is a success. The full payload is kept either way.
+        if (totalErrors > 0) {
+            return {
+                success: false, runId, stats: { totalGenerated, totalSkipped, totalErrors, totalNoEnrolment },
+                error: `${totalErrors} learner(s) failed (certificate or email); ${totalGenerated} sent, ${totalSkipped} skipped. See auto_create_certificates_log run ${runId}.`,
+                ...(warning ? { warning } : {}),
+            };
+        }
+        return { success: true, runId, stats: { totalGenerated, totalSkipped, totalErrors, totalNoEnrolment }, ...(warning ? { warning } : {}) };
     } catch (error: any) {
         console.error('[auto-create-certificates] Fatal Error:', error);
         return { success: false, message: 'Internal processing error', error: error.message };
@@ -226,7 +429,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const result = await runAutomation(date);
-    if (result.success) {
+    // A finished run (it has a runId) answers 200 with its full payload, even when some learners
+    // failed (success: false); 500 is only for a run that could not process at all.
+    if (result.success || 'runId' in result) {
         return res.status(200).json(result);
     } else {
         return res.status(500).json(result);

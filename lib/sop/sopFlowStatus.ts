@@ -12,6 +12,7 @@ import { getTrainingPartnerIdentifiers } from '@/lib/trainingPartnerIdentifiers'
 import { loadStaffTeams } from '@/lib/staffTeams/staffTeams';
 import { sopStoppedRecipients } from '@/lib/staffTeams/staffTeamRule';
 import { SOP_FLOW_JOBS, sopFlowAlertKey, sopFlowStatus, type SopFlowJob, type SopFlowStatus } from './sopFlowStatusRule';
+import { SOP_SIDEBAR_ITEMS } from './sopSidebarItems';
 
 export async function loadSopFlowStatuses(now = new Date()): Promise<Record<string, SopFlowStatus>> {
   const ids = [...new Set(Object.values(SOP_FLOW_JOBS).flat())];
@@ -96,12 +97,7 @@ export async function checkSopFlowStatuses(
 }
 
 /** Names for the alert email; the SOP page holds the same titles. */
-export const SOP_WORKFLOW_TITLES: Record<string, string> = {
-  'storefront-order': 'Website Course Registration Agentic Flow', 'class-processes': 'Pre Class Info Agentic Flow',
-  'storefront-order-personal': 'Website Registration - Personal Subflow', 'storefront-order-company': 'Website Registration - Company Subflow',
-  'enhanced-sfec': 'Enhanced SFEC Subflow',
-  'lesson-delivery': 'Delivery and Assessment Agentic Flow', 'trainer-invitation': 'Trainer Assignment Agentic Flow',
-  'trainer-assignment-subflow': 'Trainer Assignment Subflow', 'trainer-ranking-subflow': 'Trainer Ranking Subflow',
-  certificate: 'Certificate Subflow', 'proforma-invoice': 'Proforma Invoice Subflow',
-  'personal-invoice': 'Invoice Creation Subflow',
-};
+/** Every workflow's page title, from the shared sidebar list (the titles shown on the Agentic Workflows page). */
+export const SOP_WORKFLOW_TITLES: Record<string, string> = Object.fromEntries(
+  Object.values(SOP_SIDEBAR_ITEMS).flat().map((item) => [item.id, item.title]),
+);

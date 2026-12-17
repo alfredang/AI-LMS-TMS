@@ -1,8 +1,13 @@
 /**
  * Escalation checkpoints of the Website Course Registration flow (user request, 2026-12-17:
- * "add the Escalation checkpoint like the direct application workflow"). Numbered E1..E5 in the
- * order the flow reaches them (E1..E6); the flow chart, the Needs Attention Alert email and the Recent
+ * "add the Escalation checkpoint like the direct application workflow"). Numbered E1..E6 in the
+ * order the flow reaches them (E6, a class change, is found when a changed order reaches the TMS
+ * again after its form was emailed); the flow chart, the Needs Attention Alert email and the Recent
  * orders table all read them from here. Pure: no database, no email.
+ *
+ * Not every Needs attention reason is a checkpoint: an enrolment result email to Finance and
+ * Operations that could not be sent (RESULT_NOT_REPORTED_REASON) stops the order with no E-number,
+ * and a failed company invoice email is only logged on the company enrolment pipeline.
  *
  * Every checkpoint but E1 stops the order at Needs attention (order_intake.state = 'review') with
  * the reason the code wrote; the Needs Attention Alert then goes to the template's To and Cc (else
@@ -50,7 +55,7 @@ export const ORDER_ESCALATION_POINTS: Record<OrderEscalationKind, OrderEscalatio
   },
   invoice_failed: {
     no: 'E5', decision: 'Invoices made and emailed?', emailed: 'operations',
-    title: 'Enrolled, but a QuickBooks invoice or its email failed (for example a QuickBooks item that does not exist)',
+    title: 'Enrolled, but a QuickBooks invoice could not be made (for example a QuickBooks item that does not exist), a self-sponsored learner\'s invoice email failed, or the SSG grant or the SkillsFuture Credit claim ID is still missing after the wait. A failed company invoice email is only logged on the company enrolment pipeline, not escalated',
     action: 'Read the error, fix it in QuickBooks or Finance, then press Retry; an invoice is never made twice',
   },
   class_changed: {

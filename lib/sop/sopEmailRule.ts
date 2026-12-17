@@ -38,9 +38,17 @@ const classEmail = (prefix: string): Pick<SopEmailDef, 'to' | 'cc'> => ({
 
 const CERTIFICATE: SopEmailDef = {
   name: 'Congratulations and Certificate of Achievement', kind: 'email',
-  when: 'Daily at 6:30 PM, after the class: learners marked Competent who met the attendance minimum',
+  when: 'Daily at 6:30 PM, for funded classes whose last day is today: learners with a TMS enrolment on the class who met the attendance minimum (Company Settings, default 60%); assessment is not checked; a class member with no TMS enrolment is listed in the job log',
   to: { text: 'The learner (registered email)' }, cc: { column: 'certificate_email_cc' },
   note: 'One email per learner, To that learner alone, with their own certificate attached. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES,
+};
+/** The Class Evaluation Subflow's email, also listed on Delivery and Assessment, which calls it (user request, 2026-12-18). */
+const CLASS_EVALUATION: SopEmailDef = {
+  name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 9 PM, for Confirmed classes that ended today with Course Feedback',
+  to: { text: 'The class trainer(s); a class with no trainer goes to the Cc list' },
+  cc: { scheduler: 'auto_send_class_evaluation', part: 'all', orColumn: 'feedback_email_cc' },
+  note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront website as a course review',
+  configure: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients (blank = the Feedback Email CC)',
 };
 const TRAINER_REMINDER: SopEmailDef = {
   name: 'Daily trainer reminder', kind: 'alert',
@@ -59,11 +67,11 @@ const SFEC_APPLY_GUIDE: SopEmailDef = {
 
 export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'storefront-order': [
-    { name: 'SWDA enrolment form to the learner', kind: 'email', when: 'When a self-sponsored order has joined its class',
+    { name: 'SWDA enrolment form to the learner', kind: 'email', when: 'When a self-sponsored (or not yet known) order is received and its class is found; the learner joins the class only after the TPGateway enrolment and the result email',
       to: { text: 'The buyer of the order' }, cc: { template: 'swda_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
     { name: 'Company enrolment form to the company', kind: 'email', when: 'When a company-sponsored order is received',
       to: { text: 'The company contact on the order' }, cc: { template: 'company_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
-    { name: 'IBF Personal Form to the learner', kind: 'email', when: 'When a self-sponsored order for an IBF course has joined its class (in place of the SWDA form)',
+    { name: 'IBF Personal Form to the learner', kind: 'email', when: 'When a self-sponsored order for an IBF course is received and its class is found (in place of the SWDA form)',
       to: { text: 'The buyer of the order' }, cc: { template: 'ibf_form_request', field: 'cc' },
       note: 'The learner is enrolled on TPGateway for IBF-STS funding as soon as the form is in, like the SWDA form', configure: ORDER_TEMPLATES },
     { name: 'IBF Company Form to the company', kind: 'email', when: 'When a company-sponsored order for an IBF course is received (in place of the Company SWDA form)',
@@ -71,7 +79,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       note: 'The learners are enrolled for IBF-STS funding once all the supporting documents are in, like the Company SWDA form', configure: ORDER_TEMPLATES },
     { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
-      note: 'Every form (Personal and Company SWDA) goes To the Finance team and Cc the Operations team (Company Setting → Teams), beside the lists set here; a company form carries a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled only after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
+      note: 'Every form (Personal and Company SWDA) goes To the Finance team and Cc the Operations team (Company Setting → Teams), beside the lists set here; a company form carries a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled at once when the supporting documents cover every learner and the flow\'s auto-enrol switch is on, otherwise after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
     { name: 'Enrolment result to Finance', kind: 'alert', when: 'Once every learner of an order is enrolled or refused on TPGateway; again only if the result changes',
       to: { template: 'order_enrolment_result', field: 'to' }, cc: { template: 'order_enrolment_result', field: 'cc' },
       note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. A learner TPGateway refused puts the order at Needs attention, which escalates to the Operations team', configure: ORDER_TEMPLATES },
@@ -98,7 +106,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     return [
       ...pickSopEmails('storefront-order', ['Company enrolment form to the company', 'IBF Company Form to the company', 'Submitted form to staff', 'Enrolment result to Finance']),
       { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified',
-        to: { text: 'The company contact on the company form (QuickBooks invoice email)' }, cc: { column: 'ca_invoice_email_cc' },
+        to: { text: 'The company contact on the company form, sent by the TMS with the invoice PDF' }, cc: { column: 'da_invoice_email_cc' },
         note: 'Held while Company Application → Auto-send invoice email is off. A company that answered Yes to Enhanced SFEC: held until Finance records the claim, then sent once by the Enhanced SFEC Subflow at the net fee. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
       SFEC_APPLY_GUIDE,
       ...pickSopEmails('storefront-order', ['Order needs attention alert (escalation to Operations)']),
@@ -133,19 +141,14 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'ssg-process-steps': [],
   'lesson-delivery': [
     { name: 'Google Meet auto-recording is not on', kind: 'alert',
-      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically',
+      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically; sent only by the Google Calendar sync job (sync_google_calendar), which is switched off on a one-way tenant',
       to: { env: ['MEET_RECORDING_RECIPIENTS', 'FUNDING_REMINDER_RECIPIENTS'] }, configure: 'Server setting MEET_RECORDING_RECIPIENTS' },
-    TRAINER_REMINDER,
     { name: 'Attendance does not tally (trainer follow-up)', kind: 'alert',
       when: 'Daily at 11 AM, for a funded class whose sessions started today: SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day',
       to: { text: 'The class trainer(s); a class with no trainer goes to the Operations team' }, cc: { template: 'attendance_tally_followup', field: 'cc' },
       note: 'The Operations team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES },
     // Moved from Pre Class Info (user request, 2026-12-17): the last-day emails and the certificate.
-    { name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 6:30 PM, for classes that ended today',
-      to: { text: 'The class trainer(s); a class with no trainer goes to the Cc list' },
-      cc: { scheduler: 'auto_send_class_evaluation', part: 'all', orColumn: 'feedback_email_cc' },
-      note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront as a course review',
-      configure: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients (blank = the Feedback Email CC)' },
+    CLASS_EVALUATION,
     { name: 'Assessment Summary Records (trainer)', kind: 'email', when: 'Daily at 7 PM, for classes whose last day is today with a signed record',
       to: { text: 'The assessor: the class trainer(s) and whoever signed the Assessor block' },
       cc: { scheduler: 'auto_send_asr_to_assessor', part: 'all', orColumn: 'email_user' },
@@ -160,12 +163,12 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation declined', kind: 'email', when: 'When the trainer declines',
       to: { text: 'The trainer' }, cc: { column: 'trainer_decline_email_cc' }, configure: CLASS_TEMPLATES },
-    { name: 'No trainer accepted (escalation)', kind: 'alert', when: 'When every approved trainer of the course was invited and none took the class (declined or no answer); once per class',
+    { name: 'No trainer accepted (escalation)', kind: 'alert', when: 'When nobody is left to invite: every approved trainer was invited and none took the class (declined or no answer), the course has no approved trainer, or none could be invited (a clash, no Trainer account); once per round, again after a new invitation',
       to: { column: 'trainer_exhausted_alert_recipients' },
       note: 'The Training team is always added To, and the Operations team Cc (Company Setting → Teams)', configure: CLASS_TEMPLATES },
     TRAINER_REMINDER,
     { name: 'Late trainer catch-up (Welcome to TIA TMS)', kind: 'email',
-      when: 'A trainer joins a class that starts within 3 days (the welcome job\'s Days before class): at once, up to 9 AM on the first class day',
+      when: 'The Set Up Trainers job sets a trainer up on a Confirmed funded class that starts within 3 days (the welcome job\'s Days before class): at once, up to 9 AM on the first class day; the trainer part only while Trainer Welcome is on, the learner part only while Welcome to TIA TMS is on',
       ...classEmail('courseware_attendance'),
       note: 'The new trainer gets the Trainer Welcome to TIA TMS (To the trainer, Cc trainer_welcome_email_cc); the learners get the Welcome to TIA TMS again with "Updated: " before the subject, once per class, in Bcc. The Operations team is always added to the Cc.',
       configure: CLASS_TEMPLATES },
@@ -174,10 +177,13 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   get 'trainer-assignment-subflow'() {
     return pickSopEmails('trainer-invitation', ['Trainer invitation and reminder', 'Invitation accepted', 'Invitation declined', 'No trainer accepted (escalation)']);
   },
+  // Trainer Ranking Subflow: a rule the invitation uses; it sends nothing itself.
+  'trainer-ranking-subflow': [],
+  'class-evaluation': [CLASS_EVALUATION],
   certificate: [CERTIFICATE],
   'proforma-invoice': [
     { name: 'Proforma invoice email', kind: 'email', when: 'When Finance presses Send Email on Finance → Claim Management → Invoices → ProForma Invoice (never sent automatically)',
-      to: { text: 'The learner (account email, else the enrolment email), with the proforma PDF' }, cc: { column: 'proforma_invoice_email_cc' },
+      to: { text: 'The learner (account email, else the enrolment email), with a link to the proforma' }, cc: { column: 'proforma_invoice_email_cc' },
       configure: 'Training Provider → Templates → Proforma Invoice Email' },
   ],
   // A getter, like the subflows: pickSopEmails reads SOP_EMAILS, which is not there yet while this object is built.

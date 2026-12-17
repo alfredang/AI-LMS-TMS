@@ -73,3 +73,13 @@ test('Orion tool and external endpoint are published in LMS documentation', () =
   assert.match(read('components/training-provider/ApiEndpointsView.tsx'), /\/api\/external\/certificates\/issue/);
   assert.match(read('docs/orion-certificate-tool.md'), /send_learner_certificate/);
 });
+
+test('a certificate run with a failed learner fails, so the Scheduler records it (Workflow Stopped)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { jobResultFailure } = await import('../lib/scheduler/jobResultRule');
+  const src = readFileSync(new URL('../pages/api/external/auto-create-certificates.ts', import.meta.url), 'utf8');
+  assert.match(src, /if \(totalErrors > 0\) \{\s*return \{\s*success: false, runId, stats:/);
+  assert.match(src, /return \{ success: true, runId, stats: \{ totalGenerated, totalSkipped, totalErrors, totalNoEnrolment \}/);
+  assert.ok(jobResultFailure({ success: false, runId: 'r', stats: { totalErrors: 1 }, error: '1 learner(s) failed' }));
+  assert.equal(jobResultFailure({ success: true, runId: 'r', stats: { totalErrors: 0 } }), null);
+});

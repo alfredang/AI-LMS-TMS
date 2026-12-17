@@ -55,7 +55,7 @@ export default withAuth(async (req: AuthedApiRequest, res: NextApiResponse) => {
       `INSERT INTO feedback_form_response (template_id, course_run_id, user_id, learner_email, learner_name, answers)
        VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
       [tmpl?.id || null, runId, user.id, me.email, me.full_name, JSON.stringify(answers)]);
-    // The storefront review is posted by the daily 6:30 PM class-evaluation job.
+    // The storefront review is posted by the daily 9 PM class-evaluation job.
     return res.status(201).json({ success: true });
   } catch {
     return res.status(500).json({ error: 'Your feedback could not be sent. Please try again.' });

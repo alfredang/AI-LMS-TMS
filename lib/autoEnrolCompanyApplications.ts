@@ -688,6 +688,136 @@ async function createNativeEnrolment(
   }
 }
 
+/**
+ * When a company learner is put on the class in the TMS (Google Calendar guest, TMS enrolment and so
+ * the Admin Calendar, trainer invitation). A learner from a website order's Company SWDA form joins
+ * only after the TPGateway enrolment AND after the order's enrolment result has been emailed to the
+ * Finance and Operations teams (user rule, 2026-12-17; settleClassNow in orderIntakeRule.ts): until
+ * then `after_order_result`, and the order flow sets the class up (setUpCompanyOrderClass). A company
+ * application with no website order (staff upload, Excel, other sources), or whose order the flow no
+ * longer runs (cancelled or skipped, not a company form, flow switched off), is set up `now`, as before.
+ * Pure.
+ */
+export type CompanyClassSetupTiming = 'now' | 'after_order_result';
+export interface CompanyOrderLink {
+  /** The order exists, is not cancelled or skipped, and is a funded order the flow handles. */
+  live: boolean;
+  /** The order runs the company branch of the Order Enrolment flow (form_kind 'company'). */
+  companyForm: boolean;
+  /** The Order Enrolment flow is switched on (order_intake_setting). */
+  flowEnabled: boolean;
+  /** This very result (every learner's outcome) has reached Finance and Operations. */
+  resultReported: boolean;
+}
+export function companyClassSetupTiming(link: CompanyOrderLink | null): CompanyClassSetupTiming {
+  if (!link || !link.live || !link.companyForm || !link.flowEnabled) return 'now';
+  return link.resultReported ? 'now' : 'after_order_result';
+}
+
+async function companyClassTimingFor(orderIntakeId: unknown): Promise<CompanyClassSetupTiming> {
+  const id = String(orderIntakeId || '').trim();
+  if (!id) return 'now';
+  try {
+    const { companyOrderLink } = await import('./orderIntake/orderIntake');
+    return companyClassSetupTiming(await companyOrderLink(id));
+  } catch (err) {
+    // The order could not be read: wait. The order flow sets the class up after its result email.
+    console.warn('[company auto-enrol] order link read failed, class set-up waits:', err instanceof Error ? err.message : err);
+    return 'after_order_result';
+  }
+}
+
+/** One company learner onto the class: Google Calendar guest, then the TMS enrolment (which invites the trainer). */
+async function setUpCompanyLearnerClass(appId: string, row: any, run: ResolvedRun, caRecord: any,
+  enrolmentReference: string | null, options: { calendarAdded: boolean }): Promise<void> {
+  let calendarSynced = options.calendarAdded;
+  if (!options.calendarAdded) {
+    try {
+      const calendarResult = await addCaLearnerToCalendar(
+        caRecord.trainee_email,
+        run.courseRunUuid,
+        caRecord.course_title,
+        run.startDate || row.course_start_date
+      );
+
+      if (calendarResult.addedTo > 0) {
+        await updateCompanyRow(appId, { calendar_added: true });
+        calendarSynced = true;
+      }
+    } catch (err) {
+      console.warn('[company auto-enrol] calendar sync failed:', err instanceof Error ? err.message : err);
+      await appendPipelineWarning(appId, 'calendar_sync', err);
+    }
+  }
+
+  try {
+    if (enrolmentReference) {
+      await createNativeEnrolment(caRecord, { calendarSynced });
+    }
+  } catch (err) {
+    console.warn('[company auto-enrol] native enrolment failed:', err instanceof Error ? err.message : err);
+    await appendPipelineWarning(appId, 'native_enrol', err);
+  }
+}
+
+/**
+ * The deferred class set-up of a website order's company learners, called by the order flow
+ * (processOrderIntake) only once the order's enrolment result has been emailed to Finance and
+ * Operations. Every learner of the order with a TPGateway enrolment ID is put on the class. Safe to
+ * call again: a learner already on the class (Confirmed TMS enrolment with its enrolment ID) and on
+ * the Google event (calendar_added) is left alone, so no second enrolment, guest write or trainer
+ * invitation. A dry run writes nothing and says what would follow.
+ */
+export async function setUpCompanyOrderClass(orderIntakeId: string, options: { dryRun: boolean }): Promise<{
+  steps: string[]; settled: number; already: number; failed: number;
+}> {
+  const out = { steps: [] as string[], settled: 0, already: 0, failed: 0 };
+  const rows = (await pool.query(
+    `SELECT * FROM public.company_application
+      WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL
+        AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NOT NULL
+      ORDER BY created_at`, [orderIntakeId])).rows;
+  for (const row of rows) {
+    const name = row.trainee_full_name || 'Learner';
+    let run: ResolvedRun | null = null;
+    try { run = await resolveCourseRun(row); } catch (err) {
+      out.failed++;
+      out.steps.push(`${name}: not put on the class (${err instanceof Error ? err.message : String(err)})`);
+      continue;
+    }
+    if (!run) { out.failed++; out.steps.push(`${name}: not put on the class (the course run is not in the TMS)`); continue; }
+    const enrolmentReference = String(row.enrolment_id).trim();
+    const onClass = !!(await pool.query(
+      `SELECT 1 FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
+        WHERE e.course_run_id::text = $1 AND e.enrolment_status = 'Confirmed'
+          AND NULLIF(TRIM(COALESCE(e.enrolment_id, '')), '') IS NOT NULL
+          AND (LOWER(TRIM(e.email)) = LOWER(TRIM($2)) OR LOWER(u.email) = LOWER(TRIM($2)) OR LOWER(u.secondary_email) = LOWER(TRIM($2)))
+        LIMIT 1`, [run.courseRunUuid, row.trainee_email || ''])).rowCount;
+    const calendarAdded = row.calendar_added === true;
+    if (onClass && calendarAdded) { out.already++; continue; }
+    if (options.dryRun) {
+      out.steps.push(`Would put ${name} on the class${onClass ? '' : ' (TMS enrolment, trainer invitation)'}${calendarAdded ? '' : ' and its Google Calendar event'}`);
+      continue;
+    }
+    if (onClass) {
+      // Only the Google Calendar guest is missing: no TMS enrolment write, no trainer invitation.
+      try {
+        const calendarResult = await addCaLearnerToCalendar(row.trainee_email, run.courseRunUuid, run.courseTitle, run.startDate || row.course_start_date);
+        if (calendarResult.addedTo > 0) await updateCompanyRow(row.id, { calendar_added: true });
+      } catch (err) {
+        console.warn('[company auto-enrol] calendar sync failed:', err instanceof Error ? err.message : err);
+        await appendPipelineWarning(row.id, 'calendar_sync', err);
+      }
+    } else {
+      await setUpCompanyLearnerClass(row.id, row, run, buildCompanyApplicationRecord(row, run, enrolmentReference), enrolmentReference, { calendarAdded });
+    }
+    out.settled++;
+    out.steps.push(`${name}: on the class (TMS enrolment and Google Calendar)`);
+  }
+  if (out.already) out.steps.push(`${out.already} company learner(s) already on the class`);
+  return out;
+}
+
 export async function processCompanyApplication(
   appId: string,
   sharedCtx?: SSGContext
@@ -1034,31 +1164,15 @@ export async function processCompanyApplication(
     }
   }
 
-  let calendarSynced = false;
-  try {
-    const calendarResult = await addCaLearnerToCalendar(
-      caRecord.trainee_email,
-      run.courseRunUuid,
-      caRecord.course_title,
-      run.startDate || row.course_start_date
-    );
-
-    if (calendarResult.addedTo > 0) {
-      await updateCompanyRow(appId, { calendar_added: true });
-      calendarSynced = true;
-    }
-  } catch (err) {
-    console.warn('[company auto-enrol] calendar sync failed:', err instanceof Error ? err.message : err);
-    await appendPipelineWarning(appId, 'calendar_sync', err);
-  }
-
-  try {
-    if (enrolmentReference) {
-      await createNativeEnrolment(caRecord, { calendarSynced });
-    }
-  } catch (err) {
-    console.warn('[company auto-enrol] native enrolment failed:', err instanceof Error ? err.message : err);
-    await appendPipelineWarning(appId, 'native_enrol', err);
+  // The class in the TMS: Google Calendar guest, TMS enrolment (so the Admin Calendar) and, through
+  // it, the trainer invitation. A learner from a website order's Company form waits until the order's
+  // enrolment result has been emailed to Finance and Operations (user rule, 2026-12-17); the order
+  // flow then sets the class up (setUpCompanyOrderClass). Every other company application: now, as before.
+  const timing = row.order_intake_id ? await companyClassTimingFor(row.order_intake_id) : 'now';
+  if (timing === 'now') {
+    await setUpCompanyLearnerClass(appId, row, run, caRecord, enrolmentReference, { calendarAdded: false });
+  } else if (enrolmentReference) {
+    console.log(`[company auto-enrol] ${appId}: class set-up waits for the website order's enrolment result email`);
   }
 
   // auto_enrol_status stays 'pending' here. bulkProcessCompanyApplications

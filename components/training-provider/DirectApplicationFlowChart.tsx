@@ -44,6 +44,7 @@ const FLOW: FlowNode[] = [
     'Every day at 9:00 · 12:00 · 15:00 · 18:00 SGT',
     'Reads TPGateway changes since the last pull (1-day overlap), classes from tomorrow on',
     'Weekly 180-day recovery scan after the 6 PM pull',
+    'Sync now (Retrieve Direct Application) runs the pull, the cancellation check and the enrolment only; the SWDA forms, the claim-ID sync, the invoice emails and the escalation run only after the scheduled runs',
   ] },
   { kind: 'decision', system: 'TMS', title: 'TPGateway read?', escalate: 'fetch_failed' },
   { kind: 'process', system: 'TMS', title: 'Save the application', lines: [
@@ -54,7 +55,7 @@ const FLOW: FlowNode[] = [
   ] },
   { kind: 'decision', system: 'TMS', title: 'Saved?', escalate: 'import_failed' },
   { kind: 'process', system: 'TMS', title: 'Check for cancellations', lines: [
-    'Every saved application is compared with its status on TPGateway',
+    'Every saved application for a class from tomorrow on is compared with its status on TPGateway',
     'A cancellation made on TPGateway is followed in the TMS; no second cancel request is sent',
   ] },
   { kind: 'decision', system: 'TPGateway', title: 'Cancelled on TPGateway?', side: {
@@ -69,7 +70,7 @@ const FLOW: FlowNode[] = [
   } },
   { kind: 'process', system: 'TMS', title: 'Check the learner details', lines: [
     'Applications still Confirmed carry on',
-    'Everything TPGateway needs to enrol the learner is checked: NRIC / FIN / ID and its type, date of birth, full name, email address, contact number',
+    'What TPGateway\'s enrolment request needs from the learner is checked: NRIC / FIN / ID, full name and email address (each one missing stops it), and date of birth (missing does not stop it)',
     'No NRIC / ID, name or email: the enrolment cannot be sent, so the application waits here',
     'No date of birth: the enrolment is tried, and if SSG refuses it the application comes back here',
     'Nationality is asked on the SWDA form and kept with the learner; TPGateway\'s enrolment request does not take it',
@@ -84,7 +85,7 @@ const FLOW: FlowNode[] = [
       'On submit the missing details (NRIC, date of birth, contact number) are saved on the application and the flow carries on from Auto-enrol on SSG',
       'Switch and wording: Training Provider → Order Enrolment Emails',
     ],
-    then: 'Form not filled in, no learner email, or the switch is off',
+    then: 'Form not filled in after the reminder, no learner email, class not in the TMS (the import from TPGateway failed), class already started, or the switch is off',
   } },
   { kind: 'process', system: 'SSG', title: 'Auto-enrol on SSG', lines: [
     'SSG enrolment API, retried while SSG catches up with the confirmation',
@@ -92,7 +93,7 @@ const FLOW: FlowNode[] = [
     'Enrolment ID (ENR-…) saved, grant looked up',
   ] },
   { kind: 'process', system: 'TMS', title: '✉ Enrolment result emailed to Finance to check', lines: [
-    'Always, enrolled or refused: as soon as SSG has answered',
+    'Sent when this application\'s run has finished (after the steps below), once for each new result: enrolled (with the ENR- ID), refused by SSG (with the reason), or not enrolled because learner details are missing (SSG was not asked; the learner gets the SWDA form)',
     'Template: Enrolment Result to Finance (Order Enrolment Emails → Direct Application flow)',
     'To the Finance team (while the template has no To), Cc the Operations team; the same result is never emailed twice',
   ] },
@@ -119,16 +120,17 @@ const FLOW: FlowNode[] = [
   { kind: 'process', system: 'Admin Calendar', title: 'Learner on the Admin Calendar class', lines: [
     'The SSG enrolment is recorded and the learner\'s email is registered on the class with that course run ID',
     'A class that already exists gets the new learner: never a second class for the same run',
+    'Class not in the TMS (No above): the flow does not stop; the admin is alerted and the invoices are still made',
     'The class shows on the Admin Calendar: green with a trainer, orange without (daily trainer reminder)',
   ] },
   { kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', side: {
     label: 'Yes', title: 'No invitation is sent', lines: [
-      'The class already has a confirmed trainer, or an invitation is waiting for an answer',
+      'The class already has a trainer on it (any trainer on the TMS class), or an invitation is waiting for an answer',
       'The flow carries on with the Google event',
     ] } },
   { kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
-    'Starts at once, for a new class or an existing class with no confirmed trainer',
-    'The course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order (starred, default, score)',
+    'Starts at once, only while Scheduler → Auto Send Trainer Invitations is switched on (off: no invitation is sent), for a class with learners and no trainer on it',
+    'The course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order: the course\'s default trainer first, then up to 3 starred trainers, then the highest average score',
     'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
     'Also every Monday 10 AM for classes in the next 3 weeks; an unanswered invitation gets a reminder',
   ] },
@@ -150,6 +152,8 @@ const FLOW: FlowNode[] = [
     'The SkillsFuture Credit claim amount, only when the learner uses SFC: billed to WSG, numbered SFC-<application ID>',
     'The net fee after the WSQ subsidy and the SFC claim, plus GST: the learner\'s tax invoice, numbered TC<yy>-<mmdd>-<last 6 of the enrolment ID>, made first; the other two carry its number as PO#',
     'PDFs to Google Drive, row in Billing History',
+    'Made even when the learner is not on the Google event (No above): that alerts the admin and does not stop the flow',
+    'A failed invoice step is escalated and not retried by the scheduled runs (they pick up only applications not yet enrolled): make the invoice with Generate Invoice or the manual Direct Application invoice run',
   ] },
   { kind: 'decision', system: 'QuickBooks', title: 'Invoices done?', escalate: 'later_step_failed' },
   { kind: 'process', system: 'TMS', title: 'Check the IDs before emailing', lines: [
@@ -165,7 +169,7 @@ const FLOW: FlowNode[] = [
       'When the claim ID arrives it is added to the learner invoice in QuickBooks, and the emails below go out at that run',
       'Nobody is emailed an incomplete invoice',
     ],
-    then: 'No claim ID 3 days after the application was saved',
+    then: 'No claim ID 3 days after the application was saved (escalated only while the invoice email switch is on)',
   } },
   { kind: 'process', system: 'TMS', title: 'Email the final invoice', lines: [
     '✉ To the learner: the final QuickBooks invoice, after the SSG subsidy and SkillsFuture Credit, attached as a PDF',
@@ -239,7 +243,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
     return () => clearInterval(timer);
   }, [playing]);
 
-  // Escalation points numbered E1..E8 in the order the flow reaches them.
+  // Escalation points numbered E1..E9 in the order the flow reaches them.
   const escalationKinds = FLOW.map((n) => n.escalate ?? n.side?.escalate).filter((k): k is DaEscalationKind => !!k);
   const escalationNo = (kind: DaEscalationKind) => `E${escalationKinds.indexOf(kind) + 1}`;
   const escalationCount = escalationKinds.length;
@@ -302,7 +306,8 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
               After every scheduled run (9 AM, noon, 3 PM, 6 PM), one alert email lists every item that stopped at an
               escalation point and what to do. Each open item is sent at most once a day; no email when nothing needs an admin.
               The flow itself is checked every hour: when it is Stopped (last run failed, TPGateway not read, a run hung, or no
-              run for 26 hours), a Flow stopped alert goes to the same people, once a day for the same cause.
+              run for 26 hours), a Flow stopped alert is emailed through its own template (Flow Stopped Alert, with its own To and Cc
+              lists; while its To is empty, to the Scheduler Escalation Recipients), once a day for the same cause.
               When an application is cancelled, its QuickBooks invoices are deleted (one with a payment applied is kept) and the Finance team is emailed (its own To and Cc lists).
             </p>
           </div>
@@ -325,8 +330,10 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
         </div>
         <p className="mt-2 text-xs text-muted">
           Every email of this flow, its wording and its To and Cc lists: Training Provider → Templates → Order Enrolment Emails → Direct Application flow
-          (SWDA Form, Escalation Alert, Flow Stopped Alert, Cancelled: Invoices to Finance, Invoice to the learner). While an alert&apos;s To list is empty there, it goes to
-          Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc).
+          (SWDA Personal Form (no NRIC), Escalation Alert, Flow Stopped Alert, Enrolment Result to Finance, Cancelled: Invoices to Finance, Invoice to Learner,
+          Grant and SFC Invoices to Finance). While the Escalation Alert&apos;s or Flow Stopped Alert&apos;s To list is empty there, it goes to
+          Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc); the Finance emails go to the
+          Finance team (Company Setting → Teams) while their To list is empty.
         </p>
         <div className="mt-3 overflow-x-auto">
           <table className="table w-full text-xs">

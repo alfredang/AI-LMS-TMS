@@ -8,7 +8,8 @@
  *   3b. Refresh grants into ssg_grants (BL + Non-BL for invoices / FMS; non-fatal)
  *   4. (If enabled) Create QuickBooks invoice → save invoice_id
  *   5. (If enabled) Send invoice email (non-fatal)
- *   6. Add learner email to matching Google Calendar event (non-fatal)
+ *   6. Add learner email to the TMS class's Google Calendar event, only after the SSG enrolment
+ *      and the learner's placement in that class (non-fatal; never an event of its own)
  *
  * Called from:
  *   - pages/api/admin/upload-da-applications.ts (fire-and-forget after upload)
@@ -273,8 +274,9 @@ async function createNativeEnrolmentForPipeline(appId: string): Promise<void> {
  * 3. Create the learner's TMS enrolment (class member) on that class: an existing class gets the
  *    new learner, never a second class.
  * All non-fatal: a miss is caught by the 3-hourly sync and by the escalation (class_missing).
+ * Returns the TMS class's id (null when the class is not in the TMS), for the Google event step.
  */
-async function placeDaLearnerInClass(row: any, appId: string, applicationId: string, sharedCtx?: SSGContext): Promise<void> {
+async function placeDaLearnerInClass(row: any, appId: string, applicationId: string, sharedCtx?: SSGContext): Promise<string | null> {
   try {
     const present = (await pool.query(`SELECT to_regclass('public.ssg_enrolment_record') IS NOT NULL AS ok`)).rows[0]?.ok;
     const fresh = (await pool.query(`SELECT enrolment_id FROM da_application WHERE id = $1`, [appId])).rows[0];
@@ -344,6 +346,7 @@ async function placeDaLearnerInClass(row: any, appId: string, applicationId: str
     const { inviteTrainerForClassSoon } = await import('./trainers/trainerInvitationTrigger');
     inviteTrainerForClassSoon(classUuid, `direct application ${applicationId}`);
   }
+  return classUuid;
 }
 
 async function syncDaMainInvoiceToBillingHistory(appId: string): Promise<void> {
@@ -661,16 +664,24 @@ function stripCalendarPrefixes(title: string): string {
 export async function addDaLearnerToCalendarGuarded(
   row: Record<string, any>,
   appId: string,
-  applicationId: string
+  applicationId: string,
+  classUuid?: string | null
 ): Promise<void> {
   if (!row.trainee_email) return;
 
-  const crRes = await pool.query(
-    `SELECT id, start_date FROM course_run WHERE course_run_id = $1 LIMIT 1`,
-    [row.course_run_id]
-  );
-  const courseRunUuid = crRes.rows[0]?.id || row.course_run_id;
-  const startDate = crRes.rows[0]?.start_date ?? row.course_start_date;
+  // SSG enrolment, then the TMS class, then its Google event (CLAUDE.md, Direct Applications):
+  // a learner waiting for an NRIC, refused by SSG or not yet in the class is on no event, and
+  // there is no event of the application's own (lib/calendar/applicationCalendar.ts daCalendarWait).
+  const { daCalendarReadiness } = await import('./calendar/applicationCalendar');
+  const ready = await daCalendarReadiness(appId, classUuid);
+  if (ready.wait || !ready.classUuid) {
+    console.log(`⏭️  auto-enrol [${applicationId}] calendar waits: ${ready.wait}`);
+    return;
+  }
+  const crRes = await pool.query(`SELECT id, start_date FROM course_run WHERE id = $1 LIMIT 1`, [ready.classUuid]);
+  if (!crRes.rows[0]) return;
+  const courseRunUuid = crRes.rows[0].id;
+  const startDate = crRes.rows[0].start_date ?? row.course_start_date;
 
   const runYmd = getLocalYMD(startDate);
   const todayYmd = getLocalYMD(new Date());
@@ -944,12 +955,8 @@ async function processDirectApplicationUnlocked(
   const autoCalendar: boolean = !!tpRes.rows[0]?.auto_add_learner_to_calendar;
   const autoSendInvoiceEmail: boolean = !!tpRes.rows[0]?.auto_send_invoice_email;
 
-  if (autoCalendar && row.trainee_email && !row.calendar_added && !options?.forceInvoice) {
-    // The application can join the calendar before TPGateway has the learner's ID.
-    await addDaLearnerToCalendarGuarded(row, appId, applicationId).catch(() => {
-      console.warn(`auto-enrol [${applicationId}] Calendar still needs reconciliation`);
-    });
-  }
+  // No Google Calendar write here: the learner joins the class's event only after the SSG
+  // enrolment and the TMS class (below). A learner waiting for an NRIC is on no event.
   // Everything TPGateway's enrolment needs from the learner is checked, not the NRIC alone (user rule, 2026-12-16).
   const details = daMissingEnrolmentDetails({ ...row, trainee_id: hasIdentifier(row.trainee_id) ? row.trainee_id : '' });
   // No ID always waits; a missing name or email waits only while the learner is not enrolled yet.
@@ -1104,6 +1111,12 @@ async function processDirectApplicationUnlocked(
   } else {
     console.log(`ℹ️  auto-enrol [${applicationId}] enrolment already exists: ${enrolmentReference}`);
   }
+  // Every path above either has the SSG enrolment reference or has returned; this makes it explicit,
+  // so nothing after this line (class, Google event, invoice) can run for a learner not enrolled.
+  if (!enrolmentReference) {
+    await markFailed(appId, 'enrolment', new Error('no enrolment reference'));
+    return { id: appId, applicationId, success: false, finalStatus: 'failed', error: 'no enrolment reference', failedStep: 'enrolment' };
+  }
 
   // Step 2: Grant search (skip if already found; non-fatal)
   let grantId: string | null = row.grant_id || null;
@@ -1159,8 +1172,9 @@ async function processDirectApplicationUnlocked(
   // The class first, the Google Calendar event second (user rule, 2026-12-15): put the learner
   // in the TMS class (so the class shows on the Admin Calendar now, not at the next 3-hourly
   // Sync SSG Enrolments), then the calendar step builds the Google event from that class.
+  let placedClassUuid: string | null = null;
   if (enrolmentReference) {
-    await placeDaLearnerInClass(row, appId, applicationId, sharedCtx);
+    placedClassUuid = await placeDaLearnerInClass(row, appId, applicationId, sharedCtx);
   }
 
   // Add the learner to the calendar BEFORE any invoicing.
@@ -1171,9 +1185,10 @@ async function processDirectApplicationUnlocked(
   // the learner their calendar invite too. The two are unrelated concerns: a
   // missing course fee or a QBO outage is no reason to leave someone off their
   // own class. Calendar first, non-fatal, then invoicing.
-  if (autoCalendar && row.trainee_email) {
+  // Only once enrolled and placed: the class's own event (applicationCalendar -> ensureClassCalendarEvent).
+  if (autoCalendar && row.trainee_email && enrolmentReference && placedClassUuid) {
     try {
-      await addDaLearnerToCalendarGuarded(row, appId, applicationId);
+      await addDaLearnerToCalendarGuarded(row, appId, applicationId, placedClassUuid);
     } catch (err) {
       console.warn(
         `⚠️  auto-enrol [${applicationId}] calendar attendee failed (non-fatal):`,

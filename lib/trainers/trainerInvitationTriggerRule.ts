@@ -59,6 +59,69 @@ export function inviteDecision(c: InviteCheck): InviteDecision {
   return { invite: true };
 }
 
+/**
+ * "Does the class already have a trainer?" for every invitation path (event trigger, Monday sweep,
+ * reminder, expiry, the sender's own guard and the exhausted alert): the same definition as the
+ * database's Confirmed rule, public.course_run_has_trainer(id)
+ * (database/migrations/confirmed_class_needs_trainer.sql) and the Admin Calendar: a trainer on the
+ * TMS (course_run_trainer, or the legacy assigned_trainer_* columns) or on TPGateway
+ * (tpg_assigned_trainer_*). A class whose only trainer is on TPGateway is Confirmed, so it is not
+ * invited. A course default trainer is never put on a class without accepting
+ * (database/migrations/default_trainer_is_invited.sql); one already on a class counts like any
+ * trainer until released (lib/trainers/releaseUnacceptedDefaultTrainers.ts clears TMS and TPGateway
+ * before it invites).
+ *
+ * `cr` is a course_run alias in scope (server-defined, never user input).
+ */
+const SQL_ALIAS = /^[a-z_][a-z0-9_]*$/i;
+const checkAlias = (alias: string): string => {
+  if (!SQL_ALIAS.test(alias)) throw new Error(`Invalid SQL alias: ${alias}`);
+  return alias;
+};
+
+/** The database function form (needs confirmed_class_needs_trainer.sql). */
+export const classHasTrainerFunctionSql = (cr = 'cr') => `public.course_run_has_trainer(${checkAlias(cr)}.id)`;
+
+/** The same three sources inline, for a database without the function. */
+export const classHasTrainerFallbackSql = (cr = 'cr') => {
+  const a = checkAlias(cr);
+  return `(EXISTS (SELECT 1 FROM course_run_trainer crt_has WHERE crt_has.course_run_id = ${a}.id)
+      OR ${a}.assigned_trainer_id IS NOT NULL
+      OR NULLIF(BTRIM(COALESCE(${a}.assigned_trainer_name, '')), '') IS NOT NULL
+      OR ${a}.tpg_assigned_trainer_id IS NOT NULL
+      OR NULLIF(BTRIM(COALESCE(${a}.tpg_assigned_trainer_name, '')), '') IS NOT NULL)`;
+};
+
+/** SQL boolean: the class aliased `cr` has a trainer (function when present, else the inline twin). */
+export const classHasTrainerSql = (cr = 'cr', opts: { dbFunction?: boolean } = {}) =>
+  opts.dbFunction === false ? classHasTrainerFallbackSql(cr) : classHasTrainerFunctionSql(cr);
+
+/** Is public.course_run_has_trainer(uuid) in this database? */
+export const HAS_TRAINER_FUNCTION_PROBE_SQL =
+  `SELECT to_regprocedure('public.course_run_has_trainer(uuid)') IS NOT NULL AS present`;
+
+type Queryable = { query: (sql: string) => Promise<{ rows: any[] }> };
+const PROBE_RETRY_MS = 5 * 60 * 1000;
+const probeCache: { present?: boolean; at?: number } =
+  ((globalThis as any).__classHasTrainerFnProbe ??= {});
+
+/**
+ * The has-trainer SQL for this database: the function when it exists (cached for good), else the
+ * inline fallback (re-probed after 5 minutes, so a migration applied later is picked up). A failed
+ * probe falls back; it never throws.
+ */
+export async function resolveClassHasTrainerSql(db: Queryable, cr = 'cr'): Promise<string> {
+  const fresh = probeCache.present === true || (probeCache.at !== undefined && Date.now() - probeCache.at < PROBE_RETRY_MS);
+  if (!fresh) {
+    const present = await db.query(HAS_TRAINER_FUNCTION_PROBE_SQL)
+      .then((r) => r.rows[0]?.present === true)
+      .catch(() => false);
+    probeCache.present = present;
+    probeCache.at = Date.now();
+  }
+  return classHasTrainerSql(cr, { dbFunction: probeCache.present === true });
+}
+
 /** SQL (course_run alias `cr`): a pending invitation is out for the class. */
 export const pendingInvitationSql = (cr = 'cr') =>
   `EXISTS (SELECT 1 FROM trainer_invitation ti WHERE ti.course_run_id = ${cr}.id AND ti.status = 'pending')`;

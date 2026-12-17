@@ -190,6 +190,8 @@ export function orderReviewRecipients(
  */
 export const SOP_STOPPED_TEAM_CC: Record<string, StaffTeamId[]> = {
   'lesson-delivery': ['operations'],
+  // The Class Evaluation Subflow, called by Delivery and Assessment like the Certificate Subflow (2026-12-18).
+  'class-evaluation': ['operations'],
   certificate: ['operations'],
 };
 

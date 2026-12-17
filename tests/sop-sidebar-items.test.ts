@@ -51,7 +51,7 @@ test('the categories, their names, their order and their flows', () => {
   assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'General']);
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'Enhanced SFEC']);
-  assert.deepEqual(labels('training'), ['Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Certificate Subflow']);
+  assert.deepEqual(labels('training'), ['Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);
   assert.deepEqual(labels('finance'), ['Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
 });

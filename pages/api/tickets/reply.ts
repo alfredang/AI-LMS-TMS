@@ -1,8 +1,14 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { emailService } from '../../../lib/services/emailService';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
+
+/** Ticket text goes into HTML emails: escape it so a subject or message cannot inject markup. */
+const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/** Roles that answer support tickets (the Admin Support Tickets page). */
+const SUPPORT_STAFF_ROLES = ['admin', 'trainingProvider', 'developer'];
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -18,11 +24,40 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    const { ticketId, userId, userRole, message } = req.body;
-
-    if (!ticketId || !userId || !userRole || !message) {
-      return res.status(400).json({ success: false, message: 'ticketId, userId, userRole, and message are required' });
+    const { ticketId, userRole: requestedRole, message } = req.body || {};
+    const authUser = (req as AuthedApiRequest).authUser;
+    if (!authUser) {
+      return res.status(401).json({ success: false, message: 'Not authenticated' });
     }
+
+    if (!ticketId || !message) {
+      return res.status(400).json({ success: false, message: 'ticketId and message are required' });
+    }
+
+    // Who is replying comes from the session, never the body. A machine caller
+    // has no user of its own, so it must name one.
+    const userId: string | undefined = authUser.isService ? req.body?.userId : authUser.id;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'userId is required' });
+    }
+
+    const ownerRes = await pool.query(`SELECT user_id FROM support_ticket WHERE id = $1`, [ticketId]);
+    if (ownerRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Ticket not found' });
+    }
+    const isOwner = String(ownerRes.rows[0].user_id) === String(userId);
+    const isStaff = authUser.isService || SUPPORT_STAFF_ROLES.some((r) => authUser.roles.has(r));
+
+    // A learner may only reply to their own ticket; support staff may reply to any.
+    if (!isOwner && !isStaff) {
+      return res.status(404).json({ success: false, message: 'Ticket not found' });
+    }
+
+    // The reply counts as a staff answer only when the caller holds a staff role.
+    // A staff member on their own ticket replies as its owner (Help & Support
+    // page) unless the admin ticket page says otherwise; the body can only lower
+    // the role, never raise it.
+    const userRole = isStaff && (!isOwner || requestedRole === 'admin') ? 'admin' : 'learner';
 
     const client = await pool.connect();
     try {
@@ -91,11 +126,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 text: `Dear ${owner_name},\n\nThere is a new reply to your support ticket (${ticket_number}).\n\n${message}\n\nPlease log in to your dashboard to view the full conversation and reply.\n\nBest Regards,\n${orgName}`,
                 html: `
                   <div style="font-family: Arial, sans-serif; font-size: 14px; color: #333; line-height: 1.6;">
-                    <p>Dear ${owner_name},</p>
-                    <p>There is a new reply to your support ticket (<strong>${ticket_number}</strong>).</p>
-                    <blockquote style="border-left: 4px solid #ccc; padding-left: 10px; margin-left: 0; white-space: pre-wrap;">${message}</blockquote>
+                    <p>Dear ${esc(owner_name)},</p>
+                    <p>There is a new reply to your support ticket (<strong>${esc(ticket_number)}</strong>).</p>
+                    <blockquote style="border-left: 4px solid #ccc; padding-left: 10px; margin-left: 0; white-space: pre-wrap;">${esc(message)}</blockquote>
                     <p>Please log in to your dashboard to view the full conversation and reply.</p>
-                    <p>Best Regards,<br>${orgName}</p>
+                    <p>Best Regards,<br>${esc(orgName)}</p>
                   </div>
                 `,
               }).catch(err => console.error('Failed to notify ticket owner of reply:', err));
@@ -110,8 +145,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 text: `${replierName} (${owner_email}) has replied to support ticket ${ticket_number}.\n\n${message}\n\nPlease log in to the admin dashboard to view and reply to this ticket.`,
                 html: `
                   <div style="font-family: Arial, sans-serif; font-size: 14px; color: #333; line-height: 1.6;">
-                    <p>${replierName} (${owner_email}) has replied to support ticket <strong>${ticket_number}</strong>.</p>
-                    <blockquote style="border-left: 4px solid #ccc; padding-left: 10px; margin-left: 0; white-space: pre-wrap;">${message}</blockquote>
+                    <p>${esc(replierName)} (${esc(owner_email)}) has replied to support ticket <strong>${esc(ticket_number)}</strong>.</p>
+                    <blockquote style="border-left: 4px solid #ccc; padding-left: 10px; margin-left: 0; white-space: pre-wrap;">${esc(message)}</blockquote>
                     <p>Please log in to the admin dashboard to view and reply to this ticket.</p>
                   </div>
                 `,

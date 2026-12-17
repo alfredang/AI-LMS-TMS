@@ -14,7 +14,7 @@ import {
   DEFAULT_TRAINER_DECLINE_SUBJECT,
   DEFAULT_TRAINER_DECLINE_BODY,
 } from '@/lib/trainerInvitations';
-import { sendNextTrainerInvitationForCourseRun, sendExhaustedListAlert } from '@/lib/trainerInvitationSender';
+import { inviteTrainerForClassNow } from '@/lib/trainers/trainerInvitationTrigger';
 import { pushTrainerToTpgForRun } from '@/lib/ssg/pushTrainerToTpgForRun';
 import { autoShareCourseResourcesWithTrainerByRun } from '@/lib/google-drive/drive-helpers';
 import { confirmTrainerOnCalendar } from '@/lib/calendar/confirmTrainerOnCalendar';
@@ -98,27 +98,24 @@ async function sendFollowUpEmail(
   }
 }
 
-async function sendNextTrainerInvitation(courseRunUuid: string, tp: any) {
+/**
+ * A decline, or an accept refused because the trainer teaches a class at the same time: invite the
+ * next approved trainer at once through the event trigger (lib/trainers/trainerInvitationTrigger.ts),
+ * so it passes the same checks as every other invitation: Auto Send Trainer Invitations switched on,
+ * an SSG course run ID, a learner, not cancelled or ended, no trainer, no invitation out, not paused.
+ * When nobody is left to invite, the trigger sends the E1 alert (once per round). Never throws: the
+ * trainer's page does not depend on it.
+ */
+async function inviteNextTrainer(courseRunUuid: string, why: string) {
   try {
-    const result = await sendNextTrainerInvitationForCourseRun({ courseRunUuid, tp });
-    if (result.status === 'sent') {
-      console.log(
-        `✅ [auto-escalation] course_run=${courseRunUuid} → invited "${result.trainerName}" (${result.trainerEmail})`
-      );
-    } else {
-      console.log(
-        `ℹ️  [auto-escalation] course_run=${courseRunUuid} → ${result.status}: ${result.message}`
-      );
-      // No one left to invite → the list may be exhausted (all declined).
-      // sendExhaustedListAlert verifies the true exhausted condition, dedupes,
-      // and no-ops if no recipients are configured.
-      if (result.status === 'skipped_all_invited') {
-        const alert = await sendExhaustedListAlert(courseRunUuid, tp);
-        console.log(`🚨 [auto-escalation] exhausted-alert for course_run=${courseRunUuid} → ${alert.status}`);
-      }
-    }
+    const r = await inviteTrainerForClassNow(courseRunUuid, why);
+    console.log(
+      `🔁 [trainer-invitation/respond] ${why}: course_run=${courseRunUuid} → ` +
+      `${r.decision.invite ? r.status : `not invited (${r.status || (r.decision as { reason: string }).reason})`}` +
+      `${r.alert ? `, E1 alert ${r.alert}` : ''}`
+    );
   } catch (e) {
-    console.error('❌ [auto-escalation] Failed to auto-send next trainer invitation:', e);
+    console.error(`❌ [trainer-invitation/respond] inviting the next trainer failed for course_run=${courseRunUuid}:`, e);
   }
 }
 
@@ -251,6 +248,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `UPDATE trainer_invitation SET status = 'declined', responded_at = NOW(), updated_at = NOW() WHERE id = $1`,
           [invitation.id]
         );
+        // The next approved trainer is invited at once, as on a decline (no decline email: this page says why).
+        await inviteNextTrainer(invitation.course_run_id, `accept refused, class at the same time ("${invitation.trainer_name}")`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(200).send(renderPage(
           'Class at the Same Time',
@@ -632,24 +631,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
-    // Auto-escalate a decline to the next available trainer. This must run
-    // OUTSIDE the OAuth gate above — the sender loads its own TP config,
-    // and we want the escalation to fire even if the acknowledgement email
-    // failed or Gmail isn't configured. Isolated in its own try/catch so a
-    // failure here cannot break the trainer-facing thank-you page.
+    // Invite the next trainer after a decline, through the event trigger and its checks. This runs
+    // OUTSIDE the OAuth gate above (the sender loads its own TP config), so it fires even if the
+    // acknowledgement email failed or Gmail isn't configured; it never throws, so the trainer-facing
+    // thank-you page is never broken by it. A class with invitation_replies_blocked returned earlier
+    // and is not cascaded.
     if (action === 'decline') {
-      try {
-        console.log(
-          `🔁 [trainer-invitation/respond] Auto-escalating decline for course_run=${invitation.course_run_id} ` +
-          `(declined by "${invitation.trainer_name}")`
-        );
-        await sendNextTrainerInvitation(invitation.course_run_id, tp);
-      } catch (escErr) {
-        console.error(
-          `❌ [trainer-invitation/respond] Auto-escalation failed for course_run=${invitation.course_run_id}:`,
-          escErr
-        );
-      }
+      await inviteNextTrainer(invitation.course_run_id, `declined by "${invitation.trainer_name}"`);
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

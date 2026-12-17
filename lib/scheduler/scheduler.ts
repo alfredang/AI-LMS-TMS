@@ -199,7 +199,7 @@ async function seedDefaults() {
         {
             id: 'setup_class_trainers',
             name: 'Set Up Trainers on Confirmed Classes',
-            description: 'Hourly, 7 AM to 10 PM SGT, and right after a trainer is assigned: for every Confirmed class that has not ended, each trainer assigned on the TMS gets their TMS account on the class (created when the email has none, with the Trainer role), so the class shows in My Classes and on the Trainer Calendar; a place on every Google Calendar event of the class, with a Google invitation to accept; and co-host of the class\'s Google Meet, so they can admit learners, manage the meeting and record. Each step is done once per trainer and class; the co-host is redone when the class gets a new Meet room. Co-host needs the Google Meet permission on the Google sign-in (Company Settings → Integration → Google). Off by default; enable per tenant.',
+            description: 'Hourly, 7 AM to 10 PM SGT, and right after a trainer is assigned: for every Confirmed class that has not ended, each trainer assigned on the TMS gets their TMS account on the class (created when the email has none, with the Trainer role), so the class shows in My Classes and on the Trainer Calendar; a place on every Google Calendar event of the class, added without a Google notice; and co-host of the class\'s Google Meet, so they can admit learners, manage the meeting and record. Each step is done once per trainer and class; the co-host is redone when the class gets a new Meet room. Co-host needs the Google Meet permission on the Google sign-in (Company Settings → Integration → Google). Off by default; enable per tenant.',
             cron_expression: '25 7-22 * * *', // hourly at :25, 7 AM – 10 PM SGT
             api_endpoint: '/api/external/class-trainer-setup',
             // Tenant opt-in: it creates accounts and sends Google Calendar invitations (user rule for Tertiary, 2026-12-14).
@@ -236,7 +236,7 @@ async function seedDefaults() {
         {
             id: 'sop_flow_status_check',
             name: 'Workflow Status Check',
-            description: 'Every hour: checks whether each agentic workflow (website orders, class emails, attendance, trainer invitations, certificates, proforma invoices) is Active, Inactive or Stopped. Stopped = one of its scheduled jobs failed on its last run or started over 60 minutes ago and has not finished. A Stopped workflow is emailed to the admin once a day for the same cause (template: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert). Changes nothing.',
+            description: 'Every hour: checks whether each agentic workflow that has scheduled jobs (class emails, attendance and assessment, trainer assignment, certificates, Direct Application invoices) is Active, Inactive or Stopped. Stopped = one of its scheduled jobs failed on its last run or started over 60 minutes ago and has not finished. A Stopped workflow is emailed to the admin once a day for the same cause (template: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert). Changes nothing.',
             cron_expression: '45 * * * *', // hourly at :45
             api_endpoint: '/api/external/sop-flow-status',
             // Tenant opt-in: it emails staff (user rule for Tertiary, 2026-12-16).
@@ -298,7 +298,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_funded_class_confirmation',
             name: 'Funded Class Confirmation Email (TGS, 7 days ahead)',
-            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class (Confirmed, at least one learner, a trainer) starting in the next 7 days, sends the Final Class Confirmation email once per class: from the sending account, To the template\'s To address (else the support email), Cc the template\'s CC list, every learner in Bcc. Google Calendar guests are registered as learners first. A learner who joins later gets it on the next run. While on, the per-learner confirmation jobs skip funded classes. Template: Final Course Confirmation. Off by default; enable per tenant.',
+            description: 'Daily at 10 AM SGT: for every funded (TGS) class with a learner that is not Cancelled (a trainer is not needed) starting in the next 7 days, sends the Final Class Confirmation email once per class: from the sending account, To the template\'s To address (else the support email), Cc the template\'s CC list, every learner in Bcc. A learner who joins later gets it on the next run, up to the day before the class. While on, the per-learner confirmation jobs skip funded classes. Template: Final Course Confirmation. Off by default; enable per tenant.',
             cron_expression: '0 10 * * *',
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'final_course_confirmation',
@@ -328,7 +328,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_funded_class_trainer_welcome',
             name: 'Trainer Welcome to TIA TMS Email (TGS, 3 days ahead)',
-            description: 'Daily at 7 AM and 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), at the latest by 9 AM on the class day, sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer added later gets it on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
+            description: 'Daily at 7 AM and 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), at the latest by 9 AM on the class day, sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer set up on the class later gets it at once from the Set Up Trainers job (late catch-up), else on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
             cron_expression: '0 7,10 * * *', // 7 AM catches a class confirmed after yesterday's run; latest send 9 AM on the class day
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'trainer_welcome',
@@ -445,8 +445,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_class_evaluation',
             name: 'Auto Send Class Evaluation to Trainers',
-            description: 'Daily at 6:30 PM SGT: compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
-            cron_expression: '30 18 * * *', // 6:30 PM SGT daily
+            description: 'Daily at 9 PM SGT (moved from 6:30 PM on 2026-12-18 so feedback sent after the class ends is included): compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
+            cron_expression: '0 21 * * *', // 9 PM SGT daily (user request, 2026-12-18: was 6:30 PM, which missed later feedback)
             api_endpoint: '/api/external/auto-send-class-evaluation',
         },
         {

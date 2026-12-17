@@ -50,4 +50,5 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+// Only support staff (the Admin Support Tickets page) may change a ticket's status.
+export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });

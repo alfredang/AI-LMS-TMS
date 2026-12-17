@@ -46,6 +46,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'trainer-ranking-subflow', label: 'Ranking Subflow', title: 'Trainer Ranking Subflow', icon: '⭐' },
     { id: 'class-processes', label: 'Pre Class Info', title: 'Pre Class Info Agentic Flow', icon: '📅' },
     { id: 'lesson-delivery', label: 'Delivery & Assessment', title: 'Delivery and Assessment Agentic Flow', icon: '📚' },
+    { id: 'class-evaluation', label: 'Evaluation Subflow', title: 'Class Evaluation Subflow', icon: '📝' },
     { id: 'certificate', label: 'Certificate Subflow', title: 'Certificate Subflow', icon: '🎓' },
   ],
   finance: [

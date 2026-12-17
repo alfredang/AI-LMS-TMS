@@ -4,12 +4,15 @@ import {
   loadTrainingProviderEmailConfig,
   sendNextTrainerInvitationForCourseRun,
   sendExhaustedListAlert,
+  NOBODY_LEFT_TO_INVITE,
   TrainerInvitationSendResult,
 } from '../../../lib/trainerInvitationSender';
 import { runHasLearnersSql } from '../../../lib/class/confirmedClassRule';
 import { ensureCourseDefaultTrainerSchema } from '../../../lib/trainers/courseDefaultTrainer';
 import { expireUnansweredInvitations } from '../../../lib/trainers/expireTrainerInvitations';
-import { invitationExpiredSql, pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import {
+  classHasTrainerFallbackSql, invitationExpiredSql, pendingInvitationSql, resolveClassHasTrainerSql, TRAINER_INVITATION_WINDOW_DAYS,
+} from '../../../lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * External API — Auto Send Trainer Invitations
@@ -24,8 +27,9 @@ import { invitationExpiredSql, pendingInvitationSql, TRAINER_INVITATION_WINDOW_D
  *
  * FLOW:
  *   1. Find every upcoming course_run whose start_date is within the
- *      configured window (today → today + N days) AND has no row in
- *      `course_run_trainer` (i.e. no locally-assigned trainer yet).
+ *      configured window (today → today + N days) AND has no trainer: none on the
+ *      TMS (course_run_trainer, assigned_trainer_*) or TPGateway (tpg_assigned_trainer_*),
+ *      the database's Confirmed definition (classHasTrainerSql).
  *   2. For each eligible run, delegate to `sendNextTrainerInvitationForCourseRun`
  *      which picks the next approved trainer who hasn't already been invited,
  *      declined, or assigned, and sends them an invitation email.
@@ -143,7 +147,8 @@ async function getMinLeadDays(): Promise<number> {
 // Lower bound = today + minLeadDays (default 1 → excludes same-day starts so the
 // trainer has time to respond/prepare). Upper bound = today + windowDays.
 // $1 = minLeadDays, $2 = windowDays. Shared by the real sweep and the preview.
-export function eligibleRunsSql(columns: string): string {
+// `hasTrainerSql` = resolveClassHasTrainerSql(pool, 'cr') (the inline twin by default).
+export function eligibleRunsSql(columns: string, hasTrainerSql: string = classHasTrainerFallbackSql('cr')): string {
   return `SELECT ${columns}
      FROM course_run cr
      WHERE cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($1::int * INTERVAL '1 day')
@@ -153,9 +158,8 @@ export function eligibleRunsSql(columns: string): string {
        AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
        -- A class needs its SSG course run ID before a trainer is invited (user rule, 2026-12-17).
        AND cr.course_run_id ~ '^[0-9]{5,10}$'
-       AND NOT EXISTS (
-         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
-       )
+       -- No trainer on the TMS or TPGateway (the same test as Confirmed and the Admin Calendar).
+       AND NOT ${hasTrainerSql}
        -- One invitation out at a time: the next trainer only after this one answers or expires.
        AND NOT ${pendingInvitationSql('cr')}
        AND ${runHasLearnersSql('cr')}
@@ -170,19 +174,19 @@ export function eligibleRunsSql(columns: string): string {
 export async function previewAutomation() {
   const windowDays = await getWindowDays();
   const minLeadDays = await getMinLeadDays();
+  const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'cr');
   const expiring = await pool.query(
     `SELECT ti.course_run_id::text AS course_run_uuid, ti.trainer_name
        FROM trainer_invitation ti
       WHERE ti.status = 'pending' AND ${invitationExpiredSql('ti')}
         -- Same as expireUnansweredInvitations: a class that has a trainer keeps its invitation.
-        AND EXISTS (SELECT 1 FROM course_run cr WHERE cr.id = ti.course_run_id)
-        AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)`
+        AND EXISTS (SELECT 1 FROM course_run cr WHERE cr.id = ti.course_run_id AND NOT ${hasTrainerSql})`
   ).catch(() => ({ rows: [] as Array<{ course_run_uuid: string; trainer_name: string }> }));
   const expiringRuns = new Set(expiring.rows.map((r) => r.course_run_uuid));
   // The classes whose only pending invitation expires now become eligible too.
   const eligible = await pool.query(
     `${eligibleRunsSql(`cr.id::text AS id, cr.course_run_id, cr.start_date::text AS start_date,
-        (SELECT c.title FROM course c WHERE c.id = cr.course_id) AS course_title`)}`,
+        (SELECT c.title FROM course c WHERE c.id = cr.course_id) AS course_title`, hasTrainerSql)}`,
     [minLeadDays, windowDays]
   );
   return {
@@ -261,7 +265,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
     console.error('❌ [auto-send-trainer-invitations] expiry pass failed:', expErr);
   }
 
-  const eligibleRes = await pool.query(eligibleRunsSql('cr.id'), [minLeadDays, windowDays]);
+  const eligibleRes = await pool.query(eligibleRunsSql('cr.id', await resolveClassHasTrainerSql(pool, 'cr')), [minLeadDays, windowDays]);
 
   const results: TrainerInvitationSendResult[] = [];
   let sent = 0;
@@ -297,7 +301,8 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
         // left to invite → possibly exhausted (all declined). The alert helper
         // verifies the true exhausted condition, dedupes, and no-ops without
         // recipients configured.
-        if (result.status === 'skipped_all_invited') {
+        // No approved trainer at all counts too (user rule, 2026-12-18: staff hear about every class nobody can take).
+        if (NOBODY_LEFT_TO_INVITE.has(result.status)) {
           const alert = await sendExhaustedListAlert(row.id, tp);
           if (alert.status === 'sent') {
             console.log(`🚨 [auto-send-trainer-invitations] exhausted-alert sent for course_run=${row.id}`);

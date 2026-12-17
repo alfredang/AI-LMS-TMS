@@ -31,8 +31,9 @@ test('a learner email names the person and reads its Cc list from the data', () 
 test('a Scheduler list is first To, the others Cc; an env list falls through to the next name', () => {
   const rows = sopEmailRows('lesson-delivery', facts);
   assert.deepEqual(rows[0].to.addresses, ['fund@x.sg']);
-  assert.deepEqual(rows[1].to.addresses, ['one@x.sg']);
-  assert.deepEqual(rows[1].cc.addresses, ['two@x.sg', 'three@x.sg']);
+  const reminder = sopEmailRows('trainer-invitation', facts).find((r) => r.name === 'Daily trainer reminder');
+  assert.deepEqual(reminder?.to.addresses, ['one@x.sg']);
+  assert.deepEqual(reminder?.cc.addresses, ['two@x.sg', 'three@x.sg']);
 });
 
 test('every workflow with jobs or emails is known to both rules', () => {
@@ -130,4 +131,45 @@ test('Pre Class Info stops at the class; Delivery and Assessment holds the after
   assert.match(pre, /id: 'l-late'[^\n]*Late learners caught up/);
   assert.ok(pre.indexOf("id: 'l-late'") < pre.indexOf("id: 'w-class'"));
   assert.match(chart.slice(0, chart.indexOf('export const CERTIFICATE_SUBFLOW_PHASES')), /id: 'e-asr-mail'/);
+});
+
+// User request, 2026-12-18: the Class Evaluation is a subflow called by Delivery and Assessment, sent in the evening
+// To the trainer, Cc the job's CC Recipients (data in Scheduler, never addresses in code), then posted as course reviews.
+test('Class Evaluation Subflow: called by Delivery and Assessment, 9 PM, Scheduler Cc, website reviews', () => {
+  const fs = require('node:fs');
+  const read = (p: string) => fs.readFileSync(p, 'utf8');
+  assert.deepEqual(SOP_FLOW_JOBS['class-evaluation'], ['auto_send_class_evaluation']);
+  assert.ok(SOP_FLOW_JOBS['lesson-delivery'].includes('auto_send_class_evaluation'));
+  const facts = { provider: { feedback_email_cc: 'fb@example.com' }, templates: {}, env: {},
+    scheduler: { auto_send_class_evaluation: 'a@example.com, t@example.com' } };
+  const row = sopEmailRows('class-evaluation', facts)[0];
+  assert.equal(row.name, 'Class Evaluation (trainer)');
+  assert.deepEqual(row.cc.addresses, ['a@example.com', 't@example.com']);
+  assert.ok(sopEmailRows('lesson-delivery', facts).some((r) => r.name === 'Class Evaluation (trainer)'));
+  assert.match(read('lib/scheduler/scheduler.ts'), /id: 'auto_send_class_evaluation',[\s\S]{0,900}cron_expression: '0 21 \* \* \*'/);
+  const chart = read('components/training-provider/TrainingDeliveryFlowChart.tsx');
+  const main = chart.slice(0, chart.indexOf('export const CERTIFICATE_SUBFLOW_PHASES'));
+  assert.match(main, /id: 'e-evaluation-subflow'[^\n]*opens: \{ id: 'class-evaluation'/);
+  assert.doesNotMatch(main, /id: 'e-eval'|id: 'e-feedback'|id: 'e-eval-sent'/);
+  const sub = chart.slice(chart.indexOf('export const CLASS_EVALUATION_SUBFLOW_PHASES'), chart.indexOf('export const CLASS_PROCESS_PHASES'));
+  assert.match(sub, /id: 'v-start'[^\n]*opens: \{ id: 'lesson-delivery'/);
+  assert.match(sub, /id: 'v-send'[^\n]*Email the Class Evaluation to the trainer/);
+  assert.match(sub, /id: 'v-review'[^\n]*course review/);
+  assert.doesNotMatch(sub, /@tertiary/i, 'Cc addresses are data, never in the chart');
+  const page = read('components/training-provider/WorkflowGuidesView.tsx');
+  assert.match(page, /title: 'Class Evaluation Subflow'/);
+  assert.match(page, /flowChart: 'class-evaluation-subflow'/);
+  const { SOP_STOPPED_TEAM_CC } = require('../lib/staffTeams/staffTeamRule');
+  assert.deepEqual(SOP_STOPPED_TEAM_CC['class-evaluation'], ['operations']);
+});
+
+test('a Direct Application run that finished with escalated applications keeps the workflow Active', () => {
+  const now = new Date('2026-12-18T02:00:00Z');
+  const job = (last_status: string) => ({ id: 'auto_retrieve_enrol_direct_applications', enabled: true, last_status,
+    last_run_at: '2026-12-18T01:00:00Z', last_started_at: '2026-12-18T00:59:00Z' });
+  const issues = sopFlowStatus({ workflowId: 'personal-invoice', runtimeEnabled: true, now,
+    jobs: [job('error: Direct application automation: 10 issue(s); see Retrieve Direct Application report')] });
+  assert.equal(issues.state, 'active');
+  const failed = sopFlowStatus({ workflowId: 'personal-invoice', runtimeEnabled: true, now, jobs: [job('error: connect ETIMEDOUT')] });
+  assert.equal(failed.state, 'stopped');
 });

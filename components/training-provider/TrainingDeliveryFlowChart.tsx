@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
  * assessment, ASR, the roster ticks before Competent. Change it with the process.
  */
 export type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive'
-  | 'Finance' | 'Payroll' | 'Company' | 'QuickBooks' | 'SSG TPGateway';
+  | 'Finance' | 'Payroll' | 'Company' | 'QuickBooks' | 'SSG TPGateway' | 'Website';
 /** The No branch of a decision diamond: what happens instead, and whether staff are alerted (escalate). */
 export interface FlowBranch { title: string; lines: string[]; escalate?: boolean }
 export interface FlowNode {
@@ -82,8 +82,8 @@ const PHASES: FlowPhase[] = [
     ] },
     { id: 'd-match', kind: 'decision', who: 'Trainer', title: 'E-attendance = manual attendance = SSG enrolment?', lines: [], no: {
       escalate: true, title: 'Follow-up email to the trainer at 11 AM', lines: [
-        'Every day at 11 AM the TMS compares, for each session that has started: SSG enrolment, SSG e-attendance and manual attendance',
-        'When they do not tally, the class trainer is emailed the three figures, Cc the Operations team (Company Setting → Teams)',
+        'Every day at 11 AM (job attendance_tally_followup, tenant opt-in) the TMS first copies the SSG e-attendance, then compares, for each session that has started: SSG enrolment, SSG e-attendance and manual attendance',
+        'When they do not tally, the class trainer is emailed the three figures, Cc the Operations team (Company Setting → Teams); a class with no trainer goes To the Operations team',
         'The trainer asks each learner who has not taken the SSG e-attendance or checked in; a learner not on the SSG enrolment goes to the Operations team',
       ] } },
     { id: 'd-sync', kind: 'decision', who: 'TMS', title: 'SSG e-attendance copied to the TMS?', lines: [
@@ -93,7 +93,8 @@ const PHASES: FlowPhase[] = [
     ] } },
     { id: 'd-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are merged', lines: [
       'A check-in with a different email can create a second account for one learner',
-      'The TMS merges accounts of the same person in the class into one (Auto Merge on the grading roster; hourly job)',
+      'The trainer merges them on the grading roster: Merge, or Auto Merge, which merges only the pairs the trainer confirms',
+      'The hourly job (auto_merge_duplicate_learners) merges the rest only where the tenant has switched it on (off on Tertiary)',
     ] },
     { id: 'd-quiz', kind: 'step', who: 'Trainer', title: 'End of each topic: the trainer asks learners to do the quiz', lines: [
       'The trainer shows the topic quiz\'s QR code from the class page; learners answer on their phones',
@@ -113,7 +114,7 @@ const PHASES: FlowPhase[] = [
       'Before the assessment the trainer asks every learner to do the Course Feedback (CF) and the TRAQOM survey (TQ)',
     ] },
     { id: 'a-brief', kind: 'check', who: 'Trainer', title: 'Brief the learners on the assessment', lines: [
-      'Only 3 formats are accepted for the assessment paper: PDF, Word (DOCX) and Pages',
+      'The assessment paper is a PDF, Word (DOCX), ODT, Mac Pages file or a Google Doc',
       'Other files (JPG, MP3, MP4 …) can be uploaded as evidence, but the TMS ignores them: they are not signed and not counted',
     ] },
     { id: 'a-conduct', kind: 'step', who: 'Learner', title: 'Do and submit the assessment', lines: [
@@ -122,7 +123,8 @@ const PHASES: FlowPhase[] = [
     ] },
     { id: 'a-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are checked and merged', lines: [
       'After the assessment is submitted: some learners sign in with a different account to do the assessment, not their first TMS account',
-      'The TMS merges the accounts of the same person in the class into one (Auto Merge on the grading roster; hourly job), so the submissions, Course Feedback and ASR show on one row',
+      'The trainer merges the accounts of the same person on the grading roster (Merge, or Auto Merge with the trainer confirming each pair), so the submissions, Course Feedback and ASR show on one row',
+      'The hourly merge job (auto_merge_duplicate_learners) does it by itself only where the tenant has switched it on (off on Tertiary)',
     ] },
     { id: 'a-asr', kind: 'step', who: 'Learner', title: 'Sign the Assessment Summary Record', lines: [
       'After submitting, the trainer asks each learner to sign the ASR',
@@ -145,42 +147,41 @@ const PHASES: FlowPhase[] = [
       'Papers stay in the class folder under Assessment Records; signed ASRs in its Assessment Summary Records folder',
     ] },
     { id: 'a-signature', kind: 'decision', who: 'TMS', title: 'Manual attendance signed by learner and trainer?', lines: [], no: {
-      title: 'Signature taken from the ASR', lines: [
-        'A present learner who forgot to sign: the TMS places their signature from the signed ASR on the attendance sheet',
-        'A session the trainer forgot to sign: the trainer\'s ASR signature is used',
+      title: 'Signature taken from the ASR, else the saved signature', lines: [
+        'A present learner who forgot to sign: the TMS places their signature from the signed ASR on the attendance sheet; with no signed ASR, their saved signature from assessment grading',
+        'A session the trainer forgot to sign: the trainer\'s ASR signature; with none, the class trainer\'s saved assessor signature',
         'A check-in signature is never replaced',
       ] } },
     { id: 'a-sheet', kind: 'store', who: 'Google Drive', title: 'Every ASR and attendance sheet saved in the class folder', lines: [
       'Each learner\'s signed ASR, the combined ASR PDF and the signed attendance sheets (per session and whole class) are kept in the class\'s Assessment Summary Records folder on Google Drive',
       'The attendance sheets are updated every hour; the trainer can also download them from E-Attendance',
+      'The hourly run fails only when every class in it failed; a class that failed beside others that saved is only in the run\'s summary and is tried again next hour',
     ] },
-    { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets saved?', lines: [], no: DELIVERY_JOB_FAILED },
+    { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets saved for any class?', lines: [], no: DELIVERY_JOB_FAILED },
   ] },
   // Moved here from the Class Info flow (user request, 2026-12-17): the last-day emails to the trainer.
-  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 6:30 PM and 7 PM', nodes: [
-    { id: 'e-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
-      title: 'No class evaluation email', lines: ['Only classes that ended today are emailed: feedback that arrives after the 6:30 PM run is not sent'] } },
-    { id: 'e-eval', kind: 'step', who: 'Trainer', title: 'Send the Class Evaluation', lines: [
-      '6:30 PM, classes that ended today: the learners\' Course Feedback, anonymised as Learner 1, Learner 2 …',
-      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (blank = the Feedback Email CC)',
-      'A class with no trainer goes To the Cc list, flagged in the subject; each response is also posted to the storefront as a review',
-    ] },
-    { id: 'e-eval-sent', kind: 'decision', who: 'TMS', title: 'Class Evaluation sent?', lines: [], no: EVALUATION_NOT_SENT },
+  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 7 PM and 9 PM', nodes: [
     { id: 'e-asr', kind: 'decision', who: 'TMS', title: 'Signed Assessment Summary Record?', lines: [], no: {
       title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
     { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the signed ASR and the signed attendance sheet', lines: [
       '7 PM, classes whose last day is today: two PDFs, every learner\'s signed ASR combined (COMPETENT ticked) and the whole-class signed attendance sheet',
       'The attendance sheets in the class\'s Assessment Summary Records folder on Google Drive are refreshed first',
-      'To the assessor (the class trainers and whoever signed the Assessor block), Cc the Finance team and the Operations team (Company Setting → Teams) and the CC Recipients of the job in Scheduler',
+      'To the assessor (the class trainers and whoever signed the Assessor block), Cc the Finance team and the Operations team (Company Setting → Teams) and the CC Recipients of the job in Scheduler (none set = the company mailbox)',
     ] },
     { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
+    // The Class Evaluation is its own subflow (user request, 2026-12-18: "Replace this section with the class evaluation sub flow").
+    { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Call the Class Evaluation Subflow', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
+      '9 PM: the Course Feedback of each Confirmed class that ended today, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
+      'Each response is also posted as a course review on the storefront website',
+      'If the email or a review fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
+    ] },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
     { id: 'c-subflow', kind: 'end', who: 'TMS', title: 'Call the Certificate Subflow', opens: { id: 'certificate', label: 'Open the Certificate Subflow' }, lines: [
       'Every day at 6:30 PM: each learner of a class ending that day who attended at least 60% gets the Certificate of Achievement',
       'One email per learner, To that learner alone, Cc the Operations team',
-      'If the certificate job fails: Workflow Stopped Alert to the admin, Cc the Operations team',
+      'If the certificate job fails, or any learner\'s certificate or email fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
     ] },
   ] },
 ];
@@ -215,13 +216,81 @@ export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
       'The standard template in Company Settings, signed by the Academic Director',
       'Learner name, course title, course code, course start and end date',
       'Saved to the Certificates folder on Google Drive; a learner with a certificate is never sent another',
+      'Only learners with a TMS enrolment on the class: a class member known only from the SSG enrolment, a form or an attendance mark gets none here and is listed in the job log with the reason',
     ] },
     { id: 's-send', kind: 'step', who: 'Learner', title: 'Email the certificate to the learner', lines: [
-      'To the learner\'s own email, certificate attached; Cc the template\'s Cc list and the Operations team',
+      'To the learner\'s TMS account email, plus their SSG-registered email when it differs, certificate attached; Cc the template\'s Cc list and the Operations team',
       'Each result is in the Auto Create Certificates Log',
     ] },
+    { id: 's-sent', kind: 'decision', who: 'TMS', title: 'Every certificate and email sent?', lines: [], no: { ...DELIVERY_JOB_FAILED, lines: [
+      'A failed certificate or email is logged as an error and fails the run, so the workflow shows Stopped',
+      'The certificate is kept on the TMS, so later runs do not try the email again: staff send it from the TMS (certificate Send)',
+      ...DELIVERY_JOB_FAILED.lines.slice(0, 2),
+    ] } },
     { id: 's-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
       'In the email, and to download in the TMS',
+    ] },
+  ] },
+];
+
+/**
+ * Agentic Workflows → Class Delivery → Class Evaluation Subflow (user request, 2026-12-18: "the class evaluation
+ * will be sent to the trainer in the evening and cc to tansc and angch and then added to the
+ * www.tertiarycourses.com.sg reviews for the courses"; "can try to send at later time": 9 PM, was 6:30 PM),
+ * called by Delivery and Assessment. It draws job
+ * auto_send_class_evaluation: pages/api/external/auto-send-class-evaluation.ts and lib/feedback/postReview.ts.
+ * The Cc addresses are the job's CC Recipients in Scheduler (data, never code). Change it with the process.
+ */
+export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
+  { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 9 PM', nodes: [
+    { id: 'v-start', kind: 'start', who: 'TMS', title: 'Called by Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
+      'Job Auto Send Class Evaluation to Trainers, every day at 9 PM (Scheduler), so feedback given after the class ends is included; staff can also run it by hand',
+    ] },
+    { id: 'v-class', kind: 'decision', who: 'TMS', title: 'Confirmed class that ended today?', lines: [], no: {
+      title: 'No Class Evaluation', lines: [
+        'A Pending or Cancelled class gets none',
+        'A class that ended on an earlier day is never emailed',
+      ] } },
+    { id: 'v-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
+      title: 'No email for the class', lines: [
+        'Nothing is sent when the class has no Course Feedback by 9 PM',
+        'Feedback that arrives after the 9 PM run is not emailed, but is still posted to the website as a review at the next run',
+      ] } },
+  ] },
+  { id: 'email', title: 'Email to the trainer', hint: 'One email per class', nodes: [
+    { id: 'v-compile', kind: 'step', who: 'TMS', title: 'Compile the Class Evaluation', lines: [
+      'Every rating question with each learner\'s score, as Learner 1, Learner 2 … (no names)',
+      'The written comments of the learners who left one',
+      'Only responses not emailed before: each response goes once',
+    ] },
+    { id: 'v-trainer', kind: 'decision', who: 'TMS', title: 'Trainer on the class?', lines: [], no: {
+      escalate: true, title: 'To the Cc list, flagged "no trainer on record"', lines: [
+        'The trainer is taken from the TMS, else from TPGateway',
+        'With none, the email goes To the Cc list with a note to assign the trainer and forward it',
+      ] } },
+    { id: 'v-send', kind: 'step', who: 'Trainer', title: 'Email the Class Evaluation to the trainer', lines: [
+      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (the Email Alerts tab shows who; blank = the Feedback Email CC)',
+      'Subject: [company initials] Class Evaluation - <course title> (<course run ID>), from the company mailbox',
+    ] },
+    { id: 'v-sent', kind: 'decision', who: 'TMS', title: 'Class Evaluation sent?', lines: [], no: EVALUATION_NOT_SENT },
+  ] },
+  { id: 'review', title: 'Course review on the website', hint: 'Same run, each response once', nodes: [
+    { id: 'v-review', kind: 'step', who: 'Website', title: 'Post each response as a course review', lines: [
+      'On the course\'s page of the storefront website, matched by the current course code',
+      'The star ratings (course, trainer, training environment) and the learner\'s comment',
+      'One review per learner per class: the latest response counts, another is skipped',
+      'Every ended Confirmed class with a response not yet posted, so a late response goes up at the next run',
+    ] },
+    { id: 'v-posted', kind: 'decision', who: 'TMS', title: 'Review posted?', lines: [], no: { escalate: true, title: 'Review not posted: the workflow shows Stopped', lines: [
+      'The response is marked as failed and tried again at the next 9 PM run',
+      STOPPED_ALERT,
+    ] } },
+    { id: 'v-rating', kind: 'decision', who: 'Website', title: 'Average above 2 stars?', lines: [], no: {
+      title: 'Held as Pending on the website', lines: [
+        'The website keeps the review for its admin to read before it is published',
+      ] } },
+    { id: 'v-end', kind: 'end', who: 'Website', title: 'Review on the course page', lines: [
+      'Published at once on the website',
     ] },
   ] },
 ];
@@ -230,7 +299,7 @@ const WHO_CHIP: Record<Who, string> = {
   Trainer: 'bg-info-bg text-info', Learner: 'bg-warning-bg text-warning', Developer: 'bg-surface-elevated text-on-surface-secondary',
   Admin: 'bg-surface-elevated text-on-surface-secondary', TMS: 'bg-success-bg text-success', 'Google Drive': 'bg-success-bg text-success',
   Finance: 'bg-danger-bg text-danger', Payroll: 'bg-danger-bg text-danger', Company: 'bg-warning-bg text-warning',
-  QuickBooks: 'bg-primary/10 text-primary', 'SSG TPGateway': 'bg-primary/10 text-primary',
+  QuickBooks: 'bg-primary/10 text-primary', 'SSG TPGateway': 'bg-primary/10 text-primary', Website: 'bg-primary/10 text-primary',
 };
 /** Legend groups, in order: a group shows only when the chart has a box for one of its roles. */
 const WHO_LEGEND: { label: string; who: Who[] }[] = [
@@ -238,6 +307,7 @@ const WHO_LEGEND: { label: string; who: Who[] }[] = [
   { label: 'Learner / Company', who: ['Learner', 'Company'] },
   { label: 'Finance / Payroll', who: ['Finance', 'Payroll'] },
   { label: 'QuickBooks / SSG TPGateway', who: ['QuickBooks', 'SSG TPGateway'] },
+  { label: 'Website', who: ['Website'] },
   { label: 'TMS / Google Drive', who: ['TMS', 'Google Drive'] },
   { label: 'Admin / Developer', who: ['Admin', 'Developer'] },
 ];
@@ -307,7 +377,7 @@ const BranchCard: React.FC<{ branch: FlowBranch; code?: string }> = ({ branch, c
 );
 
 /**
- * Agentic Workflows → Admin → Pre Class Info Agentic Flow (formerly Class Info / Class Processes; user requests
+ * Agentic Workflows → Class Delivery → Pre Class Info Agentic Flow (formerly Class Info / Class Processes; user requests
  * 2026-12-16/17): the scheduled emails of a Confirmed funded class before it starts, with a diamond for every
  * check the code makes and an escalation where staff are alerted. Since 2026-12-17 it stops at the class: its
  * last box opens the Delivery and Assessment Agentic Flow, which holds the class evaluation, the ASR email and
@@ -324,9 +394,10 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'A TGS class; the days before class are the job\'s Days before class in Scheduler',
     ] },
     { id: 'c-confirmed', kind: 'decision', who: 'TMS', title: 'Class has a learner and is not Cancelled?', lines: [], no: {
-      escalate: true, title: 'No email: the class is Cancelled or has no learner', lines: [
+      title: 'No email: the class is Cancelled or has no learner', lines: [
+        'The learner email goes to any funded class with a learner that is not Cancelled, with or without a trainer (user rule, 2026-12-18); nobody is alerted here',
         'No learners: the class is Cancelled on its start date (auto_cancel_empty_classes)',
-        'Learners do not wait for a trainer (user rule, 2026-12-18); a class with learners and no trainer is in the daily trainer reminder to staff, Monday to Friday 9:30 AM',
+        'A class with learners and no trainer is in the daily trainer reminder to staff, Monday to Friday 9:30 AM',
       ] } },
     { id: 'c-learner', kind: 'step', who: 'Learner', title: 'Send the Class Confirmation', lines: [
       'One email per class, 7 days in advance: To the template\'s To address, Cc the template\'s Cc list, every learner in Bcc',
@@ -336,6 +407,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     ] },
     { id: 'c-has-trainer', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (a trainer too)', lines: [], no: {
       title: 'No trainer email yet', lines: [
+        'Trainer emails need a Confirmed class (a learner and a trainer)',
         'The Trainer Assignment Subflow invites trainers; the trainer emails go once one accepts',
       ] } },
     { id: 'c-tpg', kind: 'decision', who: 'TMS', title: 'Trainer on TPGateway?', lines: [], no: {
@@ -351,8 +423,8 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
   ] },
   { id: 'welcome', title: '3 days before the class', hint: 'Daily jobs, 7 AM and 10 AM; latest 9 AM on the class day', nodes: [
     { id: 'w-confirmed', kind: 'decision', who: 'TMS', title: 'Class has a learner and is not Cancelled?', lines: [], no: {
-      escalate: true, title: 'No email: the class is Cancelled or has no learner', lines: [
-        'Learners do not wait for a trainer: they get the welcome with or without one (user rule, 2026-12-18)',
+      title: 'No email: the class is Cancelled or has no learner', lines: [
+        'The learner welcome goes to any funded class with a learner that is not Cancelled, with or without a trainer (user rule, 2026-12-18); nobody is alerted here',
         'Never after 9 AM on the first class day: the class is under way',
       ] } },
     { id: 'w-online', kind: 'decision', who: 'TMS', title: 'Virtual or Hybrid class?', lines: [], routes: [
@@ -366,13 +438,15 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       ] } },
     ] },
     { id: 'w-learner', kind: 'step', who: 'Learner', title: 'Send the Welcome to TMS email', lines: [
-      'One email per class, 3 days in advance, learners in Bcc: how to sign in, courseware and attendance',
+      'One email per class, 3 days in advance (7 AM and 10 AM runs, latest 9 AM on the class day), learners in Bcc: how to sign in, courseware and attendance',
       'Encourages learners to install the TIA TMS app (App Store and Google Play)',
       'Cc the Operations team (Company Setting → Teams)',
     ] },
     { id: 'w-has-trainer', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (a trainer too)', lines: [], no: {
       title: 'Trainer Welcome when a trainer joins', lines: [
-        'Late trainer catch-up: the moment a trainer is set up on the class, the trainer gets the Trainer Welcome and the learners get the Welcome again ("Updated: ..."), up to 9 AM on the class day',
+        'Trainer emails need a Confirmed class (a learner and a trainer)',
+        'Late trainer catch-up: when the Set Up Trainers job (setup_class_trainers, tenant opt-in) sets a trainer up on a funded Confirmed class, the trainer gets the Trainer Welcome and the learners the Welcome again ("Updated: ..."), up to 9 AM on the class day',
+        'Each part only while its welcome job is on in Scheduler: the trainer\'s with the Trainer Welcome job, the learners\' with the Welcome to TIA TMS job',
       ] } },
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
       'One email per assigned trainer, with the class routine drawn as a step-by-step flow:',
@@ -390,7 +464,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'Each learner gets each email once per class; each trainer gets their own trainer emails once',
       'A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email, Bcc\'d only to the learners who have not had it',
       'Class Confirmation: up to the day before the class (10 AM); Welcome to TIA TMS: up to 9 AM on the class day (the 7 AM run catches a class confirmed after the day before\'s 10 AM run)',
-      'A trainer who joins within 3 days of the class gets the Trainer Welcome at once, and the learners the Welcome again, until 9 AM on the class day (lateTrainerCatchUpEmails, from the trainer set-up)',
+      'A trainer set up on a funded Confirmed class within 3 days of it (Set Up Trainers job, setup_class_trainers, tenant opt-in) gets the Trainer Welcome at once, and the learners the Welcome again, until 9 AM on the class day; each part only while its welcome job is on (lateTrainerCatchUpEmails)',
     ] },
   ] },
   // The class itself, and everything after it, is the Delivery and Assessment Agentic Flow (user request, 2026-12-17).

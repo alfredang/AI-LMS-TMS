@@ -1,4 +1,7 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+
+/** Roles that may open any ticket (the Admin Support Tickets page). */
+const SUPPORT_STAFF_ROLES = ['admin', 'trainingProvider', 'developer'];
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -32,6 +35,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     if (ticketResult.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Ticket not found' });
+    }
+
+    // A learner may only open their own ticket; support staff may open any.
+    const authUser = (req as AuthedApiRequest).authUser;
+    const isStaff = !!authUser && (authUser.isService || SUPPORT_STAFF_ROLES.some((r) => authUser.roles.has(r)));
+    if (!isStaff && String(ticketResult.rows[0].user_id) !== String(authUser?.id)) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
     }
 

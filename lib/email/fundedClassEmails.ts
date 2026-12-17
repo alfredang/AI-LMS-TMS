@@ -368,8 +368,10 @@ export async function runFundedClassEmails(
 
 export interface LateTrainerCatchUpResult {
   courseRunId: string;
-  status: 'sent' | 'dry_run' | 'not_late' | 'too_late' | 'not_confirmed' | 'not_funded' | 'not_found' | 'error';
+  status: 'sent' | 'dry_run' | 'not_late' | 'too_late' | 'not_confirmed' | 'not_funded' | 'not_found' | 'jobs_off' | 'error';
   reason?: string;
+  /** A part skipped because its Scheduler job is off (or its switch could not be read). */
+  skipped?: { trainerWelcome?: string; learnerWelcome?: string };
   trainerWelcome?: FundedClassEmailClass;
   learnerWelcome?: FundedClassEmailClass;
 }
@@ -382,6 +384,9 @@ export interface LateTrainerCatchUpResult {
  * (WELCOME_LATEST_SGT_HOUR). The class is confirmed by the database trigger when the trainer
  * arrives, and setUpClassTrainers (which calls this) has already put the trainer on the class,
  * its Google Calendar events and its Meet as co-host. Rule: lateTrainerCatchUpDue.
+ * Each part follows its own Scheduler job: the trainer email only while
+ * auto_send_funded_class_trainer_welcome is on, the learner email only while
+ * auto_send_funded_class_welcome is on. A switch that cannot be read counts as off (nothing sent).
  */
 export async function lateTrainerCatchUpEmails(runUuid: string, opts: { dryRun?: boolean; now?: Date } = {}): Promise<LateTrainerCatchUpResult> {
   const run = (await pool.query(
@@ -399,18 +404,44 @@ export async function lateTrainerCatchUpEmails(runUuid: string, opts: { dryRun?:
   const daysAhead = Number.isInteger(cfg?.days_in_advance) && cfg.days_in_advance > 0 ? cfg.days_in_advance : FUNDED_CLASS_EMAIL_JOBS.welcome.daysAhead;
   const due = lateTrainerCatchUpDue(run.start_ymd, daysAhead, opts.now);
   if (due !== 'due') return { ...out, status: due, reason: due === 'too_late' ? 'after 9 AM SGT on the first class day' : `class starts more than ${daysAhead} day(s) ahead: the daily jobs send it` };
+  // Each part runs only while its own welcome job is switched on in Scheduler (fail safe: unread = off).
+  const trainerTask = FUNDED_CLASS_EMAIL_JOBS.trainer_welcome.taskId;
+  const learnerTask = FUNDED_CLASS_EMAIL_JOBS.welcome.taskId;
+  let jobsOn: Set<string> | null = null;
+  try {
+    jobsOn = new Set((await pool.query(
+      `SELECT id FROM scheduler_config WHERE id = ANY($1::text[]) AND enabled = true`, [[trainerTask, learnerTask]],
+    )).rows.map((r: { id: string }) => r.id));
+  } catch (e) {
+    console.warn('[lateTrainerCatchUp] could not read the welcome jobs\' switches; sending nothing:', e instanceof Error ? e.message : e);
+  }
+  const offReason = (task: string) => (jobsOn ? `Scheduler job ${task} is off` : `Scheduler job ${task} could not be read`);
+  const trainerOn = !!jobsOn?.has(trainerTask);
+  const learnerOn = !!jobsOn?.has(learnerTask);
+  if (!trainerOn) out.skipped = { ...out.skipped, trainerWelcome: offReason(trainerTask) };
+  if (!learnerOn) out.skipped = { ...out.skipped, learnerWelcome: offReason(learnerTask) };
+  if (!trainerOn && !learnerOn) return { ...out, status: 'jobs_off', reason: [out.skipped?.trainerWelcome, out.skipped?.learnerWelcome].join('; ') };
   const dryRun = !!opts.dryRun;
-  const t = await runFundedClassEmails('trainer_welcome', { dryRun, courseRunId: run.id });
-  out.trainerWelcome = t.classes[0];
-  // Learners who already had the welcome get it again ("Updated: ..."); a class whose welcome has not
-  // gone yet gets the normal one now (the 10 AM job then finds nothing new).
-  const firstSent = (await pool.query(
-    `SELECT 1 FROM funded_class_email_log WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' LIMIT 1`,
-    [FUNDED_CLASS_EMAIL_JOBS.welcome.taskId, run.id],
-  )).rowCount;
-  const l = await runFundedClassEmails('welcome', { dryRun, courseRunId: run.id, catchUp: !!firstSent });
-  out.learnerWelcome = l.classes[0];
+  let errors = 0;
+  if (trainerOn) {
+    const t = await runFundedClassEmails('trainer_welcome', { dryRun, courseRunId: run.id });
+    out.trainerWelcome = t.classes[0];
+    errors += t.errors;
+  }
+  if (learnerOn) {
+    // Learners who already had the welcome get it again ("Updated: ..."); a class whose welcome has not
+    // gone yet gets the normal one now (the 10 AM job then finds nothing new).
+    const firstSent = (await pool.query(
+      `SELECT 1 FROM funded_class_email_log WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' LIMIT 1`,
+      [learnerTask, run.id],
+    )).rowCount;
+    const l = await runFundedClassEmails('welcome', { dryRun, courseRunId: run.id, catchUp: !!firstSent });
+    out.learnerWelcome = l.classes[0];
+    errors += l.errors;
+  }
   if (dryRun) out.status = 'dry_run';
-  if (t.errors || l.errors) { out.status = 'error'; out.reason = [out.trainerWelcome?.error, out.learnerWelcome?.error].filter(Boolean).join(' | '); }
+  const skippedNote = [out.skipped?.trainerWelcome, out.skipped?.learnerWelcome].filter(Boolean).join('; ');
+  if (skippedNote) out.reason = `skipped: ${skippedNote}`;
+  if (errors) { out.status = 'error'; out.reason = [out.trainerWelcome?.error, out.learnerWelcome?.error, skippedNote && `skipped: ${skippedNote}`].filter(Boolean).join(' | '); }
   return out;
 }

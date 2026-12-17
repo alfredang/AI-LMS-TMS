@@ -5,7 +5,7 @@ import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
 import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnrolmentFlowChart';
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
-import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
+import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
@@ -45,7 +45,7 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'trainer-ranking-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'enhanced-sfec' | 'training-delivery' | 'class-processes' | 'certificate-subflow' | 'phases';
+  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'trainer-ranking-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'enhanced-sfec' | 'training-delivery' | 'class-processes' | 'class-evaluation-subflow' | 'certificate-subflow' | 'phases';
   /** flowChart 'phases': the chart's phases, drawn by TrainingDeliveryFlowChart (the Finance workflows). */
   phases?: FlowPhase[];
   /** A line under a 'phases' chart: where its schedule, wording and lists are set. */
@@ -59,7 +59,7 @@ const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'enhanced-sfec',
   // Class Delivery (id training)
-  'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'certificate',
+  'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
   'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
   // General
@@ -76,7 +76,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-blue-500 bg-info-bg',
     description: 'Two triggers start the Trainer Assignment Subflow for a class with no confirmed trainer. Event trigger: a new class is created, or a new learner is added to an existing class (invited at once). Schedule trigger: every Monday, the classes starting in the next 3 weeks. Accepted → the class is Confirmed (at least one learner and one trainer) and the trainer is set up on it; nobody left to invite → the Training team is emailed (Cc Operations).',
     flowChart: 'trainer-assignment',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart, which is the source of truth.
     steps: [
       { title: 'Event trigger: a learner joins a class with no confirmed trainer (a new class with its first learner), invited at once', detail: '', type: 'logic' },
@@ -88,13 +88,16 @@ const WORKFLOWS: Workflow[] = [
     endpoints: [
       { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The schedule trigger, Mondays 10 AM (x-api-key): expires invitations unanswered for a week, then runs the subflow for every class in the next 3 weeks with no confirmed trainer' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The reminder 3 days after an unanswered invitation, daily 10 AM (x-api-key; previews unless dryRun:false)' },
-      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
+      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites now, from the top of the ranked list: the first approved trainer who has not declined (an expired invitation is sent again)' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
-      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline: invites the next approved trainer at once' },
-      { method: 'POST', url: '/api/external/class-trainer-setup', description: 'Sets up an assigned trainer on the class: TMS account, Google Calendar invitation, Meet co-host (x-api-key; dryRun default true)' },
+      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline, or an accept refused because the trainer has a class at the same time: invites the next approved trainer at once, while Auto Send Trainer Invitations is on' },
+      { method: 'POST', url: '/api/external/class-trainer-setup', description: 'Sets up an assigned trainer on the class: TMS account, Google Calendar guest place (no Google notice), Meet co-host (x-api-key; dryRun default true)' },
+      { method: 'POST', url: '/api/external/expire-trainer-invitations', description: 'Daily 9:30 AM (x-api-key, dryRun): expires invitations unanswered for a week and invites the next approved trainer' },
+      { method: 'POST', url: '/api/external/trainer-gap-reminder', description: 'The Daily Trainer Reminder, Monday to Friday 9:30 AM: classes with learners and no trainer, and trainer clashes (x-api-key; dryRun default true, days, previewTo)' },
+      { method: 'POST', url: '/api/external/release-default-trainers', description: 'Takes a course\'s default trainer off every class not yet started that they were put on without accepting, then invites them; run by hand, no job (x-api-key; dryRun default true, courseRunId, fromDate, limit)' },
       { method: 'PUT', url: '/api/training-provider/trainer-invitation-email-template', description: 'The invitation template, its CC and the exhausted-alert recipients' },
       { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
-      { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'Invites the trainer to every class day' },
+      { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'Adds the trainer as a guest on every class day, without a Google notice' },
       { method: 'POST', url: 'spaces.members', service: 'Google Meet', description: 'Makes the trainer co-host of the class\'s Meet' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
     ],
@@ -102,11 +105,13 @@ const WORKFLOWS: Workflow[] = [
       { name: 'Trainer Invitation Email', email: 'Trainer invitation and reminder', path: 'Training Provider → Templates → Trainer Invitation Email', description: 'The invitation and its reminder 3 days later, with Accept and Decline buttons and the expiry date (7 days); a WhatsApp alert goes with each' },
       { name: 'Trainer Accept Email', email: 'Invitation accepted', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Accept tab', description: 'Sent when the trainer accepts' },
       { name: 'Trainer Decline Email', email: 'Invitation declined', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Decline tab', description: 'Sent when the trainer declines' },
-      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class' },
+      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class, or no approved trainer could be invited' },
+      { name: 'Daily Trainer Reminder', email: 'Daily trainer reminder', path: 'Scheduler → Daily Trainer Reminder → Recipients (first To, others Cc)', description: 'Monday to Friday 9:30 AM: classes with learners and no trainer, and trainers on two classes at the same time' },
     ],
     dbTables: [
-      { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired), when it was sent, reminded and answered' },
+      { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired, blocked, resent, reset), when it was sent, reminded and answered' },
       { name: 'course_run_trainer', description: 'The trainers on a class; an accepted invitation adds one, which confirms a class that has learners' },
+      { name: 'default_trainer_release', description: 'Each default trainer taken off a class they never accepted, and the invitation sent instead' },
       { name: 'course_run', description: 'The class: status (Confirmed only with a learner and a trainer, held by database triggers), invitations paused, when the no-trainer alert was sent' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each sweep and reminder run did, class by class' },
       { name: 'class_trainer_setup', description: 'Per trainer and class: account, calendar invitation and Meet co-host done' },
@@ -121,21 +126,21 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-blue-500 bg-info-bg',
     description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the course\'s next approved trainer → declined: the next trainer at once → no answer: one reminder 3 days after it was sent (email and WhatsApp), the link expires after 7 days and the next trainer is invited (the default trainer too) → accepted: trainer assigned and pushed to TPGateway; nobody left to invite: the Training team is emailed (Cc Operations).',
     flowChart: 'trainer-assignment-subflow',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
     steps: [
       { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
       { title: 'Invite the next approved trainer in ranked order (Trainer Ranking Subflow): default trainer, up to 3 starred, then highest average score', detail: '', type: 'email' },
-      { title: 'Declined: next trainer at once; no answer: reminder after 3 days, next trainer after 7', detail: '', type: 'logic' },
+      { title: 'Declined (or refused at accept for a class at the same time): next trainer at once while Auto Send Trainer Invitations is on; no answer: reminder after 3 days, next trainer after 7', detail: '', type: 'logic' },
       { title: 'Accepted: trainer on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice)', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
+      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites now, from the top of the ranked list: the first approved trainer who has not declined (an expired invitation is sent again)' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The reminder 3 days after an unanswered invitation, daily 10 AM (x-api-key; previews unless dryRun:false)' },
       { method: 'POST', url: '/api/external/expire-trainer-invitations', description: 'Daily 9:30 AM (x-api-key, dryRun): expires invitations unanswered for a week and invites the next approved trainer' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
-      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline: invites the next approved trainer at once' },
+      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline, or an accept refused because the trainer has a class at the same time: invites the next approved trainer at once, while Auto Send Trainer Invitations is on' },
       { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
     ],
@@ -143,10 +148,10 @@ const WORKFLOWS: Workflow[] = [
       { name: 'Trainer Invitation Email', email: 'Trainer invitation and reminder', path: 'Training Provider → Templates → Trainer Invitation Email', description: 'The invitation and its reminder 3 days later, with Accept and Decline buttons and the expiry date (7 days); a WhatsApp alert goes with each' },
       { name: 'Trainer Accept Email', email: 'Invitation accepted', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Accept tab', description: 'Sent when the trainer accepts' },
       { name: 'Trainer Decline Email', email: 'Invitation declined', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Decline tab', description: 'Sent when the trainer declines' },
-      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class' },
+      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class, or no approved trainer could be invited' },
     ],
     dbTables: [
-      { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired), when it was sent, reminded and answered' },
+      { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired, blocked, resent, reset), when it was sent, reminded and answered' },
       { name: 'course_run_trainer', description: 'The trainers on a class; an accepted invitation adds one' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each Monday sweep and reminder run did, class by class' },
       { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
@@ -180,6 +185,37 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'class-evaluation',
+    category: 'training',
+    title: 'Class Evaluation Subflow',
+    icon: '📝',
+    color: 'border-info bg-info-bg',
+    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 9 PM, the learners\' Course Feedback of each Confirmed class that ended that day goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
+    flowChart: 'class-evaluation-subflow',
+    updated: '18 Dec 2026',
+    // Summary only: the detail page draws TrainingDeliveryFlowChart with CLASS_EVALUATION_SUBFLOW_PHASES, which is the source of truth.
+    steps: [
+      { title: 'Every day at 9 PM: Confirmed classes that ended today with Course Feedback', detail: '', type: 'logic' },
+      { title: 'Compile the ratings and comments, learners anonymised as Learner 1, Learner 2 …', detail: '', type: 'action' },
+      { title: 'Email To the class trainer(s), Cc the job\'s CC Recipients in Scheduler', detail: '', type: 'email' },
+      { title: 'Post each response as a course review on the storefront website', detail: '', type: 'success' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 9 PM job (x-api-key): emails classes that ended today, then posts the reviews' },
+      { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Class Evaluation email, one per class' },
+      { method: 'POST', url: 'lms_feedback_review_api.php', service: 'Storefront website', description: 'Posts one response as a review on the course page (STOREFRONT_REVIEW_API_URL / _KEY); the response id keeps it to one review' },
+    ],
+    emailTemplates: [
+      { name: 'Class Evaluation', email: 'Class Evaluation (trainer)', path: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients', description: 'Built by the job from the Course Feedback form\'s questions; the Cc list is the job\'s CC Recipients (blank = the Feedback Email CC)' },
+    ],
+    dbTables: [
+      { name: 'feedback_form_response', description: 'Each learner\'s Course Feedback; trainer_emailed_at (emailed once) and storefront_review_status / _id / _at (the review)' },
+      { name: 'feedback_form_template', description: 'The rating and comment questions, in order' },
+      { name: 'course_run_trainer', description: 'The class trainer(s) the email goes to (else the run\'s TPGateway trainer)' },
+      { name: 'scheduler_config', description: 'The job\'s schedule and its CC Recipients (alert_recipients)' },
+    ],
+  },
+  {
     id: 'certificate',
     category: 'training',
     title: 'Certificate Subflow',
@@ -187,13 +223,13 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-green-500 bg-success-bg',
     description: 'Called by Delivery and Assessment Agentic Flow: every day at 6:30 PM, each learner of a class that ends that day who attended at least 60% gets the Certificate of Achievement (assessment is not checked), saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
     flowChart: 'certificate-subflow',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CERTIFICATE_SUBFLOW_PHASES, which is the source of truth.
     steps: [
       { title: 'Every day at 6:30 PM: funded classes whose last day is today, not Cancelled', detail: '', type: 'logic' },
-      { title: 'Each learner who attended at least 60% (Company Settings) and has no certificate yet', detail: '', type: 'logic' },
+      { title: 'Each learner with a TMS enrolment on the class who attended at least 60% (Company Settings) and has no certificate yet; a class member with no TMS enrolment is listed in the job log instead', detail: '', type: 'logic' },
       { title: 'Create the Certificate of Achievement and save it in Google Drive', detail: '', type: 'storage' },
-      { title: 'One email per learner, To that learner alone, Cc the Operations team', detail: '', type: 'email' },
+      { title: 'One email per learner, To that learner (TMS email, plus the SSG-registered email when different), Cc the Operations team; a failed email makes the workflow show Stopped', detail: '', type: 'email' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/auto-create-certificates', description: 'The daily 6:30 PM job (x-api-key): certificates and emails for classes ending today; date in the body runs one class end date' },
@@ -231,7 +267,7 @@ const WORKFLOWS: Workflow[] = [
     ],
     endpoints: [
       { method: 'POST', url: '/api/public/enrolment-request', description: 'The Personal form, action proforma: the QuickBooks Estimate and its PDF' },
-      { method: 'POST', url: 'estimate · estimate/{id}/pdf', service: 'QuickBooks', description: 'Create or update the Estimate, then download its PDF' },
+      { method: 'POST', url: 'estimate · estimate/{id}/pdf', service: 'QuickBooks', description: 'Create or update the Estimate (POST), then download its PDF (GET)' },
       { method: 'GET', url: '/api/public/proforma/{id}?k={signature}', description: 'The proforma PDF (QuickBooks\' copy; signed link; download=1 to save it)' },
       { method: 'GET', url: '/api/billing/billing-history', description: 'The learner\'s Billing History, every proforma included' },
       { method: 'POST', url: '/api/finance/invoice/send-proforma-email?stream=true', description: 'Send Email: an existing proforma link to each chosen learner' },
@@ -251,7 +287,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Invoice Creation Subflow',
     icon: '📄',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Called by Direct Application and Web Registration once a self-sponsored learner is enrolled on TPGateway → QuickBooks makes up to three invoices: the net fee after the WSQ subsidy and SFC claim (TC<yy>-<mmdd>-<last 6 of the enrolment ID>), the SWDA or IBF grant (numbered by the grant ID) and the SFC claim, if any (SFC-<application ID>) → PDFs saved → the learner gets the net fee invoice and Finance the grant and SFC invoices, once the claim ID is in.',
+    description: 'Called by Direct Application and Web Registration once a self-sponsored learner is enrolled on TPGateway → QuickBooks makes up to three invoices: the net fee after the WSQ subsidy and SFC claim (TC<yy>-<mmdd>-<last 6 of the enrolment ID>), the SWDA or IBF grant (numbered by the grant ID) and the SFC claim, if any (SFC-<application ID> for a Direct Application; a website order\'s is numbered by its SkillsFuture Credit claim ID) → Direct Application PDFs saved to Google Drive (a website order\'s are read from QuickBooks) → the learner gets the net fee invoice and Finance the grant and SFC invoices, once the claim ID is in.',
     flowChart: 'phases',
     phases: INVOICE_CREATION_PHASES,
     chartNote: 'Formerly the Personal Invoice Agentic Flow. The invoices are made through the QuickBooks Online Accounting API v3 from the TMS server. The switches (Auto generate QuickBooks invoice, invoice ID sync, invoice emails, website order invoices) are in Company Settings and Training Provider → Templates → Order Enrolment Emails. Red boxes are escalations: staff are told.',
@@ -259,7 +295,7 @@ const WORKFLOWS: Workflow[] = [
     steps: [
       { title: 'Called by Direct Application or Web Registration (Personal) after the TPGateway enrolment, or Generate Invoice', detail: '', type: 'action' },
       { title: 'Needs the enrolment ID, the SSG grant, the course fee and the QuickBooks product; else it waits and staff are alerted', detail: '', type: 'logic' },
-      { title: 'QuickBooks: net fee invoice TC<yy>-<mmdd>-<last 6>, grant invoice <grant ID> to WSG, SFC invoice SFC-<application ID> to WSG (only with SFC); PDFs to Google Drive', detail: '', type: 'storage' },
+      { title: 'QuickBooks: net fee invoice TC<yy>-<mmdd>-<last 6>, grant invoice <grant ID> to WSG, SFC invoice to WSG, only with SFC (SFC-<application ID>; a website order: its SkillsFuture Credit claim ID); Direct Application PDFs to Google Drive', detail: '', type: 'storage' },
       { title: 'Learner gets the net fee invoice (Cc Finance); Finance gets the grant and SFC invoices', detail: '', type: 'email' },
     ],
     endpoints: [
@@ -267,6 +303,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/external/da-invoice-ids', description: 'Add the SkillsFuture Credit claim ID to issued invoices (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/external/da-invoice-emails', description: 'The invoice emails to the learner and Finance (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/external/order-invoices', description: 'Invoices of self-sponsored website orders (x-api-key; dryRun default true)' },
+      { method: 'POST', url: '/api/admin/run-auto-generate-da-invoices', description: 'The manual Direct Application invoice sweep: invoices every enrolled application that has none, even with Auto generate QuickBooks invoice off; a failed invoice is not retried by the scheduled run' },
       { method: 'GET', url: '/v3/company/{realmId}/query', service: 'QuickBooks', description: 'Finds the customer, the product (SKU = course code), the term and any invoice already holding the number' },
       { method: 'POST', url: '/v3/company/{realmId}/invoice', service: 'QuickBooks', description: 'Creates the net fee, grant and SkillsFuture Credit invoices; with sparse: true adds the PO# or the claim ID' },
       { method: 'GET', url: '/v3/company/{realmId}/invoice/{id}/pdf', service: 'QuickBooks', description: 'The invoice PDF for Google Drive and the emails' },
@@ -283,6 +320,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'da_application', description: 'Each Direct Application with its three invoice IDs and Drive links' },
       { name: 'invoice_jobs', description: 'Every finished invoice, read by the learner\'s Billing History' },
       { name: 'ssg_grants', description: 'The SSG grant of each enrolment' },
+      { name: 'order_intake / enrolment_detail_request', description: 'A website order\'s invoice IDs and its learner\'s SkillsFuture Credit claim ID' },
       { name: 'da_invoice_email_log / order_invoice_email_log', description: 'Each invoice email, so none goes twice' },
       { name: 'da_invoice_id_sync', description: 'Each invoice the claim ID was added to' },
     ],
@@ -297,7 +335,7 @@ const WORKFLOWS: Workflow[] = [
     flowChart: 'phases',
     phases: COMPANY_INVOICE_PHASES,
     chartNote: 'The invoice email switch is Company Application → Auto-send invoice email; the Enhanced SFEC emails are templates in Training Provider → Templates → Order Enrolment Emails. Red boxes are escalations: staff are told.',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     steps: [
       { title: 'Company form complete: learners enrolled on TPGateway, result to Finance', detail: '', type: 'action' },
       { title: 'Every learner needs an enrolment ID and a grant, the course a fee; else the invoice is held', detail: '', type: 'logic' },
@@ -336,7 +374,7 @@ const WORKFLOWS: Workflow[] = [
     flowChart: 'phases',
     phases: RECEIPT_PHASES,
     chartNote: 'Receipts in the TMS are not built yet: Finance → Invoices → Receipt is a placeholder, and the Auto Send Receipt switch and Receipt Template ID in Company Settings are not used.',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     steps: [
       { title: 'A payment comes in', detail: '', type: 'action' },
       { title: 'Recorded against its invoice in QuickBooks', detail: '', type: 'storage' },
@@ -356,22 +394,24 @@ const WORKFLOWS: Workflow[] = [
     title: 'Billing History Agentic Flow',
     icon: '💰',
     color: 'border-orange-500 bg-warning-bg',
-    description: 'The proforma and invoice flows record each document → the learner opens Profile menu → Billing History and sees, per class, the Proforma Invoice and the Personal Invoice (or Pending) and their Direct Application invoices; every Google Drive link is checked as the page opens.',
+    description: 'The proforma and invoice flows record each document → the learner opens Profile menu → Billing History and sees, per class, the Proforma Invoice and the Personal Invoice (or Pending) and their Direct Application invoices; when staff (Admin, Training Provider, Finance) open it, every Google Drive link is checked and a deleted file is cleared.',
     flowChart: 'phases',
     phases: BILLING_HISTORY_PHASES,
-    chartNote: 'The page is built from the enrolment\'s proforma link and the finished invoice jobs; the old billing_history table is not written by any code. There is no company Billing History.',
-    updated: '17 Dec 2026',
+    chartNote: 'The page is built from the proformas (proforma_invoice; older ones are the enrolment\'s link) and the finished invoice jobs, one per enrolment, so grant and SFC invoices are not listed; the old billing_history table is not written by any code. There is no company Billing History.',
+    updated: '18 Dec 2026',
     steps: [
-      { title: 'Proforma link on the enrolment; each invoice recorded as a finished invoice job', detail: '', type: 'storage' },
+      { title: 'Each proforma recorded (older ones as the enrolment\'s link); each invoice recorded as a finished invoice job', detail: '', type: 'storage' },
       { title: 'Learner opens Billing History: Proforma, Personal Invoice or Pending, Direct Application invoices', detail: '', type: 'action' },
-      { title: 'Every Drive link checked; a deleted file is taken off the list', detail: '', type: 'logic' },
+      { title: 'When staff open it, every Drive link is checked; a deleted file is cleared and taken off the list', detail: '', type: 'logic' },
     ],
     endpoints: [
       { method: 'GET', url: '/api/billing/billing-history?userId={ID}', description: 'The learner\'s documents, class by class' },
-      { method: 'GET', url: '/api/billing/verify-drive', description: 'Checks one document\'s Google Drive link' },
+      { method: 'GET', url: '/api/billing/verify-drive', description: 'Checks one document\'s Google Drive link (Admin, Training Provider, Finance; a deleted file is cleared)' },
+      { method: 'GET', url: '/api/billing/invoice-pdf', description: 'A website order invoice PDF, read from QuickBooks' },
     ],
     dbTables: [
-      { name: 'enrollment', description: 'The proforma link of each class (pro_forma_url)' },
+      { name: 'proforma_invoice', description: 'Every proforma made from the Personal form' },
+      { name: 'enrollment', description: 'The proforma link of older classes (pro_forma_url)' },
       { name: 'invoice_jobs', description: 'Every finished invoice: Consolidated Finance, Direct Applications, website orders, SFC import' },
     ],
   },
@@ -385,9 +425,9 @@ const WORKFLOWS: Workflow[] = [
     flowChart: 'phases',
     phases: PAYROLL_PHASES,
     chartNote: 'Payroll runs for a tenant with Payroll switched on (Company Settings); the tiers are its payroll tiers. No scheduled job and no email: payouts are made when the Payout List opens, and a failed bill shows on Billing Invoices.',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     steps: [
-      { title: 'Payroll opens the Payout List: a Pending payout for each ended, Confirmed class and trainer with pax', detail: '', type: 'action' },
+      { title: 'Payroll opens the Payout List: a Pending payout for each ended, Confirmed class and each trainer on it (course_run_trainer) with pax', detail: '', type: 'action' },
       { title: 'Pax = Confirmed SSG enrolments who took e-attendance; payout = course fee × pax × tier %', detail: '', type: 'logic' },
       { title: 'Payroll reviews and marks paid (Completed)', detail: '', type: 'action' },
       { title: 'Supplier bill for the trainer posted to QuickBooks; trainer sees it in Payout History', detail: '', type: 'storage' },
@@ -418,29 +458,33 @@ const WORKFLOWS: Workflow[] = [
     title: 'Delivery and Assessment Agentic Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the Class Evaluation (6:30 PM) and the signed ASR and attendance sheet (7 PM) go to the trainer, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
+    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the signed ASR and attendance sheet (7 PM) go to the trainer, the Class Evaluation Subflow sends the Class Evaluation (9 PM) and posts the course reviews, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
     flowChart: 'training-delivery',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     steps: [
       { title: '1. Trainer Receives Class Assignment', detail: 'After accepting the trainer invitation (or being manually assigned), the trainer can see the class under "My Classes" in the TMS portal. The class card shows course title, dates, class type (Physical/Virtual/Hybrid), and Google Meet link if virtual.', type: 'action' },
       { title: '2. Access Courseware & Resources', detail: 'Trainer clicks "View Class" to access the Course Detail page. This includes: Courseware Link, Lesson Plan, Learner Guide, Facilitator Guide, Trainer Slides, and Assessment materials. All resources are linked from Google Drive.', type: 'action' },
-      { title: '3. Review Lesson Delivery Guide', detail: 'From the sidebar, trainer opens the Lesson Delivery Guide which provides structured guidance on: learning objectives, teaching methodology, time allocation per topic, and facilitation tips.', type: 'logic' },
+      { title: '3. Review the Class Guide', detail: 'From Trainer Guides in the sidebar, the trainer opens the Physical, Virtual or Hybrid Class Guide for the class\'s mode: what to do before, during and after each session.', type: 'logic' },
       { title: '4. Track Learning Units & Subtopics', detail: 'During delivery, the trainer can bookmark completed subtopics using the learning unit tracker. This helps track progress through the curriculum and resume from the right place on multi-day courses.', type: 'action' },
       { title: '5. Take E-Attendance', detail: 'For each session, the trainer takes digital attendance via the E-Attendance feature. This records: date, time, learner presence, and generates a digital attendance record linked to the SSG Digital Attendance ID.', type: 'action' },
       { title: '6. Virtual Class Delivery', detail: 'For Virtual or Hybrid classes, the Google Meet link is displayed in the Course Detail page under the Google Meet section. Trainer and learners can join directly from the portal.', type: 'logic' },
       { title: '7. Class Completion', detail: 'After the last session, the class end date passes and the status moves to "Completed". The trainer can then proceed to assessment grading. Training hours are automatically tracked in the Training Hours page.', type: 'success' },
-      { title: '8. Assessment Setup', detail: 'Course developer creates assessments for each course with: title, category (Written/Practical/Portfolio), method, passing criteria, and rubric. Assessments are linked to the course record.', type: 'action' },
+      { title: '8. Assessment Setup', detail: 'The course developer adds the course\'s assessments: title and category (Written Exam, Online Exam, Project, Assignments, Oral Interview, Demonstration, Practical Exam, Role Play, Oral Questioning). Assessments are linked to the course record.', type: 'action' },
       { title: '9. Publish Assessments', detail: 'Admin or developer publishes assessments for a specific course run. This makes the assessments visible to the assigned trainer. Published assessment methods are stored per course run.', type: 'action' },
       { title: '10. Review Assessment Guide', detail: 'Trainer opens the Assessment Guide from the sidebar to review: assessment criteria, marking rubrics, grading scales, and submission requirements before conducting assessments.', type: 'logic' },
       { title: '11. Conduct Assessment', detail: 'During or after the class, the trainer conducts assessments. For written assessments, learners submit via the portal. For practical assessments, the trainer evaluates in-person and records results.', type: 'action' },
-      { title: '12. Grade Submissions', detail: 'From "Assessment Grading" in the sidebar, the trainer views all learner submissions for their assigned classes. The trainer marks each submission as: Competent (C), Not Yet Competent (NYC), or Absent.', type: 'action' },
-      { title: '13. Record Results', detail: 'Grading results are saved to the submission table. The system tracks: grade, comments, graded date, and grader. Results are visible to both the trainer and admin.', type: 'storage' },
+      { title: '12. Grade Submissions', detail: 'From "Assessment Grading" in the sidebar, the trainer opens the class roster, checks each learner\'s ticks (WA, PP, CF, TQ, AS, ASR) and sets the grade: Competent, Not Yet Competent or Pending. The roster does not block Competent when a tick is missing.', type: 'action' },
+      { title: '13. Record Results', detail: 'The grade is saved on the learner\'s enrolment (assessment status). The learner\'s uploads are kept per class (link_assessment_submission) in their Google Drive folder, and the assessor signs the assessment papers only (PDF, DOCX, ODT, Pages, Google Docs); other uploads are evidence.', type: 'storage' },
       { title: '14. View Past Assessments', detail: 'Trainer can review past assessment results from "Past Assessment" in the sidebar. Admin can view all assessment results from the class detail view and generate assessment summary reports.', type: 'success' },
-      { title: '15. Assessment Records in Google Drive', detail: 'The auto-create assessment records scheduler task creates Google Drive folders for each course run, organized by trainer. This provides a central repository for assessment documentation.', type: 'storage' },
+      { title: '15. Assessment Records in Google Drive', detail: 'On the class\'s first day (2 PM job auto_create_trainer_folders) the class folder is created under <course folder> / Assessment Records, named by its date and trainer, with its Assessment Summary Records folder; each learner\'s uploads go into their own learner folder inside it.', type: 'storage' },
     ],
     dbTables: [
-      { name: 'assessment', description: 'Assessment definitions: title, category, method, criteria per course' },
-      { name: 'submission', description: 'Learner submissions and grades: assessment_id, user_id, grade, comments' },
+      { name: 'assessment', description: 'The course\'s assessments: title and category' },
+      { name: 'enrollment', description: 'The learner\'s place in the class and their grade (assessment_status)' },
+      { name: 'link_assessment_submission', description: 'Each learner upload for the class, with its Google Drive file and the assessor\'s signature' },
+      { name: 'course_attendance', description: 'Every session\'s attendance mark and who set it (check-in, trainer, SSG)' },
+      { name: 'assessment_summary_record', description: 'Each learner\'s signed Assessment Summary Record' },
+      { name: 'funded_class_email_log', description: 'Which class email went to whom, so nobody gets it twice' },
     ],
   },
   {
@@ -500,13 +544,13 @@ const WORKFLOWS: Workflow[] = [
     title: 'Pre Class Info Agentic Flow',
     icon: '📅',
     color: 'border-sky-500 bg-info-bg',
-    description: 'The scheduled emails before a Confirmed class: Class Confirmation 7 days ahead and Welcome to TMS 3 days ahead, and learners who join later caught up by the same daily jobs. The class itself, the after-class emails and the certificate are the Delivery and Assessment Agentic Flow.',
+    description: 'The scheduled emails before a funded class: Class Confirmation 7 days ahead and Welcome to TMS 3 days ahead (by 9 AM on the class day at the latest) to the learners of every class with a learner that is not Cancelled, trainer or not, and to the trainers of a Confirmed class; learners who join later are caught up by the same daily jobs, and a trainer set up late gets the welcome at once. The class itself, the after-class emails and the certificate are the Delivery and Assessment Agentic Flow.',
     flowChart: 'class-processes',
     updated: '18 Dec 2026',
     steps: [
-      { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per Confirmed funded class, learners in Bcc; the assigned trainers get the Trainer Class Confirmation.', type: 'email' },
-      { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 10 AM. One email per class, learners in Bcc; the assigned trainers get the Trainer Welcome.', type: 'email' },
-      { title: '3. Late learners caught up', detail: 'Each learner gets each email once per class. A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email Bcc\'d only to the learners who have not had it (Class Confirmation up to the day before the class, Welcome up to the class day).', type: 'email' },
+      { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per funded class with a learner that is not Cancelled (a trainer is not needed), learners in Bcc; the trainers of a Confirmed class get the Trainer Class Confirmation.', type: 'email' },
+      { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 7 AM and 10 AM, never after 9 AM on the class day. One email per class with a learner, learners in Bcc; the trainers of a Confirmed class get the Trainer Welcome. A trainer set up on the class inside these 3 days (Set Up Trainers job) gets it at once, and the learners get the welcome again, while the welcome jobs are on.', type: 'email' },
+      { title: '3. Late learners caught up', detail: 'Each learner gets each email once per class. A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email Bcc\'d only to the learners who have not had it (Class Confirmation up to the day before the class, Welcome up to 9 AM on the class day).', type: 'email' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/funded-class-emails', description: 'Preview or send the confirmation and welcome emails (kind, dryRun default true, courseRunId, previewTo)' },
@@ -523,7 +567,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → enrolment result emailed to the Finance and Operations teams → learner on the class: Admin Calendar updates Google Calendar.',
     flowChart: 'storefront-order',
-    updated: '15 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart, which is the source of truth.
     steps: [
       { title: 'New order reaches the TMS', detail: '', type: 'action' },
@@ -544,11 +588,13 @@ const WORKFLOWS: Workflow[] = [
       { method: 'GET', url: '/api/public/enrolment-request', description: 'Opens the SWDA Personal Form at /enrol/<class>?order=<token> (IBF course: the IBF Personal Form at /ibf-enrol/<class>), filled in with the order\'s name and email' },
       { method: 'POST', url: '/api/public/enrolment-request', description: 'The learner submits the SWDA Personal form; every entry is checked, saved in the TMS, then the learner is enrolled on TPGateway' },
       { method: 'POST', url: '/api/public/company-enrolment', description: 'The company submits the Company SWDA Form at /company-enrol/<token> (IBF course: the IBF Company Form at /ibf-company-enrol/<token>): company, UEN, learners, supporting documents and whether it will use the Enhanced SFEC' },
-      { method: 'POST', url: '/api/admin/supporting-documents-zip', description: 'The review page /supporting-documents/<id>: download the form and every document as one ZIP, and Enrol all learners (Admin, Training Provider, Developer)' },
+      { method: 'GET', url: '/api/admin/supporting-documents-zip?id=<id>&download=1', description: 'The review page /supporting-documents/<id>: download the form and every document as one ZIP' },
+      { method: 'POST', url: '/api/admin/supporting-documents-zip', description: 'Enrol all learners on the review page (Admin, Training Provider, Developer)' },
       { method: 'POST', url: '/api/admin/ca-verify-and-send', description: 'Check Supporting Document: a verified learner from the company form is enrolled on TPGateway' },
       { method: 'POST', url: '/api/external/order-review-alert', description: 'Needs Attention Alert, the escalation email to the Operations team (x-api-key; dryRun default true, previewTo)' },
       { method: 'GET', url: '/api/training-provider/order-enrolment-settings', description: 'The Order Enrolment Emails page: templates, To and Cc lists, switches, Drive folder, Recent orders' },
-      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Saves the templates, To and Cc lists, switches and Drive folder; Retry on a stopped order' },
+      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Saves the templates, To and Cc lists, switches and Drive folder' },
+      { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a stopped order (action: retry)' },
       { method: 'GET', url: '/api/training-provider/staff-teams', description: 'The Finance, Operations and Training teams (Company Setting → Teams) the emails go to' },
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Enrols each learner on the class\'s course run; its answer is the enrolment ID, or the reason it refused (escalation E4)' },
       { method: 'GET', url: '/courses/courseRuns/reference, /courses/runs/{id}/sessions', service: 'SSG TPGateway', description: 'Finds the course run and its sessions when the class is imported' },
@@ -577,15 +623,15 @@ const WORKFLOWS: Workflow[] = [
     title: 'Website Registration - Personal Subflow',
     icon: '👤',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'The self-sponsored part of Website Course Registration: learner joins the class → SWDA Personal form emailed (QR code or link) → learner submits it → auto-enrol on TPGateway → form data to Finance and Operations → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → learner invoice emailed to the learner, grant and SkillsFuture Credit invoices to the Finance team, with an escalation at every decision point.',
+    description: 'The self-sponsored part of Website Course Registration: SWDA Personal form emailed (QR code or link) → learner submits it → auto-enrol on TPGateway → enrolment result to Finance, then the learner joins the class → form data to Finance and Operations → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → learner invoice emailed to the learner, grant and SkillsFuture Credit invoices to the Finance team, with an escalation at every decision point.',
     flowChart: 'storefront-order-personal',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="self", which is the source of truth.
     steps: [
-      { title: 'Learner joins the class', detail: '', type: 'action' },
       { title: 'SWDA Personal form emailed', detail: '', type: 'email' },
       { title: 'Learner submits the form', detail: '', type: 'action' },
-      { title: 'Auto-enrol on TPGateway', detail: '', type: 'action' },
+      { title: 'Auto-enrol on TPGateway; result to Finance', detail: '', type: 'action' },
+      { title: 'Learner joins the class', detail: '', type: 'action' },
       { title: 'QuickBooks invoices made and emailed', detail: '', type: 'email' },
     ],
     endpoints: [
@@ -596,7 +642,8 @@ const WORKFLOWS: Workflow[] = [
       { method: 'GET', url: 'skillsFutureCredits/claims/{claimId}?nric=', service: 'SSG', description: 'View Claim Details: the claim\'s status, amount and course' },
       { method: 'POST', url: '/api/external/order-invoices', description: 'QuickBooks invoices and invoice emails of a self-sponsored order (x-api-key; dryRun default true, intakeId)' },
       { method: 'POST', url: '/api/external/order-review-alert', description: 'Needs Attention Alert, the escalation email to the Operations team (x-api-key; dryRun default true, previewTo)' },
-      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Templates, To and Cc lists, switches; Retry on a stopped order' },
+      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Templates, To and Cc lists, switches' },
+      { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a stopped order (action: retry)' },
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Enrols the learner on the class\'s course run; its answer is the enrolment ID, or the reason it refused (escalation E4)' },
       { method: 'POST', url: '/tpg/grants/search', service: 'SSG TPGateway', description: 'Reads the grant ID and amounts for the invoices' },
       { method: 'POST', url: 'Invoice create, invoice PDF', service: 'QuickBooks', description: 'The learner, SWDA grant and SkillsFuture Credit invoices' },
@@ -620,33 +667,35 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'The company-sponsored part of Website Course Registration: Company SWDA Form or IBF Company Form emailed (QR code or link) → company submits the learners, the supporting documents and whether it will use the Enhanced SFEC → documents checked and saved to Google Drive (WSQ or IBF Supporting Document) → all supporting documents received: auto-enrol on TPGateway at once (otherwise staff verify and click Enrol all learners) → enrolment result to Finance to check → company found or created in QuickBooks → QuickBooks invoices (company net fee, SWDA grant per learner) → invoice emailed to the company (with Enhanced SFEC: after the claim, by the Enhanced SFEC Subflow), with an escalation at every decision point.',
     flowChart: 'storefront-order-company',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="company", which is the source of truth.
     steps: [
       { title: 'Company SWDA form emailed', detail: '', type: 'email' },
       { title: 'Company submits learners and documents', detail: '', type: 'action' },
+      { title: 'Documents saved to Google Drive and checked', detail: '', type: 'storage' },
+      { title: 'All documents received (and auto-enrol on): enrolled on TPGateway at once; else staff verify', detail: '', type: 'action' },
       { title: 'Enhanced SFEC: Yes → how-to-claim email (Enhanced SFEC Subflow)', detail: '', type: 'email' },
-      { title: 'Documents checked and saved to Google Drive', detail: '', type: 'storage' },
-      { title: 'All documents received: auto-enrol on TPGateway', detail: '', type: 'action' },
       { title: 'Enrolment result emailed to Finance to check', detail: '', type: 'email' },
       { title: 'Company found or created in QuickBooks; invoices made; invoice emailed to the company', detail: '', type: 'email' },
     ],
     endpoints: [
       { method: 'GET', url: '/api/public/order-form-qr', description: 'The QR code picture in the form email (Option 1); a live order token only' },
       { method: 'POST', url: '/api/public/company-enrolment', description: 'The company submits the Company SWDA form at /company-enrol/<token>: company, UEN, learners and supporting documents (checked, saved to Google Drive)' },
-      { method: 'POST', url: '/api/admin/supporting-documents-zip', description: 'The review page /supporting-documents/<id>: the form and every document as one ZIP, and Enrol all learners' },
+      { method: 'GET', url: '/api/admin/supporting-documents-zip?id=<id>&download=1', description: 'The review page /supporting-documents/<id>: the form and every document as one ZIP' },
+      { method: 'POST', url: '/api/admin/supporting-documents-zip', description: 'Enrol all learners on the review page' },
       { method: 'POST', url: '/api/admin/ca-verify-and-send', description: 'Check Supporting Document, for learners the documents do not cover: a verified learner is enrolled on TPGateway; the invoice email goes once the whole group is verified' },
       { method: 'POST', url: '/api/admin/ca-run-pipeline', description: 'Runs the company pipeline for chosen learners: SSG enrolment → grant → Google Calendar' },
       { method: 'POST', url: '/api/admin/ca-generate-invoice', description: 'Makes the company\'s QuickBooks invoice for one company and class' },
       { method: 'POST', url: '/api/admin/ca-upload-supporting-doc', description: 'Uploads one learner\'s supporting document to Google Drive (Check Supporting Document)' },
       { method: 'POST', url: '/api/admin/upload-company-applications', description: 'The older way in, for staff: an Excel of company learners, whose rows join the same pipeline (the company form replaces it)' },
       { method: 'POST', url: '/api/external/order-review-alert', description: 'Needs Attention Alert, the escalation email to the Operations team (x-api-key; dryRun default true, previewTo)' },
-      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Templates, To and Cc lists, switches, Drive folder; Retry on a stopped order' },
+      { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Templates, To and Cc lists, switches, Drive folder' },
+      { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a stopped order (action: retry)' },
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Enrols each verified learner; its answer is the enrolment ID, or the reason it refused (escalation E4)' },
       { method: 'POST', url: '/tpg/grants/search', service: 'SSG TPGateway', description: 'Reads each learner\'s grant for the invoices' },
       { method: 'POST', url: 'files.create, folders', service: 'Google Drive', description: 'Saves the supporting documents in WSQ Supporting Document (IBF course: IBF Supporting Document) / <date> - <company name>' },
       { method: 'POST', url: 'Customer query, customer create', service: 'QuickBooks', description: 'Finds the company by its UEN, then its name; a new company is created with its contact, email, phone and ACRA address' },
-      { method: 'POST', url: 'Invoice create, invoice send', service: 'QuickBooks', description: 'The company invoice at the net fee, the SWDA grant invoices and the Enhanced SFEC invoice; the company invoice is emailed by QuickBooks' },
+      { method: 'POST', url: 'Invoice create, invoice send', service: 'QuickBooks', description: 'The company invoice at the net fee, the SWDA grant invoices and the Enhanced SFEC invoice; the company invoice is emailed by the TMS (Gmail) with its PDF' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The form email, the form data to staff, the enrolment result and the Needs Attention Alert' },
     ],
     dbTables: [
@@ -669,7 +718,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'Called by the Company Subflow when the company answers Yes to Enhanced SFEC on its form: how-to-claim email in four steps (unlock, submit the claim, the training provider requests the payment, the claim ID) → the company invoice email waits → Finance enters the claim ID on Finance → Claim Management → Enhanced SFEC Claim → Enhanced SFEC invoice made and deducted from the company invoice (net fee after the grant and the SFEC; SFEC never pays the GST) → SFEC invoice emailed to Finance and the net-fee invoice to the company, once.',
     flowChart: 'enhanced-sfec',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="sfec", which is the source of truth.
     steps: [
       { title: 'How to claim Enhanced SFEC emailed to the company', detail: '', type: 'email' },
@@ -702,7 +751,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → enrolment ID, grant ID and SkillsFuture claim ID checked → learner invoice emailed to the learner (Cc Finance team), grant and SkillsFuture Credit invoices emailed to the Finance team, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
     flowChart: 'direct-application',
-    updated: '16 Dec 2026',
+    updated: '18 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
@@ -753,7 +802,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'da_invoice_id_sync', description: 'Which issued invoices had the SkillsFuture Credit claim ID added, each once' },
       { name: 'da_invoice_email_log', description: 'Which invoice emails were sent (learner, Finance), each once' },
       { name: 'da_escalation_log', description: 'Which escalation items were emailed on which day (each at most once a day)' },
-      { name: 'order_intake_email_template', description: 'The flow\'s email templates (SWDA form, escalation, flow stopped, cancellation, invoices) with their To and Cc lists' },
+      { name: 'order_intake_email_template', description: 'The flow\'s email templates (SWDA form, enrolment result to Finance, escalation, flow stopped, cancellation, invoices to the learner and to Finance) with their To and Cc lists' },
       { name: 'order_intake_setting', description: 'The flow\'s switches: SWDA form for a missing NRIC, claim ID sync, invoice emails' },
       { name: 'staff_team_member', description: 'The Finance and Operations teams (Company Setting → Teams) the emails go to' },
       { name: 'scheduler_config', description: 'The Fetch & Enrol job: on/off, times, Escalation Recipients' },
@@ -1282,6 +1331,11 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         <div>
           <TrainingDeliveryFlowChart phases={workflow.phases} lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
           {workflow.chartNote && <p className="mt-3 text-xs text-muted">{workflow.chartNote}</p>}
+        </div>
+      ) : workflow.flowChart === 'class-evaluation-subflow' ? (
+        <div>
+          <TrainingDeliveryFlowChart phases={CLASS_EVALUATION_SUBFLOW_PHASES} lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
+          <p className="mt-3 text-xs text-muted">The time and the Cc list are the job&apos;s schedule and CC Recipients in Scheduler (Auto Send Class Evaluation to Trainers, daily 9 PM); the questions are the Course Feedback form; reviews need the storefront review API settings on the server.</p>
         </div>
       ) : workflow.flowChart === 'certificate-subflow' ? (
         <div>

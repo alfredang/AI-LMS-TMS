@@ -1,5 +1,5 @@
 import pool from '../db';
-import { invitationExpiredSql, TRAINER_INVITATION_TASK_ID } from './trainerInvitationTriggerRule';
+import { invitationExpiredSql, resolveClassHasTrainerSql, TRAINER_INVITATION_TASK_ID } from './trainerInvitationTriggerRule';
 import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
 
 /**
@@ -8,7 +8,8 @@ import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
  * every trainer, the default trainer included. Used by the daily job expire_trainer_invitations and
  * first by the Monday sweep (pages/api/external/auto-send-trainer-invitations.ts).
  *
- * Classes that meanwhile got a trainer keep their invitation as it is.
+ * Classes that meanwhile got a trainer (on the TMS or TPGateway: resolveClassHasTrainerSql, the
+ * database's Confirmed definition) keep their invitation as it is.
  */
 export interface ExpiredInvitation {
   trainer_name: string | null;
@@ -20,6 +21,7 @@ export interface ExpiredInvitation {
 }
 
 export async function expireUnansweredInvitations(): Promise<ExpiredInvitation[]> {
+  const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'cr');
   const r = await pool.query(
     `UPDATE trainer_invitation ti
         SET status = 'expired', updated_at = NOW()
@@ -27,7 +29,7 @@ export async function expireUnansweredInvitations(): Promise<ExpiredInvitation[]
       WHERE cr.id = ti.course_run_id
         AND ti.status = 'pending'
         AND ${invitationExpiredSql('ti')}
-        AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
+        AND NOT ${hasTrainerSql}
       RETURNING ti.trainer_name, ti.trainer_email, ti.course_run_id::text AS course_run_id, cr.course_run_id AS external_run_id`
   );
   return r.rows;
@@ -40,12 +42,13 @@ export async function expireUnansweredInvitations(): Promise<ExpiredInvitation[]
  */
 export async function runInvitationExpiry(opts: { dryRun?: boolean } = {}) {
   if (opts.dryRun) {
+    const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'cr');
     const due = (await pool.query(
       `SELECT ti.trainer_name, ti.trainer_email, ti.course_run_id::text AS course_run_id, cr.course_run_id AS external_run_id,
               ti.sent_at
          FROM trainer_invitation ti JOIN course_run cr ON cr.id = ti.course_run_id
         WHERE ti.status = 'pending' AND ${invitationExpiredSql('ti')}
-          AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
+          AND NOT ${hasTrainerSql}
         ORDER BY ti.sent_at`)).rows;
     return { dryRun: true, wouldExpire: due.length, invitations: due };
   }

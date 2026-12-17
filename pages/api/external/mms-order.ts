@@ -19,11 +19,16 @@ import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../
  * missing, after looking again with GET ?orderItemIds= when the answer was slow.
  *
  * What happens to an order (lib/orderIntake/orderIntake.ts, rule orderIntakeRule.ts):
- *   funded (TGS) course only → find the class, else import or create the course run on
- *   TPGateway → self-sponsored: learner joins the class (Admin Calendar → Google Calendar) and
- *   gets the SWDA form; company-sponsored: the company gets the company form → the form comes
- *   back → self: enrolled on TPGateway; company: enrolled after staff verify the documents →
- *   form data emailed to staff. A C-code (non-WSQ) order is left to the storefront.
+ *   funded (TGS) course only → find the class's course run, else import or create it on
+ *   TPGateway → the form is emailed first (self-sponsored, or no sponsorship given: the SWDA or
+ *   IBF Personal Form; company-sponsored: the company form) → the form comes back →
+ *   self: enrolled on TPGateway, the enrolment result emailed to Finance and Operations, and only
+ *   then the learner joins the class (Admin Calendar → Google Calendar) and is invoiced;
+ *   company: the learners are released to enrolment at once when the documents cover every
+ *   learner and auto-enrol is on, else they wait until staff verify the documents (Enrol all).
+ *   No scheduled job: an order that waits (course run, SSG grant, SkillsFuture Credit claim ID)
+ *   moves on with the next call here, Retry on the order, or POST /api/external/order-invoices.
+ *   A C-code (non-WSQ) order is left to the storefront.
  *
  * POST /api/external/mms-order
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>

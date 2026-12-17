@@ -9,7 +9,9 @@ import {
   TrainingProviderEmailConfig,
 } from '../../../lib/trainerInvitationSender';
 import { queueTrainerWhatsAppNotification } from '../../../lib/trainerWhatsapp';
-import { formatSgtDay, invitationDueReminderSql, invitationExpiresOn } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import {
+  classHasTrainerFallbackSql, formatSgtDay, invitationDueReminderSql, invitationExpiresOn, resolveClassHasTrainerSql,
+} from '../../../lib/trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
   DEFAULT_TRAINER_INVITATION_BODY,
@@ -191,11 +193,13 @@ async function sendReminderForInvitation(
 /**
  * The invitations due their one reminder: for each class, its LATEST pending invitation (older ones
  * pile up from before the one-at-a-time rule and are never reminded), sent 3 or more days ago (SGT),
- * not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer.
+ * not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer
+ * on the TMS or TPGateway (`hasTrainerSql` = resolveClassHasTrainerSql(pool, 'cr'), the database's
+ * Confirmed definition; the inline twin by default).
  * Carries every field buildInvitationReplacements needs (same aliases as the sender's classRow
  * query) so the reminder renders identically.
  */
-export function dueRemindersSql(): string {
+export function dueRemindersSql(hasTrainerSql: string = classHasTrainerFallbackSql('cr')): string {
   return `SELECT
         ti.id, ti.course_run_id, ti.trainer_name, ti.trainer_email, ti.token,
         ti.sent_at, ti.reminder_sent_at,
@@ -233,16 +237,15 @@ export function dueRemindersSql(): string {
        AND COALESCE(cr.invitation_replies_blocked, false) = false
        AND COALESCE(cr.is_deleted, false) = false
        AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
-       AND NOT EXISTS (
-         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
-       )
+       -- A class with a trainer on the TMS or TPGateway is Confirmed: no reminder.
+       AND NOT ${hasTrainerSql}
      ORDER BY cr.start_date ASC, ti.created_at DESC`;
 }
 
 /** Read-only: who the next real run would remind. Sends and stamps nothing. */
 export async function previewReminders() {
   await ensureReminderColumns();
-  const rows = (await pool.query(dueRemindersSql())).rows;
+  const rows = (await pool.query(dueRemindersSql(await resolveClassHasTrainerSql(pool, 'cr')))).rows;
   return {
     dryRun: true,
     wouldRemind: rows.length,
@@ -287,7 +290,7 @@ async function _runInner(): Promise<ReminderSummary> {
     throw new Error('Training provider Gmail OAuth is not configured');
   }
 
-  const pendingRes = await pool.query(dueRemindersSql());
+  const pendingRes = await pool.query(dueRemindersSql(await resolveClassHasTrainerSql(pool, 'cr')));
 
   console.log(
     `🔔 [auto-remind-trainer-invitations] starting ${runId} — ${pendingRes.rows.length} pending invitation(s)`

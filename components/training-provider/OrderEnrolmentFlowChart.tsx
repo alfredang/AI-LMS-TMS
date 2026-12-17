@@ -65,7 +65,8 @@ const TRUNK: FlowNode[] = [
   { id: 'trigger', kind: 'trigger', system: 'TMS', title: 'Order reaches the TMS', escalate: 'not_received', lines: [
     'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship and company',
     'The TMS confirms which orders it saved; an order it does not confirm is emailed to staff by the storefront as an escalation',
-    'No schedule: each new order also brings in any order an earlier call missed, and any cancellation',
+    'No schedule: each new order also brings in any order an earlier call missed, and any cancellation or change',
+    'E6 Did the order keep its class? An order the buyer moved to another class after its form was emailed stops at Needs attention; staff move the learner to the new class, then press Retry',
   ] },
   { id: 'funded', kind: 'decision', system: 'TMS', title: 'Funded (TGS) course?', down: 'Yes', side: {
     label: 'No', title: 'Left to the storefront', lines: ['A non-WSQ (C-code) class is scheduled on the storefront calendar', 'Nothing is done in the TMS'],
@@ -84,7 +85,7 @@ const TRUNK: FlowNode[] = [
 
 const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = {
   self: {
-    label: 'Self-sponsored', hint: 'The learner pays',
+    label: 'Self-sponsored', hint: 'The learner pays; an order with no sponsorship choice comes here too',
     nodes: [
       { id: 's-route', kind: 'decision', system: 'TMS', title: 'IBF course?', routes: [
         { label: 'No: WSQ course', nodes: [
@@ -95,6 +96,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
             'NRIC / FIN, date of birth, nationality, contact number, email',
             'Use SkillsFuture Credit? A switch, No by default, with the note: enough SkillsFuture Credit balance, and not the $4,000 Mid-Career top-up',
             'Every entry is checked before Next: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth',
+            'An order with no sponsorship choice gets this form too; a learner who picks Company on it is not enrolled or billed by this flow: staff enrol them',
           ] },
         ] },
         { label: 'Yes: IBF course', nodes: [
@@ -137,6 +139,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Always, enrolled or refused: sent as soon as TPGateway has answered',
         'Template: Form Data to Staff: the form, the SkillsFuture Credit answer, the enrolment ID and the SSG grant',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
+        'Could not be sent: the order stops at Needs attention (no E-number) and the learner stays off the class until staff fix it and press Retry',
       ] },
       { id: 's-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
@@ -149,7 +152,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Creation Subflow', opens: INVOICE_SUBFLOW, lines: [
         'Up to three QuickBooks invoices, as for a Direct Application:',
         'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID',
-        'The SkillsFuture Credit claim amount, if any: billed to WSG, numbered SFC-<application ID>',
+        'The SkillsFuture Credit claim amount, if any: billed to WSG, numbered by its SkillsFuture Credit claim ID',
         'The net fee after the WSQ subsidy and the SFC claim, plus GST: the learner\'s tax invoice, numbered TC<yy>-<mmdd>-<last 6 of the enrolment ID>',
         'Switch on the Order Enrolment Emails page; off, nothing is billed',
       ] },
@@ -157,7 +160,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-invmail', kind: 'email', system: 'Email', title: 'Invoices emailed', lines: [
         'To the learner: their invoice (PDF) with the enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee, Cc the Finance team',
         'To the Finance team: one email with the grant and SkillsFuture Credit invoices attached',
-        'A learner using SkillsFuture Credit: the email waits for the claim ID from TPGateway; a learner without it is not held back',
+        'A learner using SkillsFuture Credit: the Claim ID typed on the form is used at once; only when none was typed do the SFC invoice and the emails wait for the claim ID (Finance\'s SkillsFuture Credit claim import); a learner without SkillsFuture Credit is not held back',
+        'A wait (SSG grant not issued yet, or no claim ID) moves on only when the flow is called again: the next website order, Retry on the order, or POST /api/external/order-invoices; no scheduled job',
       ] },
     ],
   },
@@ -192,37 +196,39 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
           { id: 'c-ibf-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to IBF Supporting Document', lines: ['Tertiary WSQ Projects / IBF Supporting Document /', '<date> - <company name>'] },
         ] },
       ] },
-      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Will the company use Enhanced SFEC?', down: 'No', opens: SFEC_WORKFLOW, side: {
-        label: 'Yes', title: 'How to claim Enhanced SFEC emailed to the company', rejoin: true, lines: [
-          'Sent when the form is submitted: four steps as cards (unlock, submit the claim, we request the payment, the claim ID)',
-          'Template: SFEC: How to Claim (Company); To the company contact, Cc the Finance team',
-          'The company invoice email waits for the claim ID (Enhanced SFEC Subflow)',
-        ] } },
       { id: 'c-check', kind: 'process', system: 'TMS', title: 'Documents checked automatically', lines: [
         'Each learner is looked for in the documents\' text (name, NRIC)',
         'Complete, Check needed, or a scanned file to check by hand',
-        'Every learner covered and the Auto-enrol switch on: the learners are enrolled at once; otherwise they wait for staff (Enrol all)',
+        'Then one company application per learner is saved, waiting for verification: nobody is enrolled yet',
+      ] },
+      { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
+        label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [
+          'A learner the documents do not name, a declaration missing, or the Auto-enrol switch off: the learners wait',
+          'After the staff email below (it links to the review page), an Admin or Training Provider clicks Enrol all learners there (or verifies each learner in Check Supporting Document)',
+        ] } },
+      { id: 'c-auto', kind: 'process', system: 'TMS', title: 'Released to enrolment at once', lines: [
+        'The automatic document check finds every learner covered: named in a document, or with a scanned file of their own or the company\'s',
+        'Both declarations ticked; the Auto-enrol switch in Order Enrolment Emails is on',
+        'The enrolment runs in the background; the staff email below says the learners are being enrolled',
+        'Finance checks the documents against the enrolment result',
       ] },
       { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
         'Template: Form Data to Staff, with the documents attached',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
         'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in), for Finance to validate',
       ] },
-      { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
-        label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [
-          'A learner the documents do not name, or a declaration missing: the learners wait',
-          'An Admin or Training Provider clicks Enrol all learners on the review page (or verifies each learner in Check Supporting Document)',
+      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Will the company use Enhanced SFEC?', down: 'No', opens: SFEC_WORKFLOW, side: {
+        label: 'Yes', title: 'How to claim Enhanced SFEC emailed to the company', rejoin: true, lines: [
+          'Sent when the form is submitted, last, after the staff email: four steps as cards (unlock, submit the claim, we request the payment, the claim ID)',
+          'Template: SFEC: How to Claim (Company); To the company contact, Cc the Finance team',
+          'The company invoice email waits for the claim ID (Enhanced SFEC Subflow)',
         ] } },
-      { id: 'c-auto', kind: 'process', system: 'TMS', title: 'Released to enrolment at once', lines: [
-        'The automatic document check finds every learner covered: named in a document, or with a scanned file of their own or the company\'s',
-        'Both declarations ticked; the Auto-enrol switch in Order Enrolment Emails is on',
-        'Finance checks the documents against the enrolment result',
-      ] },
       { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Each released learner is enrolled on the course run', 'Grant and invoice follow as for an uploaded company application'] },
       { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment result emailed to Finance to check', lines: [
         'Always, enrolled or refused: sent once TPGateway has answered for every learner',
         'Template: Enrolment Result to Finance: each learner, with the enrolment ID or the reason',
         'To the Finance team, Cc the Operations team',
+        'Could not be sent: the order stops at Needs attention (no E-number) until staff fix it and press Retry',
       ] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
@@ -248,8 +254,9 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company', lines: [
         'QuickBooks emails the company invoice to the company contact on the form, with its Cc in QuickBooks',
         'Only after the learners are released (documents in, or verified by staff), and while Company Application → Auto-send invoice email is on',
-        'Enhanced SFEC: Yes on the form: held until Finance enters the claim ID; the Enhanced SFEC Subflow then emails the invoice at the net fee, once',
+        'Enhanced SFEC: Yes on the form: held until Finance records the claim; once the SFEC invoice is made (Finance presses Invoice on the claim), the Enhanced SFEC Subflow emails the invoice at the net fee, once',
         'Grant invoices are not emailed: they are billed to SSG',
+        'A company invoice email that fails is logged on the company enrolment pipeline, not escalated (not E5)',
       ], opens: SFEC_WORKFLOW },
     ],
   },
@@ -289,26 +296,30 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
     ] },
     { id: 'f-enter', kind: 'human', system: 'Staff', title: 'Finance enters the claim ID in the TMS', lines: [
       'Finance → Claim Management → Enhanced SFEC Claim: the claim ID, the company, each learner\'s enrolment ID and amount',
-      'The company application gets the claim ID and the amount (SFC / SFEC Claims on All Course Runs)',
-      'Preview first: nothing is written until the second press',
+      'Saving writes at once: the claim, and the company application\'s claim ID and amount (SFC / SFEC Claims on All Course Runs)',
+      'The SFEC invoice is made when Finance presses Invoice on the claim (Preview first, then make it); the company invoice pipeline makes it by itself only for a claim already recorded when the company invoices are made',
+      'A claim entered after that: nothing happens until Finance presses Invoice',
     ] },
-    { id: 'f-ok', kind: 'decision', system: 'QuickBooks', title: 'Company invoice can take the SFEC?', down: 'Yes', side: {
-      label: 'No', title: 'Shown to Finance on the claim', lines: [
-        'A payment is already applied to the company invoice, or the SFEC is more than the fee before GST: the company invoice is not changed and the company is not emailed',
-        'SFEC cannot pay the GST; Finance decides and corrects the claim',
-      ] } },
     { id: 'f-inv', kind: 'process', system: 'QuickBooks', title: 'Enhanced SFEC invoice made', lines: [
       'Billed to SWDA, numbered by the claim ID, PO# = the company invoice, term 25 Days SFC',
+      'Made first, whatever the company invoice allows; never made twice for one claim',
+    ] },
+    { id: 'f-ok', kind: 'decision', system: 'QuickBooks', title: 'Company invoice can take the SFEC?', down: 'Yes', side: {
+      label: 'No', title: 'Company invoice not changed; company not emailed', rejoin: true, lines: [
+        'A payment is already applied to the company invoice, or the SFEC is more than the fee before GST: no deduction, shown to Finance on the claim',
+        'The SFEC invoice is still recorded on the claim and emailed to Finance; only the net-fee email to the company is skipped',
+        'SFEC cannot pay the GST; Finance decides and corrects the claim',
+      ] } },
+    { id: 'f-deduct', kind: 'process', system: 'QuickBooks', title: 'SFEC deducted on the company invoice', lines: [
       'The same amount as one negative Out of Scope line on the company invoice, citing the claim ID',
       'The company invoice is now at the net fee: course fee, less the grant, less the SFEC; the GST stays',
-      'Never made twice for one claim',
     ] },
     { id: 'f-fin', kind: 'email', system: 'Email', title: 'SFEC invoice emailed to Finance', lines: [
-      'Template: SFEC Invoice to Finance; while its To is empty, To the Finance team', 'Once per claim',
+      'Template: SFEC Invoice to Finance; while its To is empty, To the Finance team', 'Once per claim, whether or not the company invoice took the SFEC',
     ] },
     { id: 'f-co', kind: 'email', system: 'Email', title: 'Net-fee invoice emailed to the company', lines: [
-      'Template: SFEC Invoice to the Company: the updated invoice (PDF), saying SFEC cannot pay the GST',
-      'To the company contact, Cc the Finance team; once per claim, while Company Application → Auto-send invoice email is on',
+      'Template: SFEC: Net Fee Invoice to Company: the updated invoice (PDF), saying SFEC cannot pay the GST',
+      'Only when the company invoice carries the SFEC deduction; to the company contact, Cc the Finance team; once per claim, while Company Application → Auto-send invoice email is on',
       'It counts as the company invoice email: the held email is never sent after it',
     ] },
   ],
@@ -475,7 +486,7 @@ export const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'activ
   );
 };
 
-const REVIEW_MAIL = 'To the Operations team (Company Setting → Teams), plus the Needs Attention Alert template\'s To and Cc (while its To is empty: the Scheduler Escalation Recipients); once a day per order until it is fixed';
+const REVIEW_MAIL = 'To the Needs Attention Alert template\'s To (while it is empty: the Scheduler Escalation Recipients), with its Cc, plus the Operations team (Company Setting → Teams) on Cc; the Operations team is the To only when nobody else is set; once a day per order until it is fixed';
 const STOREFRONT_MAIL = 'Sent by the storefront: To and Cc on its Agentic Workflows → Registration → Email alerts and escalation';
 const mailOf = (kind: OrderEscalationKind) => (ORDER_ESCALATION_POINTS[kind].emailed === 'storefront' ? STOREFRONT_MAIL : REVIEW_MAIL);
 
@@ -828,7 +839,7 @@ export const OrderEscalationCheckpoints: React.FC<{ variant?: Variant }> = ({ va
                 <td className="font-semibold text-on-surface">{point.decision}</td>
                 <td className="text-on-surface-secondary">{point.title}</td>
                 <td className="text-on-surface-secondary">{point.action}</td>
-                <td className="text-on-surface-secondary">{point.emailed === 'storefront' ? 'The storefront\'s escalation list (ai-mms Agentic Workflows → Registration)' : 'The Operations team, plus the Needs Attention Alert template\'s To and Cc'}</td>
+                <td className="text-on-surface-secondary">{point.emailed === 'storefront' ? 'The storefront\'s escalation list (ai-mms Agentic Workflows → Registration)' : 'The Needs Attention Alert template\'s To and Cc (else the Scheduler Escalation Recipients), Cc the Operations team'}</td>
               </tr>
             );
           })}

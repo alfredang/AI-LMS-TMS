@@ -18,19 +18,21 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
 export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
   { id: 'trigger', title: 'A proforma is needed', hint: 'The Personal Form only', nodes: [
     { id: 'p-start', kind: 'start', who: 'Learner', title: 'SkillsFuture Credit: Yes on the form', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
-      'The SWDA Personal Form or the IBF Personal Form: the learner turns on Use SkillsFuture Credit and presses Next',
+      'The SWDA Personal Form or the IBF Personal Form: a self-sponsored learner (sponsorship Individual) turns on Use SkillsFuture Credit and presses Next',
+      'A company-sponsored learner gets no proforma here',
       'The only trigger: the proforma is for the SkillsFuture Credit claim, so no job, enrolment or Finance button makes one',
     ] },
   ] },
   { id: 'build', title: 'The QuickBooks Estimate', hint: 'Made and priced in QuickBooks', nodes: [
     { id: 'p-qbo', kind: 'decision', who: 'QuickBooks', title: 'Estimate made in QuickBooks?', lines: [
       'Course fee: the course product (SKU = course code), its Description filled in with the participant, masked NRIC, class dates and run',
-      'Less the WSQ subsidy, on the funding product, Out of Scope: the course\'s net fee after baseline funding (Singapore Citizen or PR) or after MCES (Citizen aged 40 or over); none for a foreigner',
+      'Less the WSQ subsidy (an IBF course: the IBF-STS subsidy), on the funding product, Out of Scope: the course\'s net fee after baseline funding (Singapore Citizen or PR) or after MCES (Citizen aged 40 or over); none for a foreigner',
       'Add GST (QuickBooks works it out); the total is the net fee to pay',
       'The tax invoice\'s format without the SkillsFuture Credit line; customer WSQ Individual, the learner on the bill-to; number PF-<date>-<code>, valid 25 days; the same learner and class keep one Estimate, brought up to date',
     ], no: {
       title: 'Learner asked to press Next again', lines: [
-        'QuickBooks not reachable or a product missing: no proforma is made any other way; the error is logged',
+        'QuickBooks not reachable or the Estimate refused: no proforma is made any other way; the error is logged',
+        'A missing product does not stop it: no course product (SKU = course code) uses the default product (QBO_DEFAULT_ITEM_REF); no funding product puts the subsidy line on the course product, with a warning in the log',
       ] } },
     { id: 'p-pdf', kind: 'store', who: 'QuickBooks', title: 'Download the Estimate as PDF', lines: [
       'QuickBooks\' PDF of the Estimate is kept in the database (proforma_invoice), with a signed link',
@@ -67,13 +69,15 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
         'A company-sponsored order uses the Company Invoice Agentic Flow instead',
       ] } },
     ] },
-    { id: 'i-auto', kind: 'decision', who: 'TMS', title: 'Auto generate QuickBooks invoice on?', lines: [], no: {
+    { id: 'i-auto', kind: 'decision', who: 'TMS', title: 'Invoice switch on?', lines: [], no: {
       title: 'Enrolled, not invoiced yet', lines: [
-        'Company Settings switch off: the learner is enrolled and staff press Generate Invoice later',
+        'Direct Application: Auto generate QuickBooks invoice (Company Settings) off: the learner is enrolled and staff press Generate Invoice later',
+        'Website order: the order invoice switch (order_invoice_enabled, Order Enrolment Emails) off, or an order saved before the day it was turned on (order_invoice_from): nothing billed, nothing emailed',
       ] } },
     { id: 'i-ready', kind: 'decision', who: 'TMS', title: 'Enrolment ID, SSG grant, fee and QuickBooks item?', lines: [], no: {
-      escalate: true, title: 'Invoice waits, tried again next run', lines: [
+      escalate: true, title: 'Invoice not made: escalated', lines: [
         'No ENR- enrolment ID, no SSG grant for an eligible learner, no course fee, or no QuickBooks product whose SKU is the course code',
+        'Direct Application: the scheduled run does not try an enrolled application again; it is retried only by Generate Invoice or the manual DA invoice sweep (Run Now on Auto Generate DA Invoices)',
         'A failed invoice step is emailed to the admin (Direct Application escalation, once a day); a website order goes to Needs attention (E5)',
       ] } },
   ] },
@@ -82,7 +86,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
       'Called by the TMS server with its own QuickBooks connection (lib/services/qboInvoiceService.ts, the same tokens as /api/quickbooks/proxy)',
       'GET /v3/company/{realmId}/query: the customer, the product, the term, and any invoice already holding the number',
       'POST /v3/company/{realmId}/invoice: create the invoice; the same call with sparse: true adds the PO# or the claim ID later',
-      'GET /v3/company/{realmId}/invoice/{id}/pdf: the PDF for Google Drive and the emails',
+      'GET /v3/company/{realmId}/invoice/{id}/pdf: the PDF for the emails (and Google Drive, Direct Application only)',
     ] },
     { id: 'i-dup', kind: 'check', who: 'QuickBooks', title: 'Never a second invoice for one enrolment', lines: [
       'Each number is looked up first: an invoice already in QuickBooks (not voided) is used, never made again',
@@ -114,6 +118,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
       ] } },
     { id: 'i-store', kind: 'store', who: 'Google Drive', title: 'PDFs saved, invoices recorded', lines: [
       'Each Direct Application invoice PDF is saved to Google Drive; the invoice numbers are kept on the application (da_application)',
+      'A website order\'s invoice PDFs are not saved to Google Drive: the TMS fetches them from QuickBooks when needed (/api/billing/invoice-pdf)',
       'The invoice is recorded for the learner\'s Billing History (invoice_jobs)',
     ] },
   ] },
@@ -156,7 +161,8 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
     { id: 'c-ready', kind: 'decision', who: 'TMS', title: 'Every learner: enrolment ID and grant? Course fee?', lines: [], no: {
       escalate: true, title: 'Invoice held for the group', lines: [
         'Held until every learner of the group has an ENR- enrolment ID and a grant (or is marked grant-ineligible), and the course has a fee',
-        'Website order: Needs attention (E5) and an alert to staff; other applications are only logged',
+        'A group still waiting for grants after the 15-minute poll is only logged; recovery is the Sync Grants button (View Company Application) or fetch-company-applications',
+        'Only an invoice failure is escalated: a website order goes to Needs attention (E5) with an alert to staff',
       ] } },
   ] },
   { id: 'invoices', title: 'QuickBooks invoices', hint: 'One group = one company on one class', nodes: [
@@ -182,11 +188,12 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
   ] },
   { id: 'email', title: 'Email the company', hint: 'Company invoice email switch', nodes: [
     { id: 'c-switch', kind: 'decision', who: 'TMS', title: 'Invoice email switch on, documents verified?', lines: [], no: {
-      title: 'Not sent automatically', lines: [
-        'Staff send the invoice by hand from the Company Applications page',
+      title: 'Nothing is sent', lines: [
+        'Switch (Send Tax Invoice Email to Employer) off, or the supporting documents not verified: no invoice email goes out, the manual Send Invoice Email included',
+        'Turn the switch on, or verify the documents, then send',
       ] } },
     { id: 'c-mail', kind: 'step', who: 'Company', title: 'Email the invoice to the company contact', lines: [
-      'Subject "Invoice <number>", with the PDF',
+      'Subject "Invoice <number>", with the PDF; Cc and Bcc from the invoice email settings (da_invoice_email_cc, da_invoice_email_bcc)',
       'With an SFEC claim: the net-fee invoice, Cc Finance; Finance gets the SFEC invoice',
     ] },
     { id: 'c-end', kind: 'end', who: 'Company', title: 'Company pays the net fee', lines: [
@@ -198,7 +205,8 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
 /**
  * Receipt Agentic Flow: not built in the TMS yet (Finance → Invoices → Receipt is a "coming soon" page;
  * the auto_send_receipt switch and receipt_template_url are saved but unused). Payments are recorded in
- * QuickBooks: SFC Payment Sync (lib/finance/sfcImportApply.ts) and Finance → Quickbooks → Payments.
+ * QuickBooks: SFC Payment Sync (lib/services/sfcImport/sfcImportApply.ts), Bulk Grant Payment Sync
+ * (lib/services/grantImport/grantImportApply.ts) and Finance → Quickbooks → Payments.
  */
 export const RECEIPT_PHASES: FlowPhase[] = [
   { id: 'payment', title: 'Payment received', hint: 'Recorded in QuickBooks', nodes: [
@@ -207,6 +215,7 @@ export const RECEIPT_PHASES: FlowPhase[] = [
     ] },
     { id: 'r-record', kind: 'step', who: 'QuickBooks', title: 'Record the payment against the invoice', lines: [
       'SFC Payment Sync records the SkillsFuture Credit payments against their invoices',
+      'Bulk Grant Payment Sync records the SSG grant payments against the grant invoices',
       'Other payments: Finance → Quickbooks → Payments (find, create, PDF, send)',
     ] },
   ] },
@@ -215,7 +224,7 @@ export const RECEIPT_PHASES: FlowPhase[] = [
       'Finance → Quickbooks → Payments: open the payment, download its PDF or send it from QuickBooks',
     ] },
     { id: 'r-tms', kind: 'check', who: 'TMS', title: 'TMS receipts: not built yet', lines: [
-      'Finance → Invoices → Receipt says "coming soon"',
+      'Finance → Invoices → Receipt and Finance → Invoices → Tax Invoice are placeholders ("coming soon")',
       'The Auto Send Receipt switch and the Receipt Template ID in Company Settings are saved, but nothing uses them yet',
     ] },
     { id: 'r-end', kind: 'end', who: 'Learner', title: 'Payer has the receipt', lines: [
@@ -232,13 +241,12 @@ export const RECEIPT_PHASES: FlowPhase[] = [
 export const BILLING_HISTORY_PHASES: FlowPhase[] = [
   { id: 'record', title: 'Documents recorded', hint: 'As each flow makes them', nodes: [
     { id: 'b-start', kind: 'start', who: 'TMS', title: 'Proforma and invoices are made', lines: [
-      'The proforma link is saved on the enrolment (Proforma Invoice Agentic Flow)',
-      'Each QuickBooks invoice is saved as a finished invoice job: Consolidated Finance, Direct Applications, website orders, the SFC import',
+      'New proformas are kept in proforma_invoice (Proforma Invoice Subflow); older ones are a link on the enrolment',
+      'Each QuickBooks invoice is saved as a finished invoice job: Consolidated Finance, Direct Applications, website orders, the SFC import; a class row shows only the latest one for its enrolment',
     ] },
     { id: 'b-recorded', kind: 'decision', who: 'TMS', title: 'Invoice recorded?', lines: [], no: {
       title: 'Not on the page', lines: [
-        'A Direct Application stops at its billing step and its run shows an error; a website order notes it on the order',
-        'Nobody is emailed',
+        'The same escalation as Invoice Creation: a Direct Application\'s failed invoice step is emailed to the admin (escalation point, once a day); a website order goes to Needs attention with its alert to staff',
       ] } },
   ] },
   { id: 'view', title: 'Learner opens Billing History', hint: 'Profile menu → Billing History', nodes: [
@@ -247,8 +255,8 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
       'Direct Application invoices are listed too',
     ] },
     { id: 'b-check', kind: 'step', who: 'TMS', title: 'Check every document link', lines: [
-      'Each Google Drive link is checked when the page opens',
-      'A deleted file is taken off the list, so the class shows Pending until the document is made again',
+      'Google Drive links are checked only when staff (Admin, Training Provider, Finance) open the page, not the learner',
+      'A deleted file clears the enrolment\'s proforma link (pro_forma_url) or marks its invoice job failed, so the class shows Pending until the document is made again',
     ] },
     { id: 'b-end', kind: 'end', who: 'Learner', title: 'Learner downloads the documents', lines: [
       'No company Billing History and no receipts yet',
@@ -264,12 +272,13 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
 export const PAYROLL_PHASES: FlowPhase[] = [
   { id: 'class', title: 'Class ends', hint: 'No scheduled job', nodes: [
     { id: 'y-start', kind: 'start', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
-      'Payroll → Payout List; classes that ended in the window chosen (default the last 2 months)',
+      'Payroll → Payout List; classes that ended in one calendar month (Month mode, the default) or a range of months',
       'Non-WSQ classes are typed in by hand (Manual Classes)',
     ] },
     { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, ended, trainer on it, pax above 0?', lines: [], no: {
       title: 'No payout row', lines: [
         'A class not Confirmed, not ended (Singapore time) or with 0 pax gets no row',
+        'Only trainers on the class\'s trainer list (course_run_trainer) get a row',
         'A trainer taken off the class: their Pending row is hidden',
       ] } },
     { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create the payout (Pending)', lines: [
@@ -283,6 +292,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
       'Stored pax beside today\'s pax (flagged when they differ), SSG enrolled, e-attendance and manual attendance',
       'Learner review score; 2 or below shows red',
       'Edit pax, fee, %, actual payout, remark or bill number',
+      'Edit the end date (end_date_override): it moves the payout to that month and sets the bill date',
     ] },
     { id: 'y-pay', kind: 'decision', who: 'Payroll', title: 'Pay the trainer?', lines: [], no: {
       title: 'Stays Pending, or Cancelled', lines: [
@@ -297,7 +307,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
   { id: 'bill', title: 'QuickBooks bill', hint: 'Raised when a payout is Completed', nodes: [
     { id: 'y-bill', kind: 'step', who: 'QuickBooks', title: 'Post the trainer\'s supplier bill', lines: [
       'Supplier "Trainer <name>" (created when missing), account Course & Training',
-      'Amount = actual payout, else the estimate; bill and due date = class end date',
+      'Amount = actual payout, else the estimate; bill and due date = class end date (the edited end date when set)',
       'A bill number already used gets a new one, up to 3 tries',
     ] },
     { id: 'y-posted', kind: 'decision', who: 'TMS', title: 'Bill posted?', lines: [], no: {

@@ -32,6 +32,7 @@ import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
 import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { reportEnrolledOrdersToStorefront } from './storefrontEnrolled';
+import type { CompanyOrderLink } from '../autoEnrolCompanyApplications';
 
 /**
  * Storefront order → class → SWDA enrolment: the service (rule: ./orderIntakeRule.ts).
@@ -380,6 +381,8 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   // holds only the course run it will be enrolled on.
   if (calendarOnly) { await syncOrderCalendar(row, report, dryRun); return report; }
   if (row.state === 'enrolled') {
+    // A company order's learners whose class set-up did not finish (safe to repeat): only with the result reported.
+    if (row.form_kind === 'company' && await companyResultReported(row)) await setUpCompanyLearners(row, report, dryRun);
     await syncOrderCalendar(row, report, dryRun);
     // Everyone is enrolled: only the QuickBooks invoices and their emails may still be owed.
     const billingReason = await billEnrolledLearners(row, settings, dryRun, report);
@@ -423,6 +426,9 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     // First the result to Finance and Operations, then the class.
     const reported = await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
     if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
+      // The company's enrolled learners join the class now (TMS enrolment, Google guest, trainer invitation):
+      // processCompanyApplication left it to this step for a website order.
+      await setUpCompanyLearners(row, report, dryRun);
       await syncOrderCalendar(row, report, dryRun);
       if (!dryRun) triggerClassCalendarSync(ctx.runUuid);
     } else if (decision.enrolled > 0) report.steps.push(CLASS_WAITS_FOR_RESULT);
@@ -490,6 +496,41 @@ const personalResultOf = (r: any): OrderLearnerResult => ({
   name: r.trainee_name || '', nric: r.nric || '', outcome: personalLearnerOutcome(r),
   enrolmentId: r.enrolment_ref || null, error: r.status === 'failed' ? (r.last_error || 'TPGateway did not accept the enrolment') : null,
 });
+
+/**
+ * The company learners of a website order onto its class, once the enrolment result has reached Finance
+ * and Operations (setUpCompanyOrderClass in lib/autoEnrolCompanyApplications.ts; idempotent). Never throws.
+ */
+async function setUpCompanyLearners(row: IntakeRow, report: IntakeStepReport, dryRun: boolean): Promise<void> {
+  try {
+    const { setUpCompanyOrderClass } = await import('../autoEnrolCompanyApplications');
+    const out = await setUpCompanyOrderClass(row.id, { dryRun });
+    report.steps.push(...out.steps);
+  } catch (e: any) {
+    report.steps.push(`Company learners on the class: failed (${e?.message || e}); retried on the next run`);
+  }
+}
+
+/** A company order whose current enrolment result (every learner's outcome) has been emailed to Finance and Operations. */
+async function companyResultReported(row: IntakeRow): Promise<boolean> {
+  const decision = enrolmentResultDecision(await orderLearnerResults(row));
+  return decision.done && decision.enrolled > 0 && !!row.enrolment_result_key && decision.key === row.enrolment_result_key;
+}
+
+/**
+ * For processCompanyApplication: the website order a company learner came from, so its class set-up
+ * waits for the order's enrolment result email (companyClassSetupTiming). Null: no such order.
+ */
+export async function companyOrderLink(orderIntakeId: string): Promise<CompanyOrderLink | null> {
+  const row = await loadIntake({ id: orderIntakeId });
+  if (!row) return null;
+  const settings = await loadOrderIntakeSettings();
+  const live = !row.cancelled_at && !['cancelled', 'skipped'].includes(row.state)
+    && !row.historical_calendar_only && orderHandledHere(row.course_code);
+  const companyForm = row.form_kind === 'company';
+  const resultReported = live && companyForm ? await companyResultReported(row) : false;
+  return { live, companyForm, flowEnabled: settings.enabled, resultReported };
+}
 
 /** Every learner of an order and where their TPGateway enrolment stands. */
 export async function orderLearnerResults(row: IntakeRow): Promise<OrderLearnerResult[]> {

@@ -112,7 +112,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
 
     // Storefront review. A class in the LMS gets its reviews from the daily
-    // 6:30 PM class-evaluation job (pages/api/external/auto-send-class-evaluation.ts),
+    // 9 PM class-evaluation job (pages/api/external/auto-send-class-evaluation.ts),
     // posted with its evaluation email. A calendar-only class has no course run
     // for that job to find, so its review is posted here. Never allowed to fail
     // the submission; idempotent on the response id.
