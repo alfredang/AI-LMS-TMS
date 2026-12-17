@@ -6,7 +6,7 @@ import { renderOrderEmail, type OrderEmailKey } from '@lib/orderIntake/orderInta
  * Training Provider → Order Enrolment Emails. The storefront order → SWDA enrolment flow
  * (lib/orderIntake): its on/off switches, the Google Drive folder for supporting documents,
  * the three email templates with their To and Cc lists, and the recent orders.
- * The flow itself is drawn in SOP → Admin → Website Order to SWDA Enrolment.
+ * The flow itself is drawn in SOP → Admin → Website Course Registration.
  */
 interface Template { subject: string; body: string; to: string; cc: string; saved: boolean }
 interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; daInvoiceEmailEnabled?: boolean; daInvoiceEmailFrom?: string | null; daInvoiceIdSyncEnabled?: boolean }
@@ -144,7 +144,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
         <h2 className="page-title">Order Enrolment Emails</h2>
         <p className="mt-1 text-sm text-muted">
           When a website order for a funded (TGS) course arrives, the TMS finds or creates the class, emails the enrolment form, enrols the learners on
-          TPGateway and emails the form data to staff. The steps are drawn in Agentic Workflows → Admin → Website Order to SWDA Enrolment. Every email the
+          TPGateway and emails the form data to staff. The steps are drawn in Agentic Workflows → Admin → Website Course Registration. Every email the
           Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Workflow).
         </p>
       </div>

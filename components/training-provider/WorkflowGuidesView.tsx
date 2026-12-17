@@ -347,7 +347,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'storefront-order',
     category: 'admin',
-    title: 'Website Order to SWDA Enrolment',
+    title: 'Website Course Registration',
     icon: '🛒',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → Admin Calendar updates Google Calendar → form data emailed to staff.',

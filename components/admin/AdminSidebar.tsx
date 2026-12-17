@@ -418,7 +418,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 <SubSection title="Admin" isOpen={openSections.wfAdmin} onToggle={() => toggleSection('wfAdmin')} onSelect={() => openSop('admin')}>
                     {[
                         { id: 'direct-application', label: 'Direct Application', icon: '📋' },
-                        { id: 'storefront-order', label: 'Website Order to SWDA Enrolment', icon: '🛒' },
+                        { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
                         { id: 'company-application', label: 'Company Application', icon: '🏢' },
                         { id: 'class-processes', label: 'Class Processes', icon: '📅' },
                         { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },

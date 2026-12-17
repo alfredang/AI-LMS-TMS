@@ -90,7 +90,7 @@ export async function checkSopFlowStatuses(
 
 /** Names for the alert email; the SOP page holds the same titles. */
 export const SOP_WORKFLOW_TITLES: Record<string, string> = {
-  'storefront-order': 'Website Order to SWDA Enrolment', 'class-processes': 'Class Processes',
+  'storefront-order': 'Website Course Registration', 'class-processes': 'Class Processes',
   'lesson-delivery': 'Lesson Delivery and Assessment', 'trainer-invitation': 'Trainer Invitation',
   certificate: 'Certificate', 'proforma-invoice': 'Proforma Invoice',
 };
