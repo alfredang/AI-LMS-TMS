@@ -995,7 +995,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       ) : workflow.flowChart === 'class-processes' ? (
         <div>
           <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} lead={sopTabs} trail={sopTrail} />
-          <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists are the email templates in Training Provider → Templates.</p>
+          <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists of the class emails are the email templates in Training Provider → Templates; the Class Evaluation and Assessment Summary Records Cc lists are each job&apos;s CC Recipients in Scheduler. Red boxes are escalations: staff are told.</p>
         </div>
       ) : workflow.flowChart === 'training-delivery' ? (
         <div>

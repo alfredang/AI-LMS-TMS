@@ -64,3 +64,12 @@ test('a run started over 60 minutes ago and not finished is Stopped; a fresh one
   const fresh = job('auto_generate_proforma_invoices', { last_started_at: '2026-12-16T03:55:00Z', last_run_at: '2026-12-16T03:50:00Z' });
   assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
 });
+
+test('Class Info Agentic Workflow: the trainer emails take the whole Scheduler CC list, else the company column (2026-12-17)', async () => {
+  const { sopEmailRows } = await import('../lib/sop/sopEmailRule');
+  const facts = { provider: { feedback_email_cc: 'fb@example.com', email_user: 'box@example.com' }, templates: {}, env: {},
+    scheduler: { auto_send_class_evaluation: 'a@example.com, t@example.com' } };
+  const rows = sopEmailRows('class-processes', facts);
+  assert.deepEqual(rows.find((r) => r.name === 'Class Evaluation (trainer)')?.cc.addresses, ['a@example.com', 't@example.com']);
+  assert.deepEqual(rows.find((r) => r.name === 'Assessment Summary Records (trainer)')?.cc.addresses, ['box@example.com']);
+});

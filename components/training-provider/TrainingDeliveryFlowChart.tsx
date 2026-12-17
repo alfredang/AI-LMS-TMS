@@ -130,6 +130,10 @@ const JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow
   'The failed email is retried on the next daily run; nobody gets it twice',
   'While the workflow status check (sop_flow_status_check) is on, the admin is emailed once a day (Workflow Stopped Alert)',
 ] };
+const AFTER_CLASS_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow shows Stopped', lines: [
+  'These jobs only pick up classes whose last day is today, so a class that failed is not emailed again on a later day',
+  'While the workflow status check (sop_flow_status_check) is on, the admin is emailed once a day (Workflow Stopped Alert)',
+] };
 
 export const CLASS_PROCESS_PHASES: FlowPhase[] = [
   { id: 'confirm', title: '7 days before the class', hint: 'Daily job, 10 AM', nodes: [
@@ -200,7 +204,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'Saved in the class\'s Assessment Summary Records folder on Google Drive',
       'To the assessor (the class trainers and whoever signed the Assessor block), Cc the CC Recipients of the job in Scheduler (blank = the company mailbox)',
     ] },
-    { id: 'e-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
+    { id: 'e-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: AFTER_CLASS_JOB_FAILED },
   ] },
   { id: 'certificate', title: 'After the class: to the learner', hint: 'Daily job, 6:30 PM', nodes: [
     { id: 'z-check', kind: 'decision', who: 'TMS', title: 'Competent and attendance minimum met?', lines: [], no: {
