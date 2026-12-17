@@ -139,6 +139,7 @@ test('test-email endpoint uses the same renderer for all scenarios and rejects i
     '@lib/learner/welcomeSigninEmailTemplate': { passwordSectionHtml: () => '' },
     '@lib/learner/selfEnrolment': { loginUrlFrom: () => 'https://example.test' },
     '@lib/email/confirmationEmailTemplate': confirmationRenderer,
+    '@lib/email/trainerClassRoutine': { withTrainerClassRoutine: (body: string) => body },
     '@lib/learner/coursewareEmailTemplate': renderer,
     '@lib/mmsSync/accessEmailTemplate': {},
   }).default;
