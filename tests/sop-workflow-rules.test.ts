@@ -126,5 +126,8 @@ test('Pre Class Info stops at the class; Delivery and Assessment holds the after
   const pre = chart.slice(chart.indexOf('export const CLASS_PROCESS_PHASES'));
   assert.doesNotMatch(pre.slice(0, pre.indexOf('const TrainingDeliveryFlowChart')), /e-asr|z-cert|e-eval/);
   assert.match(pre, /id: 'w-class'[^\n]*opens: \{ id: 'lesson-delivery'/);
+  // User request, 2026-12-18: the late-learner catch-up is drawn before the class.
+  assert.match(pre, /id: 'l-late'[^\n]*Late learners caught up/);
+  assert.ok(pre.indexOf("id: 'l-late'") < pre.indexOf("id: 'w-class'"));
   assert.match(chart.slice(0, chart.indexOf('export const CERTIFICATE_SUBFLOW_PHASES')), /id: 'e-asr-mail'/);
 });

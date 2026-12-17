@@ -18,7 +18,7 @@ const WELCOME_SUBJECT = 'Trainer Welcome to TIA TMS: {COURSE_NAME} ({COURSE_RUN_
 
 const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Thank you for training {COURSE_NAME} with {COMPANY_SHORT_NAME}. Your class starts on {COURSE_START_DATE}.</p>
-<p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
+<p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Course Run ID: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
 <p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records. The class is on your Trainer Calendar in the TMS, and you will receive a Google Calendar invitation for it.</p>
 {TRAINER_CLASS_ROUTINE}
@@ -29,7 +29,7 @@ const CONFIRMATION_SUBJECT = 'Class Confirmation: {COURSE_NAME} ({COURSE_RUN_COD
 
 const CONFIRMATION_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>This is to confirm that you are the trainer for the class below. It has been confirmed with {LEARNER_COUNT} learner(s), and your assignment is submitted to SSG TPGateway.</p>
-<p><strong>Course and class details</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Class No (Course Run ID): {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
+<p><strong>Course and class details</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Course Run ID: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if IN_PERSON --><p>Venue: {COURSE_VENUE}</p><!-- cw:end -->
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
 <p>Please reply to this email if you cannot take the class, so we can arrange a replacement.</p>
@@ -153,7 +153,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
     { name: '{TRAINER_EMAIL}', desc: "The trainer's own email: their TMS sign-in (OTP) address" },
     { name: '{COURSE_NAME}', desc: 'The course title' },
     { name: '{COURSE_CODE}', desc: 'The course code (a renewed course shows its new code)' },
-    { name: '{COURSE_RUN_CODE}', desc: 'The Class No (Course Run ID)' },
+    { name: '{COURSE_RUN_CODE}', desc: 'The Course Run ID' },
     { name: '{COURSE_START_DATE}', desc: 'The first day of class' },
     { name: '{COURSE_DATES}', desc: 'The class dates' },
     { name: '{COURSE_TIME}', desc: 'Class time, e.g. 9:30 AM - 6:30 PM' },
@@ -173,7 +173,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
   try {
     preview = renderConfirmationEmail(subject, kind === 'welcome' ? withTrainerClassRoutine(body) : body, {
       ...confirmationSample(previewKind),
-      trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12,
+      trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12, learnerArrival: false,
       siteUrl: typeof window !== 'undefined' ? window.location.origin : '',
     });
   } catch (e) {

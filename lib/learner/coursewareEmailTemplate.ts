@@ -1,4 +1,4 @@
-import { classTimeRange } from '../email/classEmailHoursRule';
+import { arrivalNote, classTimeRange, withArrivalNote } from '../email/classEmailHoursRule';
 import { classTypeOf, safeMeetLink } from '../email/confirmationEmailTemplate';
 /** Client-safe courseware rendering shared by the scheduled sender and previews. */
 export type CoursewareScenario = 'funded' | 'non-funded' | 'unrecognised';
@@ -9,13 +9,15 @@ export const COURSEWARE_CONDITIONS = [
   // Mode of the class (user rule, 2026-12-17): Virtual and Hybrid show the Meet link; Physical and Hybrid
   // show the venue; a Physical class shows no Meet link (its TMS link is only for the trainer to facilitate).
   'PHYSICAL', 'VIRTUAL', 'HYBRID', 'IN_PERSON', 'ONLINE', 'HAS_MEET_LINK', 'NO_MEET_LINK', 'HAS_VENUE', 'NO_VENUE',
+  // Where the class is (user rule, 2026-12-18): the tenant's centre, or somewhere else (its own address).
+  'TENANT_VENUE', 'OTHER_VENUE',
 ] as const;
 type Condition = typeof COURSEWARE_CONDITIONS[number];
 export const COURSEWARE_VARIABLES = [
   'EMAIL_PURPOSE', 'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE',
   'COURSE_DATES', 'COURSE_START_DATE', 'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE',
   'DIGITAL_ATTENDANCE_ID', 'E_ATTENDANCE_URL', 'COMPANY_NAME', 'COMPANY_SHORT_NAME',
-  'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE', 'SITE_URL', 'CLASS_TYPE', 'MEET_LINK',
+  'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE', 'SITE_URL', 'CLASS_TYPE', 'MEET_LINK', 'ARRIVAL_NOTE',
 ] as const;
 export interface CoursewareValues {
   courseCode: string;
@@ -41,6 +43,10 @@ export interface CoursewareValues {
   companyEmail?: string;
   companyPhone?: string;
   siteUrl?: string;
+  /** A funded class's learner email gets the "Arrival" line (classEmailHoursRule.ts, user rule 2026-12-18). */
+  learnerArrival?: boolean;
+  /** False when the class is held away from the tenant's centre (classVenueRule.ts isTenantVenue); default true. */
+  venueIsTenant?: boolean;
 }
 export class CoursewareTemplateError extends Error {}
 export const escapeCoursewareHtml = (s: string) => s.replace(/[&<>"']/g,
@@ -94,9 +100,11 @@ export function validateCoursewareTemplate(subject: string, body: string): void 
 export function coursewareDates(start: string, end?: string): string {
   return !end || start === end ? start : `${start} - ${end}`;
 }
-export function renderCoursewareEmail(subject: string, body: string, data: CoursewareValues) {
-  validateCoursewareTemplate(subject, body);
+export function renderCoursewareEmail(subject: string, rawBody: string, data: CoursewareValues) {
   const scenario = coursewareScenario(data.courseCode);
+  const arrival = data.learnerArrival && scenario === 'funded' ? arrivalNote(data.courseStartTime, data.classType) : '';
+  const body = arrival ? withArrivalNote(rawBody) : rawBody;
+  validateCoursewareTemplate(subject, body);
   const runCode = String(data.courseRunCode || '').trim();
   const attendanceId = String(data.attendanceId || '').trim();
   // A C-code/MMS identifier must never become an SWDA attendance link.
@@ -114,6 +122,7 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
     PHYSICAL: classType === 'Physical', VIRTUAL: classType === 'Virtual', HYBRID: classType === 'Hybrid',
     IN_PERSON: classType !== 'Virtual', ONLINE: classType !== 'Physical',
     HAS_MEET_LINK: !!meetLink, NO_MEET_LINK: !meetLink, HAS_VENUE: !!venue, NO_VENUE: !venue,
+    TENANT_VENUE: data.venueIsTenant !== false, OTHER_VENUE: data.venueIsTenant === false,
   };
   const values: Record<string, string> = {
     EMAIL_PURPOSE: scenario === 'funded' ? 'Course Materials, Attendance and WSQ Assessment'
@@ -125,7 +134,7 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
     COURSE_VENUE: venue, CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
     DIGITAL_ATTENDANCE_ID: attendanceId, E_ATTENDANCE_URL: attendanceUrl,
     COMPANY_NAME: data.companyName || 'Training Provider', COMPANY_SHORT_NAME: data.companyShortName || data.companyName || 'Training Provider',
-    COMPANY_WEBSITE: data.companyWebsite || '', COMPANY_EMAIL: data.companyEmail || '', COMPANY_PHONE: data.companyPhone || '', SITE_URL: data.siteUrl || '',
+    COMPANY_WEBSITE: data.companyWebsite || '', COMPANY_EMAIL: data.companyEmail || '', COMPANY_PHONE: data.companyPhone || '', SITE_URL: data.siteUrl || '', ARRIVAL_NOTE: arrival,
   };
   // Resolve conditions BEFORE values. Replacement is single-pass, so inserted data cannot introduce executable markers or variables.
   const htmlSource = /<[a-z][\s\S]*>/i.test(body);
@@ -142,6 +151,6 @@ export function coursewareSample(scenario: CoursewareScenario, company: Partial<
     courseCode: scenario === 'funded' ? 'TGS-SAMPLE' : scenario === 'non-funded' ? 'C251' : 'EXAMPLE-UNCONFIRMED',
     courseRunCode: 'SAMPLE-ONLY', courseDates: 'Sample class dates', classType: 'Hybrid',
     courseVenue: 'Sample venue', meetLink: 'https://meet.google.com/abc-defg-hij', courseStartTime: '09:30', courseEndTime: '18:30', studentName: 'Example Learner',
-    attendanceVerified: false, companyName: 'Training Provider', ...company,
+    attendanceVerified: false, companyName: 'Training Provider', learnerArrival: true, ...company,
   };
 }

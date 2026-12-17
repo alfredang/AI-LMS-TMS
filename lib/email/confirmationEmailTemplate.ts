@@ -1,4 +1,4 @@
-import { classTimeRange, formatClassTime } from './classEmailHoursRule';
+import { arrivalNote, classTimeRange, formatClassTime, withArrivalNote } from './classEmailHoursRule';
 import { renderTrainerClassRoutineHtml, TRAINER_CLASS_ROUTINE_VARIABLE } from './trainerClassRoutine';
 
 export { formatClassTime };
@@ -16,19 +16,21 @@ export { formatClassTime };
  */
 export const CONFIRMATION_CONDITIONS = [
   'FUNDED', 'NOT_FUNDED', 'PHYSICAL', 'VIRTUAL', 'HYBRID', 'IN_PERSON', 'ONLINE', 'HAS_MEET_LINK', 'NO_MEET_LINK',
+  'TENANT_VENUE', 'OTHER_VENUE',
 ] as const;
 type Condition = typeof CONFIRMATION_CONDITIONS[number];
 export const CONFIRMATION_VARIABLES = [
   'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE', 'COURSE_DATES', 'COURSE_START_DATE',
   'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE', 'CLASS_TYPE', 'MEET_LINK',
   'COMPANY_NAME', 'COMPANY_SHORT_NAME', 'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE',
-  'TRAINER_NAME', 'TRAINER_EMAIL', 'LEARNER_COUNT', 'SITE_URL', 'TRAINER_CLASS_ROUTINE',
+  'TRAINER_NAME', 'TRAINER_EMAIL', 'LEARNER_COUNT', 'SITE_URL', 'TRAINER_CLASS_ROUTINE', 'ARRIVAL_NOTE',
 ] as const;
 export const CONFIRMATION_CONDITION_HELP: Record<Condition, string> = {
   FUNDED: 'WSQ course (code starts with TGS-)', NOT_FUNDED: 'any other course code',
   PHYSICAL: 'Physical class', VIRTUAL: 'Virtual class', HYBRID: 'Hybrid class',
   IN_PERSON: 'Physical or Hybrid', ONLINE: 'Virtual or Hybrid',
   HAS_MEET_LINK: 'the class has an online meeting link', NO_MEET_LINK: 'no meeting link yet',
+  TENANT_VENUE: 'the class is at your own centre (the Admin Calendar venue)', OTHER_VENUE: 'the class is held somewhere else (e.g. a client\'s premises)',
 };
 
 export interface ConfirmationValues {
@@ -58,6 +60,14 @@ export interface ConfirmationValues {
   trainerEmail?: string;
   learnerCount?: number | string;
   siteUrl?: string;
+  /**
+   * Learner emails of a funded class: an "Arrival" line asks the learner to come in the half hour before
+   * the class starts for their e-attendance and manual attendance (classEmailHoursRule.ts, user rule
+   * 2026-12-18). Added after the Time row when the template has no {ARRIVAL_NOTE}. Never for trainers.
+   */
+  learnerArrival?: boolean;
+  /** False when the class is held away from the tenant's centre (classVenueRule.ts isTenantVenue); default true. */
+  venueIsTenant?: boolean;
 }
 export class ConfirmationTemplateError extends Error {}
 
@@ -115,9 +125,12 @@ export function safeMeetLink(link?: string | null): string {
   return /^https:\/\/[^\s"'<>]+$/i.test(l) ? l : '';
 }
 
-export function renderConfirmationEmail(subject: string, body: string, v: ConfirmationValues) {
+export function renderConfirmationEmail(subject: string, rawBody: string, v: ConfirmationValues) {
   const classType = classTypeOf(v.classType);
   const meetLink = safeMeetLink(v.meetLink);
+  const funded = /^TGS-\S+$/i.test(String(v.courseCode || '').trim());
+  const arrival = v.learnerArrival && funded ? arrivalNote(v.courseStartTime, classType) : '';
+  const body = arrival ? withArrivalNote(rawBody) : rawBody;
   const values: Record<string, string> = {
     STUDENT_NAME: v.studentName || '', COURSE_NAME: v.courseName || '',
     COURSE_CODE: v.displayCourseCode || v.courseCode || '', COURSE_RUN_CODE: v.courseRunCode || '',
@@ -127,7 +140,7 @@ export function renderConfirmationEmail(subject: string, body: string, v: Confir
     COMPANY_NAME: v.companyName || 'Training Provider', COMPANY_SHORT_NAME: v.companyShortName || v.companyName || 'Training Provider',
     COMPANY_WEBSITE: v.companyWebsite || '', COMPANY_EMAIL: v.companyEmail || '', COMPANY_PHONE: v.companyPhone || '',
     TRAINER_NAME: v.trainerName || 'Trainer', TRAINER_EMAIL: v.trainerEmail || '', LEARNER_COUNT: v.learnerCount == null ? '' : String(v.learnerCount),
-    SITE_URL: v.siteUrl || '',
+    SITE_URL: v.siteUrl || '', ARRIVAL_NOTE: arrival,
   };
   // The trainer's class routine (lib/email/trainerClassRoutine.ts) is HTML built by the code, never data,
   // so it is inserted as it is; every other value is escaped in an HTML template.
@@ -148,12 +161,13 @@ export function renderConfirmationEmail(subject: string, body: string, v: Confir
   }
 
   validateConfirmationTemplate(subject, body);
-  const funded = /^TGS-\S+$/i.test(String(v.courseCode || '').trim());
+  const venueIsTenant = v.venueIsTenant !== false;
   const flags: Record<Condition, boolean> = {
     FUNDED: funded, NOT_FUNDED: !funded,
     PHYSICAL: classType === 'Physical', VIRTUAL: classType === 'Virtual', HYBRID: classType === 'Hybrid',
     IN_PERSON: classType !== 'Virtual', ONLINE: classType !== 'Physical',
     HAS_MEET_LINK: !!meetLink, NO_MEET_LINK: !meetLink,
+    TENANT_VENUE: venueIsTenant, OTHER_VENUE: !venueIsTenant,
   };
   // Sections first, then one pass of values, so inserted data cannot add markers or variables.
   return {
@@ -174,6 +188,7 @@ export function confirmationSample(kind: 'physical' | 'virtual' | 'other', compa
     classType: kind === 'virtual' ? 'Virtual' : 'Physical',
     meetLink: kind === 'virtual' ? 'https://meet.google.com/abc-defg-hij' : '',
     trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com',
+    learnerArrival: true, venueIsTenant: true,
     ...company,
   };
 }

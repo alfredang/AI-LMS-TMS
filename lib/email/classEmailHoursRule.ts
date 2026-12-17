@@ -44,3 +44,46 @@ export function classTimeRange(startTime?: string | null, endTime?: string | nul
   const start = formatClassTime(startTime), end = formatClassTime(endTime);
   return start && end ? `${start} - ${end}` : start || 'To be confirmed';
 }
+
+/**
+ * Arrival before class (user rule, 2026-12-18): learners are asked to come in the half hour before the
+ * class starts (9:00 to 9:30 AM for a 9:30 AM class) to take their SWDA e-attendance and their TIA TMS
+ * attendance (manual attendance). The window ends at the class start time, so it follows the tenant's hours.
+ */
+export const ARRIVAL_LEAD_MINUTES = 30;
+export const ARRIVAL_NOTE_VARIABLE = 'ARRIVAL_NOTE';
+
+/** "09:30" -> { from: "09:00", to: "09:30" }; null without a valid start time. */
+export function arrivalWindow(startTime?: string | null): { from: string; to: string } | null {
+  const to = normaliseClassTime(startTime);
+  if (!to) return null;
+  const [h, m] = to.split(':').map(Number);
+  const mins = Math.max(0, h * 60 + m - ARRIVAL_LEAD_MINUTES);
+  const from = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  return { from, to };
+}
+
+/** The {ARRIVAL_NOTE} text for a learner email; '' without a start time. A Virtual class joins online. */
+export function arrivalNote(startTime?: string | null, classType?: string | null): string {
+  const w = arrivalWindow(startTime);
+  if (!w) return '';
+  const verb = String(classType || '').trim().toLowerCase() === 'virtual' ? 'join' : 'arrive';
+  return `Please ${verb} between ${formatClassTime(w.from)} and ${formatClassTime(w.to)} to take your e-attendance (SWDA) `
+    + `and manual attendance (TIA TMS check-in) before the class starts.`;
+}
+
+/**
+ * Puts {ARRIVAL_NOTE} in a learner template that leaves it out, so no live template has to be edited:
+ * an "Arrival" row after the class table's Time row (HTML), or a line after the {COURSE_TIME} line
+ * (plain text). A template with no {COURSE_TIME} is returned as it is.
+ */
+export function withArrivalNote(body: string): string {
+  const variable = `{${ARRIVAL_NOTE_VARIABLE}}`;
+  if (!body || body.includes(variable)) return body;
+  const row = /<tr\b[^>]*>(?:(?!<tr\b)[\s\S])*?\{COURSE_TIME\}(?:(?!<tr\b)[\s\S])*?<\/tr>/i;
+  if (row.test(body)) {
+    return body.replace(row, m => `${m}\n<tr><td style="padding:0 16px 0 0;white-space:nowrap;color:#6B7280;vertical-align:top;">Arrival</td><td>${variable}</td></tr>`);
+  }
+  if (/<[a-z][\s\S]*>/i.test(body)) return body; // HTML without a Time row: nowhere sensible to add it
+  return body.replace(/^(.*\{COURSE_TIME\}.*)$/m, `$1\nArrival: ${variable}`);
+}

@@ -167,8 +167,9 @@ const CourseConfirmationEmailTemplateView: React.FC = () => {
     { name: '{COURSE_START_DATE}', desc: 'The course start date and time' },
     { name: '{COURSE_DATES}', desc: 'The class dates, e.g. 14 Dec 2026 - 15 Dec 2026' },
     { name: '{COURSE_CODE}', desc: 'The course code (a renewed course shows its new code)' },
-    { name: '{COURSE_RUN_CODE}', desc: 'The Class No (Course Run ID)' },
+    { name: '{COURSE_RUN_CODE}', desc: 'The Course Run ID' },
     { name: '{COURSE_TIME}', desc: 'Class time, e.g. 9:30 AM - 6:30 PM' },
+    { name: '{ARRIVAL_NOTE}', desc: 'WSQ classes: asks the learner to arrive in the half hour before the class (e.g. 9:00 to 9:30 AM) for e-attendance and manual attendance. Added as an Arrival row after the Time row when the template leaves it out' },
     { name: '{CLASS_TYPE}', desc: 'Physical class, Virtual class or Hybrid class' },
     { name: '{MEET_LINK}', desc: "The class's online meeting link (Virtual and Hybrid classes)" },
   ];

@@ -27,6 +27,18 @@ function postalOf(address: string): string {
 }
 
 /**
+ * True when the class is at the tenant's own premises: no venue on the run, or the tenant's postal code.
+ * The class emails use it (TENANT_VENUE / OTHER_VENUE) to give the centre's directions only there;
+ * a class held elsewhere shows its own address (user rule, 2026-12-18).
+ */
+export function isTenantVenue(run: ClassVenueFields, tenantDefault: string): boolean {
+  const postal = clean(run.venue_postal_code);
+  const fallback = clean(tenantDefault);
+  if (!postal) return true;
+  return !!fallback && postal === postalOf(fallback);
+}
+
+/**
  * The address to show for a Physical class. `tenantDefault` is the tenant's
  * default class venue ('' when the tenant has none).
  */

@@ -500,12 +500,13 @@ const WORKFLOWS: Workflow[] = [
     title: 'Pre Class Info Agentic Flow',
     icon: '📅',
     color: 'border-sky-500 bg-info-bg',
-    description: 'The scheduled emails before a Confirmed class: Class Confirmation 7 days ahead and Welcome to TMS 3 days ahead. The class itself, the after-class emails and the certificate are the Delivery and Assessment Agentic Flow.',
+    description: 'The scheduled emails before a Confirmed class: Class Confirmation 7 days ahead and Welcome to TMS 3 days ahead, and learners who join later caught up by the same daily jobs. The class itself, the after-class emails and the certificate are the Delivery and Assessment Agentic Flow.',
     flowChart: 'class-processes',
-    updated: '17 Dec 2026',
+    updated: '18 Dec 2026',
     steps: [
       { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per Confirmed funded class, learners in Bcc; the assigned trainers get the Trainer Class Confirmation.', type: 'email' },
       { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 10 AM. One email per class, learners in Bcc; the assigned trainers get the Trainer Welcome.', type: 'email' },
+      { title: '3. Late learners caught up', detail: 'Each learner gets each email once per class. A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email Bcc\'d only to the learners who have not had it (Class Confirmation up to the day before the class, Welcome up to the class day).', type: 'email' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/funded-class-emails', description: 'Preview or send the confirmation and welcome emails (kind, dryRun default true, courseRunId, previewTo)' },

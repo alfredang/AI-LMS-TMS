@@ -154,6 +154,8 @@ test('existing scheduler retains funded recipients and uses only MMS for owned C
         '../../../lib/email/fundedClassEmails': { fundedClassEmailTakeover: async () => fundedTakeover },
         '../../../lib/email/classEmailHoursRule': { classEmailHours },
         '../../../lib/email/classEmailHours': { loadTenantClassHours: async () => null },
+        '../../../lib/class/classVenue': { formatClassVenue: () => '', getTenantDefaultClassVenue: async () => '' },
+        '../../../lib/class/classVenueRule': { isTenantVenue: () => true },
         '../../../lib/mmsSync/coursewareLedger': { ensureCoursewareSchema: async () => {} },
         '../../../lib/mmsSync/coursewareService': { runMmsCourseware: async () => { mmsCalls++; if (mmsFail) throw new Error('Unavailable'); return { totalSent: 1, totalSkipped: 0, totalErrors: 0 }; } },
         googleapis: { google: { auth: { OAuth2: class { setCredentials() {} } }, gmail: () => ({ users: { messages: { send: async (input: any) => { sent.push(Buffer.from(input.requestBody.raw, 'base64url').toString()); } } } }) } },

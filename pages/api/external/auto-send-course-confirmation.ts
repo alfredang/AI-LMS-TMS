@@ -10,6 +10,8 @@ import { fundedClassEmailTakeover } from '../../../lib/email/fundedClassEmails';
 import { isFundedCourseCode } from '../../../lib/email/fundedClassEmailRule';
 import { classEmailHours } from '../../../lib/email/classEmailHoursRule';
 import { loadTenantClassHours } from '../../../lib/email/classEmailHours';
+import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
+import { isTenantVenue } from '../../../lib/class/classVenueRule';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -133,6 +135,7 @@ async function sendConfirmationEmail(opts: {
     courseRunCode: string;
     classType: string | null;
     meetLink: string | null;
+    venueIsTenant: boolean;
     emailSubject: string;
     emailBody: string;
     emailCc: string;
@@ -166,6 +169,7 @@ async function sendConfirmationEmail(opts: {
             studentName, courseName, courseCode: opts.courseCode, displayCourseCode: opts.displayCourseCode,
             courseRunCode: opts.courseRunCode, courseDates, courseStartDate, courseStartTime,
             courseEndTime: opts.courseEndTime, courseVenue, classType: opts.classType, meetLink: opts.meetLink,
+            learnerArrival: true, venueIsTenant: opts.venueIsTenant,
             companyName: tp.name || 'Training Provider', companyShortName: tp.companyShortname || tp.name || 'Training Provider',
             companyWebsite: tp.companyWebsite || '', companyEmail: tp.companyEmail || '', companyPhone: tpRow.company_tel || '',
         },
@@ -291,6 +295,7 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
             SELECT cr.id as db_uuid, cr.course_run_id, c.course_code, c.title as course_title,
                    ${currentCourseCodeSql('c')} as display_course_code,
                    cr.class_type, cr.virtual_meeting_link,
+                   cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor, cr.venue_unit, cr.venue_postal_code,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') as start_date_display,
                    TO_CHAR(cr.end_date, 'DD Mon YYYY') as end_date_display,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') || ' - ' || TO_CHAR(cr.end_date, 'DD Mon YYYY') as course_dates
@@ -309,6 +314,7 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
         console.log(`[auto-send-confirmation] Found ${courseRuns.length} course runs starting in ${daysInAdvance} days.`);
 
         const classHours = await loadTenantClassHours();
+        const tenantVenue = await getTenantDefaultClassVenue();
 
         for (const run of courseRuns) {
             // Funded (TGS) classes only: a non-WSQ class keeps its own session timing.
@@ -329,8 +335,10 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                     LIMIT 1
                 `, [run.db_uuid]);
 
-                let courseStartTime = '';
-                let courseEndTime = '';
+                // A funded class always states the tenant's class hours, even before its sessions exist.
+                const funded = !!tenantHours;
+                let courseStartTime = tenantHours?.startTime || '';
+                let courseEndTime = tenantHours?.endTime || '';
                 let courseVenue = '';
                 if (sessionRes.rows.length > 0) {
                     const session = sessionRes.rows[0];
@@ -343,6 +351,9 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                         courseVenue = v?.block ? `${v.block} ${v.street || ''} ${v.building || ''}, S${v.postalCode || ''}`.trim() : (v?.building || v?.street || '');
                     }
                 }
+                // A funded class's venue is the one the Admin Calendar shows (classVenueRule.ts, user rule 2026-12-18).
+                if (funded) courseVenue = formatClassVenue(run, tenantVenue) || courseVenue;
+                const venueIsTenant = funded ? isTenantVenue(run, tenantVenue) : true;
 
                 // 4. Fetch confirmed learners for this course run
                 const learnersRes = await pool.query(`
@@ -401,6 +412,7 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                             courseRunCode: run.course_run_id || '',
                             classType: run.class_type || null,
                             meetLink: run.virtual_meeting_link || null,
+                            venueIsTenant,
                             emailSubject,
                             emailBody,
                             emailCc,

@@ -13,6 +13,8 @@
 import crypto from 'crypto';
 import { classEmailHours } from './classEmailHoursRule';
 import { loadTenantClassHours } from './classEmailHours';
+import { formatClassVenue, getTenantDefaultClassVenue } from '../class/classVenue';
+import { isTenantVenue } from '../class/classVenueRule';
 import { google } from 'googleapis';
 import pool from '../db';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
@@ -189,6 +191,7 @@ export async function runFundedClassEmails(
   const runs = (await pool.query(
     `SELECT cr.id, cr.course_run_id, c.title, c.course_code, ${currentCourseCodeSql('c')} AS display_code,
             cr.class_type, cr.virtual_meeting_link,
+            cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor, cr.venue_unit, cr.venue_postal_code,
             TO_CHAR(cr.start_date, 'DD Mon YYYY') AS start_display, TO_CHAR(cr.end_date, 'DD Mon YYYY') AS end_display,
             ${classHasTrainerSql('cr')} AS has_trainer, cr.tpg_sync_status, LOWER(TRIM(cr.tpg_assigned_trainer_email)) AS tpg_trainer_email,
             EXISTS (SELECT 1 FROM course_run_calendar_event m WHERE m.course_run_id = cr.id) AS has_event
@@ -206,6 +209,7 @@ export async function runFundedClassEmails(
 
   const staff = await loadStaffAddresses();
   const tenantHours = await loadTenantClassHours();
+  const tenantVenue = await getTenantDefaultClassVenue();
   for (const run of runs) {
     const cls: FundedClassEmailClass = {
       courseRunId: run.course_run_id, title: run.title, startDate: run.start_display,
@@ -253,7 +257,10 @@ export async function runFundedClassEmails(
 
       // Class hours come from the tenant's setting, not the SSG session timing (classEmailHoursRule.ts).
       const firstOfClass = await firstSession(run.id);
-      const session = { ...firstOfClass, ...classEmailHours(tenantHours, firstOfClass) };
+      // The venue is the one the Admin Calendar shows (formatClassVenue): the class's own address when it is
+      // held elsewhere, else the tenant's centre; never the first session's venue (user rule, 2026-12-18).
+      const session = { ...firstOfClass, ...classEmailHours(tenantHours, firstOfClass), venue: formatClassVenue(run, tenantVenue) || firstOfClass.venue };
+      const venueIsTenant = isTenantVenue(run, tenantVenue);
       const company = {
         companyName: tp.name || 'Training Provider', companyShortName: tp.companyShortname || tp.name || 'Training Provider',
         companyWebsite: tp.companyWebsite || '', companyEmail: tp.supportEmail || tp.companyEmail || '', companyPhone: tp.contactTel || tpRow.company_tel || '',
@@ -262,7 +269,7 @@ export async function runFundedClassEmails(
         courseName: run.title, courseCode: run.course_code, displayCourseCode: run.display_code || run.course_code,
         courseRunCode: run.course_run_id, courseDates: `${run.start_display} - ${run.end_display}`, courseStartDate: run.start_display,
         courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
-        classType: run.class_type, meetLink: run.virtual_meeting_link, ...company,
+        classType: run.class_type, meetLink: run.virtual_meeting_link, venueIsTenant, ...company,
       };
       // The Trainer Welcome always carries the trainer's class routine (user request, 2026-12-17).
       const trainerBody = kind === 'trainer_welcome' ? withTrainerClassRoutine(tpRow.body || '') : (tpRow.body || '');
@@ -272,12 +279,12 @@ export async function runFundedClassEmails(
       const rendered = forTrainers
         ? renderFor(newTrainers[0]?.name || trainers[0]?.name || 'Trainer', newTrainers[0]?.email || trainers[0]?.email)
         : kind === 'confirmation'
-        ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', { studentName: 'Learner', ...classValues })
+        ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', { studentName: 'Learner', ...classValues, learnerArrival: true })
         : renderCoursewareEmail(tpRow.subject || '', tpRow.body || '', {
             studentName: 'Learner', courseName: run.title, courseCode: run.display_code || run.course_code, courseRunCode: run.course_run_id,
             courseDates: coursewareDates(run.start_display, run.end_display), courseStartDate: run.start_display,
             courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
-            classType: run.class_type, meetLink: run.virtual_meeting_link,
+            classType: run.class_type, meetLink: run.virtual_meeting_link, learnerArrival: true, venueIsTenant,
             attendanceId: run.course_run_id, attendanceVerified: true, siteUrl: tp.siteUrl, ...company,
           });
       cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : rendered.subject;

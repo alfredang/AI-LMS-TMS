@@ -376,6 +376,15 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     ] },
     { id: 'w-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
   ] },
+  // Late learners (user request, 2026-12-18): the same daily jobs pick them up; funded_class_email_log + bccBatches.
+  { id: 'late', title: 'Every day until the class', hint: 'Same daily jobs, 10 AM', nodes: [
+    { id: 'l-late', kind: 'step', who: 'TMS', title: 'Late learners caught up', lines: [
+      'Each learner gets each email once per class; each trainer gets their own trainer emails once',
+      'A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email, Bcc\'d only to the learners who have not had it',
+      'Class Confirmation: up to the day before the class; Welcome to TIA TMS: up to the class day',
+      'A trainer assigned later gets the Trainer Class Confirmation and the Trainer Welcome the same way',
+    ] },
+  ] },
   // The class itself, and everything after it, is the Delivery and Assessment Agentic Flow (user request, 2026-12-17).
   { id: 'class', title: 'During the class', hint: 'Every session', nodes: [
     { id: 'w-class', kind: 'end', who: 'Trainer', title: 'Class runs: Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
