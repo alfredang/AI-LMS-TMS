@@ -129,10 +129,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         res.setHeader('Retry-After', '3600');
         return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
       }
-      const p = await createProforma({
-        source: 'personal_form', courseRunUuid: run.id,
-        learner: { name: pv.data.traineeName, email: pv.data.email, nric: pv.data.nric, nationality: pv.data.nationality, dateOfBirth: pv.data.dateOfBirth },
-      });
+      // The proforma is a QuickBooks Estimate (lib/proforma/proformaEstimate.ts): when QuickBooks cannot make
+      // it, the learner tries again; there is no proforma made any other way (user rule, 2026-12-18).
+      let p: Awaited<ReturnType<typeof createProforma>>;
+      try {
+        p = await createProforma({
+          courseRunUuid: run.id,
+          learner: { name: pv.data.traineeName, email: pv.data.email, nric: pv.data.nric, nationality: pv.data.nationality, dateOfBirth: pv.data.dateOfBirth },
+        });
+      } catch (e: any) {
+        console.error(`[public enrolment-request] QuickBooks proforma failed for run ${run.id}:`, e?.message);
+        res.setHeader('Retry-After', '120');
+        return res.status(503).json({ success: false, error: 'We could not make your proforma invoice just now. Please press Next again in a few minutes.' });
+      }
       return res.status(200).json({
         success: true,
         proforma: { number: p.number, url: p.url, fee: p.amounts.fee, grant: p.amounts.grant, grantLabel: p.amounts.grantLabel, gst: p.amounts.gst, netFee: p.amounts.netFee },

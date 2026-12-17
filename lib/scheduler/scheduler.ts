@@ -529,14 +529,6 @@ async function seedDefaults() {
             api_endpoint: '/api/external/auto-sanitise-data',
         },
         {
-            id: 'auto_generate_proforma_invoices',
-            name: 'Auto Generate Proforma Invoices',
-            description: 'Nightly sweep that makes a proforma invoice PDF for every active enrollment still missing pro_forma_url. The PDF is made and kept in the TMS (proforma_invoice) and its signed link is written back to the enrollment row so it appears in Finance → Proforma Invoice and the learner\'s Billing History. Idempotent - enrollments that already have a proforma are skipped. Default 04:00 SGT daily.',
-            cron_expression: '0 4 * * *', // 4:00 AM SGT daily
-            api_endpoint: '/api/external/auto-generate-proforma-invoices',
-            default_enabled: false,
-        },
-        {
             id: 'sync_learners_to_mailerlite',
             name: 'Sync Learner Emails to MailerLite',
             description: 'Daily: submits NEW learner emails (active accounts, gov.sg addresses always excluded) to the MailerLite subscriber group configured under Company Settings → Integrations → MailerLite (env vars MAILERLITE_API_KEY / MAILERLITE_GROUP_ID as fallback). Already-synced emails are tracked in mailerlite_synced_email and skipped, so each run only pushes learners added since the last one. Tenants without MailerLite configured log a skipped run. Runs daily at 3:00 AM SGT.',
@@ -780,10 +772,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('auto_sanitise_data', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-sanitise-data');
-            return runAutomation();
-        });
-        directHandlers.set('auto_generate_proforma_invoices', async () => {
-            const { runAutomation } = await import('../../pages/api/external/auto-generate-proforma-invoices');
             return runAutomation();
         });
         directHandlers.set('sync_learners_to_mailerlite', async () => {

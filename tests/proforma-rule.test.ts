@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   SFC_REMARK, ageOn, claimCheck, claimIdFormatValid, cleanClaimId, fundingLevel, gstRate, mySkillsFutureCourseUrl,
-  proformaAmounts, proformaNumber,
+  proformaAmounts, proformaNumber, proformaEstimateBody, proformaGrantItemName, PROFORMA_VALID_DAYS,
 } from '../lib/proforma/proformaRule';
+import { existsSync } from 'node:fs';
 import { enrolmentFormName } from '../lib/forms/ibfFormRule';
 import { validateEnrolmentDetails } from '../lib/learner/enrolmentDetailRules';
 
@@ -50,6 +51,7 @@ test('fee less the grant from the course net fees, plus GST', () => {
   const mces = proformaAmounts({ feeExGst: 1000, taxPercent: 0.09, afterNormal: 590, afterMces: 390, level: 'mces' });
   assert.deepEqual([mces.grant, mces.netFee], [700, 390]);
   assert.match(String(mces.grantLabel), /Mid-Career/);
+  assert.equal(base.grantLabel, 'Less: WSQ Subsidy (Baseline)');
   const foreigner = proformaAmounts({ feeExGst: 1000, taxPercent: 0.09, afterNormal: 590, level: 'none' });
   assert.deepEqual([foreigner.grant, foreigner.netFee, foreigner.grantLabel], [0, 1090, null]);
   assert.equal(foreigner.lines.length, 2);
@@ -120,4 +122,67 @@ test('Billing History lists the learner\'s proformas, and a learner reads only t
   assert.match(api, /proformasForUser\(userId\)/);
   assert.match(api, /staff && typeof req\.query\.userId === 'string'/);
   assert.match(api, /'learner'\]/);
+});
+
+// User rules, 2026-12-18: the proforma is a QuickBooks Estimate in the invoice's format (course fee, less the WSQ
+// subsidy, add GST, net fee to pay), everything the invoice has but the SkillsFuture Credit line, downloaded as
+// QuickBooks' PDF; no PDF drawn in the TMS; the workflow is Active with no job.
+test('the Estimate: course fee with GST, less the WSQ subsidy Out of Scope, no SkillsFuture Credit line', () => {
+  const amounts = proformaAmounts({ feeExGst: 1000, taxPercent: 0.09, afterNormal: 590, level: 'baseline' });
+  const body = proformaEstimateBody({
+    number: 'PF-261218-3F2A9C', txnDate: '2026-12-18', expiryDate: '2027-01-12', customerId: '58',
+    learner: { name: 'Tan Ah Kow', email: 'tan@example.com' },
+    course: { itemId: '101', itemName: 'WSQ - Course', lineText: 'Course Name: WSQ - Course (TGS-1)\nParticipant Name: Tan Ah Kow' },
+    grant: { itemId: '202', itemName: 'WSQ Funding (Baseline)', lineText: 'Less: WSQ Funding (Baseline)' },
+    taxGst: 'GST9', taxOos: 'OOS', amounts, memo: 'note', privateNote: 'TMS proforma',
+  });
+  assert.equal(body.DocNumber, 'PF-261218-3F2A9C');
+  assert.equal(body.GlobalTaxCalculation, 'TaxExcluded');
+  assert.equal(body.BillAddr.Line1, 'Tan Ah Kow');
+  assert.equal(body.Line.length, 2);
+  const [course, grant] = body.Line;
+  assert.deepEqual([course.Amount, course.SalesItemLineDetail.TaxCodeRef.value, course.SalesItemLineDetail.ItemRef.value], [1000, 'GST9', '101']);
+  assert.deepEqual([grant.Amount, grant.SalesItemLineDetail.TaxCodeRef.value, grant.Description], [-500, 'OOS', 'Less: WSQ Funding (Baseline)']);
+  assert.ok(!JSON.stringify(body).includes('SkillsFuture Claim'));
+  const foreigner = proformaEstimateBody({
+    number: 'PF-1', txnDate: '2026-12-18', expiryDate: '2027-01-12', customerId: '58', learner: { name: 'A', email: null },
+    course: { itemId: '101', lineText: 'x' }, grant: null, taxGst: 'GST9', taxOos: 'OOS', memo: '', privateNote: '',
+    amounts: proformaAmounts({ feeExGst: 1000, taxPercent: 0.09, level: 'none' }),
+  });
+  assert.equal(foreigner.Line.length, 1);
+  assert.equal(foreigner.BillEmail, undefined);
+  assert.equal(PROFORMA_VALID_DAYS, 25);
+});
+
+test('the subsidy line goes on the course\'s funding product', () => {
+  assert.equal(proformaGrantItemName('baseline', 'WSQ'), 'WSQ Funding (Baseline)');
+  assert.equal(proformaGrantItemName('mces', 'WSQ'), 'WSQ Funding (MCES)');
+  assert.equal(proformaGrantItemName('mces', 'CASL'), 'CASL Funding (MCES/SME)');
+  assert.equal(proformaGrantItemName('baseline', 'WSQ', 'Mid-Career Enhanced Subsidy'), 'WSQ Funding (MCES)');
+});
+
+test('the proforma comes from QuickBooks only: no PDF drawn in the TMS, and the form says try again', () => {
+  assert.equal(existsSync('lib/proforma/proformaPdf.ts'), false);
+  const store = read('lib/proforma/proformaStore.ts');
+  assert.match(store, /upsertProformaEstimate\(/);
+  assert.doesNotMatch(store, /pdf-lib|buildProformaPdf/);
+  assert.match(read('lib/proforma/proformaEstimate.ts'), /qboFetchEstimatePdf\(/);
+  assert.match(read('pages/api/public/enrolment-request.ts'), /status\(503\)/);
+  assert.match(read('lib/orderIntake/orderIntake.ts'), /Proforma invoice \(QuickBooks Estimate\)/);
+});
+
+// User rules, 2026-12-18: the proforma is only for the SkillsFuture Credit claim, so the Personal Form is its only
+// trigger: no 4 AM sweep, no enrolment proforma, no Finance Generate; the QuickBooks Estimate function works out the fee.
+test('the Personal Form is the only proforma trigger; the 4 AM sweep is gone', () => {
+  for (const gone of [
+    'pages/api/external/auto-generate-proforma-invoices.ts', 'pages/api/admin/run-auto-generate-proforma-invoices.ts',
+    'pages/api/finance/invoice/generate-proforma.ts', 'pages/api/billing/proforma.ts', 'lib/services/proformaInvoiceService.ts',
+  ]) assert.equal(existsSync(gone), false, gone);
+  assert.doesNotMatch(read('lib/scheduler/scheduler.ts'), /auto_generate_proforma_invoices/);
+  assert.doesNotMatch(read('pages/api/admin/assign-student.ts'), /Proforma(Generation|ForEnrollment)/);
+  assert.doesNotMatch(read('pages/api/external/auto-create-learners.ts'), /Proforma(Generation|ForEnrollment)/);
+  assert.doesNotMatch(read('components/finance/ProFormaInvoiceView.tsx'), /generate-proforma|api\/billing\/proforma/);
+  const callers = ['pages/api/public/enrolment-request.ts'];
+  assert.match(read(callers[0]), /createProforma\(/);
+  assert.match(read('lib/proforma/proformaEstimate.ts'), /proformaAmounts\(/);
 });

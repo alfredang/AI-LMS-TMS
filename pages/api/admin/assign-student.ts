@@ -3,7 +3,6 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
-import { triggerProformaGeneration } from '../../../lib/services/proformaInvoiceService';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '@lib/trainers/trainerInvitationTrigger';
 import { autoShareLearnerMaterials } from '@lib/google-drive/drive-helpers';
@@ -188,9 +187,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     await client.query('COMMIT');
 
-    if (newEnrollmentId) {
-      triggerProformaGeneration(newEnrollmentId);
-    }
+    // No proforma here: the proforma is made only on the SWDA / IBF Personal Form, for the SkillsFuture
+    // Credit claim (user rule, 2026-12-18).
     // Calendar: a new/restored confirmed learner -> ensure the event + add them.
     // OPT-IN ONLY: the admin must explicitly confirm the Google Calendar update
     // (UI sends syncCalendar:true after a confirmation step) — never silent.

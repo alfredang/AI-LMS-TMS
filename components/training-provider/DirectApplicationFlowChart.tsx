@@ -31,6 +31,8 @@ interface FlowNode {
 
 /** The same id and title as TRAINER_SUBFLOW_WORKFLOW (tests/trainer-invitation-trigger.test.ts keeps them equal). */
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
+/** The Invoice Creation Subflow (Finance), called after the enrolment (user request, 2026-12-18). */
+const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Creation Subflow' };
 
 const FLOW: FlowNode[] = [
   { kind: 'start', system: 'TPGateway', title: 'Learner applies', lines: ['Direct Application on MySkillsFuture / TPGateway'] },
@@ -142,12 +144,11 @@ const FLOW: FlowNode[] = [
     'One way only: the TMS Admin Calendar creates, edits and removes the Google event. Nothing changed on Google Calendar (guests, title, time, Meet link) is copied back into the TMS: Google Calendar is for viewing',
   ] },
   { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
-  { kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
-    'When Auto QuickBooks invoice is on, the invoices are made in the current format and numbering',
-    'Learner uses SkillsFuture Credit: THREE invoices, the net fee invoice, the SWDA grant invoice and the SkillsFuture Credit invoice',
-    'Learner uses no SkillsFuture Credit, or has none left: TWO invoices, the net fee invoice and the SWDA grant invoice; no SkillsFuture Credit invoice is made',
-    'Net fee invoice (to the learner): course fee, less SSG funding, less SkillsFuture Credit, plus GST; its lines carry the grant ID, the Application ID and the SkillsFuture Claim ID',
-    'The SWDA grant invoice and the SkillsFuture Credit invoice go to SSG, each referring to the net fee invoice number',
+  { kind: 'process', system: 'QuickBooks', title: 'Invoice Creation Subflow', opens: INVOICE_SUBFLOW, lines: [
+    'When Auto QuickBooks invoice is on, QuickBooks makes the invoices in the current format and numbering',
+    'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID (e.g. GRN-2601-166607)',
+    'The SkillsFuture Credit claim amount, only when the learner uses SFC: billed to WSG, numbered SFC-<application ID>',
+    'The net fee after the WSQ subsidy and the SFC claim, plus GST: the learner\'s tax invoice, numbered TC<yy>-<mmdd>-<last 6 of the enrolment ID>, made first; the other two carry its number as PO#',
     'PDFs to Google Drive, row in Billing History',
   ] },
   { kind: 'decision', system: 'QuickBooks', title: 'Invoices done?', escalate: 'later_step_failed' },

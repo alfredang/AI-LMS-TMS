@@ -386,10 +386,10 @@ export default function EnrolmentRequestPage() {
         <section className={sfcBoxCls}>
           <p className={labelCls}>1. Download your proforma invoice</p>
           <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm">
-            <dt className={mutedCls}>Course fee (before GST)</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.fee)}</dd>
-            {proforma.grant > 0 && (<><dt className={mutedCls}>{(proforma.grantLabel || 'Less: grant').replace(/^Less: /, 'Less ')}</dt><dd className={`text-right ${bodyCls}`}>{sgd(-proforma.grant)}</dd></>)}
-            <dt className={mutedCls}>GST</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.gst)}</dd>
-            <dt className={`font-semibold ${bodyCls}`}>Net fee payable</dt><dd className={`text-right font-semibold ${bodyCls}`}>{sgd(proforma.netFee)}</dd>
+            <dt className={mutedCls}>Course fee</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.fee)}</dd>
+            {proforma.grant > 0 && (<><dt className={mutedCls}>{(proforma.grantLabel || 'Less: WSQ Subsidy').replace(/^Less: /, 'Less ')}</dt><dd className={`text-right ${bodyCls}`}>{sgd(-proforma.grant)}</dd></>)}
+            <dt className={mutedCls}>Add GST</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.gst)}</dd>
+            <dt className={`font-semibold ${bodyCls}`}>Net fee to pay</dt><dd className={`text-right font-semibold ${bodyCls}`}>{sgd(proforma.netFee)}</dd>
           </dl>
           <a href={`${proforma.url}&download=1`} target="_blank" rel="noopener noreferrer"
             className="block w-full text-center bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg">

@@ -663,22 +663,6 @@ const sections: EndpointSection[] = [
       },
       {
         method: 'POST',
-        path: '/api/external/auto-generate-proforma-invoices',
-        title: 'Auto: Generate Proforma Invoices',
-        description: 'Scheduler job (daily 04:00 SGT). Safety net for any active enrollment still missing pro_forma_url — generates one from the standard template. Idempotent: enrollments that already have a pro forma are skipped.',
-        headers: [
-          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT (accepted as an alternative to body authKey)' },
-          { name: 'Content-Type', value: 'application/json' },
-        ],
-        bodyFields: [
-          { name: 'authKey', type: 'string', required: false, description: 'NEXT_PUBLIC_SCHEDULER_SECRET — either this or the x-api-key header authorises the call' },
-        ],
-        exampleRequest: `curl -X POST "__BASE_URL__/api/external/auto-generate-proforma-invoices" \\
-  -H "x-api-key: YOUR_API_KEY"`,
-        exampleResponse: `{ "success": true, "runId": "<uuid>", "stats": { "totalGenerated": 2, "totalSkipped": 0, "totalErrors": 0, "totalCandidates": 2 } }`,
-      },
-      {
-        method: 'POST',
         path: '/api/external/auto-retry-wsq-blocked',
         title: 'Auto: Retry Blocked WSQ Schedules',
         description: 'Scheduler job (weekly, off-peak). DISABLED by default — publishes real course runs to SSG. Retries ONLY future WSQ schedules whose last publish attempt failed on an eligibility block (course-approval-related); schedules that failed for any other reason are left for a developer, since retrying would just re-fail and spam SSG.',

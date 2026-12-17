@@ -59,10 +59,14 @@ test('a failed last run is Stopped and names the job; a switched-off failed job 
 });
 
 test('a run started over 60 minutes ago and not finished is Stopped; a fresh one is Active', () => {
-  const hung = job('auto_generate_proforma_invoices', { last_started_at: '2026-12-16T02:30:00Z', last_run_at: '2026-12-16T02:00:00Z' });
-  assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [hung], runtimeEnabled: true, now }).reason, 'job_hung');
-  const fresh = job('auto_generate_proforma_invoices', { last_started_at: '2026-12-16T03:55:00Z', last_run_at: '2026-12-16T03:50:00Z' });
-  assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
+  const hung = job('auto_create_certificates', { last_started_at: '2026-12-16T02:30:00Z', last_run_at: '2026-12-16T02:00:00Z' });
+  assert.equal(sopFlowStatus({ workflowId: 'certificate', jobs: [hung], runtimeEnabled: true, now }).reason, 'job_hung');
+  const fresh = job('auto_create_certificates', { last_started_at: '2026-12-16T03:55:00Z', last_run_at: '2026-12-16T03:50:00Z' });
+  assert.equal(sopFlowStatus({ workflowId: 'certificate', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
+});
+
+test('the Proforma Invoice Subflow is Active with no job: the form and enrolments start it (2026-12-18)', () => {
+  assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [job('auto_generate_proforma_invoices', { enabled: false })], runtimeEnabled: true, now }).state, 'active');
 });
 
 test('Delivery and Assessment: the last-day trainer emails take the whole Scheduler CC list, else the company column (2026-12-17)', async () => {

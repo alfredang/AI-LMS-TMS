@@ -8,61 +8,64 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  */
 
 /**
- * Proforma Invoice Subflow (user rule, 2026-12-18: "make it simpler and integrate to the SWDA and IBF Personal form"):
- * lib/proforma (proformaRule: fees and the claim check; proformaPdf: the PDF; proformaStore: table proforma_invoice and the
- * signed link /api/public/proforma/<id>), pages/api/public/enrolment-request.ts (actions proforma and claim),
- * lib/ssg/sfcClaimLookup.ts (SSG View Claim Details), lib/services/proformaInvoiceService.ts (an enrolment's proforma:
- * Assign Learners, Auto Create Learners, the 4 AM sweep, Finance Generate), Finance → ProForma Invoice (Send Email).
+ * Proforma Invoice Subflow (user rules, 2026-12-18: "make it simpler and integrate to the SWDA and IBF Personal form";
+ * "generated from the Quickbooks - Estimate and Download as PDF"): lib/proforma (proformaRule: fees, the Estimate body and
+ * the claim check; proformaEstimate: the QuickBooks Estimate function, which works out the fee, makes the Estimate and
+ * downloads its PDF; proformaStore: table proforma_invoice and the signed link /api/public/proforma/<id>),
+ * pages/api/public/enrolment-request.ts (action proforma). Only the Personal Form starts it (user rule, 2026-12-18); the
+ * SkillsFuture Credit claim (action claim, lib/ssg/sfcClaimLookup.ts) is the form's step, drawn on the Personal Subflow.
  */
 export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
-  { id: 'trigger', title: 'A proforma is needed', hint: 'The Personal form, or an enrolment', nodes: [
+  { id: 'trigger', title: 'A proforma is needed', hint: 'The Personal Form only', nodes: [
     { id: 'p-start', kind: 'start', who: 'Learner', title: 'SkillsFuture Credit: Yes on the form', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
       'The SWDA Personal Form or the IBF Personal Form: the learner turns on Use SkillsFuture Credit and presses Next',
-      'Also an enrolment: Assign Learners, Auto Create Learners, the 4 AM sweep (Scheduler, off until switched on) or Finance\'s Generate',
+      'The only trigger: the proforma is for the SkillsFuture Credit claim, so no job, enrolment or Finance button makes one',
     ] },
   ] },
-  { id: 'build', title: 'Make the proforma', hint: 'In the TMS, no template', nodes: [
-    { id: 'p-fee', kind: 'step', who: 'TMS', title: 'Work out the fee', lines: [
-      'The course fee, less the SSG grant: the course\'s net fee after baseline funding (Singapore Citizen or PR), after MCES (Citizen aged 40 or over), none for a foreigner',
-      'An enrolment with an SSG grant on record uses that grant; GST at the course\'s rate',
-      'Numbered PF-<date>-<code>; the same learner and class keep one proforma, brought up to date',
-    ] },
-    { id: 'p-pdf', kind: 'store', who: 'TMS', title: 'Save the proforma PDF', lines: [
-      'The PDF is made in the TMS and kept in the database (proforma_invoice), with a signed link',
-      'The form shows Download Proforma Invoice (PDF); an enrolment\'s proforma link and number are saved on it',
-      'Every proforma is listed on the learner\'s Billing History (matched by account or email)',
-    ] },
-  ] },
-  { id: 'claim', title: 'The SkillsFuture Credit claim', hint: 'Form only', nodes: [
-    { id: 'p-msf', kind: 'step', who: 'Learner', title: 'Submit the claim on MySkillsFuture', lines: [
-      'The form links to the course on MySkillsFuture; the learner submits the claim there with the proforma',
-      'And types the Claim ID on the form',
-    ] },
-    { id: 'p-check', kind: 'decision', who: 'SSG TPGateway', title: 'Claim ID valid on SSG?', lines: [], no: {
-      title: 'Learner asked to check it', lines: [
-        'SSG View Claim Details (GET skillsFutureCredits/claims/<id>): not found, cancelled, rejected, lapsed or for another course is refused on the form',
-        'When SSG cannot be reached the Claim ID is kept as not checked and the staff email says Finance must check it',
+  { id: 'build', title: 'The QuickBooks Estimate', hint: 'Made and priced in QuickBooks', nodes: [
+    { id: 'p-qbo', kind: 'decision', who: 'QuickBooks', title: 'Estimate made in QuickBooks?', lines: [
+      'Course fee: the course product (SKU = course code), its Description filled in with the participant, masked NRIC, class dates and run',
+      'Less the WSQ subsidy, on the funding product, Out of Scope: the course\'s net fee after baseline funding (Singapore Citizen or PR) or after MCES (Citizen aged 40 or over); none for a foreigner',
+      'Add GST (QuickBooks works it out); the total is the net fee to pay',
+      'The tax invoice\'s format without the SkillsFuture Credit line; customer WSQ Individual, the learner on the bill-to; number PF-<date>-<code>, valid 25 days; the same learner and class keep one Estimate, brought up to date',
+    ], no: {
+      title: 'Learner asked to press Next again', lines: [
+        'QuickBooks not reachable or a product missing: no proforma is made any other way; the error is logged',
       ] } },
-    { id: 'p-end', kind: 'end', who: 'Learner', title: 'Claim ID saved, back to the form', lines: [
-      'The Claim ID, its SSG status and amount are saved with the proforma and the form',
-      'The learner submits on the Submit page and sees Submit Successful; Finance gets the Claim ID in the form email',
-      'Finance can still email an enrolment\'s proforma with Send Email (Finance → ProForma Invoice)',
+    { id: 'p-pdf', kind: 'store', who: 'QuickBooks', title: 'Download the Estimate as PDF', lines: [
+      'QuickBooks\' PDF of the Estimate is kept in the database (proforma_invoice), with a signed link',
+    ] },
+  ] },
+  { id: 'back', title: 'Back to the form', hint: 'The claim is the form\'s step', nodes: [
+    { id: 'p-end', kind: 'end', who: 'Learner', title: 'Proforma on the form and in Billing History', opens: { id: 'storefront-order-personal', label: 'Back to Website Registration - Personal Subflow' }, lines: [
+      'The form shows Download Proforma Invoice (PDF); the learner uses it to submit the SkillsFuture Credit claim on MySkillsFuture',
+      'A copy is listed on the learner\'s Billing History; the staff form email carries the PDF',
     ] },
   ] },
 ];
 
 /**
- * Personal Invoice Agentic Flow: Direct Applications (lib/autoEnrolDirectApplications.ts processDirectApplication,
- * lib/quickbooks/createDirectApplicationInvoice.ts, lib/directApplicationInvoiceEmail.ts, lib/directApplicationInvoiceIds.ts,
- * lib/services/daInvoiceCleanup.ts) and self-sponsored website orders (lib/orderIntake/orderInvoice.ts), which make
- * the same three invoices.
+ * Invoice Creation Subflow (Finance; user request, 2026-12-18: "for the Direct Application and Web Registration, link
+ * to the Invoice Creation Subflow", three invoices, with how they are made, the API used and the invoice number
+ * convention, as practised today). Formerly the Personal Invoice Agentic Flow; the id stays personal-invoice.
+ * Called by Direct Applications (lib/autoEnrolDirectApplications.ts processDirectApplication) and self-sponsored
+ * website orders (lib/orderIntake/orderInvoice.ts). The invoices: lib/quickbooks/createDirectApplicationInvoice.ts
+ * (net fee), createDirectApplicationGrantInvoice.ts (grant), createDirectApplicationSfcInvoice.ts (SkillsFuture
+ * Credit), grant lines lib/services/daInvoiceGrantLines.ts, QuickBooks calls lib/services/qboInvoiceService.ts;
+ * emails lib/directApplicationInvoiceEmail.ts, claim ID lib/directApplicationInvoiceIds.ts, cancel
+ * lib/services/daInvoiceCleanup.ts.
  */
-export const PERSONAL_INVOICE_PHASES: FlowPhase[] = [
-  { id: 'trigger', title: 'Learner enrolled', hint: 'Direct Application or website order', nodes: [
-    { id: 'i-start', kind: 'start', who: 'SSG TPGateway', title: 'Learner enrolled on TPGateway', opens: { id: 'direct-application', label: 'Open Direct Application Agentic Flow' }, lines: [
-      'Direct Application: job Retrieve and Enrol Direct Applications, 9 AM, noon, 3 PM and 6 PM, right after the enrolment',
-      'Self-sponsored website order: Website Registration - Personal Subflow, when the order invoice switch is on',
-      'Staff: Generate Invoice on View Direct Application or Finance → All Course Runs',
+export const INVOICE_CREATION_PHASES: FlowPhase[] = [
+  { id: 'trigger', title: 'Learner enrolled', hint: 'Called by two flows', nodes: [
+    { id: 'i-from', kind: 'decision', who: 'TMS', title: 'Which flow called it?', lines: [], routes: [
+      { label: 'Direct Application', node: { id: 'i-from-da', kind: 'start', who: 'SSG TPGateway', title: 'Direct Application enrolled', opens: { id: 'direct-application', label: 'Open Direct Application Agentic Flow' }, lines: [
+        'Job Retrieve and Enrol Direct Applications, 9 AM, noon, 3 PM and 6 PM, right after the enrolment',
+        'Or staff: Generate Invoice on View Direct Application or Finance → All Course Runs',
+      ] } },
+      { label: 'Web Registration', node: { id: 'i-from-web', kind: 'start', who: 'SSG TPGateway', title: 'Self-sponsored website order enrolled', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
+        'After the SWDA or IBF Personal Form enrolment, when the order invoice switch is on (Order Enrolment Emails)',
+        'A company-sponsored order uses the Company Invoice Agentic Flow instead',
+      ] } },
     ] },
     { id: 'i-auto', kind: 'decision', who: 'TMS', title: 'Auto generate QuickBooks invoice on?', lines: [], no: {
       title: 'Enrolled, not invoiced yet', lines: [
@@ -70,25 +73,48 @@ export const PERSONAL_INVOICE_PHASES: FlowPhase[] = [
       ] } },
     { id: 'i-ready', kind: 'decision', who: 'TMS', title: 'Enrolment ID, SSG grant, fee and QuickBooks item?', lines: [], no: {
       escalate: true, title: 'Invoice waits, tried again next run', lines: [
-        'No ENR- enrolment ID, no SSG grant for an eligible learner, no course fee, or no QuickBooks item for the course code',
+        'No ENR- enrolment ID, no SSG grant for an eligible learner, no course fee, or no QuickBooks product whose SKU is the course code',
         'A failed invoice step is emailed to the admin (Direct Application escalation, once a day); a website order goes to Needs attention (E5)',
       ] } },
   ] },
-  { id: 'invoices', title: 'Three QuickBooks invoices', hint: 'Each PDF saved to Google Drive', nodes: [
-    { id: 'i-learner', kind: 'step', who: 'QuickBooks', title: 'Learner invoice: the net fee', lines: [
-      'Number TC<yy>-<mmdd>-<last 6 of the enrolment ID>, customer WSQ Individual, due on receipt',
-      'The fee the learner pays after the SSG grant and any SkillsFuture Credit',
+  { id: 'api', title: 'How each invoice is made', hint: 'QuickBooks Online API, from the TMS', nodes: [
+    { id: 'i-api', kind: 'step', who: 'QuickBooks', title: 'QuickBooks Online Accounting API v3', lines: [
+      'Called by the TMS server with its own QuickBooks connection (lib/services/qboInvoiceService.ts, the same tokens as /api/quickbooks/proxy)',
+      'GET /v3/company/{realmId}/query: the customer, the product, the term, and any invoice already holding the number',
+      'POST /v3/company/{realmId}/invoice: create the invoice; the same call with sparse: true adds the PO# or the claim ID later',
+      'GET /v3/company/{realmId}/invoice/{id}/pdf: the PDF for Google Drive and the emails',
     ] },
-    { id: 'i-grant', kind: 'step', who: 'QuickBooks', title: 'SWDA grant invoice', lines: [
-      'Billed to the Singapore Workforce Development Agency (WSG); PO# = the learner invoice number',
+    { id: 'i-dup', kind: 'check', who: 'QuickBooks', title: 'Never a second invoice for one enrolment', lines: [
+      'Each number is looked up first: an invoice already in QuickBooks (not voided) is used, never made again',
+      'A number QuickBooks already holds (for example a voided invoice) is reissued as <number>-R2, then -R3',
+      'The net fee invoice is also found by TC%-<last 6 of the enrolment ID>, so a retry on another day finds it',
     ] },
-    { id: 'i-sfc', kind: 'step', who: 'QuickBooks', title: 'SkillsFuture Credit invoice', lines: [
-      'Only when the learner uses SkillsFuture Credit; terms 25 Days SFC',
-      'The claim ID is added to the issued invoice when TPGateway gives it (switch: invoice ID sync)',
+  ] },
+  { id: 'invoices', title: 'Up to three QuickBooks invoices', hint: 'Made in this order; the first number is the PO# of the others', nodes: [
+    { id: 'i-learner', kind: 'step', who: 'QuickBooks', title: '1. Net fee invoice: the fee after the WSQ subsidy and the SFC claim', lines: [
+      'Number TC<yy>-<mmdd>-<last 6 digits of the enrolment ID>, dated the day it is made, e.g. TC26-1218-166607',
+      'Customer WSQ Individual (Not for Company), billed to the learner\'s name; term Due on receipt',
+      'Lines: the course (product SKU = course code, GST), less the SSG grant (Out of Scope, Grant Ref #), less the SkillsFuture Credit (Out of Scope, Application ID and Claim ID), plus GST',
+      'Its total is the net fee the learner pays',
     ] },
-    { id: 'i-store', kind: 'store', who: 'Google Drive', title: 'PDFs saved, invoice recorded', lines: [
-      'Each Direct Application invoice PDF is saved to Google Drive',
-      'The invoice is recorded for the learner\'s Billing History',
+    { id: 'i-grant', kind: 'step', who: 'QuickBooks', title: '2. Grant invoice: the SWDA or IBF grant amount', lines: [
+      'Number = the SSG Baseline grant ID, e.g. GRN-2601-166607 (no Baseline grant: the first other grant ID)',
+      'Customer Singapore Workforce Development Agency (WSG); PO# = the net fee invoice number; no term',
+      'One positive line per SSG grant (Baseline, then MCES or SME), Out of Scope, on the WSQ or CASL funding products',
+      'IBF course: QuickBooks has no IBF funding product or IBF customer yet, so the IBF grant is billed with the WSQ funding products to WSG',
+    ] },
+    { id: 'i-sfc', kind: 'decision', who: 'QuickBooks', title: '3. SkillsFuture Credit used?', lines: [
+      'Number SFC-<MySkillsFuture application ID>, e.g. SFC-CA-2604-000492 (no real application ID: the SSG claim ID)',
+      'Customer WSG; PO# = the net fee invoice number; term 25 Days SFC',
+      'One line, the SFC claim amount: product SkillsFuture Claim by Direct Application, Out of Scope',
+      'The claim ID is added to the issued invoices when TPGateway gives it (switch: invoice ID sync)',
+    ], no: {
+      title: 'No SkillsFuture Credit invoice', lines: [
+        'Two invoices only: the net fee invoice and the grant invoice',
+      ] } },
+    { id: 'i-store', kind: 'store', who: 'Google Drive', title: 'PDFs saved, invoices recorded', lines: [
+      'Each Direct Application invoice PDF is saved to Google Drive; the invoice numbers are kept on the application (da_application)',
+      'The invoice is recorded for the learner\'s Billing History (invoice_jobs)',
     ] },
   ] },
   { id: 'email', title: 'Email the invoices', hint: 'After every scheduled run', nodes: [
@@ -96,15 +122,17 @@ export const PERSONAL_INVOICE_PHASES: FlowPhase[] = [
       escalate: true, title: 'Email waits for the claim ID', lines: [
         'No claim ID 3 days after the application was saved: escalation to the admin (claim ID waiting)',
       ] } },
-    { id: 'i-mail-learner', kind: 'step', who: 'Learner', title: 'Email the learner their invoice', lines: [
+    { id: 'i-mail-learner', kind: 'step', who: 'Learner', title: 'Email the learner the net fee invoice', lines: [
       'Invoice PDF, enrolment ID, grant ID, SkillsFuture Credit claim ID and net fee; Cc the template\'s Cc and the Finance team; sent once',
       'Only applications saved after the invoice email switch was turned on; while it is off, QuickBooks sends the learner invoice when Auto-send invoice email is on',
     ] },
     { id: 'i-mail-finance', kind: 'step', who: 'Finance', title: 'One email to Finance with the grant and SFC invoices', lines: [
-      'Template Direct Application invoices to Finance; an empty To goes to the Finance team',
+      'Template Direct Application invoices to Finance (or the website order one); an empty To goes to the Finance team',
+      'The grant and SFC invoices are billed to WSG and never emailed to the learner',
     ] },
-    { id: 'i-end', kind: 'end', who: 'Learner', title: 'Learner pays the net fee', lines: [
-      'Application cancelled: its three invoices are deleted (never one with a payment) and Finance is emailed',
+    { id: 'i-end', kind: 'end', who: 'Learner', title: 'Back to the calling flow', lines: [
+      'The learner pays the net fee; the order or application shows the invoice done',
+      'Application cancelled: its invoices are deleted (never one with a payment) and Finance is emailed',
     ] },
   ] },
 ];

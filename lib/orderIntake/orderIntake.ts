@@ -15,6 +15,7 @@ import {
   type IncomingOrder, type OrderIntakeState, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
+import { formProformaFor, proformaLink, readProformaPdf } from '../proforma/proformaStore';
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
@@ -822,7 +823,14 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       result += ` SSG grant: ${withGrant?.grant || 'Not issued by SSG yet'}.`;
     }
     const ctx = await emailContext(row);
+    // SkillsFuture Credit: the learner's proforma (the QuickBooks Estimate's PDF) goes with the form data.
+    const proforma = self && request.uses_sfc && request.nric
+      ? await formProformaFor(request.course_run_uuid, request.nric).catch(() => null) : null;
+    const proformaPdf = proforma ? await readProformaPdf(proforma.id).catch(() => null) : null;
     const email = await sendStaffFormEmail(ctx, {
+      attachments: proformaPdf
+        ? [{ filename: `Proforma_${proformaPdf.number.replace(/[^A-Za-z0-9-]/g, '_')}.pdf`, contentType: 'application/pdf', content: proformaPdf.pdf }]
+        : [],
       sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',
       enrolmentResult: result,
       formDataHtml: htmlFactTable([
@@ -836,6 +844,8 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
           ['Claim checked with SSG', request.uses_sfc && request.sfc_claim_id
             ? (request.sfc_claim_verified ? `Yes: ${request.sfc_claim_status || 'found'}` : 'No: SSG could not be reached, Finance to check') : null],
           ['SkillsFuture Credit amount', request.uses_sfc && Number(request.sfc_amount) > 0 ? `S$${Number(request.sfc_amount).toFixed(2)}` : null],
+          ['Proforma invoice (QuickBooks Estimate)', proforma
+            ? `${proforma.proforma_no}, net fee S$${Number(proforma.net_fee || 0).toFixed(2)}: ${proformaLink(proforma.id)}` : null],
         ] as Array<[string, unknown]> : []),
         ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
         ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],

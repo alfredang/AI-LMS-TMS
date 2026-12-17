@@ -40,6 +40,8 @@ export const SFEC_WORKFLOW = { id: 'enhanced-sfec', title: 'Enhanced SFEC Subflo
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
 /** The Proforma Invoice Subflow, opened from the SWDA / IBF Personal Form's SkillsFuture Credit step (user rule, 2026-12-18). */
 const PROFORMA_SUBFLOW = { id: 'proforma-invoice', title: 'Proforma Invoice Subflow' };
+/** The Invoice Creation Subflow (Finance), called once a self-sponsored learner is enrolled (user request, 2026-12-18). */
+const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Creation Subflow' };
 /** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
 const trainerSteps = (p: string): FlowNode[] => [
   { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
@@ -110,11 +112,20 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         label: 'No', title: 'Straight to the Submit page', rejoin: true, lines: [
           'The default: Next goes to the Submit page, no proforma and no claim',
         ] } },
-      { id: 's-proforma', kind: 'process', system: 'TMS', title: 'Proforma Invoice Subflow', opens: PROFORMA_SUBFLOW, lines: [
-        'The TMS makes the proforma (course fee, less the SSG grant, plus GST) and the form shows its PDF to download; a copy is on the learner\'s Billing History',
-        'A link to the course on MySkillsFuture, where the learner submits the SkillsFuture Credit claim',
-        'The learner types the Claim ID; Next checks it with SSG (View Claim Details): not found, cancelled or for another course is refused',
+      { id: 's-proforma', kind: 'process', system: 'QuickBooks', title: 'Proforma Invoice Subflow', opens: PROFORMA_SUBFLOW, lines: [
+        'QuickBooks makes the proforma as an Estimate (course fee, less the WSQ subsidy, add GST, net fee to pay) and the form shows its PDF to download',
+        'A copy is on the learner\'s Billing History',
       ] },
+      // The SkillsFuture Credit claim is the form's own step, not the subflow's (user rule, 2026-12-18).
+      { id: 's-claim', kind: 'human', system: 'Buyer', title: 'Learner submits the SkillsFuture Credit claim', lines: [
+        'The form links to the course on MySkillsFuture; the learner submits the claim there with Singpass and the proforma, for up to the net fee to pay',
+        'Then types the Claim ID on the form and presses Next',
+      ] },
+      { id: 's-claim-check', kind: 'decision', system: 'TPGateway', title: 'Claim ID valid on SSG?', down: 'Yes', side: {
+        label: 'No', title: 'Learner asked to check the Claim ID', lines: [
+          'SSG View Claim Details (GET skillsFutureCredits/claims/<id>): not found, cancelled, rejected, lapsed or for another course is refused on the form',
+          'When SSG cannot be reached the Claim ID is kept as not checked and the staff email tells Finance to check it',
+        ] } },
       { id: 's-submit', kind: 'human', system: 'Buyer', title: 'Learner checks the Submit page and submits', lines: [
         'Every answer on one page, the Claim ID among them; Back to change one',
         'Submit shows "Submit Successful"',
@@ -135,10 +146,11 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
       ] },
       ...trainerSteps('s'),
-      { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
-        'Three invoices, as for a Direct Application: the learner\'s tax invoice at the net fee (course fee, less the SSG grant, less SkillsFuture Credit, plus GST)',
-        'The SWDA grant invoice and the SkillsFuture Credit invoice, each referring to the learner invoice number',
-        'The enrolment ID, grant ID and SkillsFuture Credit claim ID are on the invoices; never a second invoice for the same enrolment',
+      { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Creation Subflow', opens: INVOICE_SUBFLOW, lines: [
+        'Up to three QuickBooks invoices, as for a Direct Application:',
+        'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID',
+        'The SkillsFuture Credit claim amount, if any: billed to WSG, numbered SFC-<application ID>',
+        'The net fee after the WSQ subsidy and the SFC claim, plus GST: the learner\'s tax invoice, numbered TC<yy>-<mmdd>-<last 6 of the enrolment ID>',
         'Switch on the Order Enrolment Emails page; off, nothing is billed',
       ] },
       { id: 's-invok', kind: 'decision', system: 'QuickBooks', title: 'Invoices made?', down: 'Yes', escalate: 'invoice_failed', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
@@ -310,8 +322,9 @@ const TAIL: FlowNode[] = [
     'The Meet link is saved as the class\'s Virtual Class Link',
     'One way: the Admin Calendar writes the Google event and its guests; nothing is read back',
   ] },
-  { id: 'done', kind: 'end', system: 'TMS', title: 'Order enrolled and invoiced', lines: [
+  { id: 'done', kind: 'end', system: 'TMS', title: 'Order enrolled and invoiced', opens: INVOICE_SUBFLOW, lines: [
     'Every learner on the order is enrolled on the class\'s TPGateway course run, has an enrolment ID, and the invoices are sent',
+    'Self-sponsored: the Invoice Creation Subflow\'s invoices (grant, SkillsFuture Credit if any, net fee); company-sponsored: the company invoice',
     'The order\'s status changes to Enrolled in the TMS list of website orders',
     'Where to see it: Training Provider sidebar → Templates → Order Enrolment Emails. That page runs this flow: its on/off switches, its email templates with their To and Cc lists and, at the bottom, the Recent orders table',
     'Recent orders shows one row per website order: order number and date, course, class date and course run ID, who pays, buyer, and status',

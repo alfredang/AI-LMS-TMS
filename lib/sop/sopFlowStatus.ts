@@ -103,4 +103,5 @@ export const SOP_WORKFLOW_TITLES: Record<string, string> = {
   'lesson-delivery': 'Delivery and Assessment Agentic Flow', 'trainer-invitation': 'Trainer Assignment Agentic Flow',
   'trainer-assignment-subflow': 'Trainer Assignment Subflow', 'trainer-ranking-subflow': 'Trainer Ranking Subflow',
   certificate: 'Certificate Subflow', 'proforma-invoice': 'Proforma Invoice Subflow',
+  'personal-invoice': 'Invoice Creation Subflow',
 };

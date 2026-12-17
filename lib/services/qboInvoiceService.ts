@@ -666,6 +666,71 @@ export async function qboFetchInvoicePdf(appOverride: string | undefined, invoic
   return Buffer.from(await resp.arrayBuffer());
 }
 
+// ── Estimates: the Proforma Invoice Subflow (lib/proforma, user rule 2026-12-18) ─────────────
+
+export interface QboEstimate { id: string; docNumber?: string; syncToken?: string; totalAmt: number; totalTax: number; raw: any }
+
+function toEstimate(data: any): QboEstimate {
+  const e = data?.Estimate ?? data;
+  return {
+    id: String(e?.Id ?? ''),
+    docNumber: e?.DocNumber ? String(e.DocNumber) : undefined,
+    syncToken: e?.SyncToken != null ? String(e.SyncToken) : undefined,
+    totalAmt: Number(e?.TotalAmt) || 0,
+    totalTax: Number(e?.TxnTaxDetail?.TotalTax) || 0,
+    raw: e,
+  };
+}
+
+async function qboCompany(appOverride: string | undefined): Promise<{ token: string; base: string }> {
+  const creds = await getQBOCredentials(appOverride);
+  if (!creds) throw new Error('QuickBooks credentials not configured');
+  const token = await getAccessToken(creds, `${creds.selectedApp}:${creds.realmId}`);
+  return { token, base: baseCompanyUrl(creds.realmId) };
+}
+
+export async function qboCreateEstimate(appOverride: string | undefined, body: any): Promise<QboEstimate> {
+  const { token, base } = await qboCompany(appOverride);
+  return toEstimate(await qboFetchJson({ token, url: `${base}/estimate?minorversion=${MINOR_VERSION}`, method: 'POST', body }));
+}
+
+/** Sparse update: `fields` replace those on the estimate; a `Line` array replaces every line. */
+export async function qboUpdateEstimate(appOverride: string | undefined, id: string, syncToken: string, fields: Record<string, any>): Promise<QboEstimate> {
+  const { token, base } = await qboCompany(appOverride);
+  return toEstimate(await qboFetchJson({
+    token, url: `${base}/estimate?minorversion=${MINOR_VERSION}`, method: 'POST',
+    body: { ...fields, Id: id, SyncToken: syncToken, sparse: true },
+  }));
+}
+
+export async function qboReadEstimate(appOverride: string | undefined, id: string): Promise<QboEstimate> {
+  const { token, base } = await qboCompany(appOverride);
+  return toEstimate(await qboFetchJson({ token, url: `${base}/estimate/${encodeURIComponent(id)}?minorversion=${MINOR_VERSION}` }));
+}
+
+export async function qboFindEstimateByDocNumber(appOverride: string | undefined, docNumber: string): Promise<QboEstimate | null> {
+  const safe = escapeQboStringLiteral(docNumber);
+  if (!safe) return null;
+  const data = await qboQuery(appOverride, `SELECT * FROM Estimate WHERE DocNumber = '${safe}' MAXRESULTS 1`);
+  const list = data?.QueryResponse?.Estimate;
+  const first = Array.isArray(list) ? list[0] : list;
+  return first?.Id ? toEstimate(first) : null;
+}
+
+/** The estimate as QuickBooks prints it (the company's own sales form layout). */
+export async function qboFetchEstimatePdf(appOverride: string | undefined, id: string): Promise<Buffer> {
+  const { token, base } = await qboCompany(appOverride);
+  const resp = await fetch(`${base}/estimate/${encodeURIComponent(id)}/pdf?minorversion=${MINOR_VERSION}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' },
+    signal: AbortSignal.timeout(QBO_TIMEOUT_MS),
+  });
+  if (!resp.ok) throw new Error(`QBO estimate pdf error ${resp.status}: ${await resp.text()}`);
+  const pdf = Buffer.from(await resp.arrayBuffer());
+  if (pdf.subarray(0, 4).toString() !== '%PDF') throw new Error('QuickBooks did not return a PDF for the estimate');
+  return pdf;
+}
+
 // NOTE: there is deliberately no qboFetchBillPdf(). The /pdf resource exists for
 // SALES transactions only — Invoice, Estimate, SalesReceipt, CreditMemo,
 // RefundReceipt, PurchaseOrder. A supplier **Bill** is a purchase transaction

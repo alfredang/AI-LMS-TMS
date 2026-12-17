@@ -4,7 +4,6 @@ import bcrypt from 'bcryptjs';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { createSSGEnrolmentAPI } from '../../../lib/ssg/api/enrolment-api';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
-import { triggerProformaGeneration } from '../../../lib/services/proformaInvoiceService';
 
 /**
  * External API — Auto Create Learners
@@ -395,10 +394,8 @@ async function _runAutomationInner() {
         }
 
         try {
-          const { created, enrollmentId } = await upsertLearner(email, name, nric, run.db_id, run.course_id, enrolment);
-          if (enrollmentId) {
-            triggerProformaGeneration(enrollmentId);
-          }
+          // No proforma here: it is made only on the SWDA / IBF Personal Form (user rule, 2026-12-18).
+          const { created } = await upsertLearner(email, name, nric, run.db_id, run.course_id, enrolment);
           if (created) {
             logEntry.createdCount++;
             logEntry.details.push({ enrolmentRef, email, name, status: 'created', accountExists: false });

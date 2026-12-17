@@ -1,5 +1,5 @@
--- Proforma Invoice Subflow (user rule, 2026-12-18): one proforma built in the TMS, its PDF stored here
--- (no Google Doc template, no Google Drive copy), opened by a signed link, listed on the learner's
+-- Proforma Invoice Subflow (user rule, 2026-12-18): one proforma, a QuickBooks Estimate whose PDF is stored
+-- here (no Google Doc template, no Google Drive copy), opened by a signed link, listed on the learner's
 -- Billing History. Made by the SWDA / IBF Personal form when the learner uses SkillsFuture Credit, and
 -- for an enrolment (Assign Learners, Auto Create Learners, the 4 AM sweep, Finance → Generate).
 -- The form records the learner's SkillsFuture Credit claim here once SSG has checked it.
@@ -38,3 +38,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_proforma_enrolment
   ON proforma_invoice (enrollment_id) WHERE source = 'enrolment';
 CREATE INDEX IF NOT EXISTS idx_proforma_user ON proforma_invoice (user_id);
 CREATE INDEX IF NOT EXISTS idx_proforma_email ON proforma_invoice (lower(learner_email));
+-- 2026-12-18: the proforma is a QuickBooks Estimate (lib/proforma/proformaEstimate.ts); pdf holds QuickBooks' PDF of it.
+ALTER TABLE proforma_invoice ADD COLUMN IF NOT EXISTS qbo_estimate_id TEXT;
+ALTER TABLE proforma_invoice ADD COLUMN IF NOT EXISTS qbo_synced_at TIMESTAMPTZ;

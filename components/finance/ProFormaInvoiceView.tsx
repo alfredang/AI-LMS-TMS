@@ -42,27 +42,6 @@ const ProFormaInvoiceView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [fetched, setFetched] = useState(false);
 
-  // Generate state
-  const [syncing, setSyncing] = useState(false);
-  const [showGeneratePopup, setShowGeneratePopup] = useState(false);
-  const [genCourseRun, setGenCourseRun] = useState('');
-  const [genCourseCode, setGenCourseCode] = useState('');
-  const [genCourseTitle, setGenCourseTitle] = useState('');
-  const [genStartDate, setGenStartDate] = useState('');
-  const [genEndDate, setGenEndDate] = useState('');
-  const [genName, setGenName] = useState('');
-  const [previewRecords, setPreviewRecords] = useState<ProFormaRecord[]>([]);
-  const [previewCount, setPreviewCount] = useState(0);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [showConfirmAll, setShowConfirmAll] = useState(false);
-  const [progressTotal, setProgressTotal] = useState(0);
-  const [progressCurrent, setProgressCurrent] = useState(0);
-  const [progressGenerated, setProgressGenerated] = useState(0);
-  const [progressErrors, setProgressErrors] = useState(0);
-  const [progressName, setProgressName] = useState('');
-  const [progressStartTime, setProgressStartTime] = useState(0);
-
   // Send Email state
   const [sending, setSending] = useState(false);
   const [showSendPopup, setShowSendPopup] = useState(false);
@@ -89,11 +68,9 @@ const ProFormaInvoiceView: React.FC = () => {
   const [syncIsError, setSyncIsError] = useState(false);
   const [toastVisible, setToastVisible] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previewTimer = useRef<NodeJS.Timeout | null>(null);
   const sendPreviewTimer = useRef<NodeJS.Timeout | null>(null);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [popupRecord, setPopupRecord] = useState<ProFormaRecord | null>(null);
-  const [regenerating, setRegenerating] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -176,115 +153,6 @@ const ProFormaInvoiceView: React.FC = () => {
       window.open(url, '_blank');
     } finally {
       setVerifyingId(null);
-    }
-  };
-
-  const handleRegenerate = async () => {
-    if (!popupRecord) return;
-    setRegenerating(true);
-    try {
-      const res = await fetch('/api/billing/proforma', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enrollment_id: popupRecord.id }),
-      });
-      if (res.ok) {
-        showToast('Invoice regenerated successfully.', false);
-        setPopupRecord(null);
-        fetchData(currentPage);
-      } else {
-        const json = await res.json().catch(() => ({}));
-        showToast(json.error || 'Regeneration failed. Please try again.', true);
-        setPopupRecord(null);
-      }
-    } catch (err) {
-      showToast('Regeneration failed. Please try again.', true);
-      setPopupRecord(null);
-    } finally {
-      setRegenerating(false);
-    }
-  };
-
-  // ── Generate popup ─────────────────────────────────────────────────────────
-
-  const openGeneratePopup = () => {
-    setGenCourseRun(''); setGenCourseCode(''); setGenCourseTitle('');
-    setGenStartDate(''); setGenEndDate(''); setGenName('');
-    setPreviewRecords([]); setPreviewCount(0); setSelectedIds(new Set());
-    setShowGeneratePopup(true);
-  };
-
-  useEffect(() => {
-    if (!showGeneratePopup) return;
-    if (previewTimer.current) clearTimeout(previewTimer.current);
-    const hasInput = genCourseRun.trim() || genCourseCode.trim() || genCourseTitle.trim() || genStartDate || genEndDate || genName.trim();
-    if (!hasInput) { setPreviewRecords([]); setPreviewCount(0); setSelectedIds(new Set()); return; }
-    previewTimer.current = setTimeout(async () => {
-      setPreviewLoading(true);
-      try {
-        const params = new URLSearchParams();
-        params.set('page', '1'); params.set('limit', '10'); params.set('notGeneratedOnly', 'true');
-        if (genCourseRun.trim()) params.set('courseRun', genCourseRun.trim());
-        if (genCourseCode.trim()) params.set('courseCode', genCourseCode.trim());
-        if (genCourseTitle.trim()) params.set('courseTitle', genCourseTitle.trim());
-        if (genStartDate) params.set('startDate', genStartDate);
-        if (genEndDate) params.set('endDate', genEndDate);
-        if (genName.trim()) params.set('name', genName.trim());
-        const res = await fetch(`/api/finance/invoice/invoice-list?${params.toString()}`);
-        const json = await res.json();
-        if (json.success) { setPreviewRecords(json.data); setPreviewCount(json.data.length); setSelectedIds(new Set(json.data.map((r: ProFormaRecord) => r.id))); }
-      } catch (err) { console.error('[ProFormaInvoiceView] Preview error:', err); }
-      finally { setPreviewLoading(false); }
-    }, 400);
-    return () => { if (previewTimer.current) clearTimeout(previewTimer.current); };
-  }, [showGeneratePopup, genCourseRun, genCourseCode, genCourseTitle, genStartDate, genEndDate, genName]);
-
-  const handleGenerateClick = () => {
-    const hasFilters = genCourseRun.trim() || genCourseCode.trim() || genCourseTitle.trim() || genStartDate || genEndDate || genName.trim();
-    if (!hasFilters && selectedIds.size === 0) { setShowConfirmAll(true); return; }
-    handleSync();
-  };
-
-  const handleSync = async () => {
-    setShowConfirmAll(false); setSyncing(true); setSyncResult(null); setShowGeneratePopup(false);
-    setProgressTotal(0); setProgressCurrent(0); setProgressGenerated(0); setProgressErrors(0);
-    setProgressName(''); setProgressStartTime(Date.now());
-    try {
-      const body = JSON.stringify({
-        enrollmentIds: selectedIds.size > 0 ? Array.from(selectedIds) : undefined,
-        courseRun: genCourseRun.trim() || undefined,
-        courseCode: genCourseCode.trim() || undefined,
-        courseTitle: genCourseTitle.trim() || undefined,
-        startDate: genStartDate || undefined,
-        endDate: genEndDate || undefined,
-        name: genName.trim() || undefined,
-      });
-      const response = await fetch('/api/finance/invoice/generate-proforma?stream=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n'); buffer = lines.pop() || '';
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const event = JSON.parse(line.slice(6));
-                if (event.type === 'start') { setProgressTotal(event.total); }
-                else if (event.type === 'progress') { setProgressCurrent(event.current); setProgressGenerated(event.generated); setProgressErrors(event.errors); setProgressName(event.name || ''); }
-                else if (event.type === 'complete') { showToast(event.message, false); fetchData(currentPage); }
-                else if (event.type === 'error') { showToast(event.message || 'Generation failed.', true); }
-              } catch (_) {}
-            }
-          }
-        }
-      }
-    } catch (err) {
-      showToast('Generation failed. Please try again.', true);
-      setSyncing(false);
     }
   };
 
@@ -586,11 +454,7 @@ const ProFormaInvoiceView: React.FC = () => {
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-on-surface">ProForma Invoice</h2>
         <div className="flex gap-2">
-          <Button onClick={openGeneratePopup} disabled={syncing || sending} className="px-4 py-2 text-sm">
-            <Icon name={syncing ? IconName.Spinner : IconName.Sync} className={`w-4 h-4 mr-1.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Generating...' : 'Generate'}
-          </Button>
-          <Button onClick={openSendPopup} disabled={syncing || sending} className="px-4 py-2 text-sm" variant="secondary">
+          <Button onClick={openSendPopup} disabled={sending} className="px-4 py-2 text-sm" variant="secondary">
             <Icon name={sending ? IconName.Spinner : IconName.Mail} className={`w-4 h-4 mr-1.5 ${sending ? 'animate-spin' : ''}`} />
             {sending ? 'Sending...' : 'Send Email'}
           </Button>
@@ -638,15 +502,6 @@ const ProFormaInvoiceView: React.FC = () => {
         </div>
       )}
 
-      {/* Generate progress popup */}
-      {renderProgressPopup({
-        isActive: syncing,
-        onDone: () => setSyncing(false),
-        total: progressTotal, current: progressCurrent, primary: progressGenerated, errors: progressErrors,
-        name: progressName, startTime: progressStartTime,
-        primaryLabel: 'Generated', title: 'Generating Invoices', preparingTitle: 'Preparing Invoices', completeTitle: 'Generation Complete',
-        icon: <svg className="w-7 h-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>,
-      })}
 
       {/* Send Email progress popup */}
       {renderProgressPopup({
@@ -734,106 +589,6 @@ const ProFormaInvoiceView: React.FC = () => {
         )}
       </Card>
 
-      {/* ── Generate popup ── */}
-      {showGeneratePopup && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70" style={BACKDROP_STYLE}>
-          <div className="bg-surface rounded-2xl shadow-2xl max-w-5xl w-full border border-default overflow-hidden mx-4">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-default bg-surface-elevated">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-primary/10"><Icon name={IconName.Sync} className="w-5 h-5 text-primary" /></div>
-                <div>
-                  <h3 className="text-base font-semibold text-on-surface">Generate Proforma Invoices</h3>
-                  <p className="text-xs text-on-surface-secondary mt-0.5">Filter enrollments or leave empty to generate all pending</p>
-                </div>
-              </div>
-              <button onClick={() => setShowGeneratePopup(false)} className="p-1.5 rounded-lg text-on-surface-secondary hover:text-on-surface hover:bg-surface-hover transition-colors"><Icon name={IconName.Close} className="w-4 h-4" /></button>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-              {renderFilterFields(
-                { courseRun: genCourseRun, courseCode: genCourseCode, courseTitle: genCourseTitle, startDate: genStartDate, endDate: genEndDate, name: genName },
-                { setCourseRun: setGenCourseRun, setCourseCode: setGenCourseCode, setCourseTitle: setGenCourseTitle, setStartDate: setGenStartDate, setEndDate: setGenEndDate, setName: setGenName }
-              )}
-              <div className="border-t border-default" />
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-on-surface-secondary uppercase tracking-wider">Preview {!previewLoading && previewCount > 0 ? `· ${previewCount} record${previewCount !== 1 ? 's' : ''}` : ''}</span>
-                  {previewLoading && <div className="flex items-center gap-1.5 text-xs text-on-surface-secondary"><div className="animate-spin rounded-full h-3 w-3 border-2 border-primary border-t-transparent" />Searching...</div>}
-                </div>
-                {renderPreviewTable(previewRecords, selectedIds, setSelectedIds, previewLoading, !!(genCourseRun.trim() || genCourseCode.trim() || genCourseTitle.trim() || genStartDate || genEndDate || genName.trim()))}
-              </div>
-            </div>
-            <div className="flex items-center justify-between px-6 py-4 border-t border-default bg-surface-elevated">
-              <span className="text-xs text-on-surface-secondary">{selectedIds.size > 0 ? `${selectedIds.size} invoice${selectedIds.size !== 1 ? 's' : ''} selected` : previewCount > 0 ? 'No records selected' : 'All pending proforma invoices will be generated'}</span>
-              <div className="flex items-center gap-3">
-                <button onClick={() => setShowGeneratePopup(false)} className="px-4 py-2 text-sm font-medium rounded-lg border border-default bg-surface hover:bg-surface-hover text-on-surface transition-colors">Cancel</button>
-                <button onClick={handleGenerateClick} disabled={previewRecords.length > 0 && selectedIds.size === 0} className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium rounded-lg bg-primary text-white hover:bg-primary/90 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed">
-                  <Icon name={IconName.Sync} className="w-4 h-4" />Generate
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Send Email popup ── */}
-      {showSendPopup && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70" style={BACKDROP_STYLE}>
-          <div className="bg-surface rounded-2xl shadow-2xl max-w-5xl w-full border border-default overflow-hidden mx-4">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-default bg-surface-elevated">
-              <div className="flex items-center gap-3">
-                <div className="flex items-center justify-center w-9 h-9 rounded-lg bg-blue-500/10"><Icon name={IconName.Mail} className="w-5 h-5 text-blue-500" /></div>
-                <div>
-                  <h3 className="text-base font-semibold text-on-surface">Send Proforma Invoice Emails</h3>
-                  <p className="text-xs text-on-surface-secondary mt-0.5">Filter enrollments with generated invoices, or leave empty to send to all</p>
-                </div>
-              </div>
-              <button onClick={() => setShowSendPopup(false)} className="p-1.5 rounded-lg text-on-surface-secondary hover:text-on-surface hover:bg-surface-hover transition-colors"><Icon name={IconName.Close} className="w-4 h-4" /></button>
-            </div>
-            <div className="px-6 py-5 space-y-4">
-              {renderFilterFields(
-                { courseRun: sendCourseRun, courseCode: sendCourseCode, courseTitle: sendCourseTitle, startDate: sendStartDate, endDate: sendEndDate, name: sendName },
-                { setCourseRun: setSendCourseRun, setCourseCode: setSendCourseCode, setCourseTitle: setSendCourseTitle, setStartDate: setSendStartDate, setEndDate: setSendEndDate, setName: setSendName }
-              )}
-              <div className="border-t border-default" />
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-on-surface-secondary uppercase tracking-wider">Preview {!sendPreviewLoading && sendPreviewCount > 0 ? `· ${sendPreviewCount} record${sendPreviewCount !== 1 ? 's' : ''}` : ''}</span>
-                  {sendPreviewLoading && <div className="flex items-center gap-1.5 text-xs text-on-surface-secondary"><div className="animate-spin rounded-full h-3 w-3 border-2 border-primary border-t-transparent" />Searching...</div>}
-                </div>
-                {renderPreviewTable(sendPreviewRecords, sendSelectedIds, setSendSelectedIds, sendPreviewLoading, !!(sendCourseRun.trim() || sendCourseCode.trim() || sendCourseTitle.trim() || sendStartDate || sendEndDate || sendName.trim()))}
-              </div>
-            </div>
-            <div className="flex items-center justify-between px-6 py-4 border-t border-default bg-surface-elevated">
-              <span className="text-xs text-on-surface-secondary">{sendSelectedIds.size > 0 ? `${sendSelectedIds.size} email${sendSelectedIds.size !== 1 ? 's' : ''} to send` : sendPreviewCount > 0 ? 'No records selected' : 'Emails will be sent to all learners with generated invoices'}</span>
-              <div className="flex items-center gap-3">
-                <button onClick={() => setShowSendPopup(false)} className="px-4 py-2 text-sm font-medium rounded-lg border border-default bg-surface hover:bg-surface-hover text-on-surface transition-colors">Cancel</button>
-                <button onClick={handleSendClick} disabled={sendPreviewRecords.length > 0 && sendSelectedIds.size === 0} className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed">
-                  <Icon name={IconName.Mail} className="w-4 h-4" />Send Emails
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm generate all */}
-      {showConfirmAll && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60" style={BACKDROP_STYLE}>
-          <div className="bg-surface rounded-xl shadow-2xl max-w-md w-full mx-4 p-6 border border-default">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex-shrink-0 w-10 h-10 rounded-full bg-warning-bg flex items-center justify-center"><Icon name={IconName.Warning} className="w-5 h-5 text-warning" /></div>
-              <h3 className="text-lg font-semibold text-on-surface">Generate All Pending Invoices?</h3>
-            </div>
-            <p className="text-sm text-on-surface-secondary mb-2">You are about to generate <span className="font-semibold text-on-surface">all pending proforma invoices</span> with no filters applied.</p>
-            <p className="text-sm text-on-surface-secondary mb-6">This may take a significant amount of time. Are you sure?</p>
-            <div className="flex justify-end gap-3">
-              <button onClick={() => setShowConfirmAll(false)} className="px-4 py-2 text-sm font-medium rounded-lg border border-default bg-surface hover:bg-surface-hover text-on-surface transition-colors">Cancel</button>
-              <button onClick={handleSync} className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-amber-700 text-white hover:bg-amber-800 transition-colors"><Icon name={IconName.Sync} className="w-4 h-4" />Yes, Generate All</button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Confirm send all */}
       {showSendConfirmAll && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60" style={BACKDROP_STYLE}>
@@ -852,7 +607,7 @@ const ProFormaInvoiceView: React.FC = () => {
         </div>
       )}
 
-      {/* Regenerate popup */}
+      {/* Old Drive proforma no longer there */}
       {popupRecord && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50" style={BACKDROP_STYLE}>
           <div className="bg-surface rounded-xl shadow-xl max-w-md w-full mx-4 p-6 border border-default">
@@ -861,13 +616,9 @@ const ProFormaInvoiceView: React.FC = () => {
               <h3 className="text-lg font-semibold text-on-surface">Invoice Unavailable</h3>
             </div>
             <p className="text-sm text-on-surface-secondary mb-2">The proforma invoice for <span className="font-medium text-on-surface">{popupRecord.full_name}</span> is no longer available on Google Drive.</p>
-            <p className="text-sm text-on-surface-secondary mb-6">Would you like to regenerate this invoice?</p>
+            <p className="text-sm text-on-surface-secondary mb-6">A proforma is made only on the learner's SWDA or IBF Personal Form, as a QuickBooks Estimate, when they choose SkillsFuture Credit.</p>
             <div className="flex justify-end gap-3">
-              <button onClick={() => setPopupRecord(null)} disabled={regenerating} className="px-4 py-2 text-sm rounded-lg border border-default bg-surface hover:bg-surface-hover text-on-surface transition-colors disabled:opacity-50">Cancel</button>
-              <button onClick={handleRegenerate} disabled={regenerating} className="inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-60">
-                {regenerating && <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" />}
-                {regenerating ? 'Regenerating...' : 'Regenerate'}
-              </button>
+              <button onClick={() => setPopupRecord(null)} className="px-4 py-2 text-sm rounded-lg border border-default bg-surface hover:bg-surface-hover text-on-surface transition-colors">Close</button>
             </div>
           </div>
         </div>

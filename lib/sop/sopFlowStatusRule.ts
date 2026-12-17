@@ -30,7 +30,10 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Trainer Ranking Subflow: a rule the invitation uses, no job of its own (user rule, 2026-12-17).
   'trainer-ranking-subflow': [],
   certificate: ['auto_create_certificates'],
-  'proforma-invoice': ['auto_generate_proforma_invoices'],
+  // Proforma Invoice Subflow: the Personal form and each new enrolment start it, so it is Active with no job
+  // (user rule, 2026-12-18: "make it active"). The 4 AM sweep stays an optional Scheduler job, off: it has no
+  // date limit and would make a QuickBooks Estimate for every old enrolment without a proforma.
+  'proforma-invoice': [],
   'support-ticketing': [], 'ssg-process-steps': [],
   'personal-invoice': [], 'company-invoice': [], receipt: [], 'billing-history': [],
   // Trainer Payroll: payouts are made when Payroll opens the Payout List, no job.

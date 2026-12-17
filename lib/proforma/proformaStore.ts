@@ -2,15 +2,16 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import pool from '../db';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { isIbfCourseType } from '../forms/ibfFormRule';
-import { buildProformaPdf } from './proformaPdf';
-import { fundingLevel, proformaAmounts, proformaNumber, type ProformaAmounts } from './proformaRule';
+import { fetchProformaEstimatePdf, upsertProformaEstimate } from './proformaEstimate';
+import { proformaNumber, type ProformaAmounts } from './proformaRule';
 
 /**
- * The Proforma Invoice Subflow's service (rule: ./proformaRule.ts). One function makes a proforma for
- * every caller: the SWDA / IBF Personal form (source personal_form, one per learner and class) and an
- * enrolment (source enrolment: Assign Learners, Auto Create Learners, the 4 AM sweep, Finance → Generate).
- * The PDF is kept in `proforma_invoice` and opened by a signed link (/api/public/proforma/<id>?k=…),
- * which goes on the enrolment (pro_forma_url), in emails and on the learner's Billing History.
+ * The Proforma Invoice Subflow's service (rule: ./proformaRule.ts). The SWDA / IBF Personal form is the only
+ * caller (source personal_form, one per learner and class; user rule 2026-12-18: the proforma is only for the
+ * SkillsFuture Credit claim, so no job, enrolment or Finance button makes one). The proforma is a QuickBooks
+ * Estimate (./proformaEstimate.ts); QuickBooks' PDF of it is kept in `proforma_invoice` and opened by a signed
+ * link (/api/public/proforma/<id>?k=…), shown on the form, in the staff form email and on Billing History.
+ * Rows with source 'enrolment' are older enrolment proformas, still listed on Billing History.
  */
 
 /** Twin of database/migrations/proforma_invoice.sql: change both together. */
@@ -48,7 +49,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_proforma_form_learner
 CREATE UNIQUE INDEX IF NOT EXISTS uq_proforma_enrolment
   ON proforma_invoice (enrollment_id) WHERE source = 'enrolment';
 CREATE INDEX IF NOT EXISTS idx_proforma_user ON proforma_invoice (user_id);
-CREATE INDEX IF NOT EXISTS idx_proforma_email ON proforma_invoice (lower(learner_email));`;
+CREATE INDEX IF NOT EXISTS idx_proforma_email ON proforma_invoice (lower(learner_email));
+ALTER TABLE proforma_invoice ADD COLUMN IF NOT EXISTS qbo_estimate_id TEXT;
+ALTER TABLE proforma_invoice ADD COLUMN IF NOT EXISTS qbo_synced_at TIMESTAMPTZ;`;
 
 let ensured: Promise<void> | null = null;
 export function ensureProformaInvoiceTable(): Promise<void> {
@@ -78,17 +81,6 @@ export function proformaLink(id: string): string {
   return `${site}/api/public/proforma/${id}?k=${proformaSignature(id)}`;
 }
 
-export const maskNric = (nric: string | null | undefined) => {
-  const n = String(nric ?? '').trim().toUpperCase();
-  return n.length >= 5 ? `${n[0]}XXXX${n.slice(-4)}` : '';
-};
-const fmtDay = (ymd: string | null | undefined) => {
-  const s = String(ymd ?? '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
-  const [y, m, d] = s.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-};
-
 interface ClassFacts {
   run_uuid: string; course_run_id: string | null; start_date: string | null; end_date: string | null;
   title: string; course_code: string | null; course_type: string | null;
@@ -107,18 +99,10 @@ async function classFacts(runUuid: string): Promise<ClassFacts | null> {
   return r.rows[0] ?? null;
 }
 
-async function provider() {
-  const r = await pool.query(
-    `SELECT company_name, uen, company_address, company_email, company_website, gst_register, gst_registration_number, gst_rate::text
-       FROM training_provider WHERE uen IS NOT NULL LIMIT 1`
-  );
-  const p = r.rows[0] ?? {};
-  return {
-    name: p.company_name || '', uen: p.uen || '', address: p.company_address || '', email: p.company_email || '',
-    website: String(p.company_website || '').replace(/^https?:\/\//, '').replace(/\/+$/, ''),
-    gstNo: p.gst_register ? (p.gst_registration_number || p.uen || null) : null,
-    gstRate: p.gst_rate ?? null,
-  };
+/** The tenant's GST rate (Company Settings), used when the course has none. */
+async function tenantGstRate(): Promise<string | null> {
+  const r = await pool.query(`SELECT gst_rate::text FROM training_provider WHERE uen IS NOT NULL LIMIT 1`);
+  return r.rows[0]?.gst_rate ?? null;
 }
 
 export interface ProformaLearner {
@@ -135,80 +119,84 @@ export interface CreatedProforma {
   url: string;
   amounts: ProformaAmounts;
   courseCode: string | null;
+  /** The QuickBooks Estimate the proforma is. */
+  estimateId: string;
+}
+
+/** Serialise the QuickBooks step per learner and class (a Postgres advisory lock; waits up to 60 s). */
+async function withProformaLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  const key = `proforma:${lockKey}`;
+  let held = false;
+  try {
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if ((await client.query(`SELECT pg_try_advisory_lock(hashtext($1)) AS ok`, [key])).rows[0]?.ok) { held = true; break; }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!held) throw new Error('This proforma is being made already. Try again in a moment.');
+    return await fn();
+  } finally {
+    if (held) await client.query(`SELECT pg_advisory_unlock(hashtext($1))`, [key]).catch(() => {});
+    client.release();
+  }
 }
 
 /**
- * Make (or remake) the proforma and keep its PDF. A form proforma is one per learner and class, an
- * enrolment proforma one per enrolment: a second call replaces the PDF and figures and keeps the number.
+ * Make (or remake) the learner's proforma from the SWDA / IBF Personal Form, the only place a proforma is made
+ * (user rule, 2026-12-18: "When learner enter the details on the SWDA and IBF personal form, then this is the
+ * only time to trigger the proforma invoice"). One per learner and class: a second call updates the same
+ * QuickBooks Estimate and keeps the number.
  */
-export async function createProforma(opts: {
-  source: 'personal_form' | 'enrolment';
-  courseRunUuid: string;
-  learner: ProformaLearner;
-  enrollmentId?: string | null;
-  userId?: string | null;
-  /** A grant SSG has already given (ssg_grants), used instead of the estimate. */
-  knownGrant?: { amount: number; label: string | null } | null;
-}): Promise<CreatedProforma> {
+export async function createProforma(opts: { courseRunUuid: string; learner: ProformaLearner }): Promise<CreatedProforma> {
   await ensureProformaInvoiceTable();
   const facts = await classFacts(opts.courseRunUuid);
   if (!facts) throw new Error('Class not found for the proforma');
-  const tp = await provider();
-  const ibf = isIbfCourseType(facts.course_type);
-  const level = fundingLevel({
-    nric: opts.learner.nric, nationality: opts.learner.nationality, dateOfBirth: opts.learner.dateOfBirth, courseStart: facts.start_date,
-  });
-  const amounts = proformaAmounts({
-    feeExGst: facts.course_fees_exclude_gst, taxPercent: facts.tax_percent, tenantGstRate: tp.gstRate,
-    afterNormal: facts.after_normal_funding, afterMces: facts.after_mces_funding, level, ibf,
-    knownGrant: opts.knownGrant?.amount ?? null, knownGrantLabel: opts.knownGrant?.label ?? null,
-  });
-  if (!(amounts.fee > 0)) throw new Error(`Course ${facts.course_code || facts.title} has no course fee`);
-
   const nric = opts.learner.nric ? opts.learner.nric.trim().toUpperCase() : null;
   const email = opts.learner.email ? opts.learner.email.trim().toLowerCase() : null;
-  const existing = opts.source === 'personal_form'
-    ? await pool.query(`SELECT id::text, proforma_no FROM proforma_invoice WHERE source = 'personal_form' AND course_run_uuid = $1 AND nric = $2`, [facts.run_uuid, nric])
-    : await pool.query(`SELECT id::text, proforma_no FROM proforma_invoice WHERE source = 'enrolment' AND enrollment_id = $1`, [opts.enrollmentId]);
-  const id: string = existing.rows[0]?.id
-    ?? (await pool.query(`SELECT gen_random_uuid()::text AS id`)).rows[0].id;
-  const number: string = existing.rows[0]?.proforma_no ?? proformaNumber(id);
+  const tenantRate = await tenantGstRate();
 
-  const now = new Date();
-  const valid = new Date(now.getTime() + 25 * 86400000);
-  const dates = [fmtDay(facts.start_date), fmtDay(facts.end_date)].filter(Boolean).filter((d, i, a) => a.indexOf(d) === i).join(' - ');
-  const pdf = await buildProformaPdf({
-    number,
-    issuedOn: fmtDay(now.toISOString()), validUntil: fmtDay(valid.toISOString()),
-    provider: tp,
-    learner: { name: opts.learner.name, email: email || '', nricMasked: maskNric(nric) },
-    course: { title: facts.title, code: facts.course_code || '', runId: facts.course_run_id || '', dates },
-    amounts,
-    notes: [
-      opts.knownGrant?.amount
-        ? 'The grant is the amount SSG has given for this enrolment.'
-        : `The ${ibf ? 'IBF-STS funding' : 'grant'} is an estimate from your residency and age; SSG confirms it when you are enrolled.`,
-      'To pay with SkillsFuture Credit, submit the claim on MySkillsFuture for this course and class, for up to the net fee payable.',
-      'Do not pay the amount you claim with SkillsFuture Credit.',
-    ],
+  // One proforma at a time per learner and class, so two quick presses on the form never make two Estimates.
+  return withProformaLock(`form:${facts.run_uuid}:${nric}`, async () => {
+    const existing = await pool.query(
+      `SELECT id::text, proforma_no, qbo_estimate_id FROM proforma_invoice WHERE source = 'personal_form' AND course_run_uuid = $1 AND nric = $2`,
+      [facts.run_uuid, nric]
+    );
+    const id: string = existing.rows[0]?.id ?? (await pool.query(`SELECT gen_random_uuid()::text AS id`)).rows[0].id;
+    const number: string = existing.rows[0]?.proforma_no ?? proformaNumber(id);
+
+    // The QuickBooks Estimate function works out the fee and makes the Estimate and its PDF.
+    const made = await upsertProformaEstimate({
+      number, proformaId: id, existingEstimateId: existing.rows[0]?.qbo_estimate_id ?? null,
+      learner: { name: opts.learner.name, email, nric, nationality: opts.learner.nationality, dateOfBirth: opts.learner.dateOfBirth },
+      course: {
+        title: facts.title, code: facts.course_code, runId: facts.course_run_id, startDate: facts.start_date, endDate: facts.end_date,
+        ibf: isIbfCourseType(facts.course_type),
+      },
+      fee: {
+        feeExGst: facts.course_fees_exclude_gst, taxPercent: facts.tax_percent, tenantGstRate: tenantRate,
+        afterNormal: facts.after_normal_funding, afterMces: facts.after_mces_funding,
+      },
+    });
+    const a = made.amounts;
+
+    await pool.query(
+      `INSERT INTO proforma_invoice
+         (id, proforma_no, source, course_run_uuid, learner_name, learner_email, nric, course_code, course_title, course_run_id,
+          fee, grant_amount, gst, net_fee, funding_level, pdf, qbo_estimate_id, qbo_synced_at)
+       VALUES ($1::uuid, $2, 'personal_form', $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         learner_name = EXCLUDED.learner_name, learner_email = EXCLUDED.learner_email, course_code = EXCLUDED.course_code,
+         course_title = EXCLUDED.course_title, course_run_id = EXCLUDED.course_run_id, fee = EXCLUDED.fee,
+         grant_amount = EXCLUDED.grant_amount, gst = EXCLUDED.gst, net_fee = EXCLUDED.net_fee, funding_level = EXCLUDED.funding_level,
+         pdf = EXCLUDED.pdf, qbo_estimate_id = EXCLUDED.qbo_estimate_id, qbo_synced_at = NOW(), updated_at = NOW()`,
+      [
+        id, number, facts.run_uuid, opts.learner.name, email, nric, facts.course_code, facts.title, facts.course_run_id,
+        a.fee, a.grant, a.gst, a.netFee, a.level, made.pdf, made.estimate.id,
+      ]
+    );
+    return { id, number, url: proformaLink(id), amounts: a, courseCode: facts.course_code, estimateId: made.estimate.id };
   });
-
-  await pool.query(
-    `INSERT INTO proforma_invoice
-       (id, proforma_no, source, course_run_uuid, enrollment_id, user_id, learner_name, learner_email, nric,
-        course_code, course_title, course_run_id, fee, grant_amount, gst, net_fee, funding_level, pdf)
-     VALUES ($1::uuid, $2, $3, $4::uuid, $5::uuid, $6::uuid, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-     ON CONFLICT (id) DO UPDATE SET
-       user_id = COALESCE(EXCLUDED.user_id, proforma_invoice.user_id), learner_name = EXCLUDED.learner_name,
-       learner_email = EXCLUDED.learner_email, course_code = EXCLUDED.course_code, course_title = EXCLUDED.course_title,
-       course_run_id = EXCLUDED.course_run_id, fee = EXCLUDED.fee, grant_amount = EXCLUDED.grant_amount, gst = EXCLUDED.gst,
-       net_fee = EXCLUDED.net_fee, funding_level = EXCLUDED.funding_level, pdf = EXCLUDED.pdf, updated_at = NOW()`,
-    [
-      id, number, opts.source, facts.run_uuid, opts.enrollmentId ?? null, opts.userId ?? null, opts.learner.name, email, nric,
-      facts.course_code, facts.title, facts.course_run_id, amounts.fee, amounts.grant, amounts.gst, amounts.netFee, amounts.level, pdf,
-    ]
-  );
-  return { id, number, url: proformaLink(id), amounts, courseCode: facts.course_code };
 }
 
 /** The form's proforma of a learner on a class, with the claim recorded on it. */
@@ -245,10 +233,17 @@ export async function linkProformaToUser(courseRunUuid: string, nric: string, us
   );
 }
 
+/** QuickBooks' PDF of the proforma: the stored copy, else read again from the Estimate and kept. */
 export async function readProformaPdf(id: string): Promise<{ number: string; pdf: Buffer } | null> {
   await ensureProformaInvoiceTable();
-  const r = await pool.query(`SELECT proforma_no, pdf FROM proforma_invoice WHERE id = $1::uuid AND pdf IS NOT NULL`, [id]);
-  return r.rows[0] ? { number: r.rows[0].proforma_no, pdf: r.rows[0].pdf } : null;
+  const r = await pool.query(`SELECT proforma_no, pdf, qbo_estimate_id FROM proforma_invoice WHERE id = $1::uuid`, [id]);
+  const row = r.rows[0];
+  if (!row) return null;
+  if (row.pdf) return { number: row.proforma_no, pdf: row.pdf };
+  if (!row.qbo_estimate_id) return null;
+  const pdf = await fetchProformaEstimatePdf(row.qbo_estimate_id);
+  await pool.query(`UPDATE proforma_invoice SET pdf = $2, qbo_synced_at = NOW() WHERE id = $1::uuid`, [id, pdf]);
+  return { number: row.proforma_no, pdf };
 }
 
 /** Every proforma of a learner (the Proforma History on Billing History): by account, else by any of their emails. */
