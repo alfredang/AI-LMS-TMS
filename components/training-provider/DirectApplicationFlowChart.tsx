@@ -463,7 +463,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
         .da-flow-diamond-active { transform: scale(1.08); animation: daFlowBlink 1.2s ease-in-out infinite; }
         @keyframes daFlowBlink { 50% { background: rgb(var(--c-primary)); } }
         .da-flow-active { animation: daFlowPulse 1.2s ease-in-out infinite; }
-        /* A finished step gets a green tick that pops in as the flow passes it (as on Class Processes). */
+        /* A finished step gets a green tick that pops in as the flow passes it (as on the Class Info Agentic Workflow). */
         .da-flow-tick { display: inline-block; animation: daTickPop 0.45s ease-out both; }
         @keyframes daTickPop { 0% { transform: scale(0); opacity: 0; } 60% { transform: scale(1.45); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
         .da-flow-diamond.da-flow-active { transform: scale(1.06); }

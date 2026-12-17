@@ -24,6 +24,8 @@ import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { googleToTmsSyncAllowed } from '../calendar/oneWayCalendarRule';
 import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../calendar/importCalendarLearners';
 import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
+import { ccWithTeams } from '../staffTeams/staffTeamRule';
+import { loadStaffTeams } from '../staffTeams/staffTeams';
 import {
   FUNDED_CLASS_EMAIL_JOBS, type FundedClassEmailJob, type FundedClassEmailKind,
   bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql,
@@ -163,7 +165,10 @@ export async function runFundedClassEmails(
   const forTrainers = isTrainerEmailKind(kind);
   // Trainer emails go To each trainer; the learner emails To the template's To address (else the support email).
   const to = preview ? [preview] : forTrainers ? [] : parseAddressList(tpRow.to_addr || tp.supportEmail || tpRow.support_email || tpRow.company_email).valid;
-  const cc = preview ? [] : parseAddressList(tpRow.cc).valid;
+  // Cc: the template's Cc list plus the Operations team (Company Setting → Teams), each address once.
+  // An unreadable team store leaves the template's list, so a send never fails on it.
+  const teams = preview ? {} : await loadStaffTeams().catch(() => ({}));
+  const cc = preview ? [] : ccWithTeams(p, parseAddressList(tpRow.cc).valid, teams, to);
   if (to.length === 0 && !forTrainers) throw new Error(`Email template "${p}" has no To address and the company has no support email`);
 
   const summary: FundedClassEmailSummary = { runId, kind, dryRun, daysAhead, to, cc, classes: [], totalSent: 0, errors: 0 };
@@ -269,6 +274,7 @@ export async function runFundedClassEmails(
             studentName: 'Learner', courseName: run.title, courseCode: run.display_code || run.course_code, courseRunCode: run.course_run_id,
             courseDates: coursewareDates(run.start_display, run.end_display), courseStartDate: run.start_display,
             courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
+            classType: run.class_type, meetLink: run.virtual_meeting_link,
             attendanceId: run.course_run_id, attendanceVerified: true, siteUrl: tp.siteUrl, ...company,
           });
       cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : rendered.subject;

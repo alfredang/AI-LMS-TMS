@@ -154,3 +154,14 @@ test('test-email endpoint uses the same renderer for all scenarios and rejects i
   const invalid = response(); await handler({ method: 'POST', headers: {}, body: { testEmail: 'reviewer@example.test', subject: 'Test', body: '<!-- cw:if BAD -->', templateType: 'courseware-attendance' } }, invalid);
   assert.equal(invalid.code, 400); assert.equal(sent.length, 3);
 });
+
+test('Welcome email by class mode: Virtual/Hybrid get the Meet link, Physical/Hybrid the venue, Physical never the Meet link (user rule, 2026-12-17)', () => {
+  const body = '<p><!-- cw:if IN_PERSON -->V:{COURSE_VENUE}<!-- cw:end --><!-- cw:if PHYSICAL -->PHYS<!-- cw:end --><!-- cw:if ONLINE --><!-- cw:if HAS_MEET_LINK -->M:{MEET_LINK}<!-- cw:end --><!-- cw:if NO_MEET_LINK -->NOMEET<!-- cw:end --><!-- cw:end -->|{CLASS_TYPE}|{MEET_LINK}</p>';
+  const base = { courseName: 'X', courseCode: 'TGS-1', courseVenue: 'Hall A', meetLink: 'https://meet.google.com/abc-defg-hij' };
+  const r = (classType: string | null, extra = {}) => renderer.renderCoursewareEmail('s', body, { ...base, classType, ...extra }).body;
+  assert.equal(r('Physical'), '<p>V:Hall APHYS|Physical class|</p>');
+  assert.equal(r(null), '<p>V:Hall APHYS|Physical class|</p>');
+  assert.equal(r('Virtual'), '<p>M:https://meet.google.com/abc-defg-hij|Virtual class|https://meet.google.com/abc-defg-hij</p>');
+  assert.equal(r('Hybrid'), '<p>V:Hall AM:https://meet.google.com/abc-defg-hij|Hybrid class|https://meet.google.com/abc-defg-hij</p>');
+  assert.equal(r('Virtual', { meetLink: 'javascript:alert(1)' }), '<p>NOMEET|Virtual class|</p>');
+});

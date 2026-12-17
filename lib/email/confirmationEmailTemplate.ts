@@ -107,7 +107,7 @@ export function classTypeOf(classType?: string | null): 'Physical' | 'Virtual' |
 }
 
 /** Only an https link without spaces or quotes may become a "Join" button. */
-function safeMeetLink(link?: string | null): string {
+export function safeMeetLink(link?: string | null): string {
   const l = String(link || '').trim();
   return /^https:\/\/[^\s"'<>]+$/i.test(l) ? l : '';
 }

@@ -2968,6 +2968,10 @@ export const CourseDetail: React.FC = () => {
                                 return (
                             <div id={toId("Virtual Class Link")}>
                                 <ContentSection title="Virtual Class Link" collapsible defaultOpen={false}>
+                                    {/* User rule, 2026-12-17: every class has one virtual link, whatever its mode (one class, one Meet, 2026-12-02). */}
+                                    <p className="mb-3 text-sm text-on-surface-secondary">
+                                        A virtual link is provided for every class, Virtual, Physical and Hybrid, so that the trainer can facilitate the class online.
+                                    </p>
                                     {/* A link that was entered manually shows even on a Physical class —
                                         the trainer set it deliberately, so surface it either way. */}
                                     {hasVirtualMeetingLink ? (

@@ -1,17 +1,21 @@
 import { classTimeRange } from '../email/classEmailHoursRule';
+import { classTypeOf, safeMeetLink } from '../email/confirmationEmailTemplate';
 /** Client-safe courseware rendering shared by the scheduled sender and previews. */
 export type CoursewareScenario = 'funded' | 'non-funded' | 'unrecognised';
 export const COURSEWARE_SCENARIOS: CoursewareScenario[] = ['funded', 'non-funded', 'unrecognised'];
 export const COURSEWARE_CONDITIONS = [
   'FUNDED', 'NON_FUNDED', 'UNRECOGNISED', 'SHOW_FUNDED', 'SHOW_NON_FUNDED',
   'HAS_RUN_CODE', 'NO_RUN_CODE', 'HAS_ATTENDANCE_LINK', 'NO_ATTENDANCE_LINK',
+  // Mode of the class (user rule, 2026-12-17): Virtual and Hybrid show the Meet link; Physical and Hybrid
+  // show the venue; a Physical class shows no Meet link (its TMS link is only for the trainer to facilitate).
+  'PHYSICAL', 'VIRTUAL', 'HYBRID', 'IN_PERSON', 'ONLINE', 'HAS_MEET_LINK', 'NO_MEET_LINK', 'HAS_VENUE', 'NO_VENUE',
 ] as const;
 type Condition = typeof COURSEWARE_CONDITIONS[number];
 export const COURSEWARE_VARIABLES = [
   'EMAIL_PURPOSE', 'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE',
   'COURSE_DATES', 'COURSE_START_DATE', 'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE',
   'DIGITAL_ATTENDANCE_ID', 'E_ATTENDANCE_URL', 'COMPANY_NAME', 'COMPANY_SHORT_NAME',
-  'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE', 'SITE_URL',
+  'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE', 'SITE_URL', 'CLASS_TYPE', 'MEET_LINK',
 ] as const;
 export interface CoursewareValues {
   courseCode: string;
@@ -23,6 +27,10 @@ export interface CoursewareValues {
   /** With courseStartTime, fills {COURSE_TIME}, e.g. "9:30 AM - 6:30 PM". */
   courseEndTime?: string;
   courseVenue?: string;
+  /** course_run.class_type: Physical (default), Virtual or Hybrid. */
+  classType?: string | null;
+  /** The class's Google Meet (course_run.virtual_meeting_link); shown only for a Virtual or Hybrid class. */
+  meetLink?: string | null;
   studentName?: string;
   attendanceId?: string;
   /** Only the sender may establish this from the funded class record. */
@@ -94,11 +102,18 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
   // A C-code/MMS identifier must never become an SWDA attendance link.
   const attendanceUrl = scenario !== 'non-funded' && data.attendanceVerified && /^[1-9]\d{3,11}$/.test(attendanceId)
     ? `https://www.myskillsfuture.gov.sg/api/take-attendance/${attendanceId}` : '';
+  const classType = classTypeOf(data.classType);
+  // A Physical class never carries the Meet link into a learner email, whatever is stored.
+  const meetLink = classType === 'Physical' ? '' : safeMeetLink(data.meetLink);
+  const venue = String(data.courseVenue || '').trim();
   const flags: Record<Condition, boolean> = {
     FUNDED: scenario === 'funded', NON_FUNDED: scenario === 'non-funded', UNRECOGNISED: scenario === 'unrecognised',
     SHOW_FUNDED: scenario !== 'non-funded', SHOW_NON_FUNDED: scenario !== 'funded',
     HAS_RUN_CODE: !!runCode, NO_RUN_CODE: !runCode,
     HAS_ATTENDANCE_LINK: !!attendanceUrl, NO_ATTENDANCE_LINK: !attendanceUrl,
+    PHYSICAL: classType === 'Physical', VIRTUAL: classType === 'Virtual', HYBRID: classType === 'Hybrid',
+    IN_PERSON: classType !== 'Virtual', ONLINE: classType !== 'Physical',
+    HAS_MEET_LINK: !!meetLink, NO_MEET_LINK: !meetLink, HAS_VENUE: !!venue, NO_VENUE: !venue,
   };
   const values: Record<string, string> = {
     EMAIL_PURPOSE: scenario === 'funded' ? 'Course Materials, Attendance and WSQ Assessment'
@@ -107,7 +122,7 @@ export function renderCoursewareEmail(subject: string, body: string, data: Cours
     COURSE_CODE: data.courseCode || 'Please confirm with your trainer', COURSE_RUN_CODE: runCode || 'Please confirm with your trainer',
     COURSE_DATES: data.courseDates || '', COURSE_START_DATE: data.courseStartDate || '',
     COURSE_START_TIME: data.courseStartTime || '', COURSE_TIME: classTimeRange(data.courseStartTime, data.courseEndTime),
-    COURSE_VENUE: data.courseVenue || '',
+    COURSE_VENUE: venue, CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
     DIGITAL_ATTENDANCE_ID: attendanceId, E_ATTENDANCE_URL: attendanceUrl,
     COMPANY_NAME: data.companyName || 'Training Provider', COMPANY_SHORT_NAME: data.companyShortName || data.companyName || 'Training Provider',
     COMPANY_WEBSITE: data.companyWebsite || '', COMPANY_EMAIL: data.companyEmail || '', COMPANY_PHONE: data.companyPhone || '', SITE_URL: data.siteUrl || '',
@@ -125,7 +140,8 @@ export function coursewareSample(scenario: CoursewareScenario, company: Partial<
     courseName: scenario === 'funded' ? 'Multi AI Agents Workflow for Content Creation'
       : scenario === 'non-funded' ? 'Microsoft 365 Administrator Training (MS-102)' : 'Example Training Course',
     courseCode: scenario === 'funded' ? 'TGS-SAMPLE' : scenario === 'non-funded' ? 'C251' : 'EXAMPLE-UNCONFIRMED',
-    courseRunCode: 'SAMPLE-ONLY', courseDates: 'Sample class dates', courseStartTime: '09:30', courseEndTime: '18:30', studentName: 'Example Learner',
+    courseRunCode: 'SAMPLE-ONLY', courseDates: 'Sample class dates', classType: 'Hybrid',
+    courseVenue: 'Sample venue', meetLink: 'https://meet.google.com/abc-defg-hij', courseStartTime: '09:30', courseEndTime: '18:30', studentName: 'Example Learner',
     attendanceVerified: false, companyName: 'Training Provider', ...company,
   };
 }

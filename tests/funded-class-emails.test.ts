@@ -136,3 +136,17 @@ test('the confirmed trainer is pushed to TPG unless TPG already has an assigned 
   // No trainer assigned on the TMS: nothing to push.
   assert.equal(needsTpgTrainerSync({ tpgSyncStatus: null, tpgTrainerEmail: 'ken@x.com' }, []), false);
 });
+
+test('every funded class email Ccs the Operations team beside the template Cc, each address once (user rule, 2026-12-17)', async () => {
+  const { ccWithTeams, EMAIL_TEAM_CC } = await import('../lib/staffTeams/staffTeamRule');
+  const teams = { operations: [{ name: 'Ops', email: 'ops@example.com' }, { name: 'Lead', email: 'lead@example.com' }] };
+  for (const job of Object.values(FUNDED_CLASS_EMAIL_JOBS)) {
+    assert.deepEqual(EMAIL_TEAM_CC[job.templatePrefix], ['operations'], job.templatePrefix);
+    assert.deepEqual(
+      ccWithTeams(job.templatePrefix, ['lead@example.com', 'other@example.com'], teams, ['support@example.com']),
+      ['lead@example.com', 'other@example.com', 'ops@example.com'],
+    );
+  }
+  // Never Cc the person the email is addressed to.
+  assert.deepEqual(ccWithTeams('final_course_confirmation', [], teams, ['ops@example.com']), ['lead@example.com']);
+});

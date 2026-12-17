@@ -421,7 +421,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                         { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
                         { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
                         { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
-                        { id: 'class-processes', label: 'Class Processes', icon: '📅' },
+                        { id: 'class-processes', label: 'Class Info Agentic Workflow', icon: '📅' },
                         { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
                         { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
                     ].map(item => (

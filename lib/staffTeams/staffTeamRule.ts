@@ -50,6 +50,12 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   ca_sfec_invoice_company: ['finance'],
   // A self-sponsored website order learner's invoice is copied to Finance, as a Direct Application's (user request, 2026-12-17).
   order_invoice_learner: ['finance'],
+  // The scheduled class emails of a funded class are copied to the Operations team (user rule, 2026-12-17):
+  // the learners' Class Confirmation and Welcome to TIA TMS, the trainer's Class Confirmation and Welcome.
+  final_course_confirmation: ['operations'],
+  courseware_attendance: ['operations'],
+  trainer_confirmation: ['operations'],
+  trainer_welcome: ['operations'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */

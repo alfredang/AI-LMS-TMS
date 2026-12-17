@@ -12,8 +12,8 @@ export type SopAddressSource =
   | { column: string; orColumn?: string }
   /** A field of an Order Enrolment email template (order_intake_email_template). */
   | { template: string; field: 'to' | 'cc' }
-  /** A job's Recipients in Scheduler (first address To, the others Cc), else an env list. */
-  | { scheduler: string; part: 'first' | 'rest'; env?: string }
+  /** A job's Recipients in Scheduler (first address To, the others Cc, or all of them as one list), else an env list, else a training_provider column. */
+  | { scheduler: string; part: 'first' | 'rest' | 'all'; env?: string; orColumn?: string }
   /** An env list (first set one wins), all addresses. */
   | { env: string[] };
 
@@ -92,14 +92,25 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   },
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',
-      ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc', configure: CLASS_TEMPLATES },
+      ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc. It says the TIA TMS sign-in details follow in the Welcome to TIA TMS email. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
     { name: 'Trainer Class Confirmation', kind: 'email', when: '7 days before the class, daily at 10 AM',
-      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_confirmation_email_cc' }, configure: CLASS_TEMPLATES },
+      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_confirmation_email_cc' }, note: 'The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
     { name: 'Welcome to TMS (learners)', kind: 'email', when: '3 days before the class, daily at 10 AM',
-      ...classEmail('courseware_attendance'), note: 'One email per class, every learner in Bcc', configure: CLASS_TEMPLATES },
+      ...classEmail('courseware_attendance'), note: 'One email per class, every learner in Bcc. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
     { name: 'Trainer Welcome to TMS', kind: 'email', when: '3 days before the class, daily at 10 AM',
-      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_welcome_email_cc' }, configure: CLASS_TEMPLATES },
+      to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_welcome_email_cc' }, note: 'The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
     CERTIFICATE,
+    // User request, 2026-12-17: the trainer's two after-class emails belong to this workflow too.
+    { name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 6:30 PM, for classes that ended today',
+      to: { text: 'The class trainer(s); a class with no trainer goes to the Cc list' },
+      cc: { scheduler: 'auto_send_class_evaluation', part: 'all', orColumn: 'feedback_email_cc' },
+      note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront as a course review',
+      configure: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients (blank = the Feedback Email CC)' },
+    { name: 'Assessment Summary Records (trainer)', kind: 'email', when: 'Daily at 7 PM, for classes whose last day is today with a signed record',
+      to: { text: 'The assessor: the class trainer(s) and whoever signed the Assessor block' },
+      cc: { scheduler: 'auto_send_asr_to_assessor', part: 'all', orColumn: 'email_user' },
+      note: 'One PDF of every learner\'s signed record, also saved in the class\'s Assessment Summary Records folder on Google Drive',
+      configure: 'Scheduler → Email Assessment Summary Records to Assessor → CC Recipients (blank = the company mailbox)' },
   ],
   'support-ticketing': [
     { name: 'New ticket to support', kind: 'alert', when: 'When a user opens a ticket, and when the user replies',
@@ -173,8 +184,9 @@ export function resolveSopAddresses(source: SopAddressSource | undefined, facts:
   if ('template' in source) return { addresses: splitSopAddresses(facts.templates[source.template]?.[source.field]) };
   if ('scheduler' in source) {
     const saved = splitSopAddresses(facts.scheduler[source.scheduler]);
-    const list = saved.length ? saved : splitSopAddresses(source.env ? facts.env[source.env] : '');
-    return { addresses: source.part === 'first' ? list.slice(0, 1) : list.slice(1) };
+    const fromEnv = saved.length ? saved : splitSopAddresses(source.env ? facts.env[source.env] : '');
+    const list = fromEnv.length || !source.orColumn ? fromEnv : splitSopAddresses(facts.provider[source.orColumn]);
+    return { addresses: source.part === 'all' ? list : source.part === 'first' ? list.slice(0, 1) : list.slice(1) };
   }
   for (const name of source.env) { const list = splitSopAddresses(facts.env[name]); if (list.length) return { addresses: list }; }
   return { addresses: [] };

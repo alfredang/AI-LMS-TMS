@@ -6,7 +6,13 @@ import React, { useEffect, useMemo, useState } from 'react';
  * step lists "Lesson Delivery Workflow" and "Assessment Workflow"). Change it with the process.
  */
 type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive';
-interface FlowNode { id: string; kind: 'start' | 'step' | 'check' | 'store' | 'end'; who: Who; title: string; lines: string[] }
+/** The No branch of a decision diamond: what happens instead, and whether staff are alerted (escalate). */
+interface FlowBranch { title: string; lines: string[]; escalate?: boolean }
+interface FlowNode {
+  id: string; kind: 'start' | 'step' | 'check' | 'store' | 'end' | 'decision'; who: Who; title: string; lines: string[];
+  /** Decision only: the No branch, drawn beside the diamond; Yes carries on down the flow. */
+  no?: FlowBranch;
+}
 export interface FlowPhase { id: string; title: string; hint: string; nodes: FlowNode[] }
 
 const PHASES: FlowPhase[] = [
@@ -73,50 +79,135 @@ const WHO_CHIP: Record<Who, string> = {
   Trainer: 'bg-info-bg text-info', Learner: 'bg-warning-bg text-warning', Developer: 'bg-surface-elevated text-on-surface-secondary',
   Admin: 'bg-surface-elevated text-on-surface-secondary', TMS: 'bg-success-bg text-success', 'Google Drive': 'bg-success-bg text-success',
 };
-const KIND_ICON: Record<FlowNode['kind'], string> = { start: '▶', step: '', check: '📖', store: '💾', end: '✓' };
+const KIND_ICON: Record<FlowNode['kind'], string> = { start: '▶', step: '', check: '📖', store: '💾', end: '✓', decision: '' };
 const STEP_MS = 1700;
 
-const Connector: React.FC<{ lit: boolean }> = ({ lit }) => (
-  <div className="relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden="true">
+const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) => (
+  <div className="relative mx-auto flex h-8 w-0.5 justify-center" aria-hidden={label ? undefined : true}>
     <span className={`absolute inset-0 rounded ${lit ? 'td-flow-dash' : 'td-flow-line'}`} />
     {lit && <span className="td-flow-packet absolute h-2.5 w-2.5 left-1/2 -ml-[5px] rounded-full bg-primary" />}
+    {label && <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-success">{label}</span>}
+  </div>
+);
+
+/** A decision: the diamond with its question, the No branch beside it (red when staff are alerted). */
+const DecisionNode: React.FC<{ node: FlowNode; state: 'active' | 'done' | 'idle' }> = ({ node, state }) => (
+  <div className="flex flex-col items-center gap-2 md:flex-row md:items-center md:gap-0">
+    <div className="flex w-full justify-center md:w-1/2">
+      <div className={`td-diamond ${state === 'active' ? 'td-diamond-active' : state === 'done' ? 'td-diamond-done' : ''}`}>
+        <span className="td-diamond-text text-sm font-bold text-on-surface">
+          {state === 'done' && <span className="mr-0.5 text-success">✓</span>}{node.title}
+        </span>
+      </div>
+    </div>
+    {node.no && (
+      <div className="flex w-full items-center md:w-1/2">
+        <span className="hidden shrink-0 items-center md:flex" aria-hidden="true">
+          <span className={`h-0.5 w-6 ${node.no.escalate ? 'bg-danger' : 'td-flow-line'}`} />
+          <span className="px-1 text-[11px] font-bold text-danger">No</span>
+          <span className={`h-0.5 w-3 ${node.no.escalate ? 'bg-danger' : 'td-flow-line'}`} />
+        </span>
+        <div className={`w-full rounded-xl border-2 bg-surface px-3 py-2 ${node.no.escalate ? 'border-danger' : 'border-default'}`}>
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs font-bold text-on-surface"><span className="mr-1 text-danger md:hidden">No:</span>{node.no.title}</p>
+            {node.no.escalate && <span className="shrink-0 rounded-full bg-danger-bg px-2 py-0.5 text-[10px] font-semibold text-danger">⚠ Escalation</span>}
+          </div>
+          <ul className="mt-1 space-y-0.5 text-[11px] text-on-surface-secondary">{node.no.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+        </div>
+      </div>
+    )}
   </div>
 );
 
 /**
- * SOP → Admin → Class Processes: the scheduled emails of a Confirmed funded class (user request, 2026-12-16).
- * Rules: lib/email/fundedClassEmailRule.ts and lib/services/certificateDelivery.ts. Change it with the process.
+ * Agentic Workflows → Admin → Class Info Agentic Workflow (formerly Class Processes; user requests 2026-12-16/17):
+ * the scheduled emails of a Confirmed funded class, with a diamond for every check the code makes and an
+ * escalation where staff are alerted. Rules: lib/email/fundedClassEmailRule.ts, lib/email/fundedClassEmails.ts,
+ * lib/trainers/trainerGapReminderRule.ts, lib/class/emptyClassRule.ts, lib/services/certificateDelivery.ts,
+ * pages/api/external/auto-send-class-evaluation.ts and auto-send-asr-to-assessor.ts. Change it with the process.
  */
+const JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow shows Stopped', lines: [
+  'The failed email is retried on the next daily run; nobody gets it twice',
+  'While the workflow status check (sop_flow_status_check) is on, the admin is emailed once a day (Workflow Stopped Alert)',
+] };
+
 export const CLASS_PROCESS_PHASES: FlowPhase[] = [
   { id: 'confirm', title: '7 days before the class', hint: 'Daily job, 10 AM', nodes: [
-    { id: 'c-ready', kind: 'start', who: 'TMS', title: 'Class is Confirmed', lines: [
-      'A funded (TGS) class counts when its status is Confirmed, it has at least one learner and a trainer is assigned',
+    { id: 'c-ready', kind: 'start', who: 'TMS', title: 'Funded class starts in 7 days', lines: [
+      'A TGS class; the days before class are the job\'s Days before class in Scheduler',
     ] },
+    { id: 'c-confirmed', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (learner and trainer)', lines: [], no: {
+      escalate: true, title: 'No email yet: the class is not Confirmed', lines: [
+        'Learners but no trainer: in the daily trainer reminder to staff, Monday to Friday 9:30 AM (with trainer clashes)',
+        'No learners: the class is Cancelled on its start date (auto_cancel_empty_classes)',
+        'It gets its emails on the first daily run after it is Confirmed',
+      ] } },
     { id: 'c-learner', kind: 'step', who: 'Learner', title: 'Send the Class Confirmation', lines: [
       'One email per class, 7 days in advance: To the template\'s To address, Cc the template\'s Cc list, every learner in Bcc',
       'It carries the SkillsFuture Credit claim procedure; a learner who joins later gets it on the next daily run',
+      'It tells learners their TIA TMS sign-in details follow in the Welcome to TIA TMS email, 3 days before the class starts',
+      'Cc the Operations team (Company Setting → Teams)',
     ] },
+    { id: 'c-tpg', kind: 'decision', who: 'TMS', title: 'Trainer on TPGateway?', lines: [], no: {
+      title: 'Push the TMS-assigned trainer to TPGateway', lines: [
+        'A trainer missing from the TP Profile is submitted as New',
+        'The result is in the job\'s summary; a trainer only on TPGateway is reported, not emailed',
+      ] } },
     { id: 'c-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Class Confirmation', lines: [
       'One email per trainer assigned on the TMS, with the course and class details',
-      'Before it goes out, the assigned trainer is pushed to TPGateway when TPGateway does not have them yet',
+      'Cc the Operations team (Company Setting → Teams)',
     ] },
+    { id: 'c-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
   ] },
   { id: 'welcome', title: '3 days before the class', hint: 'Daily job, 10 AM', nodes: [
+    { id: 'w-confirmed', kind: 'decision', who: 'TMS', title: 'Class still Confirmed?', lines: [], no: {
+      escalate: true, title: 'No email: the class is not Confirmed', lines: [
+        'Learners but no trainer: in the daily trainer reminder to staff',
+      ] } },
+    { id: 'w-online', kind: 'decision', who: 'TMS', title: 'Virtual or Hybrid class?', lines: [], no: {
+      title: 'Physical: the venue, no Meet link', lines: [
+        'The email says the TMS\'s virtual link is only for the trainer to facilitate; the class is physical',
+      ] } },
     { id: 'w-learner', kind: 'step', who: 'Learner', title: 'Send the Welcome to TMS email', lines: [
       'One email per class, 3 days in advance, learners in Bcc: how to sign in, courseware and attendance',
+      'Virtual and Hybrid: the class\'s Google Meet link; Hybrid also the venue',
+      'Encourages learners to install the TIA TMS app (App Store and Google Play)',
+      'Cc the Operations team (Company Setting → Teams)',
     ] },
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
       'One email per assigned trainer: take your own SWDA e-attendance as Trainer every session and use Trainer Check In on the attendance QR',
+      'Cc the Operations team (Company Setting → Teams)',
     ] },
+    { id: 'w-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
+  ] },
+  { id: 'class', title: 'During the class', hint: 'Every session', nodes: [
     { id: 'w-class', kind: 'check', who: 'Trainer', title: 'Class runs', lines: [
       'E-attendance every session; the trainer grades each learner Competent or Not Yet Competent',
     ] },
   ] },
-  { id: 'certificate', title: 'After the class', hint: 'Daily job, 6:30 PM', nodes: [
-    { id: 'z-check', kind: 'check', who: 'TMS', title: 'Who gets a certificate?', lines: [
-      'Only learners the trainer marked Competent who also met the attendance minimum',
-      'Classes ended in the last 30 days are checked, so late grading is still covered',
+  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 6:30 PM and 7 PM', nodes: [
+    { id: 'e-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
+      title: 'No class evaluation email', lines: ['Only classes that ended today are emailed: feedback that arrives after the 6:30 PM run is not sent'] } },
+    { id: 'e-eval', kind: 'step', who: 'Trainer', title: 'Send the Class Evaluation', lines: [
+      '6:30 PM, classes that ended today: the learners\' Course Feedback, anonymised as Learner 1, Learner 2 …',
+      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (blank = the Feedback Email CC)',
+      'A class with no trainer goes To the Cc list, flagged in the subject; each response is also posted to the storefront as a review',
     ] },
+    { id: 'e-asr', kind: 'decision', who: 'TMS', title: 'Signed Assessment Summary Record?', lines: [], no: {
+      title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
+    { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the Assessment Summary Records', lines: [
+      '7 PM, classes whose last day is today: one PDF of every learner\'s signed record (COMPETENT ticked)',
+      'Saved in the class\'s Assessment Summary Records folder on Google Drive',
+      'To the assessor (the class trainers and whoever signed the Assessor block), Cc the CC Recipients of the job in Scheduler (blank = the company mailbox)',
+    ] },
+    { id: 'e-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
+  ] },
+  { id: 'certificate', title: 'After the class: to the learner', hint: 'Daily job, 6:30 PM', nodes: [
+    { id: 'z-check', kind: 'decision', who: 'TMS', title: 'Competent and attendance minimum met?', lines: [], no: {
+      title: 'No certificate yet', lines: [
+        'Only learners the trainer marked Competent who also met the attendance minimum (Admin settings, default 60%)',
+        'Classes ended in the last 30 days are checked, so a learner graded Competent later is still covered',
+      ] } },
     { id: 'z-cert', kind: 'store', who: 'TMS', title: 'Create the Certificate of Achievement', lines: [
       'Printed with the learner\'s registered name (SSG enrolment name, else the TMS name)',
     ] },
@@ -156,6 +247,10 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
           <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">Learner</span>
           <span className="rounded-full bg-success-bg px-2 py-0.5 text-success">TMS / Google Drive</span>
           <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface-secondary">Admin / Developer</span>
+          {phases.some((p) => p.nodes.some((n) => n.kind === 'decision')) && <>
+            <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface">◆ Checkpoint</span>
+            <span className="rounded-full bg-danger-bg px-2 py-0.5 text-danger">⚠ Escalation</span>
+          </>}
         </div>
       </div>
 
@@ -165,7 +260,7 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
           const phaseOn = active >= first && active < first + phase.nodes.length;
           return (
             <React.Fragment key={phase.id}>
-              {pi > 0 && <Connector lit={active >= first} />}
+              {pi > 0 && <Connector lit={active >= first} label={phases[pi - 1].nodes[phases[pi - 1].nodes.length - 1].kind === 'decision' ? 'Yes' : undefined} />}
               <section className={`mx-auto max-w-2xl rounded-2xl border-2 p-3 transition-colors duration-500 ${phaseOn ? 'border-primary' : 'border-default'}`} aria-label={phase.title}>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h5 className={`text-sm font-bold ${phaseOn ? 'text-primary' : 'text-on-surface'}`}>{pi + 1}. {phase.title}</h5>
@@ -176,10 +271,10 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
                   const state = at === active ? 'active' : at < active ? 'done' : 'idle';
                   return (
                     <React.Fragment key={node.id}>
-                      {i > 0 && <Connector lit={state !== 'idle'} />}
+                      {i > 0 && <Connector lit={state !== 'idle'} label={phase.nodes[i - 1].kind === 'decision' ? 'Yes' : undefined} />}
                       <button type="button" onClick={() => { setActive(at); setPlaying(false); }} aria-label={node.title}
                         aria-current={state === 'active' ? 'step' : undefined} className="block w-full text-left focus:outline-none">
-                        <div className={`border-2 bg-surface px-4 py-3 transition-all duration-500 ${node.kind === 'start' || node.kind === 'end' ? 'rounded-3xl' : 'rounded-xl'} ${
+                        {node.kind === 'decision' ? <DecisionNode node={node} state={state} /> : <div className={`border-2 bg-surface px-4 py-3 transition-all duration-500 ${node.kind === 'start' || node.kind === 'end' ? 'rounded-3xl' : 'rounded-xl'} ${
                           state === 'active' ? 'td-flow-live border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-sm font-bold text-on-surface">
@@ -189,7 +284,7 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
                             <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${WHO_CHIP[node.who]}`}>{node.who}</span>
                           </div>
                           <ul className="mt-1 space-y-0.5 text-xs text-on-surface-secondary">{node.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
-                        </div>
+                        </div>}
                       </button>
                     </React.Fragment>
                   );
@@ -211,6 +306,13 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
         @keyframes tdFlowDash { to { background-position: 0 20px; } }
         @keyframes tdFlowPacket { 0% { top: 0; opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% - 0.6rem); opacity: 0.2; } }
         @keyframes tdFlowPulse { 0%, 100% { box-shadow: 0 0 0 4px rgb(var(--c-primary) / 0.18); } 50% { box-shadow: 0 0 0 8px rgb(var(--c-primary) / 0.08); } }
+        .td-diamond { position: relative; width: 15rem; height: 7.5rem; display: flex; align-items: center; justify-content: center; }
+        .td-diamond::before { content: ''; position: absolute; inset: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); background: rgb(var(--c-warning)); }
+        .td-diamond::after { content: ''; position: absolute; inset: 3px 6px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); background: rgb(var(--c-surface)); }
+        .td-diamond-done::before { background: rgb(var(--c-success)); }
+        .td-diamond-active::before { background: rgb(var(--c-primary)); }
+        .td-diamond-active { filter: drop-shadow(0 0 6px rgb(var(--c-primary) / 0.35)); }
+        .td-diamond-text { position: relative; z-index: 1; max-width: 9.5rem; text-align: center; line-height: 1.2; }
         @media (prefers-reduced-motion: reduce) { .td-flow-dash, .td-flow-packet, .td-flow-live { animation: none; } }
       `}</style>
     </div>

@@ -105,6 +105,8 @@ async function sendCoursewareAttendanceEmail(opts: {
     courseStartDate: string;
     courseStartTime: string;
     courseVenue: string;
+    classType?: string | null;
+    meetLink?: string | null;
     digitalAttendanceId: string;
     emailSubject: string;
     emailBody: string;
@@ -114,7 +116,7 @@ async function sendCoursewareAttendanceEmail(opts: {
 }): Promise<void> {
     const {
         studentName, studentEmail, courseName, courseCode, courseDates,
-        courseStartDate, courseStartTime, courseVenue, digitalAttendanceId,
+        courseStartDate, courseStartTime, courseVenue, classType, meetLink, digitalAttendanceId,
         emailSubject, emailBody, emailCc, tpRow, tp,
     } = opts;
 
@@ -130,7 +132,7 @@ async function sendCoursewareAttendanceEmail(opts: {
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
     const values: CoursewareValues = {
-        studentName, courseName, courseCode, courseDates, courseStartDate, courseStartTime, courseVenue,
+        studentName, courseName, courseCode, courseDates, courseStartDate, courseStartTime, courseVenue, classType, meetLink,
         courseRunCode: digitalAttendanceId, attendanceId: digitalAttendanceId,
         attendanceVerified: coursewareScenario(courseCode) === 'funded',
         companyName: tp.name, companyShortName: tp.companyShortname, companyWebsite: tp.companyWebsite,
@@ -231,6 +233,7 @@ async function _runAutomationInner() {
         // 2. Find course runs starting TODAY
         const courseRunsRes = await pool.query(`
             SELECT cr.id as db_uuid, cr.course_run_id, c.course_code, c.title as course_title,
+                   cr.class_type, cr.virtual_meeting_link,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') as start_date_display,
                    TO_CHAR(cr.end_date, 'DD Mon YYYY') as end_date_display,
                    TO_CHAR(cr.start_date, 'DD Mon YYYY') || ' - ' || TO_CHAR(cr.end_date, 'DD Mon YYYY') as course_dates
@@ -330,6 +333,8 @@ async function _runAutomationInner() {
                             courseStartDate: run.start_date_display || '',
                             courseStartTime,
                             courseVenue,
+                            classType: run.class_type,
+                            meetLink: run.virtual_meeting_link,
                             digitalAttendanceId: run.course_run_id,
                             emailSubject,
                             emailBody,

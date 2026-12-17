@@ -311,12 +311,12 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'class-processes',
     category: 'admin',
-    title: 'Class Processes',
+    title: 'Class Info Agentic Workflow',
     icon: '📅',
     color: 'border-sky-500 bg-info-bg',
     description: 'The scheduled emails of a Confirmed class: Class Confirmation 7 days ahead, Welcome to TMS 3 days ahead, Congratulations and Certificate of Achievement at 6:30 PM after the class.',
     flowChart: 'class-processes',
-    updated: '16 Dec 2026',
+    updated: '17 Dec 2026',
     steps: [
       { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per Confirmed funded class, learners in Bcc; the assigned trainers get the Trainer Class Confirmation.', type: 'email' },
       { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 10 AM. One email per class, learners in Bcc; the assigned trainers get the Trainer Welcome.', type: 'email' },
