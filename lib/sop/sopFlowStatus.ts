@@ -9,6 +9,8 @@ import { loadOrderEmailTemplates } from '@/lib/orderIntake/orderIntakeSettings';
 import { renderOrderEmail } from '@/lib/orderIntake/orderIntakeRule';
 import { loadTrainingProviderEmailConfig, sendGmail } from '@/lib/trainerInvitationSender';
 import { getTrainingPartnerIdentifiers } from '@/lib/trainingPartnerIdentifiers';
+import { loadStaffTeams } from '@/lib/staffTeams/staffTeams';
+import { sopStoppedRecipients } from '@/lib/staffTeams/staffTeamRule';
 import { SOP_FLOW_JOBS, sopFlowAlertKey, sopFlowStatus, type SopFlowJob, type SopFlowStatus } from './sopFlowStatusRule';
 
 export async function loadSopFlowStatuses(now = new Date()): Promise<Record<string, SopFlowStatus>> {
@@ -26,13 +28,14 @@ export interface SopFlowCheckSummary {
   stopped: string[];
   to: string | null;
   cc: string[];
-  emails: { workflow: string; subject: string; result: string }[];
+  emails: { workflow: string; subject: string; result: string; to: string | null; cc: string[] }[];
 }
 
 /**
  * When a workflow is Stopped, email the admin, once a day for the same workflow, job and cause.
  * Wording, To and Cc: Training Provider → Templates → Order Enrolment Emails → Workflow stopped alert;
  * while its To is empty, the Escalation Recipients of the Direct Application job in Scheduler.
+ * A workflow in SOP_STOPPED_TEAM_CC (Lesson Delivery and Assessment, Certificate Subflow) also copies its team.
  * dryRun sends nothing; previewTo sends the wording to that address only.
  */
 export async function checkSopFlowStatuses(
@@ -40,7 +43,10 @@ export async function checkSopFlowStatuses(
 ): Promise<SopFlowCheckSummary> {
   const statuses = await loadSopFlowStatuses();
   const template = (await loadOrderEmailTemplates()).workflow_stopped;
-  const recipients = options.previewTo ? [options.previewTo.trim().toLowerCase()] : await daStaffEmailRecipients(template);
+  const base = options.previewTo ? [options.previewTo.trim().toLowerCase()] : await daStaffEmailRecipients(template);
+  const teams = options.previewTo ? {} : await loadStaffTeams().catch(() => ({}));
+  const recipientsFor = (id: string) => sopStoppedRecipients(base, options.previewTo ? undefined : id, teams);
+  const recipients = base;
   const stopped = Object.keys(statuses).filter((id) => statuses[id].state === 'stopped');
   const summary: SopFlowCheckSummary = { statuses, stopped, to: recipients[0] ?? null, cc: recipients.slice(1), emails: [] };
   if (!stopped.length) return summary;
@@ -66,7 +72,8 @@ export async function checkSopFlowStatuses(
       SITE_LINK: site,
       COMPANY_NAME: company?.name || company?.companyShortname || '',
     });
-    const entry = { workflow: id, subject: mail.subject, result: 'dry run' };
+    const recipients = recipientsFor(id);
+    const entry = { workflow: id, subject: mail.subject, result: 'dry run', to: recipients[0] ?? null, cc: recipients.slice(1) };
     summary.emails.push(entry);
     if (options.dryRun) continue;
     const key = sopFlowAlertKey(id, status);

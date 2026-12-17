@@ -281,7 +281,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Lesson Delivery and Assessment',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'One flow from class preparation and lesson delivery to assessment, grading and the assessment records; it then calls the Certificate Subflow, every day at 6:30 PM.',
+    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; it then calls the Certificate Subflow, every day at 6:30 PM.',
     flowChart: 'training-delivery',
     updated: '17 Dec 2026',
     steps: [

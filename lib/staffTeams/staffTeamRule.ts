@@ -170,3 +170,24 @@ export function orderReviewRecipients(
   for (const team of ORDER_REVIEW_TEAMS) (teams[team] || []).forEach((m) => add(m.email));
   return out;
 }
+
+/**
+ * A workflow whose Workflow Stopped Alert is also copied to a team (user rule, 2026-12-17: "add any
+ * escalation points and cc to the operation team if fails", for Lesson Delivery and Assessment and
+ * the Certificate Subflow it calls). The alert's own recipients stay first, so the To is unchanged;
+ * with no other recipient the first team member is the To.
+ */
+export const SOP_STOPPED_TEAM_CC: Record<string, StaffTeamId[]> = {
+  'lesson-delivery': ['operations'],
+  certificate: ['operations'],
+};
+
+export function sopStoppedRecipients(
+  base: string[], workflowId: string | undefined, teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
+): string[] {
+  const out: string[] = [];
+  const add = (a: string) => { const e = a.trim().toLowerCase(); if (e && !out.includes(e)) out.push(e); };
+  base.forEach(add);
+  for (const team of SOP_STOPPED_TEAM_CC[workflowId || ''] || []) (teams[team] || []).forEach((m) => add(m.email));
+  return out;
+}

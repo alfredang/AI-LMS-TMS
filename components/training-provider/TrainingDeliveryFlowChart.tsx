@@ -3,7 +3,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 /**
  * SOP → Training → Lesson Delivery and Assessment: one animated flow chart, from the trainer's
  * class assignment to the assessment records (user request, 2026-12-16; it replaces the two
- * step lists "Lesson Delivery Workflow" and "Assessment Workflow"). Change it with the process.
+ * step lists "Lesson Delivery Workflow" and "Assessment Workflow"). Since 2026-12-17 it follows the
+ * trainer's class routine: both attendances every session, quiz per topic, CF and TRAQOM, the
+ * assessment, ASR, the roster ticks before Competent. Change it with the process.
  */
 type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive';
 /** The No branch of a decision diamond: what happens instead, and whether staff are alerted (escalate). */
@@ -17,8 +19,15 @@ interface FlowNode {
 }
 export interface FlowPhase { id: string; title: string; hint: string; nodes: FlowNode[] }
 
+/** Lesson Delivery and Assessment, Certificate Subflow: a failed job is escalated, Cc the Operations team (user rule, 2026-12-17; SOP_STOPPED_TEAM_CC). */
+export const DELIVERY_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow shows Stopped', lines: [
+  'Workflow Stopped Alert to the admin, Cc the Operations team (Company Setting → Teams), once a day for the same cause',
+  'Sent while the workflow status check (sop_flow_status_check) is on in Scheduler',
+  'The job runs again on its next slot',
+] };
+
 const PHASES: FlowPhase[] = [
-  { id: 'delivery', title: 'Lesson delivery', hint: 'Class preparation to the last session', nodes: [
+  { id: 'prepare', title: 'Before the class', hint: 'Class preparation', nodes: [
     { id: 'd-assign', kind: 'start', who: 'Trainer', title: 'Trainer receives the class', lines: [
       'After accepting the trainer invitation, or being assigned by hand, the class is under My Classes',
       'The class card shows the course title, dates, class type (Physical / Virtual / Hybrid) and the Google Meet link',
@@ -27,59 +36,107 @@ const PHASES: FlowPhase[] = [
       'View Class opens the class page: Courseware Link, Lesson Plan, Learner Guide, Facilitator Guide, Trainer Slides and Assessment materials',
       'All resources are linked from Google Drive',
     ] },
-    { id: 'd-guide', kind: 'check', who: 'Trainer', title: 'Review the Lesson Delivery Guide', lines: [
+    { id: 'd-guide', kind: 'check', who: 'Trainer', title: 'Review the Lesson Delivery Guide and the Assessment Guide', lines: [
       'Learning objectives, teaching methodology, time per topic and facilitation tips',
+      'Assessment criteria, marking rubrics and submission requirements',
     ] },
-    { id: 'd-track', kind: 'step', who: 'Trainer', title: 'Track learning units and subtopics', lines: [
-      'Completed subtopics are bookmarked in the learning unit tracker',
-      'A multi-day course resumes from the right place',
-    ] },
-    { id: 'd-attendance', kind: 'step', who: 'Trainer', title: 'Take E-Attendance every session', lines: [
-      'Date, time and learner presence are recorded',
-      'The digital attendance record is linked to the SSG Digital Attendance ID',
-    ] },
-    { id: 'd-virtual', kind: 'check', who: 'Trainer', title: 'Virtual or Hybrid class: Google Meet', lines: [
-      'The Google Meet link is on the class page; trainer and learners join from the portal',
-    ] },
-    { id: 'd-complete', kind: 'step', who: 'TMS', title: 'Class completion', lines: [
-      'After the last session the class end date passes and the status moves to Completed',
-      'Training hours are tracked in the Training Hours page',
+    { id: 'a-setup', kind: 'step', who: 'Admin', title: 'Assessments set up and published for the class', lines: [
+      'The course developer sets up each assessment; Admin or the developer publishes them for the course run, so the trainer sees them',
     ] },
   ] },
-  { id: 'assessment', title: 'Assessment', hint: 'Set-up, grading and records', nodes: [
-    { id: 'a-setup', kind: 'step', who: 'Developer', title: 'Assessment set-up', lines: [
-      'Each course has its assessments: title, category (Written / Practical / Portfolio), method, passing criteria and rubric',
+  // Every session, the assessment session included (user request, 2026-12-17).
+  { id: 'delivery', title: 'Lesson delivery: every session', hint: 'Morning and afternoon, every day', nodes: [
+    { id: 'd-attendance', kind: 'step', who: 'Trainer', title: 'Ask learners to take both attendances', lines: [
+      'SSG e-attendance: the trainer shows the SSG QR on E-Attendance and every learner signs in with Singpass',
+      'Manual attendance: the trainer shows the Manual Attendance QR beside it',
+      'Virtual or Hybrid class: share the E-Attendance screen on Google Meet so online learners can scan',
     ] },
-    { id: 'a-publish', kind: 'step', who: 'Admin', title: 'Publish the assessments for the class', lines: [
-      'Admin or developer publishes them for the course run, which makes them visible to the assigned trainer',
+    { id: 'd-checkin', kind: 'step', who: 'Learner', title: 'Scan the QR, sign and check in', lines: [
+      'The class information is filled in automatically',
+      'First check-in: the learner enters name, email and contact number, which are saved on the phone',
+      'Later sessions: nothing to fill in again, only the digital signature and Check In',
     ] },
-    { id: 'a-guide', kind: 'check', who: 'Trainer', title: 'Review the Assessment Guide', lines: [
-      'Assessment criteria, marking rubrics, grading scales and submission requirements',
+    { id: 'd-trainer-checkin', kind: 'step', who: 'Trainer', title: 'Trainer checks in and signs', lines: [
+      'The trainer takes their own SSG e-attendance as Trainer',
+      'Trainer Check In on the Manual Attendance QR, signed on the phone',
     ] },
-    { id: 'a-conduct', kind: 'step', who: 'Learner', title: 'Conduct the assessment', lines: [
-      'Written assessment: learners submit through the portal',
-      'Practical assessment: the trainer evaluates in person and records the result',
+    { id: 'd-match', kind: 'decision', who: 'Trainer', title: 'E-attendance = manual attendance = SSG enrolment?', lines: [], no: {
+      escalate: true, title: 'Follow up before the session ends', lines: [
+        'Every learner must take the SSG e-attendance; the trainer asks each learner who has not',
+        'The number on SSG e-attendance must match the manual attendance and the SSG enrolment figure',
+        'Still not matching (a learner not on the SSG enrolment, or SSG e-attendance not working): the trainer tells the Operations team',
+      ] } },
+    { id: 'd-sync', kind: 'decision', who: 'TMS', title: 'SSG e-attendance copied to the TMS?', lines: [
+    ], no: { ...DELIVERY_JOB_FAILED, lines: [
+      'Every hour during the class, and at 6 PM, the TMS copies each session\'s SSG e-attendance and ticks the learner present',
+      ...DELIVERY_JOB_FAILED.lines,
+    ] } },
+    { id: 'd-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are merged', lines: [
+      'A check-in with a different email can create a second account for one learner',
+      'The TMS merges accounts of the same person in the class into one (Auto Merge on the grading roster; hourly job)',
     ] },
-    { id: 'a-grade', kind: 'step', who: 'Trainer', title: 'Grade the submissions', lines: [
-      'Assessment Grading lists every learner submission of the trainer\'s classes',
-      'Each one is marked Competent (C), Not Yet Competent (NYC) or Absent',
+    { id: 'd-quiz', kind: 'step', who: 'Trainer', title: 'Quiz at the end of each topic', lines: [
+      'The trainer asks learners to do the topic quiz from its QR code',
+      'The trainer shows the leaderboard to the class',
+      'Completed subtopics are marked in the learning unit tracker, so a multi-day course resumes from the right place',
     ] },
-    { id: 'a-record', kind: 'store', who: 'TMS', title: 'Results recorded', lines: [
-      'Grade, comments, graded date and grader are saved; trainer and admin both see them',
+  ] },
+  { id: 'assessment', title: 'Assessment', hint: 'The assessment session', nodes: [
+    { id: 'a-attendance', kind: 'step', who: 'Trainer', title: 'Take both attendances for the assessment', lines: [
+      'SSG e-attendance and manual attendance, as in every session; the trainer checks in and signs too',
     ] },
-    { id: 'a-drive', kind: 'store', who: 'Google Drive', title: 'Assessment records in Google Drive', lines: [
-      'A Drive folder per course run, organised by trainer, holds the assessment documentation',
+    { id: 'a-feedback', kind: 'step', who: 'Learner', title: 'Course Feedback and TRAQOM', lines: [
+      'Before the assessment the trainer asks every learner to do the Course Feedback (CF) and the TRAQOM survey (TQ)',
     ] },
-    { id: 'a-past', kind: 'end', who: 'Trainer', title: 'Past assessments and summary reports', lines: [
-      'The trainer reviews past results under Past Assessment',
-      'Admin sees all results in the class detail view and generates assessment summary reports',
+    { id: 'a-brief', kind: 'check', who: 'Trainer', title: 'Brief the learners on the assessment', lines: [
+      'Only 3 formats are accepted for the assessment paper: PDF, Word (DOCX) and Pages',
+      'Other files (JPG, MP3, MP4 …) can be uploaded as evidence, but the TMS ignores them: they are not signed and not counted',
     ] },
+    { id: 'a-conduct', kind: 'step', who: 'Learner', title: 'Do and submit the assessment', lines: [
+      'Learners submit the Written Assessment (WA) and the Practical Performance (PP) on the TMS',
+      'The files are saved in the learner\'s folder of the class on Google Drive',
+    ] },
+    { id: 'a-asr', kind: 'step', who: 'Learner', title: 'Sign the Assessment Summary Record', lines: [
+      'After submitting, the trainer asks each learner to sign the ASR',
+      'The trainer countersigns as assessor',
+    ] },
+    { id: 'a-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are merged for the assessment', lines: [
+      'Submissions, Course Feedback and the ASR of one learner end up on one account, so the ticks show on one row',
+    ] },
+  ] },
+  { id: 'grading', title: 'Assessment grading', hint: 'Trainer, on Assessment Grading', nodes: [
+    { id: 'a-ticks', kind: 'decision', who: 'Trainer', title: 'Every box ticked? WA, PP, CF, TQ, AS, ASR', lines: [], no: {
+      title: 'Do not grade Competent yet', lines: [
+        'WA / PP: the learner submits the missing paper',
+        'CF / TQ: the learner does the Course Feedback or TRAQOM',
+        'AS: the trainer signs the assessment papers as assessor',
+        'ASR: the learner signs and the trainer countersigns',
+      ] } },
+    { id: 'a-grade', kind: 'step', who: 'Trainer', title: 'Grade the learner Competent', lines: [
+      'Only when all the boxes are ticked; otherwise the learner stays Not Yet Competent',
+    ] },
+    { id: 'a-record', kind: 'store', who: 'Google Drive', title: 'Results and assessment records saved', lines: [
+      'The grade is saved on the TMS; trainer and admin both see it',
+      'Papers stay in the class folder under Assessment Records; signed ASRs in its Assessment Summary Records folder',
+      '7 PM on the last day: the signed ASRs are emailed to the trainer as one PDF',
+    ] },
+    { id: 'a-signature', kind: 'decision', who: 'TMS', title: 'Manual attendance signed by learner and trainer?', lines: [], no: {
+      title: 'Signature taken from the ASR', lines: [
+        'A present learner who forgot to sign: the TMS places their signature from the signed ASR on the attendance sheet',
+        'A session the trainer forgot to sign: the trainer\'s ASR signature is used',
+        'A check-in signature is never replaced',
+      ] } },
+    { id: 'a-sheet', kind: 'store', who: 'Google Drive', title: 'Signed attendance sheet', lines: [
+      'The attendance sheet on Google Drive is updated every hour; the trainer can download it from E-Attendance',
+    ] },
+    { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets and ASR email done?', lines: [], no: DELIVERY_JOB_FAILED },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
     { id: 'c-subflow', kind: 'end', who: 'TMS', title: 'Call the Certificate Subflow', opens: { id: 'certificate', label: 'Open the Certificate Subflow' }, lines: [
       'Every day at 6:30 PM: each learner graded Competent who met the attendance minimum gets the Certificate of Achievement',
       'One email per learner, To that learner alone, Cc the Operations team',
+      'If the certificate job fails: Workflow Stopped Alert to the admin, Cc the Operations team',
     ] },
   ] },
 ];
@@ -141,10 +198,10 @@ export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
       'Cc the template\'s Cc list and the Operations team (Company Setting → Teams)',
     ] },
     { id: 's-sent', kind: 'decision', who: 'TMS', title: 'Email sent?', lines: [], no: {
-      title: 'Error in the Auto Create Certificates Log', lines: [
-        'The certificate is kept; the job does not send this email again, and nobody is alerted',
+      escalate: true, title: 'Error in the Auto Create Certificates Log', lines: [
+        'One email that fails: the certificate is kept, the job does not send it again and no alert goes out',
         'Staff resend it from Certificate → Send Certificate',
-        'A job that fails altogether shows the workflow as Stopped',
+        'A job that fails altogether shows the workflow as Stopped: Workflow Stopped Alert to the admin, Cc the Operations team',
       ] } },
     { id: 's-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
       'In the email, and to view and download in the TMS',

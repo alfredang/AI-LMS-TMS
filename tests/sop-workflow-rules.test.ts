@@ -93,3 +93,17 @@ test('Certificate Subflow: called by Lesson Delivery, daily 6:30 PM, learner To 
   assert.match(page, /flowChart: 'certificate-subflow'/);
   assert.equal(SOP_EMAILS.certificate[0].note?.includes('Operations team'), true);
 });
+
+test('a Stopped alert of Lesson Delivery and the Certificate Subflow copies the Operations team', () => {
+  const { sopStoppedRecipients, SOP_STOPPED_TEAM_CC } = require('../lib/staffTeams/staffTeamRule');
+  const teams = { operations: [{ name: 'Ops', email: 'Ops@x.sg' }, { name: 'Admin', email: 'admin@x.sg' }] };
+  assert.deepEqual(SOP_STOPPED_TEAM_CC['lesson-delivery'], ['operations']);
+  assert.deepEqual(sopStoppedRecipients(['admin@x.sg', 'cc@x.sg'], 'lesson-delivery', teams), ['admin@x.sg', 'cc@x.sg', 'ops@x.sg']);
+  assert.deepEqual(sopStoppedRecipients([], 'certificate', teams), ['ops@x.sg', 'admin@x.sg']);
+  assert.deepEqual(sopStoppedRecipients(['admin@x.sg'], 'proforma-invoice', teams), ['admin@x.sg']);
+  const fs = require('fs');
+  assert.match(fs.readFileSync('lib/sop/sopFlowStatus.ts', 'utf8'), /sopStoppedRecipients\(base/);
+  const chart = fs.readFileSync('components/training-provider/TrainingDeliveryFlowChart.tsx', 'utf8');
+  assert.match(chart, /no: DELIVERY_JOB_FAILED/);
+  assert.match(chart, /Cc the Operations team \(Company Setting → Teams\), once a day/);
+});
