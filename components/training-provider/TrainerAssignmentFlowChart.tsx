@@ -224,7 +224,7 @@ const TrainerAssignmentFlowChart: React.FC<{
     return (
       <div className={grid}>
         <button type="button" onClick={() => (onOpenWorkflow ? open(back.id) : jump(id))}
-          className={`w-full max-w-md justify-self-center rounded-full border-2 px-4 py-2 text-left transition-all duration-500 ${
+          className={`w-full max-w-md justify-self-center rounded-xl border-2 px-4 py-2 text-left break-words transition-all duration-500 ${
             id === 'to' ? 'bg-success-bg' : 'bg-surface'} ${state === 'active' ? 'oe-flow-active border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
           <span className="block text-sm font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : id === 'from' ? '▶ ' : '✓ '}{title}</span>
           <span className="block text-xs text-on-surface-secondary">{line}</span>

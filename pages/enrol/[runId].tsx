@@ -3,7 +3,7 @@ import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { NATIONALITY_OPTIONS } from '../../lib/learner/nationality';
 import { validateEnrolmentDetails } from '../../lib/learner/enrolmentDetailRules';
-import { enrolmentFormName, IBF_DECLARATION, IBF_EMPLOYER_TYPES, IBF_STS_NOTE, validateIbfPersonal } from '../../lib/forms/ibfFormRule';
+import { enrolmentFormName, formRouteRedirect, IBF_DECLARATION, IBF_EMPLOYER_TYPES, IBF_STS_NOTE, validateIbfPersonal } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the class's SWDA Enrolment QR code (class page → SWDA Enrolment).
 // For an IBF class it is the IBF Personal Form: the same page plus an IBF-STS section
@@ -127,6 +127,9 @@ export default function EnrolmentRequestPage() {
         setCourse(j.course);
         setAvailable(!!j.available);
         setIbf(!!j.ibf);
+        // Each form has its own address: an IBF class's form lives at /ibf-enrol, a WSQ class's at /enrol.
+        const moveTo = formRouteRedirect(window.location.pathname, 'personal', !!j.ibf);
+        if (moveTo) router.replace(`${moveTo}${window.location.search}`);
         // Opened from a storefront order's email: start with the buyer's own name and email.
         if (j.prefill) {
           setForm(f => ({

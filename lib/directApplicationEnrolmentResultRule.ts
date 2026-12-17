@@ -1,0 +1,61 @@
+/**
+ * Every enrolment result goes to the Finance team to check (user rule, 2026-12-17: "Enrolment result
+ * must always sent to Finance to check, for Direct Application, Website Personal Registration, Website
+ * Company Registration"). For a Direct Application: when TPGateway enrols the learner (with the
+ * enrolment ID) or refuses (with the reason), template da_enrolment_result, To the Finance team while
+ * the template's To is empty, Cc the Operations team. Once per application and result.
+ * Pure: no database.
+ */
+
+export type DaEnrolmentOutcome =
+  | { kind: 'enrolled'; enrolmentId: string }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'details_needed'; reason: string };
+
+/** What a pipeline result says about the enrolment; null when TPGateway was not asked (or skipped). */
+export function daEnrolmentOutcome(result: { skipped?: boolean; enrolmentId?: string | null; failedStep?: string | null; error?: string | null }): DaEnrolmentOutcome | null {
+  if (result.skipped) return null;
+  const id = String(result.enrolmentId || '').trim();
+  if (id) return { kind: 'enrolled', enrolmentId: id };
+  if (result.failedStep === 'enrolment') return { kind: 'refused', reason: String(result.error || 'TPGateway did not accept the enrolment') };
+  if (result.failedStep === 'identity') return { kind: 'details_needed', reason: String(result.error || 'Learner details are missing') };
+  return null;
+}
+
+/** One email per application and result: an enrolment ID, or a refusal reason. */
+export function daEnrolmentResultKey(applicationId: string, outcome: DaEnrolmentOutcome): string {
+  const what = outcome.kind === 'enrolled' ? outcome.enrolmentId.toUpperCase() : outcome.reason.trim().toLowerCase().slice(0, 120);
+  return `da_enrolment_result:${applicationId}:${outcome.kind}:${what}`;
+}
+
+export function daEnrolmentSummary(outcome: DaEnrolmentOutcome): string {
+  if (outcome.kind === 'enrolled') return `enrolled (${outcome.enrolmentId})`;
+  if (outcome.kind === 'refused') return 'refused by TPGateway';
+  return 'not enrolled: learner details needed';
+}
+
+const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The {RESULT} block. */
+export function daEnrolmentResultHtml(outcome: DaEnrolmentOutcome): string {
+  if (outcome.kind === 'enrolled') {
+    return `<p style="padding:10px 12px;border-left:4px solid #047857;background:#ecfdf5;"><strong>Enrolled on TPGateway.</strong> Enrolment ID ${esc(outcome.enrolmentId)}.</p>`;
+  }
+  const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment.' : 'Not enrolled yet: the learner is asked for the missing details (Personal SWDA Form).';
+  return `<p style="padding:10px 12px;border-left:4px solid #b91c1c;background:#fef2f2;"><strong>${head}</strong><br>${esc(outcome.reason)}</p>`;
+}
+
+/**
+ * Report only what this run changed: a learner enrolled now (no real enrolment ID before), or a
+ * refusal that is new (not the same status and error as before). An application processed again
+ * with the same result is not emailed again, and old results are not emailed after a deploy.
+ */
+export function daEnrolmentResultIsNew(
+  before: { enrolmentId: string | null; status: string | null; error: string | null } | null,
+  result: { finalStatus?: string | null; error?: string | null },
+  outcome: DaEnrolmentOutcome,
+): boolean {
+  if (!before) return true;
+  if (outcome.kind === 'enrolled') return !String(before.enrolmentId || '').trim();
+  return !(String(before.status || '') === String(result.finalStatus || '') && String(before.error || '') === String(result.error || ''));
+}

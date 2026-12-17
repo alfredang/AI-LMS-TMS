@@ -41,7 +41,7 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'trainer-ranking-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes' | 'certificate-subflow';
+  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'trainer-ranking-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'enhanced-sfec' | 'training-delivery' | 'class-processes' | 'certificate-subflow';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
@@ -49,7 +49,7 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Admin
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'class-processes', 'support-ticketing', 'ssg-process-steps',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'enhanced-sfec', 'class-processes', 'support-ticketing', 'ssg-process-steps',
   // Training
   'lesson-delivery', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'certificate',
 ];
@@ -431,9 +431,9 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/external/wsq-submit-runs', description: 'Creates the course run on TPGateway from the website schedule when TPGateway has none (guarded: a failed SSG read is never "no run")' },
       { method: 'GET', url: '/api/public/order-form-qr', description: 'The QR code picture in the form email (Option 1); a live order token only' },
       { method: 'GET', url: '/api/public/storefront-link', description: 'The links and QR codes of the storefront\'s registration email, signed by the storefront (form, class change request, PayNow)' },
-      { method: 'GET', url: '/api/public/enrolment-request', description: 'Opens the Personal SWDA form at /enrol/<class>?order=<token>, filled in with the order\'s name and email' },
+      { method: 'GET', url: '/api/public/enrolment-request', description: 'Opens the Personal SWDA Form at /enrol/<class>?order=<token> (IBF course: the IBF Personal Form at /ibf-enrol/<class>), filled in with the order\'s name and email' },
       { method: 'POST', url: '/api/public/enrolment-request', description: 'The learner submits the Personal SWDA form; every entry is checked, saved in the TMS, then the learner is enrolled on TPGateway' },
-      { method: 'POST', url: '/api/public/company-enrolment', description: 'The company submits the Company SWDA form at /company-enrol/<token>: company, UEN, learners and supporting documents (checked, saved to Google Drive)' },
+      { method: 'POST', url: '/api/public/company-enrolment', description: 'The company submits the Company SWDA Form at /company-enrol/<token> (IBF course: the IBF Company Form at /ibf-company-enrol/<token>): company, UEN, learners, supporting documents and whether it will use the Enhanced SFEC' },
       { method: 'POST', url: '/api/admin/supporting-documents-zip', description: 'The review page /supporting-documents/<id>: download the form and every document as one ZIP, and Enrol all learners (Admin, Training Provider, Developer)' },
       { method: 'POST', url: '/api/admin/ca-verify-and-send', description: 'Check Supporting Document: a verified learner from the company form is enrolled on TPGateway' },
       { method: 'POST', url: '/api/external/order-review-alert', description: 'Needs Attention Alert, the escalation email to the Operations team (x-api-key; dryRun default true, previewTo)' },
@@ -506,17 +506,18 @@ const WORKFLOWS: Workflow[] = [
     title: 'Website Registration - Company Subflow',
     icon: '🏢',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'The company-sponsored part of Website Course Registration: Company SWDA form emailed (QR code or link) → company submits the learners and supporting documents → documents checked and saved to Google Drive → all supporting documents received: auto-enrol on TPGateway at once (otherwise staff verify and click Enrol all learners) → enrolment result to Finance to check → QuickBooks invoices (company net fee, SWDA grant per learner, Enhanced SFEC when claimed) → invoice emailed to the company, with an escalation at every decision point.',
+    description: 'The company-sponsored part of Website Course Registration: Company SWDA Form or IBF Company Form emailed (QR code or link) → company submits the learners, the supporting documents and whether it will use the Enhanced SFEC → documents checked and saved to Google Drive (WSQ or IBF Supporting Document) → all supporting documents received: auto-enrol on TPGateway at once (otherwise staff verify and click Enrol all learners) → enrolment result to Finance to check → company found or created in QuickBooks → QuickBooks invoices (company net fee, SWDA grant per learner) → invoice emailed to the company (with Enhanced SFEC: after the claim, by the Enhanced SFEC Subflow), with an escalation at every decision point.',
     flowChart: 'storefront-order-company',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="company", which is the source of truth.
     steps: [
       { title: 'Company SWDA form emailed', detail: '', type: 'email' },
       { title: 'Company submits learners and documents', detail: '', type: 'action' },
+      { title: 'Enhanced SFEC: Yes → how-to-claim email (Enhanced SFEC Subflow)', detail: '', type: 'email' },
       { title: 'Documents checked and saved to Google Drive', detail: '', type: 'storage' },
       { title: 'All documents received: auto-enrol on TPGateway', detail: '', type: 'action' },
       { title: 'Enrolment result emailed to Finance to check', detail: '', type: 'email' },
-      { title: 'QuickBooks invoices made; invoice emailed to the company', detail: '', type: 'email' },
+      { title: 'Company found or created in QuickBooks; invoices made; invoice emailed to the company', detail: '', type: 'email' },
     ],
     endpoints: [
       { method: 'GET', url: '/api/public/order-form-qr', description: 'The QR code picture in the form email (Option 1); a live order token only' },
@@ -531,7 +532,8 @@ const WORKFLOWS: Workflow[] = [
       { method: 'PUT', url: '/api/training-provider/order-enrolment-settings', description: 'Templates, To and Cc lists, switches, Drive folder; Retry on a stopped order' },
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Enrols each verified learner; its answer is the enrolment ID, or the reason it refused (escalation E4)' },
       { method: 'POST', url: '/tpg/grants/search', service: 'SSG TPGateway', description: 'Reads each learner\'s grant for the invoices' },
-      { method: 'POST', url: 'files.create, folders', service: 'Google Drive', description: 'Saves the supporting documents in WSQ Supporting Document / <date> - <company name>' },
+      { method: 'POST', url: 'files.create, folders', service: 'Google Drive', description: 'Saves the supporting documents in WSQ Supporting Document (IBF course: IBF Supporting Document) / <date> - <company name>' },
+      { method: 'POST', url: 'Customer query, customer create', service: 'QuickBooks', description: 'Finds the company by its UEN, then its name; a new company is created with its contact, email, phone and ACRA address' },
       { method: 'POST', url: 'Invoice create, invoice send', service: 'QuickBooks', description: 'The company invoice at the net fee, the SWDA grant invoices and the Enhanced SFEC invoice; the company invoice is emailed by QuickBooks' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The form email, the form data to staff, the enrolment result and the Needs Attention Alert' },
     ],
@@ -545,6 +547,39 @@ const WORKFLOWS: Workflow[] = [
       { name: 'order_intake_email_template', description: 'The emails of the subflow with their To and Cc lists' },
       { name: 'staff_team_member', description: 'The Finance and Operations teams the emails go to' },
       { name: 'da_escalation_log', description: 'Which Needs Attention Alerts were sent on which day' },
+    ],
+  },
+  {
+    id: 'enhanced-sfec',
+    category: 'admin',
+    title: 'Enhanced SFEC Subflow',
+    icon: '💳',
+    color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
+    description: 'Called by the Company Subflow when the company answers Yes to Enhanced SFEC on its form: how-to-claim email in four steps (unlock, submit the claim, the training provider requests the payment, the claim ID) → the company invoice email waits → Finance enters the claim ID on Finance → Claim Management → Enhanced SFEC Claim → Enhanced SFEC invoice made and deducted from the company invoice (net fee after the grant and the SFEC; SFEC never pays the GST) → SFEC invoice emailed to Finance and the net-fee invoice to the company, once.',
+    flowChart: 'enhanced-sfec',
+    updated: '17 Dec 2026',
+    // Summary only: the detail page draws OrderEnrolmentFlowChart variant="sfec", which is the source of truth.
+    steps: [
+      { title: 'How to claim Enhanced SFEC emailed to the company', detail: '', type: 'email' },
+      { title: 'Company unlocks, submits the claim; training provider requests the payment', detail: '', type: 'action' },
+      { title: 'Finance enters the claim ID in the TMS', detail: '', type: 'action' },
+      { title: 'Enhanced SFEC invoice made; company invoice at the net fee', detail: '', type: 'action' },
+      { title: 'SFEC invoice to Finance; net-fee invoice to the company', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/public/company-enrolment', description: 'The company form with its Enhanced SFEC answer; Yes sends the how-to-claim email' },
+      { method: 'GET', url: '/api/finance/sfec-claims', description: 'The recorded Enhanced SFEC claims (Finance → Claim Management → Enhanced SFEC Claim)' },
+      { method: 'POST', url: '/api/finance/sfec-claims', description: 'Records a claim; { action: \'invoice\', dryRun } previews, then makes the SFEC invoice, the deduction and the two emails' },
+      { method: 'POST', url: 'Invoice create, invoice update, invoice PDF', service: 'QuickBooks', description: 'The Enhanced SFEC invoice (billed to SWDA, numbered by the claim ID) and the negative Out of Scope line on the company invoice' },
+      { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The how-to-claim email, the SFEC invoice to Finance and the net-fee invoice to the company' },
+    ],
+    dbTables: [
+      { name: 'order_intake_company_submission', description: 'The company form: plans_sfec (the answer) and sfec_guide_sent_at (when the how-to-claim email went)' },
+      { name: 'sfec_claim', description: 'The claim Finance recorded: claim ID, company, amount, SFEC invoice, when each email went' },
+      { name: 'sfec_claim_trainee', description: 'Each learner of the claim, by enrolment ID, with their amount' },
+      { name: 'company_application', description: 'The learner: claim ID and amount (SFC / SFEC Claims), company invoice and when it was emailed' },
+      { name: 'order_intake_email_template', description: 'The three emails with their To and Cc lists' },
+      { name: 'staff_team_member', description: 'The Finance team the emails go to' },
     ],
   },
   {
@@ -1102,10 +1137,10 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
 
       {/* Steps */}
       {(ownAlerts || sopTab === 'flow') && (<>
-      {workflow.flowChart === 'storefront-order' || workflow.flowChart === 'storefront-order-personal' || workflow.flowChart === 'storefront-order-company' ? (
+      {workflow.flowChart === 'storefront-order' || workflow.flowChart === 'storefront-order-personal' || workflow.flowChart === 'storefront-order-company' || workflow.flowChart === 'enhanced-sfec' ? (
         <div>
           <OrderEnrolmentFlowChart
-            variant={workflow.flowChart === 'storefront-order-personal' ? 'self' : workflow.flowChart === 'storefront-order-company' ? 'company' : 'main'}
+            variant={workflow.flowChart === 'storefront-order-personal' ? 'self' : workflow.flowChart === 'storefront-order-company' ? 'company' : workflow.flowChart === 'enhanced-sfec' ? 'sfec' : 'main'}
             onOpenWorkflow={(id) => setSelectedWorkflow(id)}
             lead={sopTabs} trail={sopTrail} />
         </div>

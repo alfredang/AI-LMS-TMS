@@ -33,6 +33,8 @@ import {
 } from '../forms/swdaFieldRules';
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
 import { orderEscalationLabel } from './orderEscalationRule';
+import { formRoute } from '../forms/ibfFormRule';
+import { parsePlansSfec } from '../finance/sfecApplyGuideRule';
 
 /**
  * No scheduled job (user rule, 2026-12-17: "instead of scheduling to check, auto trigger from
@@ -158,9 +160,38 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
   };
 }
 
+/**
+ * When the order's class is settled in the TMS: the learner on the class (so it shows on the Admin
+ * Calendar), its Google Calendar event and the trainer invitation (user rule, 2026-12-17: "The class in
+ * TMS should be settled after the enrollment in case there is problem on the enrollment"). Only once a
+ * learner of the order is enrolled on TPGateway; the course run itself is found or created first,
+ * because TPGateway enrols on a course run. A historical calendar-only order has no enrolment step.
+ */
+export function settleClassNow(order: { calendarOnly: boolean; enrolledLearners: number }): boolean {
+  return order.calendarOnly || order.enrolledLearners > 0;
+}
+
+/**
+ * A company invoice group QuickBooks could not make (generateInvoicesForApplications' errors) puts the
+ * website order of its learners at Needs attention, escalation E5 "Invoices made?" (user request,
+ * 2026-12-17: the system works as the Company Subflow chart draws it). A group held back only because
+ * a learner is not SSG-enrolled yet is waiting, not failing. The reason starts "QuickBooks invoice",
+ * which orderEscalationKind maps to E5.
+ */
+export function companyInvoiceReviewReason(err: { error?: string | null; employerOrgName?: string | null; isNotEnrolled?: boolean }): string | null {
+  const error = String(err.error || '').trim();
+  if (err.isNotEnrolled || !error) return null;
+  return `QuickBooks invoice for ${String(err.employerOrgName || '').trim() || 'the company'} not made: ${error}`.slice(0, 500);
+}
+
 // ── Supporting documents on Google Drive ──────────────────────────────────────────────────
 
 export const SUPPORTING_DOCS_FOLDER_NAME = 'WSQ Supporting Document';
+/** An IBF class's documents go to their own folder beside it (user request, 2026-12-17). */
+export const IBF_SUPPORTING_DOCS_FOLDER_NAME = 'IBF Supporting Document';
+export function supportingDocsFolderNameFor(ibf: boolean): string {
+  return ibf ? IBF_SUPPORTING_DOCS_FOLDER_NAME : SUPPORTING_DOCS_FOLDER_NAME;
+}
 export const SUPPORTING_DOC_MAX_FILES = 30;
 export const SUPPORTING_DOC_MAX_BYTES = 15 * 1024 * 1024;
 /** A staff email carries the documents only while they fit in one message. */
@@ -275,6 +306,8 @@ export interface CompanySubmissionInput {
   /** The supporting documents show every learner is employed by the company (user rule, 2026-12-17). */
   declarationDocuments: boolean;
   consentMarketing: boolean;
+  /** "Will the company use the Enhanced SFEC for this course?" (lib/finance/sfecApplyGuideRule.ts); null = not answered. */
+  plansSfec: boolean | null;
   learners: CompanyLearnerInput[];
 }
 
@@ -321,6 +354,7 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
     declarationTrue: yes(body?.declarationTrue),
     declarationDocuments: yes(body?.declarationDocuments),
     consentMarketing: yes(body?.consentMarketing),
+    plansSfec: parsePlansSfec(body?.plansSfec),
     learners: [],
   };
   if (!companyNameValid(data.companyName)) errors.companyName = 'Enter the company name';
@@ -332,6 +366,7 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
   if (!data.consentTerms) errors.consentTerms = 'Consent is needed to apply for the training grant';
   if (!data.declarationTrue) errors.declarationTrue = 'Please confirm the declaration';
   if (!data.declarationDocuments) errors.declarationDocuments = 'Please confirm the supporting documents cover every learner';
+  if (data.plansSfec === null) errors.plansSfec = 'Choose Yes or No';
 
   const rows: any[] = Array.isArray(body?.learners) ? body.learners : [];
   if (rows.length === 0) errors.learners = 'Add at least one learner';
@@ -383,7 +418,8 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_form_request' | 'ibf_company_form_request' | 'staff_form_data' | 'order_enrolment_result' | 'order_review_alert'
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
-  | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance';
+  | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -392,10 +428,11 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
   order_invoice_learner: 'order', order_invoice_finance: 'order',
+  da_enrolment_result: 'da', ca_sfec_apply_guide: 'order',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -416,6 +453,8 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ca_sfec_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   order_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
   order_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  da_enrolment_result: { name: 'RESULT', why: 'or the email does not say whether TPGateway enrolled the learner' },
+  ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
 };
 
 export interface OrderEmailTemplate {
@@ -517,6 +556,16 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
   },
+  da_enrolment_result: {
+    title: 'Enrolment result to Finance (Direct Application)',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams. The Operations team is always copied',
+    when: 'Every time TPGateway answers a Direct Application\'s enrolment: enrolled (with the enrolment ID) or refused (with the reason); once per application and result',
+  },
+  ca_sfec_apply_guide: {
+    title: 'Enhanced SFEC: how to claim, to the company',
+    sentTo: 'The company contact on the Company SWDA / IBF Company Form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'When the company answers Yes to "Will the company use the Enhanced SFEC?" on its form: once per form',
+  },
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
@@ -538,6 +587,8 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   order_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ORDER_NUMBER', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  da_enrolment_result: ['SUMMARY', 'RESULT', 'LEARNER_NAME', 'APPLICATION_ID', 'ENROLMENT_ID', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SITE_LINK', 'COMPANY_NAME'],
+  ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
 };
 
 /**
@@ -586,10 +637,10 @@ export function orderFormQrUrl(site: string, token: string, kind: OrderFormKind)
   return `${site.replace(/\/+$/, '')}/api/public/order-form-qr?t=${encodeURIComponent(token)}&k=${kind}`;
 }
 /** The form a token opens: the Company SWDA form, or the Personal SWDA form of the order's class. */
-export function orderFormLink(site: string, token: string, kind: OrderFormKind, runUuid: string | null): string | null {
+export function orderFormLink(site: string, token: string, kind: OrderFormKind, runUuid: string | null, ibf = false): string | null {
   const base = site.replace(/\/+$/, '');
-  if (kind === 'company') return `${base}/company-enrol/${token}`;
-  return runUuid ? `${base}/enrol/${runUuid}?order=${encodeURIComponent(token)}` : null;
+  if (kind === 'company') return `${base}${formRoute('company', ibf)}/${token}`;
+  return runUuid ? `${base}${formRoute('personal', ibf)}/${runUuid}?order=${encodeURIComponent(token)}` : null;
 }
 
 /** Shipped wording. Company name, phone and email come from Company Settings through the variables. */
@@ -867,6 +918,36 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Website order:</strong> {ORDER_NUMBER}<br><strong>SSG enrolment ID:</strong> {ENROLMENT_ID}<br><strong>Learner invoice:</strong> {LEARNER_INVOICE_NUMBER}, net fee {NET_FEE}, emailed to the learner<br><strong>Learner payment:</strong> {PAYMENT_NOTE}</p>',
       '{ITEMS}',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once per invoice, when a website order learner has their SSG enrolment ID, grant ID and, when they use SkillsFuture Credit, the claim ID.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  da_enrolment_result: {
+    subject: 'Direct Application enrolment result: {SUMMARY} ({LEARNER_NAME}, {COURSE_RUN_ID})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>TPGateway has answered the enrolment of a Direct Application: <strong>{SUMMARY}</strong>.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Application ID:</strong> {APPLICATION_ID}<br><strong>Enrolment ID:</strong> {ENROLMENT_ID}</p>',
+      '{RESULT}',
+      '<p>Please check the enrolment against the application and the invoices. A refused enrolment is also escalated to the admin.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS every time TPGateway enrols or refuses a Direct Application, once per result. {SITE_LINK}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ca_sfec_apply_guide: {
+    subject: 'Enhanced SFEC: how to claim for {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {CONTACT_NAME},</p>',
+      '<p>Thank you for registering {LEARNER_NAMES} for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}. You told us {EMPLOYER_NAME} will use the <strong>Enhanced SkillsFuture Enterprise Credit (SFEC)</strong> for it. These are the four steps:</p>',
+      '{SFEC_STEPS}',
+      '<p>Once we have the claim ID, we send you the invoice at the net fee: the course fee less the SkillsFuture grant and the Enhanced SFEC, with GST (the SFEC does not pay the GST).</p>',
+      '<p>Questions? Reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
       '</div>',
     ].join('\n'),
     to: '',

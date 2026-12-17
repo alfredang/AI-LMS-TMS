@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'crypto';
+import { formRoute } from '../forms/ibfFormRule';
 
 /**
  * Links the storefront puts in its course registration email (user rule, 2026-12-17: the
@@ -70,12 +71,14 @@ export type OrderFormDestination =
 
 export function orderFormDestination(order: {
   state: string; sponsorship: string; formKind: string | null; token: string; courseRunUuid: string | null; cancelled: boolean;
+  /** The class is an IBF course: the IBF Personal / IBF Company form address. */
+  ibf?: boolean;
 } | null): OrderFormDestination {
   if (!order) return { kind: 'wait', reason: 'not_received' };
   if (order.cancelled || order.state === 'cancelled') return { kind: 'closed', reason: 'cancelled' };
   if (order.state === 'skipped') return { kind: 'closed', reason: 'not_funded' };
   const company = order.formKind ? order.formKind === 'company' : order.sponsorship === 'company';
-  if (company) return { kind: 'form', url: `/company-enrol/${order.token}` };
+  if (company) return { kind: 'form', url: `${formRoute('company', !!order.ibf)}/${order.token}` };
   if (!order.courseRunUuid) return { kind: 'wait', reason: 'class_pending' };
-  return { kind: 'form', url: `/enrol/${order.courseRunUuid}?order=${encodeURIComponent(order.token)}` };
+  return { kind: 'form', url: `${formRoute('personal', !!order.ibf)}/${order.courseRunUuid}?order=${encodeURIComponent(order.token)}` };
 }

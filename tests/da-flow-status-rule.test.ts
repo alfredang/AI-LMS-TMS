@@ -57,7 +57,7 @@ test('payment: TPGateway wording to paid / pending / unknown', () => {
 
 test('every Direct Application email is a template with its required variable', () => {
   const da = Object.entries(ORDER_EMAIL_GROUP).filter(([, g]) => g === 'da').map(([k]) => k);
-  assert.deepEqual(da.sort(), ['da_cancellation_finance', 'da_escalation_alert', 'da_flow_stopped', 'da_invoice_finance', 'da_invoice_learner', 'da_swda_form_request']);
+  assert.deepEqual(da.sort(), ['da_cancellation_finance', 'da_enrolment_result', 'da_escalation_alert', 'da_flow_stopped', 'da_invoice_finance', 'da_invoice_learner', 'da_swda_form_request']);
   for (const key of da as (keyof typeof DEFAULT_ORDER_EMAIL_TEMPLATES)[]) {
     const required = ORDER_EMAIL_REQUIRED_VARIABLE[key]!;
     assert.ok(DEFAULT_ORDER_EMAIL_TEMPLATES[key].body.includes(`{${required.name}}`), key);

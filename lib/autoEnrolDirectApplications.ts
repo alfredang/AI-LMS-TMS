@@ -16,6 +16,8 @@
  */
 
 import crypto from 'crypto';
+import { reportDaEnrolmentResult } from './directApplicationEnrolmentResult';
+import { daEnrolmentOutcome, daEnrolmentResultIsNew } from './directApplicationEnrolmentResultRule';
 import pool from './db';
 import { realApplicationId } from './daApplicationId';
 import { getSSGCredentialsService } from './ssg/services/credentials-service';
@@ -1789,10 +1791,20 @@ export async function processDirectApplication(
             finalStatus: 'enroled' as const, enrolmentId: existing.rows[0].enrolment_id, failedStep: 'already_enrolled' };
         }
       }
+      const before = (await pool.query(
+        `SELECT enrolment_id, auto_enrol_status::text AS status, auto_enrol_error AS error FROM da_application WHERE id = $1`, [appId],
+      ).catch(() => ({ rows: [] as any[] }))).rows[0] ?? null;
       const result = await processDirectApplicationUnlocked(appId, sharedCtx, options);
       // Every exit path must persist its real final status, not leave 'pending'.
       if (result.failedStep !== 'load') {
         await updateRow(appId, { auto_enrol_status: result.finalStatus });
+      }
+      // Every enrolment result goes to Finance to check (user rule, 2026-12-17), once, when this run changed it.
+      const outcome = daEnrolmentOutcome(result);
+      if (outcome && daEnrolmentResultIsNew(
+        before && { enrolmentId: isRealSsgEnrolmentId(before.enrolment_id) ? before.enrolment_id : null, status: before.status, error: before.error },
+        result, outcome)) {
+        await reportDaEnrolmentResult(appId, result);
       }
       return result;
     } catch (error) {

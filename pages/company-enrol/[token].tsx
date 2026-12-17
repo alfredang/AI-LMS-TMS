@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
-import { enrolmentFormName, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
+import { enrolmentFormName, formRouteRedirect, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
 // (lib/orderIntake). It replaces the Employer-Sponsored Excel template: the company fills in
@@ -18,6 +18,8 @@ interface Company {
   consentTerms: boolean; declarationTrue: boolean; declarationDocuments: boolean; consentMarketing: boolean;
   /** IBF class only: the IBF-STS section of the IBF Company Form. */
   ibfCompanyType: string; ibfDeclaration: boolean;
+  /** Will the company use the Enhanced SFEC for this course? (lib/finance/sfecApplyGuideRule.ts) */
+  plansSfec: '' | 'yes' | 'no';
 }
 interface Info {
   /** An IBF class: the page is the IBF Company Form. */
@@ -34,7 +36,7 @@ const newLearner = (): Learner => ({
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
   consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
-  ibfCompanyType: '', ibfDeclaration: false,
+  ibfCompanyType: '', ibfDeclaration: false, plansSfec: '',
 };
 
 const fmtDay = (ymd: string | null) => {
@@ -73,6 +75,9 @@ export default function CompanyEnrolmentPage() {
       .then((j) => {
         if (!j.success) { setLoadError(j.error || 'This form link is not valid.'); return; }
         setInfo(j);
+        // Each form has its own address: an IBF class's company form lives at /ibf-company-enrol.
+        const moveTo = formRouteRedirect(window.location.pathname, 'company', !!j.ibf);
+        if (moveTo) router.replace(`${moveTo}${window.location.search}`);
         setCompany((c) => ({ ...c, ...Object.fromEntries(Object.entries(j.prefill || {}).filter(([, v]) => v)) }));
         setLearners((rows) => (rows.length === 1 && !rows[0].fullName && j.order.seats > 1
           ? Array.from({ length: Math.min(j.order.seats, j.options.maxLearners) }, newLearner) : rows));
@@ -312,6 +317,26 @@ export default function CompanyEnrolmentPage() {
             </div>
           </section>
         )}
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-on-surface">Enhanced SkillsFuture Enterprise Credit (SFEC)</h2>
+          <p className="text-sm text-on-surface-secondary">
+            An eligible employer can pay part of the fee left after the SkillsFuture grant with its Enhanced SFEC (not the GST).
+            Answer Yes and we email you how to claim it in four steps; your invoice then comes at the net fee once the claim ID is in.
+          </p>
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium text-on-surface">Will the company use the Enhanced SFEC for this course? <span className="text-danger">*</span></legend>
+            <div className="flex flex-wrap gap-3">
+              {([['yes', 'Yes, we will claim the Enhanced SFEC'], ['no', 'No']] as const).map(([value, label]) => (
+                <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm text-on-surface ${company.plansSfec === value ? 'border-primary bg-surface-elevated' : 'border-strong'}`}>
+                  <input type="radio" name="plansSfec" value={value} checked={company.plansSfec === value} onChange={() => setC('plansSfec', value)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            {errors.plansSfec && <p className="mt-1 text-xs text-danger">{errors.plansSfec}</p>}
+          </fieldset>
+        </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-on-surface">4. Declaration</h2>

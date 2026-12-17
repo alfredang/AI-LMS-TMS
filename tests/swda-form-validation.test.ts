@@ -66,7 +66,7 @@ test('the Personal SWDA form checks every entry', () => {
 test('the Company SWDA form needs both declarations and checks each learner', () => {
   const company = {
     companyName: 'Acme Pte Ltd', uen: '201200696W', contactName: 'Jane Lim', contactDesignation: 'HR', contactPhone: '61234567',
-    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true,
+    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, plansSfec: 'yes',
   };
   const learner = {
     fullName: 'Tan Mei Ling', identityType: 'NRIC', idType: 'Singapore Pink Identification Card', nric: 'S1234567D', dateOfBirth: '01-02-1990',

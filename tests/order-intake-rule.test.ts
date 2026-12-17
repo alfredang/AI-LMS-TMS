@@ -65,7 +65,7 @@ const learner = {
 };
 const company = {
   companyName: 'Acme Pte Ltd', uen: '201200696w', contactName: 'Jane Lim', contactDesignation: 'HR', contactPhone: '6123 4567',
-  contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, consentMarketing: false,
+  contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, consentMarketing: false, plansSfec: 'no',
 };
 
 test('the company form takes many learners and cleans what was typed', () => {

@@ -2,7 +2,8 @@ import { sendViaGmailOAuth, type GmailAttachment } from '../gmailOauthSend';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { loadOrderEmailTemplates } from './orderIntakeSettings';
 import { loadStaffTeams, type StaffTeams } from '../staffTeams/staffTeams';
-import { formDataRecipients } from '../staffTeams/staffTeamRule';
+import { ccWithTeams, formDataRecipients } from '../staffTeams/staffTeamRule';
+import { sfecApplyStepsHtml } from '../finance/sfecApplyGuideRule';
 import type { FormRequestKey } from '../forms/ibfFormRule';
 import {
   courseDatesLabel, downloadAllLinkHtml, escapeHtml, formQrHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink, withFormQrFirst,
@@ -125,5 +126,33 @@ export async function sendStaffFormEmail(
   const html = files.length && !attach.length
     ? `${mail.html}<p><em>The documents are too large to attach. Open them from the Drive folder above.</em></p>` : mail.html;
   const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html, attachments: attach });
+  return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
+}
+
+/**
+ * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide, user request 2026-12-17): To the
+ * company contact, Cc the template's Cc and the Finance team. Sent when the company answers Yes to the
+ * Enhanced SFEC question on its form.
+ */
+export async function sendSfecApplyGuideEmail(
+  ctx: OrderEmailContext,
+  input: { contactName: string; contactEmail: string; employerName: string; learnerNames: string[] },
+  options: { dryRun: boolean },
+): Promise<OrderEmailResult> {
+  const template = (await loadOrderEmailTemplates()).ca_sfec_apply_guide;
+  const vars = await baseVars(ctx);
+  const names = input.learnerNames.filter(Boolean);
+  const mail = renderOrderEmail(template, {
+    ...vars, CONTACT_NAME: input.contactName || 'Sir/Madam', EMPLOYER_NAME: input.employerName || 'your company',
+    LEARNER_NAMES: names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] || 'your learners'),
+    SFEC_STEPS: sfecApplyStepsHtml(vars.COMPANY_NAME || ''),
+  });
+  const to = splitAddresses(input.contactEmail).valid;
+  const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
+  const cc = ccWithTeams('ca_sfec_apply_guide', splitAddresses(template.cc).valid, teams, to);
+  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject };
+  if (options.dryRun) return result;
+  if (!to.length) return { ...result, status: 'skipped', detail: 'The form has no valid contact email' };
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html });
   return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
 }

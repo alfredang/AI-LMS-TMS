@@ -1177,6 +1177,9 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
     }
     if (summary.failed > 0) {
       console.warn('[bulkProcessCompanyApplications] invoice failures:', summary.errors);
+      // A website order's learners: Needs attention, escalation E5 (Company Subflow → Invoices made? → No).
+      const { escalateCompanyInvoiceFailures } = await import('./orderIntake/orderIntake');
+      await escalateCompanyInvoiceFailures(uniqueIds, summary.errors);
     }
   } catch (err) {
     console.error('[bulkProcessCompanyApplications] invoice generation crashed (non-fatal):', err);
@@ -1190,7 +1193,7 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
   try {
     const { sendCompanyApplicationInvoiceEmails } =
       await import('./quickbooks/sendCompanyApplicationInvoiceEmails');
-    const emailSummary = await sendCompanyApplicationInvoiceEmails(uniqueIds);
+    const emailSummary = await sendCompanyApplicationInvoiceEmails(uniqueIds, { holdPendingSfec: true });
     if (emailSummary.toggleDisabled) {
       console.log('[bulkProcessCompanyApplications] invoice email auto-send skipped — master switch OFF (held in test mode)');
     } else {

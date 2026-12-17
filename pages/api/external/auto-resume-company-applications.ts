@@ -8,6 +8,7 @@ import {
 } from '../../../lib/autoEnrolCompanyApplications';
 import { generateInvoicesForApplications } from '../../../lib/quickbooks/createCompanyApplicationInvoice';
 import { sendCompanyApplicationInvoiceEmails } from '../../../lib/quickbooks/sendCompanyApplicationInvoiceEmails';
+import { escalateCompanyInvoiceFailures } from '../../../lib/orderIntake/orderIntake';
 
 export const config = {
   maxDuration: 300,
@@ -215,6 +216,8 @@ export async function runAutomation(limit = DEFAULT_LIMIT): Promise<ResumeResult
           skippedAwaitingGrants: summary.skippedAwaitingGrants,
           failed: summary.failed,
         };
+        // A website order's learners: Needs attention, escalation E5 (Company Subflow → Invoices made? → No).
+        if (summary.failed > 0) await escalateCompanyInvoiceFailures(invoiceIds, summary.errors);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.error('[ca-resume] Invoice sweep crashed:', err);
@@ -223,7 +226,7 @@ export async function runAutomation(limit = DEFAULT_LIMIT): Promise<ResumeResult
 
       let email: ResumeResult['email'] = null;
       try {
-        const emailSummary = await sendCompanyApplicationInvoiceEmails(ids);
+        const emailSummary = await sendCompanyApplicationInvoiceEmails(ids, { holdPendingSfec: true });
         email = {
           sent: emailSummary.sent,
           skippedAlreadySent: emailSummary.skippedAlreadySent,

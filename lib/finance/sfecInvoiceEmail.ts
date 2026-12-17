@@ -43,6 +43,12 @@ async function claimSend(claimId: string, column: 'finance_emailed_at' | 'compan
 }
 const releaseSend = (claimId: string, column: 'finance_emailed_at' | 'company_emailed_at') =>
   pool.query(`UPDATE sfec_claim SET ${column} = NULL WHERE claim_id = $1`, [claimId]).catch(() => undefined);
+/** The claim's company applications count their invoice as emailed (sendCompanyApplicationInvoiceEmails then skips them). */
+const markCompanyInvoiceEmailed = (enrolmentIds: string[], to: string) =>
+  pool.query(
+    `UPDATE public.company_application SET invoice_sent_at = NOW(), invoice_sent_to = $2, updated_at = NOW()
+      WHERE upper(trim(COALESCE(enrolment_id, ''))) = ANY($1::text[]) AND invoice_sent_at IS NULL AND ca_cancelled_at IS NULL`,
+    [enrolmentIds.map((e) => String(e || '').trim().toUpperCase()).filter(Boolean), to]).catch(() => undefined);
 
 export async function sendSfecInvoiceEmails(claim: StoredSfecClaim, invoice: InvoiceFacts, opts: { dryRun?: boolean } = {}): Promise<SfecEmailResult[]> {
   const dryRun = opts.dryRun === true;
@@ -136,6 +142,9 @@ export async function sendSfecInvoiceEmails(claim: StoredSfecClaim, invoice: Inv
             attachments: [{ filename: caInvoicePdfFileName(main.docNumber), content: pdf, contentType: 'application/pdf' }],
           });
           if (!sent.ok && !sent.uncertain) await releaseSend(claim.claimId, 'company_emailed_at');
+          // This email is the company's invoice email: the invoice email that waited for the claim
+          // (holdInvoiceForSfec) must not go out after it as a second copy.
+          if (sent.ok || sent.uncertain) await markCompanyInvoiceEmailed(trainees.map((t) => t.enrolmentId), to);
           out.push(sent.ok ? { ...item, result: 'sent' } : { ...item, result: 'failed', detail: sent.error || 'Gmail send failed' });
         }
       }

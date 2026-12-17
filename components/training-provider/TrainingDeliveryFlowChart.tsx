@@ -417,7 +417,7 @@ const TrainingDeliveryFlowChart: React.FC<{
                       {i > 0 && <Connector lit={state !== 'idle'} label={phase.nodes[i - 1].kind === 'decision' ? 'Yes' : undefined} />}
                       <button type="button" onClick={() => { setActive(at); setPlaying(false); if (node.opens) onOpenWorkflow?.(node.opens.id); }} aria-label={node.title}
                         aria-current={state === 'active' ? 'step' : undefined} className="block w-full text-left focus:outline-none">
-                        {node.kind === 'decision' ? <DecisionNode node={node} state={state} /> : <div className={`border-2 bg-surface px-4 py-3 transition-all duration-500 ${node.kind === 'start' || node.kind === 'end' ? 'rounded-3xl' : 'rounded-xl'} ${
+                        {node.kind === 'decision' ? <DecisionNode node={node} state={state} /> : <div className={`border-2 bg-surface px-4 py-3 transition-all duration-500 rounded-xl ${
                           state === 'active' ? 'td-flow-live border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-sm font-bold text-on-surface">

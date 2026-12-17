@@ -9,10 +9,10 @@ import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications'
 import { ibfCompanyRows, ibfFormName, type IbfCompanyInfo } from '../forms/ibfFormRule';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
-import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
+import { sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  SUPPORTING_DOCS_FOLDER_NAME, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
+  supportingDocsFolderNameFor, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
 } from './orderIntakeRule';
 
@@ -21,6 +21,7 @@ import {
  *
  * One submit: the supporting documents go to Google Drive in
  *   <Tertiary WSQ Projects> / WSQ Supporting Document / <YYYY-MM-DD> - <company name>
+ *   (an IBF class: <Tertiary WSQ Projects> / IBF Supporting Document / <YYYY-MM-DD> - <company name>)
  * (the parent folder is a setting, never code; the files keep the folder's own sharing: no
  * public link), each learner becomes a company application row that WAITS
  * (auto_enrol_status = 'awaiting_verification') and staff, with the Finance and Operations teams,
@@ -61,10 +62,12 @@ export interface CompanySubmissionResult {
 export class CompanyFormError extends Error {}
 
 
-async function supportingFolder(parentId: string, companyName: string): Promise<{ id: string; link: string }> {
+async function supportingFolder(parentId: string, companyName: string, ibf: boolean): Promise<{ id: string; link: string }> {
   const drive = await getDriveClient();
-  const root = (await findSubfolder(drive, parentId, SUPPORTING_DOCS_FOLDER_NAME))
-    ?? (await createSubfolder(drive, parentId, SUPPORTING_DOCS_FOLDER_NAME));
+  // WSQ Supporting Document, or IBF Supporting Document for an IBF class (user request, 2026-12-17).
+  const rootName = supportingDocsFolderNameFor(ibf);
+  const root = (await findSubfolder(drive, parentId, rootName))
+    ?? (await createSubfolder(drive, parentId, rootName));
   const name = supportingDocFolderName(new Date(), companyName);
   // A second submit from the same company on the same day lands in the same folder.
   const id = (await findSubfolder(drive, root, name)) ?? (await createSubfolder(drive, root, name));
@@ -86,7 +89,7 @@ export async function submitCompanyForm(
   let folder: { id: string; link: string } | null = null;
   const stored: Array<UploadedDoc & { fileId: string; link: string | null; name: string }> = [];
   if (docs.length) {
-    folder = await supportingFolder(settings.driveParentFolderId!, data.companyName);
+    folder = await supportingFolder(settings.driveParentFolderId!, data.companyName, run.ibf);
     const drive = await getDriveClient();
     for (const doc of docs) {
       const name = `${doc.learnerNric ? `${doc.learnerNric}_` : ''}${safeFileName(doc.filename)}`;
@@ -113,11 +116,11 @@ export async function submitCompanyForm(
   const submission = (await pool.query<{ id: string }>(
     `INSERT INTO order_intake_company_submission
        (order_intake_id, company_name, uen, contact_name, contact_designation, contact_phone, contact_email,
-        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb) RETURNING id`,
+        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info, plans_sfec)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14) RETURNING id`,
     [intake.id, data.companyName, data.uen, data.contactName, data.contactDesignation, data.contactPhone, data.contactEmail,
       data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck),
-      ibfInfo ? JSON.stringify(ibfInfo) : null],
+      ibfInfo ? JSON.stringify(ibfInfo) : null, data.plansSfec],
   )).rows[0];
   for (const doc of stored) {
     await pool.query(
@@ -220,6 +223,7 @@ export async function submitCompanyForm(
       ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
       ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
       ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
+      ['Will use the Enhanced SFEC', data.plansSfec ? 'Yes: the how-to-claim email is sent to the contact; the invoice email waits for the SFEC claim ID (Finance → Claim Management → Enhanced SFEC Claim)' : 'No'],
       ...(ibfInfo ? [['Form', ibfFormName('company')] as [string, string], ...ibfCompanyRows(ibfInfo)] : []),
     ]) +
     htmlRowTable(
@@ -249,6 +253,20 @@ export async function submitCompanyForm(
   await pool.query(
     `UPDATE order_intake_company_submission SET staff_email_status = $2, staff_email_sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END WHERE id = $1`,
     [submission.id, email.status]);
+
+  // 4. Enhanced SFEC: a company that will use it is shown how to claim it (lib/finance/sfecApplyGuideRule.ts).
+  if (data.plansSfec) {
+    try {
+      const guide = await sendSfecApplyGuideEmail(
+        { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id },
+        { contactName: data.contactName, contactEmail: data.contactEmail, employerName: data.companyName, learnerNames: data.learners.map((l) => l.fullName) },
+        { dryRun: false });
+      if (guide.status === 'sent') await pool.query(`UPDATE order_intake_company_submission SET sfec_guide_sent_at = NOW() WHERE id = $1`, [submission.id]);
+      else console.warn(`[company-form] Enhanced SFEC guide ${guide.status}: ${guide.detail || ''}`);
+    } catch (e: any) {
+      console.error('[company-form] Enhanced SFEC guide failed:', e?.message);
+    }
+  }
 
   return {
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,

@@ -71,6 +71,9 @@ CREATE INDEX IF NOT EXISTS order_intake_company_submission_intake_idx ON order_i
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS document_check JSONB;
 -- The IBF Company Form's IBF-STS answers (lib/forms/ibfFormRule.ts); NULL for a WSQ class.
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS ibf_info JSONB;
+-- "Will the company use the Enhanced SFEC?" and when its how-to-claim email went (lib/finance/sfecApplyGuideRule.ts).
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS plans_sfec BOOLEAN;
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_guide_sent_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS order_intake_document (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

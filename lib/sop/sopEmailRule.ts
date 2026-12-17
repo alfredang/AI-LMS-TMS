@@ -50,6 +50,13 @@ const TRAINER_REMINDER: SopEmailDef = {
   note: 'No email on a day with nothing to report', configure: 'Scheduler → Daily trainer reminder → Recipients',
 };
 
+const SFEC_APPLY_GUIDE: SopEmailDef = {
+  name: 'How to claim Enhanced SFEC (company)', kind: 'email',
+  when: 'When a company submits the Company SWDA Form or IBF Company Form and answers Yes to Enhanced SFEC',
+  to: { text: 'The company contact on the form' }, cc: { template: 'ca_sfec_apply_guide', field: 'cc' },
+  note: 'The four steps as cards: unlock, submit the claim, the training provider requests the payment, the claim ID. The Finance team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES,
+};
+
 export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'storefront-order': [
     { name: 'SWDA enrolment form to the learner', kind: 'email', when: 'When a self-sponsored order has joined its class',
@@ -92,10 +99,21 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       ...pickSopEmails('storefront-order', ['Company enrolment form to the company', 'IBF Company Form to the company', 'Submitted form to staff', 'Enrolment result to Finance']),
       { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified',
         to: { text: 'The company contact on the company form (QuickBooks invoice email)' }, cc: { column: 'ca_invoice_email_cc' },
-        note: 'Held while Company Application → Auto-send invoice email is off. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
+        note: 'Held while Company Application → Auto-send invoice email is off. A company that answered Yes to Enhanced SFEC: held until Finance records the claim, then sent once by the Enhanced SFEC Subflow at the net fee. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
+      SFEC_APPLY_GUIDE,
       ...pickSopEmails('storefront-order', ['Order needs attention alert (escalation to Operations)']),
     ];
   },
+  // Called by the Company Subflow (user request, 2026-12-17).
+  'enhanced-sfec': [
+    SFEC_APPLY_GUIDE,
+    { name: 'Enhanced SFEC invoice to Finance', kind: 'alert', when: 'When Finance has recorded the claim and its SFEC invoice is made; once per claim',
+      to: { template: 'ca_sfec_invoice_finance', field: 'to' }, cc: { template: 'ca_sfec_invoice_finance', field: 'cc' },
+      note: 'While To is empty: the Finance team (Company Setting → Teams)', configure: ORDER_TEMPLATES },
+    { name: 'Net-fee invoice to the company (Enhanced SFEC)', kind: 'email', when: 'Once the company invoice carries the SFEC deduction; once per claim',
+      to: { text: 'The company contact on the company form, with the updated invoice (PDF)' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
+      note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while Company Application → Auto-send invoice email is on. It is the company\'s invoice email: the held one is not sent after it', configure: ORDER_TEMPLATES },
+  ],
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',
       ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc. It says the TIA TMS sign-in details follow in the Welcome to TIA TMS email. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },

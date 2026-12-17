@@ -1,6 +1,7 @@
 import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { orderFormDestination, storefrontLinkValid, type OrderFormDestination, type StorefrontLinkKind } from './storefrontLinkRule';
+import { isIbfCourseType } from '../forms/ibfFormRule';
 
 /**
  * The keys a storefront link may be signed with: the API key the storefront already uses to send
@@ -29,14 +30,19 @@ interface OrderRow {
   state: string; sponsorship: string; form_kind: string | null; token: string; course_run_uuid: string | null; cancelled_at: string | null;
   order_number: string | null; course_title: string | null; course_code: string; start_date: string | null; end_date: string | null;
   buyer_name: string | null; buyer_email: string | null; buyer_phone: string | null;
+  course_type: string | null;
 }
 
 async function orderByItem(orderItemId: string): Promise<OrderRow | null> {
   await ensureOrderIntakeSchema();
   return (await pool.query<OrderRow>(
-    `SELECT state, sponsorship, form_kind, token, course_run_uuid, cancelled_at, order_number, course_title, course_code,
-            start_date::text AS start_date, end_date::text AS end_date, buyer_name, buyer_email, buyer_phone
-       FROM order_intake WHERE source = 'ai-mms' AND order_item_id = $1`, [orderItemId],
+    `SELECT oi.state, oi.sponsorship, oi.form_kind, oi.token, oi.course_run_uuid, oi.cancelled_at, oi.order_number, oi.course_title, oi.course_code,
+            oi.start_date::text AS start_date, oi.end_date::text AS end_date, oi.buyer_name, oi.buyer_email, oi.buyer_phone,
+            c.course_type::text AS course_type
+       FROM order_intake oi
+       LEFT JOIN course_run cr ON cr.id = oi.course_run_uuid
+       LEFT JOIN course c ON c.id = cr.course_id
+      WHERE oi.source = 'ai-mms' AND oi.order_item_id = $1`, [orderItemId],
   )).rows[0] ?? null;
 }
 
@@ -45,7 +51,7 @@ export async function orderFormDestinationFor(orderItemId: string): Promise<Orde
   const row = await orderByItem(orderItemId);
   return orderFormDestination(row && {
     state: row.state, sponsorship: row.sponsorship, formKind: row.form_kind, token: row.token,
-    courseRunUuid: row.course_run_uuid, cancelled: !!row.cancelled_at,
+    courseRunUuid: row.course_run_uuid, cancelled: !!row.cancelled_at, ibf: isIbfCourseType(row.course_type),
   });
 }
 

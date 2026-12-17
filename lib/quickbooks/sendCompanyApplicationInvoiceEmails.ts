@@ -1,4 +1,5 @@
 import pool from '../db';
+import { holdInvoiceForSfec } from '../finance/sfecApplyGuideRule';
 import { qboFetchInvoicePdf, qboGetDefaultInvoiceEmailFields } from '../services/qboInvoiceService';
 import { sendViaGmailOAuth } from '../gmailOauthSend';
 import {
@@ -41,6 +42,8 @@ export interface CaInvoiceEmailSummary {
   // UI gate — surfaces when an API caller bypasses the View page block.
   skippedNotVerified: number;
   skippedNotVerifiedRows: Array<{ id: string; employer: string }>;
+  /** Held: the company will claim the Enhanced SFEC and no claim is recorded yet. */
+  skippedSfecPending?: number;
   failures: CaInvoiceEmailFailure[];
   totalGroups: number;
   // True when the global toggle (training_provider.ca_auto_send_invoice_email)
@@ -59,8 +62,43 @@ interface Group {
   anyAlreadySent: boolean;
 }
 
+/**
+ * The applications whose invoice email waits for an Enhanced SFEC claim (holdInvoiceForSfec). A tenant
+ * without the company form or SFEC tables holds nothing; a failed lookup holds nothing either, so the
+ * invoice email is never stopped by this check going wrong.
+ */
+async function applicationsHeldForSfec(ids: string[]): Promise<Set<string>> {
+  const held = new Set<string>();
+  try {
+    const ready = (await pool.query(
+      `SELECT to_regclass('public.order_intake_company_submission') IS NOT NULL AS subs,
+              to_regclass('public.sfec_claim_trainee') IS NOT NULL AS claims`)).rows[0];
+    if (!ready?.subs) return held;
+    const rows = (await pool.query(
+      `SELECT ca.id::text AS id,
+              (SELECT s.plans_sfec FROM public.order_intake_company_submission s
+                WHERE ca.id = ANY(s.application_ids) ORDER BY s.created_at DESC LIMIT 1) AS plans_sfec,
+              ${ready.claims ? `EXISTS (SELECT 1 FROM public.sfec_claim_trainee t
+                       WHERE NULLIF(TRIM(ca.enrolment_id), '') IS NOT NULL
+                         AND LOWER(TRIM(t.enrolment_id)) = LOWER(TRIM(ca.enrolment_id)))` : 'false'} AS sfec_claim_recorded
+         FROM public.company_application ca WHERE ca.id = ANY($1::uuid[])`, [ids])).rows;
+    for (const r of rows) {
+      if (holdInvoiceForSfec({ plansSfec: r.plans_sfec ?? null, sfecClaimRecorded: !!r.sfec_claim_recorded })) held.add(r.id);
+    }
+  } catch (err) {
+    console.warn('[sendCompanyApplicationInvoiceEmails] Enhanced SFEC hold check failed (nothing held):', err instanceof Error ? err.message : err);
+  }
+  return held;
+}
+
 export async function sendCompanyApplicationInvoiceEmails(
   applicationIds: string[],
+  /**
+   * holdPendingSfec: the automatic sends hold a company that said it will claim the Enhanced SFEC
+   * until its claim is recorded (holdInvoiceForSfec, lib/finance/sfecApplyGuideRule.ts), so it gets
+   * one invoice, at the net fee (template ca_sfec_invoice_company). The staff button sends anyway.
+   */
+  options: { holdPendingSfec?: boolean } = {},
 ): Promise<CaInvoiceEmailSummary> {
   const summary: CaInvoiceEmailSummary = {
     sent: 0,
@@ -71,6 +109,7 @@ export async function sendCompanyApplicationInvoiceEmails(
     skippedNoInvoiceRows: [],
     skippedNotVerified: 0,
     skippedNotVerifiedRows: [],
+    skippedSfecPending: 0,
     failures: [],
     totalGroups: 0,
   };
@@ -116,6 +155,7 @@ export async function sendCompanyApplicationInvoiceEmails(
     [uniqueIds]
   );
 
+  const sfecHeld = options.holdPendingSfec ? await applicationsHeldForSfec(uniqueIds) : new Set<string>();
   const groups = new Map<string, Group>();
 
   for (const row of rowsRes.rows) {
@@ -128,6 +168,10 @@ export async function sendCompanyApplicationInvoiceEmails(
         id: String(row.id),
         employer: String(row.employer_org_name || '').trim(),
       });
+      continue;
+    }
+    if (sfecHeld.has(String(row.id))) {
+      summary.skippedSfecPending = (summary.skippedSfecPending || 0) + 1;
       continue;
     }
     const invoiceId = String(row.invoice_id || '').trim();

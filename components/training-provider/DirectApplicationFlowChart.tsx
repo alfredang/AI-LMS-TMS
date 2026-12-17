@@ -84,6 +84,11 @@ const FLOW: FlowNode[] = [
     'A duplicate adopts the existing enrolment',
     'Enrolment ID (ENR-…) saved, grant looked up',
   ] },
+  { kind: 'process', system: 'TMS', title: '✉ Enrolment result emailed to Finance to check', lines: [
+    'Always, enrolled or refused: as soon as SSG has answered',
+    'Template: Enrolment Result to Finance (Order Enrolment Emails → Direct Application flow)',
+    'To the Finance team (while the template has no To), Cc the Operations team; the same result is never emailed twice',
+  ] },
   { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused' },
   { kind: 'process', system: 'TMS', title: 'Save the SSG IDs', lines: [
     'Enrolment ID (ENR-…) from the SSG enrolment',
@@ -384,12 +389,12 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
                     </div>
                   ) : (
                     <div className={`w-full max-w-md border-2 px-4 py-3 text-left transition-all duration-500 ${
-                      node.kind === 'start' || node.kind === 'end' ? 'rounded-full' : node.kind === 'timer' ? 'rounded-2xl border-dashed' : 'rounded-xl'
+                      node.kind === 'timer' ? 'rounded-2xl border-dashed' : 'rounded-xl'
                     } ${node.kind === 'end' ? 'bg-success-bg' : 'bg-surface'} ${
                       isActive ? 'da-flow-active border-primary' : lit ? 'border-success' : 'border-default opacity-80'
                     }`}>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-on-surface">
+                        <span className="min-w-0 break-words font-bold text-on-surface">
                           {done ? <span className="da-flow-tick mr-1 text-success" aria-label="Done">✓</span> : node.kind === 'timer' ? '⏱ ' : node.kind === 'end' ? '✓ ' : ''}{node.title}
                         </span>
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${SYSTEM_CHIP[node.system]}`}>{node.system}</span>

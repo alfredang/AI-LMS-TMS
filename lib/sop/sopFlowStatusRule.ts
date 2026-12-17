@@ -17,6 +17,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'storefront-order': [],
   'storefront-order-personal': [],
   'storefront-order-company': [],
+  // Enhanced SFEC Subflow: the company form and Finance's claim start it, no job (user request, 2026-12-17).
+  'enhanced-sfec': [],
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates',
     'auto_send_class_evaluation', 'auto_send_asr_to_assessor'],

@@ -48,6 +48,10 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   da_invoice_learner: ['finance'],
   // The company's net-fee invoice after an Enhanced SFEC claim is copied to Finance (user rule, 2026-12-17).
   ca_sfec_invoice_company: ['finance'],
+  // The Enhanced SFEC how-to-claim email to a company is copied to Finance (user request, 2026-12-17).
+  ca_sfec_apply_guide: ['finance'],
+  // Every enrolment result goes to Finance to check, Cc the Operations team (user rule, 2026-12-17).
+  da_enrolment_result: ['operations'],
   // A self-sponsored website order learner's invoice is copied to Finance, as a Direct Application's (user request, 2026-12-17).
   order_invoice_learner: ['finance'],
   // The scheduled class emails of a funded class are copied to the Operations team (user rule, 2026-12-17):
@@ -68,6 +72,8 @@ export const EMAIL_TEAM_TO_FALLBACK: Record<string, StaffTeamId> = {
   ca_sfec_invoice_finance: 'finance',
   // A website order learner's grant and SkillsFuture Credit invoices go to the Finance team (user request, 2026-12-17).
   order_invoice_finance: 'finance',
+  // A Direct Application's enrolment result goes to the Finance team to check (user rule, 2026-12-17).
+  da_enrolment_result: 'finance',
 };
 
 /**
