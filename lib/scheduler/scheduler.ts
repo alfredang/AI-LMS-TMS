@@ -7,6 +7,7 @@
  * Initialised once on server startup via Next.js instrumentation.ts.
  */
 
+import { jobResultFailure } from './jobResultRule';
 import cron, { ScheduledTask } from 'node-cron';
 import pool from '../db';
 import crypto from 'crypto';
@@ -853,6 +854,9 @@ async function executeTask(task: SchedulerTask) {
         if (directHandler) {
             console.log(`⏰ [Scheduler] "${task.name}" — calling directly (no HTTP)`);
             data = await directHandler();
+            // A job that returns { success: false } failed too, not only one that throws (jobResultRule.ts).
+            const failure = jobResultFailure(data);
+            if (failure) throw new Error(failure);
         } else {
             // Fallback: call via HTTP for tasks that still need it
             const apiKey = process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT;

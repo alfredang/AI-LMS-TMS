@@ -57,7 +57,7 @@ const TRUNK: FlowNode[] = [
       'TPGateway enrols on a course run, so the order needs it first',
       'On TPGateway already: the course run is read with its sessions',
       'Not on TPGateway: the course run is created there from the website schedule',
-      'The order waits and continues when the course run is ready',
+      'The order waits; it moves on with the next order the website sends, or when staff press Retry (nothing is scheduled)',
       'The class itself is settled in the TMS only after the enrolment (in the subflow), so a refused enrolment leaves nothing on it',
     ],
   } },
@@ -158,7 +158,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-check', kind: 'process', system: 'TMS', title: 'Documents checked automatically', lines: [
         'Each learner is looked for in the documents\' text (name, NRIC)',
         'Complete, Check needed, or a scanned file to check by hand',
-        'The result goes to Finance with the form; it never enrols or refuses by itself',
+        'Every learner covered and the Auto-enrol switch on: the learners are enrolled at once; otherwise they wait for staff (Enrol all)',
       ] },
       { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
         'Template: Form Data to Staff, with the documents attached',

@@ -250,7 +250,10 @@ async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUu
 /** Move one order one or more steps forward. Safe to call again at any point. */
 async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRun: boolean) {
   if (!row.start_date || !row.buyer_email || row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid) return;
-  if (dryRun) { report.steps.push('Would add the booking contact to the class and verify the Google Calendar guest list'); return; }
+  // A company order's booking contact is not a learner: its learners join from the company form
+  // (bulkProcessCompanyApplications), so only a personal order puts the buyer on the class.
+  const company = row.form_kind === 'company';
+  if (dryRun) { report.steps.push(company ? 'Would verify the class\'s Google Calendar event (the company\'s learners are on the class from the form)' : 'Would add the booking contact to the class and verify the Google Calendar guest list'); return; }
   const title = row.course_title || row.course_code;
   const email = row.buyer_email.trim().toLowerCase();
   const runUuid = row.course_run_uuid || undefined;
@@ -260,7 +263,10 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
     let adminReady = false;
     if (runUuid) {
       const run = await getEnrolmentRunContext(runUuid);
-      if (run) {
+      if (run && company) {
+        adminReady = true;
+        report.steps.push('Company order: the learners are on the class from the company form; the booking contact is not added');
+      } else if (run) {
         const joined = await enrolLearner({ fullName: row.buyer_name || email, email, run, source: STOREFRONT_ORDER_SOURCE });
         adminReady = joined.outcome === 'enrolled' || joined.outcome === 'already_enrolled';
         report.steps.push(`Learner on the class: ${joined.outcome}`);
@@ -271,7 +277,8 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
       await fetchAndSyncRunSessions(runUuid).catch(() => undefined);
       native = await loadBasicLmsClass(runUuid).catch(() => null);
     }
-    const applied = await ensureClassCalendarEvent(native ? { ...native, attendees: [email] } : pendingFundedCalendar({
+    if (company && !native) throw new Error('The class is not in the TMS yet');
+    const applied = await ensureClassCalendarEvent(native ? { ...native, attendees: company ? [] : [email] } : pendingFundedCalendar({
       courseCode: row.course_code, title, startDate: row.start_date, endDate: row.end_date, email,
     }));
     result.eventIds = applied.eventIds?.length ? applied.eventIds : result.eventIds;

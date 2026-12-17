@@ -56,7 +56,7 @@ const FLOW: FlowNode[] = [
       'TMS and SSG enrolment records set to Cancelled',
       'Learner taken off the class\'s learner list on the Admin Calendar',
       'Learner removed from the guest list of the class\'s Google Calendar events (no Google email)',
-      'Its invoices (learner, grant and SkillsFuture Credit) are cancelled in QuickBooks; one with a payment applied is kept for Finance',
+      'Its invoices (learner, grant and SkillsFuture Credit) are deleted in QuickBooks; one with a payment applied is kept for Finance',
       '✉ The Finance team is emailed the invoices and the result of each (template Cancelled: Invoices to Finance)',
     ],
   } },
@@ -291,7 +291,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
               escalation point and what to do. Each open item is sent at most once a day; no email when nothing needs an admin.
               The flow itself is checked every hour: when it is Stopped (last run failed, TPGateway not read, a run hung, or no
               run for 26 hours), a Flow stopped alert goes to the same people, once a day for the same cause.
-              When an application is cancelled, its QuickBooks invoices are cancelled and the Finance team is emailed (its own To and Cc lists).
+              When an application is cancelled, its QuickBooks invoices are deleted (one with a payment applied is kept) and the Finance team is emailed (its own To and Cc lists).
             </p>
           </div>
           <div className="text-sm">
