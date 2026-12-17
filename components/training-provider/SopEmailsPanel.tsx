@@ -118,7 +118,7 @@ export const SopEmailsPanel: React.FC<{ facts: SopFacts }> = ({ facts }) => {
                   <td>
                     <span className="mr-1 rounded bg-danger-bg px-1.5 py-0.5 text-[10px] font-bold text-danger">ESCALATION</span>
                     <span className="font-semibold text-on-surface">Workflow stopped alert</span>
-                    <span className="block text-muted">Once a day for the same cause. Lesson Delivery and Assessment and the Certificate Subflow also copy the Operations team (Company Setting → Teams)</span>
+                    <span className="block text-muted">Once a day for the same cause. Delivery and Assessment Flow and the Certificate Subflow also copy the Operations team (Company Setting → Teams)</span>
                   </td>
                   <td className="text-on-surface-secondary">Checked every hour: sent when this workflow is Stopped (a scheduled job failed or did not finish)</td>
                   <td><AddressList list={{ addresses: to ? [to] : [] }} empty="Not set" /></td>

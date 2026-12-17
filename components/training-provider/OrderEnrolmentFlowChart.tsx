@@ -466,7 +466,7 @@ export const SUBFLOW_WORKFLOW: Record<Path, { id: string; title: string }> = {
   self: { id: 'storefront-order-personal', title: 'Website Registration - Personal Subflow' },
   company: { id: 'storefront-order-company', title: 'Website Registration - Company Subflow' },
 };
-const MAIN_WORKFLOW = { id: 'storefront-order', title: 'Website Course Registration' };
+const MAIN_WORKFLOW = { id: 'storefront-order', title: 'Website Course Registration Agentic Flow' };
 /** Checkpoints each view draws (the main flow lists them all). */
 const VIEW_CHECKPOINTS: Record<'main' | SubView, OrderEscalationKind[]> = {
   main: ORDER_ESCALATION_ORDER,

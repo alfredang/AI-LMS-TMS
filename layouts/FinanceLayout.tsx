@@ -66,6 +66,7 @@ import ReceivablesReconView from '../components/finance/ReceivablesReconView';
 import { ProfilePage } from '../components/ProfilePage';
 import { useLms } from '@contexts/LmsContext';
 import { View } from '@app-types/index';
+import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
 type FinancePage =
   | 'dashboard' | 'allCourseRuns'
@@ -694,47 +695,26 @@ const FinanceLayout: React.FC = () => {
 
       <NavSection title="Agentic Workflows" sectionKey="workflowGuides" landingPage="workflowGuides" onOpen={() => { setSelectedWorkflowId(null); showSopHome(); }}>
         <SubSection title="Admin" sectionKey="wfAdmin" sopCategory="admin">
-          {[
-            { id: 'direct-application', label: 'Direct Application', icon: '📋' },
-            { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-            { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
-            { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
-            { id: 'enhanced-sfec', label: 'Enhanced SFEC Subflow', icon: '💳' },
-            { id: 'class-processes', label: 'Class Info Agentic Workflow', icon: '📅' },
-            { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
-            { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
-          ].map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-              <span className="text-sm">{item.icon}</span>
-              <span>{item.label}</span>
+          {SOP_SIDEBAR_ITEMS.admin.map(item => (
+            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+              <span className="text-sm shrink-0">{item.icon}</span>
+              <span className="truncate">{item.label}</span>
             </a>
           ))}
         </SubSection>
         <SubSection title="Training" sectionKey="wfTraining" sopCategory="training">
-          {[
-            { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-            { id: 'trainer-invitation', label: 'Trainer Assignment Agentic Flow', icon: '📨' },
-            { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow', icon: '🔁' },
-                        { id: 'trainer-ranking-subflow', label: 'Trainer Ranking Subflow', icon: '⭐' },
-            { id: 'certificate', label: 'Certificate Subflow', icon: '🎓' },
-          ].map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-              <span className="text-sm">{item.icon}</span>
-              <span>{item.label}</span>
+          {SOP_SIDEBAR_ITEMS.training.map(item => (
+            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+              <span className="text-sm shrink-0">{item.icon}</span>
+              <span className="truncate">{item.label}</span>
             </a>
           ))}
         </SubSection>
         <SubSection title="Finance" sectionKey="wfFinance" sopCategory="finance">
-          {[
-            { id: 'billing-history', label: 'Billing History', icon: '💰' },
-            { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },
-            { id: 'personal-invoice', label: 'Personal Invoice', icon: '📄' },
-            { id: 'company-invoice', label: 'Company Invoice', icon: '🏢' },
-            { id: 'receipt', label: 'Receipt', icon: '🧾' },
-          ].map(item => (
-            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-              <span className="text-sm">{item.icon}</span>
-              <span>{item.label}</span>
+          {SOP_SIDEBAR_ITEMS.finance.map(item => (
+            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+              <span className="text-sm shrink-0">{item.icon}</span>
+              <span className="truncate">{item.label}</span>
             </a>
           ))}
         </SubSection>

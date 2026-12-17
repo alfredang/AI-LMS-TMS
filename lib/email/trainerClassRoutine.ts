@@ -6,7 +6,7 @@
  * One source for the email: the template carries {TRAINER_CLASS_ROUTINE}, and a saved template without it
  * gets the routine before its contact line (withTrainerClassRoutine), so no live template has to be edited.
  * The SOP chart that draws the same routine is components/training-provider/TrainingDeliveryFlowChart.tsx
- * (Lesson Delivery and Assessment): change both together.
+ * (Delivery and Assessment Flow): change both together.
  *
  * Pure and DB-free (client-safe): the template editor's preview uses it too.
  */

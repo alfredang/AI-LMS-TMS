@@ -1,0 +1,50 @@
+/**
+ * The Agentic Workflows entries of the Admin, Training Provider and Finance sidebars: one list for all three.
+ *
+ * User request, 2026-12-17: the sidebar shows a short name so every entry fits on one row
+ * (e.g. "Web Registration"); the workflow page shows the full title (e.g. "Website Course
+ * Registration Agentic Flow"). `label` is the sidebar name, `title` the page title, shown in the
+ * sidebar as the hover tooltip. Keep `title` the same as the title in WorkflowGuidesView.tsx.
+ */
+export interface SopSidebarItem {
+  id: string;
+  label: string;
+  title: string;
+  icon: string;
+}
+
+export type SopSidebarCategory = 'admin' | 'training' | 'finance';
+
+/** Longest sidebar name that still fits on one row beside its icon. */
+export const SOP_SIDEBAR_LABEL_MAX = 22;
+
+export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
+  admin: [
+    { id: 'direct-application', label: 'Direct Application', title: 'Direct Application Agentic Workflow', icon: '📋' },
+    { id: 'storefront-order', label: 'Web Registration', title: 'Website Course Registration Agentic Flow', icon: '🛒' },
+    { id: 'storefront-order-personal', label: 'Web Reg - Personal', title: 'Website Registration - Personal Subflow', icon: '👤' },
+    { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
+    { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
+    { id: 'class-processes', label: 'Class Info', title: 'Class Info Agentic Workflow', icon: '📅' },
+    { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Workflow', icon: '🎫' },
+    { id: 'ssg-process-steps', label: 'SSG Process Steps', title: 'SSG Process Steps', icon: '🏛️' },
+  ],
+  training: [
+    { id: 'lesson-delivery', label: 'Delivery & Assessment', title: 'Delivery and Assessment Flow', icon: '📚' },
+    { id: 'trainer-invitation', label: 'Trainer Assignment', title: 'Trainer Assignment Agentic Flow', icon: '📨' },
+    { id: 'trainer-assignment-subflow', label: 'Assignment Subflow', title: 'Trainer Assignment Subflow', icon: '🔁' },
+    { id: 'trainer-ranking-subflow', label: 'Ranking Subflow', title: 'Trainer Ranking Subflow', icon: '⭐' },
+    { id: 'certificate', label: 'Certificate', title: 'Certificate Subflow', icon: '🎓' },
+  ],
+  finance: [
+    { id: 'billing-history', label: 'Billing History', title: 'Billing History Workflow', icon: '💰' },
+    { id: 'proforma-invoice', label: 'Proforma Invoice', title: 'Proforma Invoice Workflow', icon: '🧾' },
+    { id: 'personal-invoice', label: 'Personal Invoice', title: 'Personal Invoice Workflow', icon: '📄' },
+    { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Workflow', icon: '🏢' },
+    { id: 'receipt', label: 'Receipt', title: 'Receipt Workflow', icon: '🧾' },
+  ],
+};
+
+/** Classes for a sidebar workflow link: one row, cut with an ellipsis rather than wrapped. */
+export const SOP_SIDEBAR_LINK_CLASS =
+  'flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors whitespace-nowrap min-w-0';

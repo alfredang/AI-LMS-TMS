@@ -4,6 +4,7 @@ import { useAppVersion } from '@hooks/useAppVersion';
 import { View, AdminPage } from '@app-types';
 import { Icon, IconName } from '../ui/Icon';
 import { showSopHome, sopCategoryTarget, type SopCategoryId } from './WorkflowGuidesView';
+import { SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
 interface TrainingProviderSidebarProps {
     onNavigate?: () => void;
@@ -214,19 +215,10 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                                 <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfAdminOpen ? 'rotate-180' : ''}`} />
                             </button>
                         </div>
-                        {wfAdminOpen && [
-                            { id: 'direct-application', label: 'Direct Application', icon: '📋' },
-                            { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-                            { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
-                            { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
-                            { id: 'enhanced-sfec', label: 'Enhanced SFEC Subflow', icon: '💳' },
-                            { id: 'class-processes', label: 'Class Info Agentic Workflow', icon: '📅' },
-                            { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
-                            { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
-                        ].map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                                <span className="text-sm">{item.icon}</span>
-                                <span>{item.label}</span>
+                        {wfAdminOpen && SOP_SIDEBAR_ITEMS.admin.map(item => (
+                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                                <span className="text-sm shrink-0">{item.icon}</span>
+                                <span className="truncate">{item.label}</span>
                             </a>
                         ))}
                         {/* Training */}
@@ -236,16 +228,10 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                                 <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfTrainingOpen ? 'rotate-180' : ''}`} />
                             </button>
                         </div>
-                        {wfTrainingOpen && [
-                            { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-                            { id: 'trainer-invitation', label: 'Trainer Assignment Agentic Flow', icon: '📨' },
-                            { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow', icon: '🔁' },
-                        { id: 'trainer-ranking-subflow', label: 'Trainer Ranking Subflow', icon: '⭐' },
-                            { id: 'certificate', label: 'Certificate Subflow', icon: '🎓' },
-                        ].map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                                <span className="text-sm">{item.icon}</span>
-                                <span>{item.label}</span>
+                        {wfTrainingOpen && SOP_SIDEBAR_ITEMS.training.map(item => (
+                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                                <span className="text-sm shrink-0">{item.icon}</span>
+                                <span className="truncate">{item.label}</span>
                             </a>
                         ))}
                         {/* Finance */}
@@ -255,16 +241,10 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                                 <Icon name={IconName.ChevronDown} className={`w-3 h-3 text-muted transition-transform ${wfFinanceOpen ? 'rotate-180' : ''}`} />
                             </button>
                         </div>
-                        {wfFinanceOpen && [
-                            { id: 'billing-history', label: 'Billing History', icon: '💰' },
-                            { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },
-                            { id: 'personal-invoice', label: 'Personal Invoice', icon: '📄' },
-                            { id: 'company-invoice', label: 'Company Invoice', icon: '🏢' },
-                            { id: 'receipt', label: 'Receipt', icon: '🧾' },
-                        ].map(item => (
-                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                                <span className="text-sm">{item.icon}</span>
-                                <span>{item.label}</span>
+                        {wfFinanceOpen && SOP_SIDEBAR_ITEMS.finance.map(item => (
+                            <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} title={item.title} className={SOP_SIDEBAR_LINK_CLASS}>
+                                <span className="text-sm shrink-0">{item.icon}</span>
+                                <span className="truncate">{item.label}</span>
                             </a>
                         ))}
                     </div>

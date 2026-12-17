@@ -173,7 +173,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Certificate Subflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
-    description: 'Called by Lesson Delivery and Assessment after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
+    description: 'Called by Delivery and Assessment Flow after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
     flowChart: 'certificate-subflow',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CERTIFICATE_SUBFLOW_PHASES, which is the source of truth.
@@ -306,7 +306,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'lesson-delivery',
     category: 'training',
-    title: 'Lesson Delivery and Assessment',
+    title: 'Delivery and Assessment Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
     description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; it then calls the Certificate Subflow, every day at 6:30 PM.',
@@ -409,7 +409,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'storefront-order',
     category: 'admin',
-    title: 'Website Course Registration',
+    title: 'Website Course Registration Agentic Flow',
     icon: '🛒',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → Admin Calendar updates Google Calendar → form data emailed to staff.',

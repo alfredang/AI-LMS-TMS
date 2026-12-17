@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 /**
- * SOP → Training → Lesson Delivery and Assessment: one animated flow chart, from the trainer's
+ * SOP → Training → Delivery and Assessment Flow: one animated flow chart, from the trainer's
  * class assignment to the assessment records (user request, 2026-12-16; it replaces the two
  * step lists "Lesson Delivery Workflow" and "Assessment Workflow"). Since 2026-12-17 it follows the
  * trainer's class routine: both attendances every session, quiz per topic, CF and TRAQOM, the
@@ -25,7 +25,7 @@ interface FlowNode {
 interface FlowRoute { label: string; node: FlowNode }
 export interface FlowPhase { id: string; title: string; hint: string; nodes: FlowNode[] }
 
-/** Lesson Delivery and Assessment, Certificate Subflow: a failed job is escalated, Cc the Operations team (user rule, 2026-12-17; SOP_STOPPED_TEAM_CC). */
+/** Delivery and Assessment Flow, Certificate Subflow: a failed job is escalated, Cc the Operations team (user rule, 2026-12-17; SOP_STOPPED_TEAM_CC). */
 export const DELIVERY_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow shows Stopped', lines: [
   'Workflow Stopped Alert to the admin, Cc the Operations team (Company Setting → Teams), once a day for the same cause',
   'Sent while the workflow status check (sop_flow_status_check) is on in Scheduler',
@@ -156,7 +156,7 @@ const PHASES: FlowPhase[] = [
  */
 export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
   { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 6:30 PM', nodes: [
-    { id: 's-start', kind: 'start', who: 'TMS', title: 'Called by Lesson Delivery and Assessment', opens: { id: 'lesson-delivery', label: 'Open Lesson Delivery and Assessment' }, lines: [
+    { id: 's-start', kind: 'start', who: 'TMS', title: 'Called by Delivery and Assessment Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Flow' }, lines: [
       'After the class has ended and the trainer has graded the learners',
       'Job Congratulations and Certificate Email runs every day at 6:30 PM (Scheduler); staff can also run it by hand',
     ] },

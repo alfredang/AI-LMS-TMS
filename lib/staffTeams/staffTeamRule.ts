@@ -179,7 +179,7 @@ export function orderReviewRecipients(
 
 /**
  * A workflow whose Workflow Stopped Alert is also copied to a team (user rule, 2026-12-17: "add any
- * escalation points and cc to the operation team if fails", for Lesson Delivery and Assessment and
+ * escalation points and cc to the operation team if fails", for Delivery and Assessment Flow and
  * the Certificate Subflow it calls). The alert's own recipients stay first, so the To is unchanged;
  * with no other recipient the first team member is the To.
  */
