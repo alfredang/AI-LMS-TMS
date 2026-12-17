@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
 import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
+import { TRAINER_INVITATION_WINDOW_DAYS } from '@/lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * GET /api/admin/preview-bulk-trainer-invitations
@@ -15,7 +16,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     // Read window from scheduler_config (same as the auto-send sweep)
-    let windowDays = 30;
+    let windowDays = TRAINER_INVITATION_WINDOW_DAYS;
     try {
       const cfgRes = await pool.query(
         `SELECT days_in_advance FROM scheduler_config WHERE id = 'auto_send_trainer_invitations' LIMIT 1`

@@ -449,10 +449,10 @@ async function seedDefaults() {
         {
             id: 'auto_send_trainer_invitations',
             name: 'Auto Send Trainer Invitations',
-            description: 'Daily sweep (user rule, 2026-12-17), for new classes and existing classes with no confirmed trainer: first, on Monday, EXPIRES any invitation the trainer has not answered after the Thursday reminder (its links stop working), then, for every upcoming class with a course run ID, a learner, no trainer assigned on the TMS and no invitation pending, invites the next approved trainer in the course\'s preference order. When every approved trainer was invited and none took the class, emails the Training team (To) and the Operations team (Cc) from Company Setting → Teams. A class that gets a learner from a Direct Application or a website order is invited at once, without waiting for this sweep. While this task is off, nothing is invited automatically. Default schedule is daily at 10:00 AM SGT.',
-            cron_expression: '0 10 * * *', // 10:00 AM SGT daily (user rule, 2026-12-17; was Mondays)
+            description: 'Trainer Assignment Agentic Flow, SCHEDULE trigger (user rule, 2026-12-17): every Monday, first EXPIRES any invitation the trainer has not answered after the Thursday reminder (its links stop working), then checks the classes starting in the next 3 weeks (Days ahead, default 21) and, for every class with a course run ID, a learner, no confirmed trainer and no invitation pending, runs the Trainer Assignment Subflow: invites the next approved trainer in the course\'s preference order. When every approved trainer was invited and none took the class, emails the Training team (To) and the Operations team (Cc) from Company Setting → Teams. The EVENT trigger needs no schedule: a class is invited the moment a learner is added to it while it has no confirmed trainer (a new class with its first learner). While this task is off, nothing is invited automatically, by either trigger. Default schedule is Monday at 10:00 AM SGT.',
+            cron_expression: '0 10 * * 1', // 10:00 AM SGT every Monday (user rule, 2026-12-17)
             api_endpoint: '/api/external/auto-send-trainer-invitations',
-            days_in_advance: 30,
+            days_in_advance: 21,
         },
         {
             id: 'auto_queue_class_reminder_whatsapp',
@@ -465,7 +465,7 @@ async function seedDefaults() {
         {
             id: 'auto_remind_trainer_invitations',
             name: 'Remind Pending Trainer Invitations',
-            description: 'Thursday reminder (user rule, 2026-12-17): re-emails every trainer whose invitation is still PENDING (not accepted or declined) for an upcoming class with no trainer, with the same accept/decline links, plus a WhatsApp nudge. An invitation sent today waits for next Thursday. With no answer by Monday, the daily invitation sweep expires it and invites the next approved trainer. Sends nothing when there are no pending invitations. Default schedule is Thursday at 10:00 AM SGT.',
+            description: 'Thursday reminder (user rule, 2026-12-17): re-emails every trainer whose invitation is still PENDING (not accepted or declined) for an upcoming class with no trainer, with the same accept/decline links, plus a WhatsApp nudge. An invitation sent today waits for next Thursday. With no answer by Monday, the Monday invitation sweep expires it and invites the next approved trainer. Sends nothing when there are no pending invitations. Default schedule is Thursday at 10:00 AM SGT.',
             cron_expression: '0 10 * * 4', // 10:00 AM SGT every Thursday
             api_endpoint: '/api/external/auto-remind-trainer-invitations',
         },

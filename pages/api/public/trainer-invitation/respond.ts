@@ -515,7 +515,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       // Calendar: ensure the class's events exist, stamp the Course Run ID into
       // their descriptions, add the trainer as an attendee (with a real Google
-      // Calendar invite email so they can RSVP), and — for Virtual classes —
+      // guest place on every class day, with no Google notice), and — for Virtual classes —
       // generate the Google Meet link. All in the shared helper so this stays
       // consistent with the rest of the calendar pipeline.
       try {
@@ -527,7 +527,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `meet=${calResult.meetLink || 'n/a'}`
         );
         if (calResult.meetLink) acceptMeetLink = calResult.meetLink;
-        // TMS account on the class and Meet co-host (the calendar invitation was just sent).
+        // TMS account on the class and Meet co-host (the trainer was just added to the calendar events).
         setUpClassTrainersSoon(invitation.course_run_id, calResult.trainerAddedTo > 0 ? { calendarDoneFor: invitation.trainer_email } : {});
       } catch (calErr) {
         console.error(`❌ [trainer-invitation/respond] Calendar add failed:`, calErr);

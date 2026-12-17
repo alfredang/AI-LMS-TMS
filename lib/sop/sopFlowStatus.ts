@@ -92,6 +92,7 @@ export async function checkSopFlowStatuses(
 export const SOP_WORKFLOW_TITLES: Record<string, string> = {
   'storefront-order': 'Website Course Registration', 'class-processes': 'Class Info Agentic Workflow',
   'storefront-order-personal': 'Website Registration - Personal Subflow', 'storefront-order-company': 'Website Registration - Company Subflow',
-  'lesson-delivery': 'Lesson Delivery and Assessment', 'trainer-invitation': 'Trainer Assignment Subflow',
+  'lesson-delivery': 'Lesson Delivery and Assessment', 'trainer-invitation': 'Trainer Assignment Agentic Flow',
+  'trainer-assignment-subflow': 'Trainer Assignment Subflow',
   certificate: 'Certificate', 'proforma-invoice': 'Proforma Invoice',
 };

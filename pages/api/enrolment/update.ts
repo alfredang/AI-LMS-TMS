@@ -9,6 +9,7 @@ import crypto from 'crypto';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../lib/courseCode';
 import { syncClassAttendees } from '../../../lib/calendar/ensureClassCalendarEvent';
 import { triggerClassCalendarSync } from '../../../lib/calendar/triggerClassCalendarSync';
+import { inviteTrainerForClassSoon } from '../../../lib/trainers/trainerInvitationTrigger';
 
 /**
  * POST /api/enrolment/update
@@ -265,6 +266,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (moveCommitted && oldRunUuid && newRunUuid && oldRunUuid !== newRunUuid) {
       syncClassAttendees(oldRunUuid).catch((e) => console.error('⚠️ old-run calendar tidy after enrolment move failed:', e));
       triggerClassCalendarSync(newRunUuid);
+      // Trainer Assignment Agentic Flow, event trigger: the new class gained a learner.
+      inviteTrainerForClassSoon(newRunUuid, 'learner moved into the class');
     }
 
     return res.status(200).json({ success: true, data: parsed?.data ?? parsed });

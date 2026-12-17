@@ -8,6 +8,7 @@ import { searchEnrolment } from './ssg/services/enrolment-service';
 import { HttpClient, HTTPRequestBuilder, HttpMethod } from './ssg/utils/http-utils';
 import { refreshGrantsForEnrolments } from './services/billingSync';
 import { getTrainingPartnerIdentifiers } from './trainingPartnerIdentifiers';
+import { inviteTrainerForClassSoon } from './trainers/trainerInvitationTrigger';
 import { RUN_COURSE_CODE_SQL } from './courseCode';
 import { addCaLearnerToCalendar } from './google-calendar/ca-calendar-sync';
 import { inferTraineeIdType } from './traineeIdentity';
@@ -678,6 +679,8 @@ async function createNativeEnrolment(
     );
 
     const nativeId = inserted.rows[0]?.id;
+    // Trainer Assignment Agentic Flow, event trigger: the class gained a learner.
+    if (nativeId) inviteTrainerForClassSoon(String(internalRunId), 'company application enrolled');
     return nativeId ? String(nativeId) : null;
   } catch (err) {
     console.error('❌ [CA] createNativeEnrolment failed:', err);

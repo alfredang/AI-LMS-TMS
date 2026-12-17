@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { inviteDecision, TRAINER_INVITATION_CRON } from '../lib/trainers/trainerInvitationTriggerRule';
+import { inviteDecision, TRAINER_INVITATION_CRON, TRAINER_INVITATION_WINDOW_DAYS } from '../lib/trainers/trainerInvitationTriggerRule';
 import { trainerExhaustedRecipients, STAFF_TEAMS } from '../lib/staffTeams/staffTeamRule';
 
 // User rule, 2026-12-17: a class with a course run ID and a learner invites its next approved
@@ -17,9 +17,12 @@ test('when a class invites a trainer', () => {
   assert.equal((inviteDecision({ ...base, hasLearners: false }) as any).reason, 'no_learners');
 });
 
-test('the sweep is daily and the Training team exists', () => {
-  assert.equal(TRAINER_INVITATION_CRON, '0 10 * * *');
-  assert.match(fs.readFileSync('lib/scheduler/scheduler.ts', 'utf8'), /id: 'auto_send_trainer_invitations'[\s\S]{0,1200}cron_expression: '0 10 \* \* \*'/);
+test('the schedule trigger is Monday 10 AM, three weeks ahead, and the Training team exists', () => {
+  assert.equal(TRAINER_INVITATION_CRON, '0 10 * * 1');
+  assert.equal(TRAINER_INVITATION_WINDOW_DAYS, 21);
+  const scheduler = fs.readFileSync('lib/scheduler/scheduler.ts', 'utf8');
+  assert.match(scheduler, /id: 'auto_send_trainer_invitations'[\s\S]{0,1600}cron_expression: '0 10 \* \* 1'[\s\S]{0,200}days_in_advance: 21/);
+  assert.match(fs.readFileSync('pages/api/external/auto-send-trainer-invitations.ts', 'utf8'), /DEFAULT_WINDOW_DAYS = TRAINER_INVITATION_WINDOW_DAYS/);
   assert.ok(STAFF_TEAMS.some((t) => t.id === 'training'));
   const teams = { training: [{ name: 'D', email: 'deepa@x.com' }, { name: 'T', email: 'tansc@x.com' }], operations: [{ name: 'A', email: 'angch@x.com' }, { name: 'T', email: 'tansc@x.com' }] };
   assert.deepEqual(trainerExhaustedRecipients([], teams), { to: ['deepa@x.com', 'tansc@x.com'], cc: ['angch@x.com'] });
@@ -74,4 +77,54 @@ test('reminder on Thursday; the SQL and the jobs use the rule', () => {
   assert.match(sweep, /invitationExpiredSql\('ti'\)/);
   assert.doesNotMatch(sweep, /INTERVAL '6 days'/);
   assert.match(fs.readFileSync('pages/api/external/auto-remind-trainer-invitations.ts', 'utf8'), /invitationDueReminderSql\('ti'\)/);
+});
+
+// ── Event trigger: every path that adds a learner to a class (user rule, 2026-12-17) ──
+test('every enrolment path fires the event trigger', () => {
+  const paths = [
+    'lib/learner/selfEnrolment.ts',                // website orders, SWDA forms, enrolment requests
+    'lib/autoEnrolDirectApplications.ts',          // Direct Applications
+    'lib/autoEnrolCompanyApplications.ts',         // company applications
+    'pages/api/admin/assign-student.ts',           // Assign Student
+    'pages/api/enrolments/bulk-create.ts',         // bulk enrolment
+    'lib/services/postSsgEnrolSync.ts',            // SSG enrolment made on the TMS
+    'pages/api/external/sync-ssg-enrolments.ts',   // SSG enrolment found on TPGateway
+    'pages/api/enrolment/update.ts',               // a learner moved to another class
+  ];
+  for (const p of paths) assert.match(fs.readFileSync(p, 'utf8'), /inviteTrainerForClassSoon\(/, `${p} does not fire the event trigger`);
+});
+
+test('the event trigger makes one call per class, whatever the id form', () => {
+  const src = fs.readFileSync('lib/trainers/trainerInvitationTrigger.ts', 'utf8');
+  assert.match(src, /queued\.has\(key\)/);
+  assert.match(src, /cr\.id::text = \$1 OR cr\.course_run_id = \$1/);
+});
+
+test('the agentic flow and its subflow are both SOP workflows', async () => {
+  const { SOP_FLOW_JOBS } = await import('../lib/sop/sopFlowStatusRule');
+  const { SOP_EMAILS } = await import('../lib/sop/sopEmailRule');
+  assert.ok(SOP_FLOW_JOBS['trainer-invitation'].includes('auto_send_trainer_invitations'));
+  assert.ok(SOP_FLOW_JOBS['trainer-assignment-subflow'].includes('auto_remind_trainer_invitations'));
+  assert.deepEqual(SOP_EMAILS['trainer-assignment-subflow'].map((e) => e.name),
+    ['Trainer invitation and reminder', 'Invitation accepted', 'Invitation declined', 'No trainer accepted (escalation)']);
+  const view = fs.readFileSync('components/training-provider/WorkflowGuidesView.tsx', 'utf8');
+  assert.match(view, /title: 'Trainer Assignment Agentic Flow'/);
+  assert.match(view, /id: 'trainer-assignment-subflow'/);
+});
+
+// 2026-12-17: the Monday sweep failed on live with `invalid input value for enum class_status: ""`,
+// because class_status is an enum and COALESCE(cr.class_status, '') casts '' to it.
+test('trainer invitation queries never compare the class_status enum with an empty string', () => {
+  const files = [
+    'pages/api/external/auto-send-trainer-invitations.ts',
+    'pages/api/external/auto-remind-trainer-invitations.ts',
+    'pages/api/admin/preview-bulk-trainer-invitations.ts',
+    'lib/trainerInvitationSender.ts',
+    'lib/trainers/trainerInvitationTrigger.ts',
+    'lib/trainers/trainerInvitationTriggerRule.ts',
+    'lib/trainers/approvedTrainerStats.ts',
+  ];
+  for (const p of files) {
+    assert.doesNotMatch(fs.readFileSync(p, 'utf8'), /COALESCE\(\s*[a-z_.]*class_status\s*,\s*''/i, `${p} compares the class_status enum with ''`);
+  }
 });

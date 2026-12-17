@@ -14,8 +14,21 @@
  */
 export const TRAINER_INVITATION_TASK_ID = 'auto_send_trainer_invitations';
 
-/** Daily, so a class that has no trainer is invited the same day (was Mondays only). */
-export const TRAINER_INVITATION_CRON = '0 10 * * *';
+/**
+ * The two triggers of the Trainer Assignment Agentic Flow (user rule, 2026-12-17):
+ *
+ *   "There are two ways to trigger the trainer invitation. Event trigger: once a new class is
+ *    created, or a new learner is added to an existing class with no confirmed trainer. Another way
+ *    is to schedule trigger, every Monday, check the next 3 weeks upcoming classes, if the class has
+ *    no confirmed trainer, trigger the Trainer Assignment subflow."
+ *
+ * Event: lib/trainers/trainerInvitationTrigger.ts (inviteTrainerForClassSoon on every enrolment path).
+ * Schedule: job auto_send_trainer_invitations, Mondays 10 AM SGT, classes starting in the next
+ * 21 days (the job's Days ahead in Scheduler). Both run the same subflow (inviteDecision below).
+ */
+export const TRAINER_INVITATION_CRON = '0 10 * * 1';
+/** The Monday sweep looks 3 weeks ahead. */
+export const TRAINER_INVITATION_WINDOW_DAYS = 21;
 
 export interface InviteCheck {
   /** SSG course run ID of the class. A class without one is not invited: the trainer must be put on TPGateway. */
@@ -57,9 +70,9 @@ export const pendingInvitationSql = (cr = 'cr') =>
  *
  *   - Reminder: job auto_remind_trainer_invitations, Thursdays 10 AM SGT, to the same trainer with the
  *     same Accept / Decline links; an invitation sent that same day waits for the next Thursday.
- *   - Expiry: on the Monday after the reminder (the daily 10 AM sweep, so a missed Monday is caught the
- *     next day), the invitation expires, its links stop working, and the same sweep invites the next
- *     approved trainer. Declined is never waited for: the next trainer is invited at once.
+ *   - Expiry: on the Monday after the reminder (the Monday 10 AM sweep; the scheduler re-runs a missed
+ *     slot the same day), the invitation expires, its links stop working, and the same sweep invites
+ *     the next approved trainer. Declined is never waited for: the next trainer is invited at once.
  *   - An invitation with no reminder recorded (the reminder job off, or it failed) expires on the
  *     Monday after the first Thursday that followed the day it was sent: sent before last Thursday,
  *     i.e. sent_at + 4 days is before this Monday. One sent on a Thursday is not expired that Monday.

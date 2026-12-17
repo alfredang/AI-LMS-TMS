@@ -126,7 +126,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     TRAINER_REMINDER,
   ],
   'trainer-invitation': [
-    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer (new class at once, existing classes daily at 10 AM); Thursday reminder to the same trainer; no answer by Monday: the next trainer',
+    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 3 weeks; Thursday reminder to the same trainer; no answer by Monday: the next trainer',
       to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation accepted', kind: 'email', when: 'When the trainer accepts',
       to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },
@@ -137,6 +137,10 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       note: 'The Training team is always added To, and the Operations team Cc (Company Setting → Teams)', configure: CLASS_TEMPLATES },
     TRAINER_REMINDER,
   ],
+  // The subflow's own emails, from the Trainer Assignment Agentic Flow list (user rule, 2026-12-17).
+  get 'trainer-assignment-subflow'() {
+    return pickSopEmails('trainer-invitation', ['Trainer invitation and reminder', 'Invitation accepted', 'Invitation declined', 'No trainer accepted (escalation)']);
+  },
   certificate: [CERTIFICATE],
   'proforma-invoice': [
     { name: 'Proforma invoice email', kind: 'email', when: 'When the proforma invoice is sent',

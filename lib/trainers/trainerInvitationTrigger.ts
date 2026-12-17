@@ -4,13 +4,21 @@ import { sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun } from '.
 import { inviteDecision, pendingInvitationSql, TRAINER_INVITATION_TASK_ID, type InviteDecision } from './trainerInvitationTriggerRule';
 
 /**
- * Invite the next approved trainer for one class now, when the class needs one
- * (rule: ./trainerInvitationTriggerRule.ts). Called when a Direct Application or a website order
- * puts a learner in a class. Runs only while the Auto Send Trainer Invitations job is switched on
- * (tenant opt-in), never throws, and sends the Training team alert when every approved trainer
- * was already invited.
+ * The EVENT trigger of the Trainer Assignment Agentic Flow (user rule, 2026-12-17): "once a new class
+ * is created, or a new learner is added to an existing class with no confirmed trainer", invite the
+ * next approved trainer now (rule: ./trainerInvitationTriggerRule.ts). The SCHEDULE trigger is the
+ * Monday sweep, pages/api/external/auto-send-trainer-invitations.ts.
+ *
+ * Every path that puts a learner in a class calls inviteTrainerForClassSoon: a Direct Application,
+ * a website order or SWDA form (enrolLearner), a company application, Assign Student, bulk
+ * enrolment, an SSG enrolment made on TMS or found on TPGateway, a learner moved to another class.
+ * A new class gets its invitation with its first learner (no learners, no trainer). Runs only while
+ * the Auto Send Trainer Invitations job is switched on (tenant opt-in), never throws, and sends the
+ * Training team alert when every approved trainer was already invited.
+ *
+ * `runRef` is the course_run UUID or the SSG course run ID.
  */
-export async function inviteTrainerForClassNow(runUuid: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string }> {
+export async function inviteTrainerForClassNow(runRef: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string }> {
   const on = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
     .rows[0]?.enabled === true;
   if (!on) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
@@ -21,14 +29,16 @@ export async function inviteTrainerForClassNow(runUuid: string, why: string): Pr
             ${runHasLearnersSql('cr')} AS has_learners,
             EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id) AS has_trainer,
             ${pendingInvitationSql('cr')} AS pending,
-            COALESCE(cr.invitation_paused, false) AS paused
-       FROM course_run cr WHERE cr.id = $1`, [runUuid])).rows[0];
+            COALESCE(cr.invitation_paused, false) AS paused, cr.id::text AS uuid
+       FROM course_run cr WHERE cr.id::text = $1 OR cr.course_run_id = $1
+      ORDER BY (cr.id::text = $1) DESC, COALESCE(cr.is_deleted, false) LIMIT 1`, [runRef])).rows[0];
   if (!row) return { decision: { invite: false, reason: 'cancelled' }, status: 'class_not_found' };
   const decision = inviteDecision({
     courseRunId: row.course_run_id, cancelledOrDeleted: row.cancelled, ended: row.ended, hasLearners: row.has_learners,
     hasTrainer: row.has_trainer, pendingInvitation: row.pending, invitationsPaused: row.paused,
   });
   if (!decision.invite) return { decision };
+  const runUuid: string = row.uuid;
   const result = await sendNextTrainerInvitationForCourseRun({ courseRunUuid: runUuid });
   console.log(`[trainerInvitationTrigger] ${why}: run=${row.course_run_id} ${result.status}${result.trainerName ? ` (${result.trainerName})` : ''}`);
   if (result.status !== 'skipped_all_invited') return { decision, status: result.status };
@@ -36,10 +46,23 @@ export async function inviteTrainerForClassNow(runUuid: string, why: string): Pr
   return { decision, status: result.status, alert: alert.status };
 }
 
-/** Fire-and-forget form of inviteTrainerForClassNow, for the enrolment paths. */
-export function inviteTrainerForClassSoon(runUuid: string | null | undefined, why: string): void {
-  if (!runUuid) return;
-  setImmediate(() => {
-    inviteTrainerForClassNow(runUuid, why).catch((e) => console.warn('[trainerInvitationTrigger] failed:', e instanceof Error ? e.message : e));
-  });
+/** Wait before checking, so the learner's row is committed and a bulk enrolment makes one call. */
+export const INVITE_TRIGGER_DELAY_MS = 3000;
+
+/** Classes with a trigger waiting or running, shared by every API bundle of this process. */
+const queued: Set<string> = ((globalThis as any).__trainerInviteTriggerQueued ??= new Set<string>());
+
+/**
+ * Fire-and-forget form of inviteTrainerForClassNow, for the enrolment paths. One call per class at a
+ * time: twenty learners added at once give one invitation, never twenty.
+ */
+export function inviteTrainerForClassSoon(runRef: string | null | undefined, why: string): void {
+  const key = String(runRef ?? '').trim();
+  if (!key || queued.has(key)) return;
+  queued.add(key);
+  setTimeout(() => {
+    inviteTrainerForClassNow(key, why)
+      .catch((e) => console.warn('[trainerInvitationTrigger] failed:', e instanceof Error ? e.message : e))
+      .finally(() => queued.delete(key));
+  }, INVITE_TRIGGER_DELAY_MS);
 }

@@ -25,6 +25,7 @@ import { accessInstruction } from './mmsSync/accessPolicy';
 import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
 import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
 import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
+import { rankedApprovedTrainerNames } from './trainers/approvedTrainerStats';
 import {
   buildInvitationReplacements,
   createInvitationToken,
@@ -206,6 +207,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         c.assessment_hours,
         c.num_of_days,
         c.trainers_list,
+        c.id::text AS course_id,
         cr.invitation_paused,
         (
           SELECT COUNT(DISTINCT cs.start_date)::int
@@ -284,8 +286,9 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     };
   }
 
-  // 3. Pick next trainer
-  const approvedTrainers = splitTrainerList(classRow.trainers_list);
+  // 3. Pick next trainer, in the ranked order of the course's approved list (user rule, 2026-12-17:
+  // starred first, then by average Course Feedback score; lib/trainers/approvedTrainerRankRule.ts).
+  const approvedTrainers = await rankedApprovedTrainerNames(classRow.course_id, classRow.trainers_list);
   if (approvedTrainers.length === 0) {
     return {
       ...baseResult,
@@ -349,54 +352,23 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     nextTrainerName = overrideTrainerName.trim();
     trainer = emailByNormalizedName.get(overrideNormalized) || null;
   } else {
-    // Auto-escalation must walk the approved-trainers dropdown strictly
-    // forward from whoever was invited most recently. Previously the loop
-    // started at index 0 every call, so after e.g. "Tan Yong Huat" (mid
-    // list) declined, the next pick was always the first uninvited trainer
-    // at the top instead of the trainer immediately after him. Anchoring on
-    // the latest invitation row keeps decline -> next trainer sequential.
-    let startIndex = 0;
-    const latestInvitedResult = await pool.query(
-      `SELECT trainer_name FROM trainer_invitation
-       WHERE course_run_id = $1
-         AND status <> 'reset'
-       ORDER BY COALESCE(responded_at, created_at) DESC, created_at DESC
-       LIMIT 1`,
+    // Always the first trainer in the ranked list who has not been invited for this class yet
+    // (user rule, 2026-12-17: "always send the trainer from the order listed"). Any earlier
+    // invitation counts, expired and accepted included; only an admin reset starts the list again.
+    // The list is ranked live, so a re-ranking never skips a trainer who was not invited.
+    const invitedResult = await pool.query(
+      `SELECT trainer_name FROM trainer_invitation WHERE course_run_id = $1 AND status <> 'reset'`,
       [courseRunUuid]
     );
-    const latestName = latestInvitedResult.rows[0]?.trainer_name;
-    if (latestName) {
-      const latestNormalized = normalizeTrainerName(latestName);
-      // Try exact normalized match first
-      let idx = approvedTrainers.findIndex(
-        (n) => normalizeTrainerName(n) === latestNormalized
-      );
-      // Fallback: partial match (handles "Dr Smita" vs "Dr Smita Ramakrishna",
-      // or override names that don't exactly match the comma-string entry)
-      if (idx < 0) {
-        idx = approvedTrainers.findIndex((n) => {
-          const norm = normalizeTrainerName(n);
-          return norm.includes(latestNormalized) || latestNormalized.includes(norm);
-        });
-      }
-      if (idx >= 0) {
-        startIndex = idx + 1;
-        console.log(
-          `➡️  [trainerInvitationSender] resuming after "${latestName}" at index ${idx} — starting search at ${startIndex}`
-        );
-      } else {
-        console.log(
-          `⚠️  [trainerInvitationSender] "${latestName}" not found in approved list — starting from 0, relying on skip-sets`
-        );
-      }
-    }
-
+    const invitedSet = new Set<string>(invitedResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
+    const startIndex = 0;
     for (let i = startIndex; i < approvedTrainers.length; i++) {
       const name = approvedTrainers[i];
       const normalized = normalizeTrainerName(name);
       if (!normalized) continue;
       if (localSet.has(normalized)) continue;
       if (declinedSet.has(normalized)) continue;
+      if (!allowResend && invitedSet.has(normalized)) continue;
       // With allowResend, pending trainers are still eligible (we'll
       // invalidate their old invitation row below before inserting a new one).
       if (!allowResend && pendingSet.has(normalized)) continue;

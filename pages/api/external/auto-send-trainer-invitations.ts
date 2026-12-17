@@ -7,17 +7,17 @@ import {
   TrainerInvitationSendResult,
 } from '../../../lib/trainerInvitationSender';
 import { runHasLearnersSql } from '../../../lib/class/confirmedClassRule';
-import { invitationExpiredSql, pendingInvitationSql } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import { invitationExpiredSql, pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * External API — Auto Send Trainer Invitations
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * SCHEDULE: Runs on the schedule configured in the Task Scheduler (default
- *           10:00 AM SGT daily, since 2026-12-17; was Mondays). A class that gets a learner
- *           from a Direct Application or a website order is invited at once
- *           (lib/trainers/trainerInvitationTrigger.ts); this sweep catches the rest. Window controlled by
- *           `days_in_advance` on the scheduler_config row (default 30 days).
+ * SCHEDULE: The SCHEDULE trigger of the Trainer Assignment Agentic Flow (user rule, 2026-12-17):
+ *           every Monday 10:00 AM SGT, the classes starting in the next 3 weeks with no confirmed
+ *           trainer. Window = `days_in_advance` on the scheduler_config row (default 21 days).
+ *           The EVENT trigger (lib/trainers/trainerInvitationTrigger.ts) invites a class the moment a
+ *           learner is added to it while it has no confirmed trainer.
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * FLOW:
@@ -36,7 +36,7 @@ import { invitationExpiredSql, pendingInvitationSql } from '../../../lib/trainer
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
  */
 
-const DEFAULT_WINDOW_DAYS = 30;
+const DEFAULT_WINDOW_DAYS = TRAINER_INVITATION_WINDOW_DAYS;
 
 interface AutomationSummary {
   runId: string;
@@ -177,7 +177,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
 
   // ── No-response expiry: Thursday reminder, Monday next trainer ────────────
   // A pending invitation the trainer has not answered gets the Thursday reminder; on the Monday
-  // after it (this daily sweep; a missed Monday is caught the next day) it EXPIRES: its accept /
+  // after it (this Monday sweep) it EXPIRES: its accept /
   // decline links stop working and the cascade below invites the next approved trainer
   // (user rule, 2026-12-17; invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts).
   // Runs that meanwhile got a trainer are left alone (nothing to escalate).
@@ -222,7 +222,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
        AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($2::int * INTERVAL '1 day')
        AND COALESCE(cr.invitation_paused, false) = false
        AND COALESCE(cr.is_deleted, false) = false
-       AND COALESCE(cr.class_status, '') <> 'Cancelled'
+       AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
        -- A class needs its SSG course run ID before a trainer is invited (user rule, 2026-12-17).
        AND cr.course_run_id ~ '^[0-9]{5,10}$'
        AND NOT EXISTS (

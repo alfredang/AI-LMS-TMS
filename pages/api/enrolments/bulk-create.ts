@@ -8,6 +8,7 @@ import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdent
 import { isEnrolmentEligibleForAutoInvoice } from '../../../lib/services/invoiceEligibility';
 import { enqueueInvoiceJob } from '../../../lib/services/invoiceJobs';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../lib/courseCode';
+import { inviteTrainerForClassSoon } from '../../../lib/trainers/trainerInvitationTrigger';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -249,6 +250,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     await client.query('COMMIT');
+    // Trainer Assignment Agentic Flow, event trigger: one invitation per class, however many rows.
+    inviteTrainerForClassSoon(courseRunUuid, 'bulk enrolment');
 
     const st = (enrolmentStatus as string | undefined) || 'Confirmed';
     if (enrolmentId && userId && traineeEmail && courseCode && isEnrolmentEligibleForAutoInvoice(st)) {

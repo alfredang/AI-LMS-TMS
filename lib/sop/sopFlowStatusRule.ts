@@ -21,7 +21,9 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates',
     'auto_send_class_evaluation', 'auto_send_asr_to_assessor'],
   'lesson-delivery': ['sync_ssg_attendance_live', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],
-  'trainer-invitation': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
+  // Trainer Assignment Agentic Flow (its two triggers and what follows) and its subflow (user rule, 2026-12-17).
+  'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
+  'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations'],
   certificate: ['auto_create_certificates'],
   'proforma-invoice': ['auto_generate_proforma_invoices'],
   'support-ticketing': [], 'ssg-process-steps': [],

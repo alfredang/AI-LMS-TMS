@@ -15,9 +15,10 @@ import { enrichCalendarCourseDescription } from './courseInfoDescription';
  *      never created still ends up on the calendar instead of being skipped.
  *   2. Stamp "Course Run ID: <ssg id>" into each event's description when
  *      missing, so every event is exactly attributable to its run.
- *   3. Add the trainer as an attendee with sendUpdates:'all' — the trainer
- *      receives a REAL Google Calendar invitation email they can RSVP to
- *      (learner adds elsewhere stay silent; this is the one deliberate invite).
+ *   3. Add the trainer's email as a guest with sendUpdates:'none': the class is on the
+ *      trainer's Google Calendar, but Google sends no notice (user rule, 2026-12-17: "add the
+ *      trainer email to Google Calendar, but no Google notice should be sent"). The trainer
+ *      hears from the TMS: the Trainer Accept Email, then the scheduled class emails.
  *   4. Reuse the existing course-information refresh to ensure each verified
  *      event has a Meet, regardless of class mode, and update its LMS footer.
  *      Store the run's canonical Meet only from its own Calendar events.
@@ -128,7 +129,7 @@ export async function confirmTrainerOnCalendar(
         }
       }
 
-      // 3) Trainer as attendee — with a real Google Calendar invite email.
+      // 3) Trainer as a guest, silently.
       const attendees = evt.attendees || [];
       if (!attendees.some(a => (a.email || '').toLowerCase() === emailLower)) {
         await calendar.events.patch({
@@ -136,12 +137,9 @@ export async function confirmTrainerOnCalendar(
           requestBody: {
             attendees: [...attendees, { email: trainerEmail, responseStatus: 'needsAction' }],
           },
-          // The ONLY calendar write that notifies (user rule, 2026-12-14: learners are never
-          // notified). The patch changes nothing but the guest list, so Google emails just the
-          // newly added trainer; never add another field to this request.
-          // 'all' so the TRAINER receives the Google Calendar invitation email
-          // and can accept the RSVP (the confirmation email asks them to).
-          sendUpdates: 'all',
+          // No Google notice to anyone (user rules, 2026-12-14 learners, 2026-12-17 trainers):
+          // nothing in the TMS asks Google Calendar to send an email.
+          sendUpdates: 'none',
         });
       }
       out.trainerAddedTo++;

@@ -3,10 +3,10 @@ import { useRouter } from 'next/router';
 import { Card } from '../ui/Card';
 import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
-import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
-import { FlowStatusChip, SopEmailsPanel, useSopFacts } from './SopEmailsPanel';
+import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnrolmentFlowChart';
+import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CLASS_PROCESS_PHASES } from './TrainingDeliveryFlowChart';
-import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
+import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
 
@@ -36,11 +36,12 @@ interface Workflow {
   steps: WorkflowStep[];
   /** Every API the workflow uses (its API tab): TMS routes, and with `service` an outside system's API. */
   endpoints?: { method: string; url: string; description: string; service?: string }[];
-  emailTemplates?: { name: string; path: string; description: string }[];
+  /** The workflow's Email Templates tab. `email` names its row in lib/sop/sopEmailRule.ts, which gives the live To and Cc lists. */
+  emailTemplates?: { name: string; path: string; description: string; email?: string }[];
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'trainer-assignment' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes';
+  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
@@ -50,7 +51,7 @@ const SOP_CARD_ORDER = [
   // Admin
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'class-processes', 'support-ticketing', 'ssg-process-steps',
   // Training
-  'lesson-delivery', 'trainer-invitation', 'certificate',
+  'lesson-delivery', 'trainer-invitation', 'trainer-assignment-subflow', 'certificate',
 ];
 const sopCardRank = (id: string) => { const i = SOP_CARD_ORDER.indexOf(id); return i === -1 ? SOP_CARD_ORDER.length : i; };
 
@@ -58,22 +59,22 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'trainer-invitation',
     category: 'training',
-    title: 'Trainer Assignment Subflow',
+    title: 'Trainer Assignment Agentic Flow',
     icon: '📨',
     color: 'border-blue-500 bg-info-bg',
-    description: 'For a new class and every existing class with no confirmed trainer: invite the course\'s next approved trainer → declined: the next trainer at once → no answer: reminder on Thursday, the next trainer on Monday → accepted: trainer assigned, pushed to TPGateway and set up on the class → the class is Confirmed only with at least one learner and one trainer; when nobody is left to invite, the Training team is emailed (Cc Operations).',
+    description: 'Two triggers start the Trainer Assignment Subflow for a class with no confirmed trainer. Event trigger: a new class is created, or a new learner is added to an existing class (invited at once). Schedule trigger: every Monday, the classes starting in the next 3 weeks. Accepted → the class is Confirmed (at least one learner and one trainer) and the trainer is set up on it; nobody left to invite → the Training team is emailed (Cc Operations).',
     flowChart: 'trainer-assignment',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart, which is the source of truth.
     steps: [
-      { title: 'A class needs a trainer (new class at once, existing classes daily at 10 AM)', detail: '', type: 'logic' },
-      { title: 'Invite the next approved trainer', detail: '', type: 'email' },
-      { title: 'Declined: next trainer at once; no answer: Thursday reminder, next trainer on Monday', detail: '', type: 'logic' },
+      { title: 'Event trigger: a learner joins a class with no confirmed trainer (a new class with its first learner), invited at once', detail: '', type: 'logic' },
+      { title: 'Schedule trigger: every Monday 10 AM, classes starting in the next 3 weeks with no confirmed trainer', detail: '', type: 'logic' },
+      { title: 'Trainer Assignment Subflow: invite the next approved trainer until one accepts', detail: '', type: 'email' },
       { title: 'Accepted: trainer assigned, class Confirmed, trainer set up on the class', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The daily 10 AM sweep (x-api-key): expires unanswered invitations on Monday, then invites the next approved trainer for every class with no trainer' },
+      { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The schedule trigger, Mondays 10 AM (x-api-key): expires unanswered invitations, then runs the subflow for every class in the next 3 weeks with no confirmed trainer' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The Thursday 10 AM reminder to trainers who have not answered (x-api-key)' },
       { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
@@ -86,9 +87,10 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
     ],
     emailTemplates: [
-      { name: 'Trainer Invitation Email', path: 'Templates → Trainer Invitation Email', description: 'The invitation and the Thursday reminder, with Accept and Decline buttons' },
-      { name: 'Trainer Accept Email', path: 'Templates → Trainer Accept/Decline Email → Accept tab', description: 'Sent when the trainer accepts' },
-      { name: 'Trainer Decline Email', path: 'Templates → Trainer Accept/Decline Email → Decline tab', description: 'Sent when the trainer declines' },
+      { name: 'Trainer Invitation Email', email: 'Trainer invitation and reminder', path: 'Training Provider → Templates → Trainer Invitation Email', description: 'The invitation and the Thursday reminder, with Accept and Decline buttons; a WhatsApp alert goes with each' },
+      { name: 'Trainer Accept Email', email: 'Invitation accepted', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Accept tab', description: 'Sent when the trainer accepts' },
+      { name: 'Trainer Decline Email', email: 'Invitation declined', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Decline tab', description: 'Sent when the trainer declines' },
+      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class' },
     ],
     dbTables: [
       { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired), when it was sent, reminded and answered' },
@@ -96,6 +98,44 @@ const WORKFLOWS: Workflow[] = [
       { name: 'course_run', description: 'The class: status (Confirmed only with a learner and a trainer, held by database triggers), invitations paused, when the no-trainer alert was sent' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each sweep and reminder run did, class by class' },
       { name: 'class_trainer_setup', description: 'Per trainer and class: account, calendar invitation and Meet co-host done' },
+      { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
+    ],
+  },
+  {
+    id: 'trainer-assignment-subflow',
+    category: 'training',
+    title: 'Trainer Assignment Subflow',
+    icon: '🔁',
+    color: 'border-blue-500 bg-info-bg',
+    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the course\'s next approved trainer → declined: the next trainer at once → no answer: reminder on Thursday, the next trainer on Monday → accepted: trainer assigned and pushed to TPGateway; nobody left to invite: the Training team is emailed (Cc Operations).',
+    flowChart: 'trainer-assignment-subflow',
+    updated: '17 Dec 2026',
+    // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
+    steps: [
+      { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
+      { title: 'Invite the next approved trainer in ranked order: default, starred, then highest average score', detail: '', type: 'email' },
+      { title: 'Declined: next trainer at once; no answer: Thursday reminder, next trainer on Monday', detail: '', type: 'logic' },
+      { title: 'Accepted: trainer on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice)', detail: '', type: 'success' },
+      { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
+      { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The Thursday 10 AM reminder to trainers who have not answered (x-api-key)' },
+      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
+      { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline: invites the next approved trainer at once' },
+      { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
+      { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
+    ],
+    emailTemplates: [
+      { name: 'Trainer Invitation Email', email: 'Trainer invitation and reminder', path: 'Training Provider → Templates → Trainer Invitation Email', description: 'The invitation and the Thursday reminder, with Accept and Decline buttons; a WhatsApp alert goes with each' },
+      { name: 'Trainer Accept Email', email: 'Invitation accepted', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Accept tab', description: 'Sent when the trainer accepts' },
+      { name: 'Trainer Decline Email', email: 'Invitation declined', path: 'Training Provider → Templates → Trainer Accept/Decline Email → Decline tab', description: 'Sent when the trainer declines' },
+      { name: 'No Trainer Accepted Alert', email: 'No trainer accepted (escalation)', path: 'Training Provider → Templates → Trainer Invitation Email → exhausted-alert recipients; Company Setting → Teams', description: 'Escalation to staff when every approved trainer was invited and none took the class' },
+    ],
+    dbTables: [
+      { name: 'trainer_invitation', description: 'Each invitation: trainer, token, status (pending, accepted, declined, expired), when it was sent, reminded and answered' },
+      { name: 'course_run_trainer', description: 'The trainers on a class; an accepted invitation adds one' },
+      { name: 'auto_send_trainer_invitation_log', description: 'What each Monday sweep and reminder run did, class by class' },
       { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
     ],
   },
@@ -116,7 +156,7 @@ const WORKFLOWS: Workflow[] = [
       { title: '7. Learner Views Certificate', detail: 'The learner can view and download their certificate from the TMS portal under their course detail page. Admins can also view it from the class management views.', type: 'success' },
     ],
     emailTemplates: [
-      { name: 'Certificate Email', path: 'Templates → Certificate Email', description: 'Email sent to learners with their certificate after class completion' },
+      { name: 'Certificate Email', email: 'Congratulations and Certificate of Achievement', path: 'Training Provider → Templates → Certificate Email', description: 'Email sent to learners with their certificate after class completion' },
     ],
     dbTables: [
       { name: 'enrollment', description: 'Stores certificate URL in the certificate column for each enrolled learner' },
@@ -677,6 +717,40 @@ const DbTablesPanel: React.FC<{ tables: NonNullable<Workflow['dbTables']> }> = (
   </div>
 );
 
+/** The Email Templates tab of a workflow: each template, where it is edited, and its To and Cc lists as set now. */
+const EmailTemplatesPanel: React.FC<{ templates: NonNullable<Workflow['emailTemplates']>; facts: SopFacts }> = ({ templates, facts }) => {
+  const list = (l?: { text?: string; addresses: string[] }, empty = 'None') =>
+    !l ? (facts.loaded ? empty : 'Loading…') : l.text ? l.text : l.addresses.length ? l.addresses.join(', ') : empty;
+  return (
+    <div className="card p-4">
+      <h4 className="mb-1 text-sm font-bold uppercase tracking-wider text-on-surface-secondary">Email Templates ({templates.length})</h4>
+      <p className="mb-2 text-xs text-muted">The wording and the To and Cc lists are edited in the Training Provider page, never in code.</p>
+      <div className="space-y-2">
+        {templates.map((t) => {
+          const row = facts.emails.find((e) => e.name === t.email);
+          return (
+            <div key={t.name} className="flex items-start gap-3 rounded-lg border border-default bg-surface-elevated p-3">
+              <Icon name={IconName.Mail} className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-on-surface">{t.name}</p>
+                <p className="text-xs text-muted">{t.description}{row?.when ? `. ${row.when}` : ''}</p>
+                <dl className="mt-1 grid gap-x-3 gap-y-0.5 text-xs sm:grid-cols-[2.5rem_minmax(0,1fr)]">
+                  <dt className="font-bold text-on-surface-secondary">To</dt>
+                  <dd className="break-words text-on-surface">{list(row?.to, 'Not set')}</dd>
+                  <dt className="font-bold text-on-surface-secondary">Cc</dt>
+                  <dd className="break-words text-on-surface">{list(row?.cc)}</dd>
+                </dl>
+                {row?.note && <p className="mt-0.5 text-xs text-muted">{row.note}</p>}
+                <p className="mt-1 text-xs text-primary">Edit in: {t.path}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflowId, visibleWorkflows }) => {
   const targetCategory = categoryOfTarget(initialWorkflowId);
   const targetWorkflow = targetCategory ? null : (sopAlias(initialWorkflowId) || null);
@@ -687,7 +761,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   // Status bar and Email Alerts tab of the open workflow (the Direct Application chart has its own).
   const ownAlerts = selectedWorkflow === 'direct-application';
   const sopFacts = useSopFacts(selectedWorkflow && !ownAlerts ? selectedWorkflow : null);
-  const [sopTab, setSopTab] = useState<'flow' | 'alerts' | 'api' | 'db'>('flow');
+  const [sopTab, setSopTab] = useState<'flow' | 'alerts' | 'api' | 'db' | 'templates'>('flow');
   useEffect(() => { setSopTab('flow'); }, [selectedWorkflow]);
   const lastTarget = useRef(initialWorkflowId || '');
   const router = useRouter();
@@ -909,19 +983,24 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const sopTabs = (
     <div className="tabs" role="tablist" aria-label="Workflow views">
       <button type="button" role="tab" aria-selected={sopTab === 'flow'} className={`tab ${sopTab === 'flow' ? 'tab-active' : ''}`} onClick={() => setSopTab('flow')}>
-        {hasChart ? 'Flow Chart' : '▶ Workflow'}
+        Flows
       </button>
       <button type="button" role="tab" aria-selected={sopTab === 'alerts'} className={`tab ${sopTab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setSopTab('alerts')}>
-        ✉ Email Alerts and Escalation{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
+        Email Alerts{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
       </button>
       {!!workflow.endpoints?.length && (
         <button type="button" role="tab" aria-selected={sopTab === 'api'} className={`tab ${sopTab === 'api' ? 'tab-active' : ''}`} onClick={() => setSopTab('api')}>
-          ⇄ API ({workflow.endpoints.length})
+          API ({workflow.endpoints.length})
         </button>
       )}
       {!!workflow.dbTables?.length && (
         <button type="button" role="tab" aria-selected={sopTab === 'db'} className={`tab ${sopTab === 'db' ? 'tab-active' : ''}`} onClick={() => setSopTab('db')}>
-          ▤ Database Tables ({workflow.dbTables.length})
+          DB ({workflow.dbTables.length})
+        </button>
+      )}
+      {!!workflow.emailTemplates?.length && (
+        <button type="button" role="tab" aria-selected={sopTab === 'templates'} className={`tab ${sopTab === 'templates' ? 'tab-active' : ''}`} onClick={() => setSopTab('templates')}>
+          Templates ({workflow.emailTemplates.length})
         </button>
       )}
     </div>
@@ -971,9 +1050,19 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
           {sopFacts.status.detail}
         </p>
       )}
-      {!ownAlerts && sopTab === 'alerts' && <SopEmailsPanel facts={sopFacts} />}
+      {!ownAlerts && sopTab === 'alerts' && (
+        <div className="space-y-4">
+          {/* Escalation checkpoints sit on this tab, not under the chart (user request, 2026-12-17). */}
+          {(workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow') && <TrainerEscalationCheckpoints />}
+          {(workflow.flowChart === 'storefront-order' || workflow.flowChart === 'storefront-order-personal' || workflow.flowChart === 'storefront-order-company') && (
+            <OrderEscalationCheckpoints variant={workflow.flowChart === 'storefront-order-personal' ? 'self' : workflow.flowChart === 'storefront-order-company' ? 'company' : 'main'} />
+          )}
+          <SopEmailsPanel facts={sopFacts} />
+        </div>
+      )}
       {!ownAlerts && sopTab === 'api' && <ApiEndpointsPanel endpoints={workflow.endpoints || []} />}
       {!ownAlerts && sopTab === 'db' && <DbTablesPanel tables={workflow.dbTables || []} />}
+      {!ownAlerts && sopTab === 'templates' && <EmailTemplatesPanel templates={workflow.emailTemplates || []} facts={sopFacts} />}
 
       {/* Steps */}
       {(ownAlerts || sopTab === 'flow') && (<>
@@ -987,12 +1076,16 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       ) : workflow.flowChart === 'direct-application' ? (
         <div>
           <DirectApplicationFlowChart trail={shareMenu} extraTabs={[
-            ...(workflow.endpoints?.length ? [{ id: 'api', label: `⇄ API (${workflow.endpoints.length})`, panel: <ApiEndpointsPanel endpoints={workflow.endpoints} /> }] : []),
-            ...(workflow.dbTables?.length ? [{ id: 'db', label: `▤ Database Tables (${workflow.dbTables.length})`, panel: <DbTablesPanel tables={workflow.dbTables} /> }] : []),
+            ...(workflow.endpoints?.length ? [{ id: 'api', label: `API (${workflow.endpoints.length})`, panel: <ApiEndpointsPanel endpoints={workflow.endpoints} /> }] : []),
+            ...(workflow.dbTables?.length ? [{ id: 'db', label: `DB (${workflow.dbTables.length})`, panel: <DbTablesPanel tables={workflow.dbTables} /> }] : []),
+            ...(workflow.emailTemplates?.length ? [{ id: 'templates', label: `Templates (${workflow.emailTemplates.length})`, panel: <EmailTemplatesPanel templates={workflow.emailTemplates} facts={sopFacts} /> }] : []),
           ]} />
         </div>
-      ) : workflow.flowChart === 'trainer-assignment' ? (
-        <TrainerAssignmentFlowChart lead={sopTabs} trail={sopTrail} />
+      ) : workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow' ? (
+        <TrainerAssignmentFlowChart
+          variant={workflow.flowChart === 'trainer-assignment-subflow' ? 'subflow' : 'main'}
+          onOpenWorkflow={(id) => setSelectedWorkflow(id)}
+          lead={sopTabs} trail={sopTrail} />
       ) : workflow.flowChart === 'class-processes' ? (
         <div>
           <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} lead={sopTabs} trail={sopTrail} />
@@ -1031,25 +1124,6 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       )}
 
       </>)}
-
-      {/* Email Templates */}
-      {workflow.emailTemplates && workflow.emailTemplates.length > 0 && (
-        <div>
-          <h4 className="text-sm font-bold text-on-surface-secondary uppercase tracking-wider mb-3">Email Templates</h4>
-          <div className="space-y-2">
-            {workflow.emailTemplates.map((t, i) => (
-              <div key={i} className="flex items-start gap-3 p-3 bg-surface-elevated rounded-lg border border-default">
-                <Icon name={IconName.Mail} className="w-4 h-4 text-blue-500 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-semibold text-on-surface">{t.name}</p>
-                  <p className="text-xs text-muted">{t.description}</p>
-                  <p className="text-xs text-primary mt-1">Configure: {t.path}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
     </div>
   );

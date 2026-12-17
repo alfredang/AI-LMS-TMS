@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { triggerProformaGeneration } from '../../../lib/services/proformaInvoiceService';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
+import { inviteTrainerForClassSoon } from '@lib/trainers/trainerInvitationTrigger';
 import { autoShareLearnerMaterials } from '@lib/google-drive/drive-helpers';
 import { pushEnrolmentToSsgForLearner } from '@lib/ssg/pushEnrolmentToSsgForLearner';
 
@@ -194,6 +195,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // OPT-IN ONLY: the admin must explicitly confirm the Google Calendar update
     // (UI sends syncCalendar:true after a confirmation step) — never silent.
     if (req.body?.syncCalendar === true) triggerClassCalendarSync(courseRunUuid);
+    // Trainer Assignment Agentic Flow, event trigger: a learner joined a class that may have no trainer yet.
+    inviteTrainerForClassSoon(courseRunUuid, 'learner assigned by staff');
 
     // Make the course's learner materials (slides / guide / lesson plan) viewable by anyone with the
     // link, so this learner (incl. non-Google company-email logins) can open them. Course-level +

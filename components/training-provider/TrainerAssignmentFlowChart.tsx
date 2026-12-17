@@ -2,19 +2,25 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './OrderEnrolmentFlowChart';
 
 /**
- * Trainer Assignment Subflow (Agentic Workflows → Training; user request, 2026-12-17):
+ * Trainer Assignment Agentic Flow and its Trainer Assignment Subflow (Agentic Workflows → Training;
+ * user rules, 2026-12-17):
  *
+ *   "There are two ways to trigger the trainer invitation. Event trigger: once a new class is
+ *    created, or a new learner is added to an existing class with no confirmed trainer. Another way
+ *    is to schedule trigger, every Monday, check the next 3 weeks upcoming classes, if the class has
+ *    no confirmed trainer, trigger the Trainer Assignment subflow."
  *   "when a new class is created, it will auto trigger the Trainer Assignment Subflow to invite the
  *    approved trainer, if the trainer reject, it will auto trigger to the next trainer, if the trainer
  *    did not respond, then send a reminder on Thursday, and invite the next approved trainer on Monday"
- *   "apply to new class and existing classes with no confirmed trainer"
  *   "The class is only confirmed if at least one enrolled learner and one confirmed trainer"
  *
- * Drawn from the code, in the same animated format as Website Course Registration (shared NodeBox,
- * Connector and styles): lib/trainers/trainerInvitationTrigger.ts (new class), the daily sweep
- * pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts (next approved
- * trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts (Thursday),
- * pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
+ * variant 'main' (workflow trainer-invitation) draws the two triggers, the subflow card and what
+ * follows an accepted invitation; variant 'subflow' (workflow trainer-assignment-subflow) draws the
+ * invitation steps. Drawn from the code, in the same animated format as Website Course Registration
+ * (shared NodeBox, Connector and styles): the event trigger lib/trainers/trainerInvitationTrigger.ts,
+ * the Monday sweep pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts
+ * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
+ * (Thursday), pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
  * lib/trainers/trainerInvitationTriggerRule.ts and database/migrations/confirmed_class_needs_trainer.sql.
  * Change the chart with the code.
  */
@@ -22,12 +28,24 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
 /** A branch that leads back to an earlier box instead of carrying on down. */
 type TaNode = FlowNode & { loop?: string; escalation?: { no: string; title: string; action: string; mail: string } };
 
-const NODES: TaNode[] = [
-  { id: 'start', kind: 'trigger', system: 'Scheduler', title: 'A class needs a trainer', lines: [
-    'New class: the moment it gets its first learner (Direct Application or website order), it is invited at once',
-    'Existing classes with no confirmed trainer: the daily 10 AM sweep (Auto Send Trainer Invitations), classes starting within the job\'s days ahead (default 30)',
-    'Staff can also press Send Invitation on Upcoming Classes',
+export const TRAINER_FLOW_WORKFLOW = { id: 'trainer-invitation', title: 'Trainer Assignment Agentic Flow' };
+export const TRAINER_SUBFLOW_WORKFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
+
+/** The two ways in. Both run only while Scheduler → Auto Send Trainer Invitations is on. */
+const TRIGGERS: Array<TaNode & { badge: string }> = [
+  { id: 'event', kind: 'trigger', system: 'TMS', badge: 'Event trigger', title: 'A learner joins a class with no confirmed trainer', lines: [
+    'A new class is created: invited with its first learner (Direct Application, website order), as a class with no learner gets no trainer',
+    'A new learner is added to an existing class: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
+    'Invited at once: no waiting for Monday',
   ] },
+  { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
+    'First, an invitation still unanswered after the Thursday reminder expires',
+    'Then checks the classes starting in the next 3 weeks (the job\'s Days ahead, default 21)',
+    'Every class with no confirmed trainer runs the subflow',
+  ] },
+];
+
+const SUBFLOW: TaNode[] = [
   { id: 'ready', kind: 'decision', system: 'TMS', title: 'Ready to invite?', down: 'Yes', side: { label: 'No', title: 'Waits: no invitation yet', lines: [
     'No SSG course run ID: the class must be on TPGateway first',
     'No learner yet: no learners, no trainer',
@@ -35,7 +53,7 @@ const NODES: TaNode[] = [
     'An invitation is still out: one trainer at a time',
   ] } },
   { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', lines: [
-    'The course\'s approved trainers, in its preference order (course record)',
+    'The course\'s approved trainers in ranked order: the default trainer, then starred (preferred) trainers, then the highest average Course Feedback score',
     'Skips a trainer already invited for this class, who declined, or who teaches another class at the same time',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
@@ -52,7 +70,7 @@ const NODES: TaNode[] = [
   ] },
   { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Thursday reminder, Monday next trainer', lines: [
     'Thursday 10 AM: a reminder to the same trainer (email and WhatsApp), with the same Accept and Decline links; one sent that day waits for next Thursday',
-    'Monday 10 AM, still no answer: the invitation expires and its links stop working',
+    'Monday 10 AM (the schedule trigger), still no answer: the invitation expires and its links stop working',
     'The next approved trainer is invited the same Monday',
   ] } },
   { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next trainer at once', lines: [
@@ -62,42 +80,120 @@ const NODES: TaNode[] = [
   ] } },
   { id: 'assign', kind: 'process', system: 'TMS', title: 'Trainer assigned to the class', lines: [
     'Template: Trainer Accept Email to the trainer',
-    'The trainer is on the class on the TMS',
+    'The trainer is on the class on the TMS and on the Admin Calendar',
     'Pushed to TPGateway as the class\'s trainer (added to the TP Profile when missing)',
   ] },
+];
+
+const TAIL: TaNode[] = [
   { id: 'confirm', kind: 'process', system: 'TMS', title: 'Class Confirmed', lines: [
     'Confirmed only with at least one enrolled learner and one confirmed trainer; the database holds the rule for every screen and job',
     'Without either, the class stays Pending; when its last trainer or learner leaves, it goes back to Pending',
   ] },
   { id: 'setup', kind: 'process', system: 'Google Calendar', title: 'Trainer set up on the class', lines: [
     'The trainer\'s TMS account on the class: My Classes and the Trainer Calendar',
-    'A Google Calendar invitation to every class day, and co-host of the class\'s Google Meet',
+    'The trainer\'s email is added to every class day on Google Calendar with no Google notice, and they co-host the class\'s Google Meet',
   ] },
   { id: 'done', kind: 'end', system: 'TMS', title: 'Trainer confirmed', lines: [
     '7 days before: Trainer Class Confirmation email; 3 days before: Trainer Welcome to TIA TMS',
   ] },
 ];
 
-const TITLE_OF: Record<string, string> = Object.fromEntries(NODES.map((n) => [n.id, n.title]));
-const ESCALATIONS = NODES.filter((n) => n.escalation).map((n) => ({ decision: n.title, ...n.escalation! }));
+const TITLE_OF: Record<string, string> = Object.fromEntries(SUBFLOW.map((n) => [n.id, n.title]));
+const ESCALATIONS = SUBFLOW.filter((n) => n.escalation).map((n) => ({ decision: n.title, ...n.escalation! }));
 
-const TrainerAssignmentFlowChart: React.FC<{ lead?: React.ReactNode; trail?: React.ReactNode }> = ({ lead, trail }) => {
+const TrainerAssignmentFlowChart: React.FC<{
+  lead?: React.ReactNode;
+  trail?: React.ReactNode;
+  /** main = the two triggers → the subflow → Confirmed; subflow = the invitation steps. */
+  variant?: 'main' | 'subflow';
+  /** Opens another workflow (the subflow card, the pills); without it the boxes only stop the animation. */
+  onOpenWorkflow?: (id: string) => void;
+}> = ({ lead, trail, variant = 'main', onOpenWorkflow }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
   );
+  // One step per box, in order. On the main flow the two triggers light one after the other.
+  const seq: string[] = useMemo(() => (variant === 'main'
+    ? ['event', 'schedule', 'sub', ...TAIL.map((n) => n.id)]
+    : ['from', ...SUBFLOW.map((n) => n.id), 'to']), [variant]);
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState(!reduceMotion);
-  const total = NODES.length;
+  useEffect(() => { setActive(0); }, [variant]);
   useEffect(() => {
     if (!playing) return;
-    const timer = setInterval(() => setActive((i) => (i + 1) % (total + 1)), STEP_MS);
+    const timer = setInterval(() => setActive((i) => (i + 1) % (seq.length + 1)), STEP_MS);
     return () => clearInterval(timer);
-  }, [playing, total]);
+  }, [playing, seq.length]);
 
-  const stateOf = (i: number): 'idle' | 'done' | 'active' => (active === i ? 'active' : active > i ? 'done' : 'idle');
-  const jump = (i: number) => { setActive(i); setPlaying(false); };
+  const indexOf = (id: string) => seq.indexOf(id);
+  const stateOf = (id: string): 'idle' | 'done' | 'active' => {
+    const i = indexOf(id);
+    return active === i ? 'active' : active > i ? 'done' : 'idle';
+  };
+  const jump = (id: string) => { setActive(Math.max(0, indexOf(id))); setPlaying(false); };
+  const open = (id: string) => { setPlaying(false); onOpenWorkflow?.(id); };
   const grid = 'grid items-center gap-3 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]';
+  // On the main flow the merge lights once either trigger has fired.
+  const mergeLit = variant === 'main' && active >= indexOf('schedule');
+
+  /** One subflow step with its No branch, escalation or loop card on the right. */
+  const row = (node: TaNode, i: number) => {
+    const state = stateOf(node.id);
+    const live = state === 'active';
+    const hasSide = !!node.side && node.side.lines.length > 0;
+    return (
+      <React.Fragment key={node.id}>
+        {i > 0 && <div className={grid}><Connector lit={state !== 'idle'} label={SUBFLOW[i - 1].down} /></div>}
+        <div className={grid}>
+          <NodeBox node={node} state={state} onClick={() => jump(node.id)} />
+          {node.side ? (
+            <div className="relative hidden items-center md:flex" aria-hidden="true">
+              <span className={`h-0.5 flex-1 ${live ? 'oe-flow-branch-dash' : node.escalation ? 'bg-danger' : 'oe-flow-line-strong'}`} />
+              <span className={`text-xs font-bold ${live ? 'text-primary' : node.escalation ? 'text-danger' : 'text-on-surface-secondary'}`}>▶</span>
+            </div>
+          ) : <span className="hidden md:block" />}
+          {node.escalation ? (
+            <div className={`rounded-xl border-l-4 border-danger bg-danger-bg px-3 py-2 transition-all duration-500 ${live ? 'oe-flow-side-live' : ''}`}>
+              <p className="text-xs font-bold text-danger">
+                <span className="mr-1 rounded bg-danger px-1.5 py-0.5 text-on-primary">{node.escalation.no}</span>
+                No → ✉ {node.escalation.title}
+              </p>
+              <p className="mt-0.5 text-xs text-on-surface-secondary">{node.escalation.action}</p>
+              <p className="mt-0.5 text-[11px] font-semibold text-danger">✉ {node.escalation.mail}</p>
+            </div>
+          ) : hasSide ? (
+            <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${live ? 'oe-flow-side-live' : ''}`}>
+              <p className="text-xs font-bold text-on-surface">{node.side!.label} → {node.side!.title}</p>
+              <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side!.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+              {node.loop && (
+                <button type="button" onClick={() => jump(node.loop!)}
+                  className="mt-1 text-[11px] font-semibold text-primary hover:underline">↩ Back to: {TITLE_OF[node.loop]}</button>
+              )}
+            </div>
+          ) : <span className="hidden md:block" />}
+        </div>
+      </React.Fragment>
+    );
+  };
+
+  /** A start or end pill of the subflow, linking back to the agentic flow. */
+  const pill = (id: 'from' | 'to', title: string, line: string) => {
+    const state = stateOf(id);
+    return (
+      <div className={grid}>
+        <button type="button" onClick={() => (onOpenWorkflow ? open(TRAINER_FLOW_WORKFLOW.id) : jump(id))}
+          className={`w-full max-w-md justify-self-center rounded-full border-2 px-4 py-2 text-left transition-all duration-500 ${
+            id === 'to' ? 'bg-success-bg' : 'bg-surface'} ${state === 'active' ? 'oe-flow-active border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
+          <span className="block text-sm font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : id === 'from' ? '▶ ' : '✓ '}{title}</span>
+          <span className="block text-xs text-on-surface-secondary">{line}</span>
+          {onOpenWorkflow && <span className="mt-0.5 block text-[11px] font-semibold text-primary">Open {TRAINER_FLOW_WORKFLOW.title} →</span>}
+        </button>
+        <span className="hidden md:block" /><span className="hidden md:block" />
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-3">
@@ -108,86 +204,117 @@ const TrainerAssignmentFlowChart: React.FC<{ lead?: React.ReactNode; trail?: Rea
         {trail && <div className="ml-auto flex flex-wrap items-center gap-2">{trail}</div>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted">For new classes and existing classes with no confirmed trainer. Click any box to stop the animation there.</span>
+        <span className="text-xs text-muted">
+          {variant === 'main'
+            ? 'Two triggers start the same subflow: click the subflow card to open it. Click any box to stop the animation there.'
+            : `Part of ${TRAINER_FLOW_WORKFLOW.title}, started by its event or schedule trigger. Click any box to stop the animation there.`}
+        </span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
+          <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">⚡ Trigger</span>
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">▭ Automatic step</span>
           <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">◆ Decision</span>
           <span className="rounded-full bg-danger-bg px-2 py-0.5 text-danger">✉ Email</span>
           <span className="rounded-full bg-danger px-2 py-0.5 text-on-primary">E Escalation checkpoint</span>
-          <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface-secondary">↩ Back to an earlier step</span>
+          {variant === 'subflow' && <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-on-surface-secondary">↩ Back to an earlier step</span>}
         </div>
       </div>
 
       <div className="card relative overflow-x-auto p-4 md:p-6">
-        <div className="mb-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
-          <p className="text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Trainer assignment subflow</p>
-          <span />
-          <p className="hidden text-xs font-bold uppercase tracking-wider text-on-surface-secondary md:block">When the answer is No</p>
-        </div>
-
-        {NODES.map((node, i) => {
-          const state = stateOf(i);
-          const live = state === 'active';
-          const hasSide = !!node.side && node.side.lines.length > 0;
-          return (
-            <React.Fragment key={node.id}>
-              {i > 0 && <div className={grid}><Connector lit={state !== 'idle'} label={NODES[i - 1].down} /></div>}
-              <div className={grid}>
-                <NodeBox node={node} state={state} onClick={() => jump(i)} />
-                {node.side ? (
-                  <div className="relative hidden items-center md:flex" aria-hidden="true">
-                    <span className={`h-0.5 flex-1 ${live ? 'oe-flow-branch-dash' : node.escalation ? 'bg-danger' : 'oe-flow-line-strong'}`} />
-                    <span className={`text-xs font-bold ${live ? 'text-primary' : node.escalation ? 'text-danger' : 'text-on-surface-secondary'}`}>▶</span>
-                  </div>
-                ) : <span className="hidden md:block" />}
-                {node.escalation ? (
-                  <div className={`rounded-xl border-l-4 border-danger bg-danger-bg px-3 py-2 transition-all duration-500 ${live ? 'oe-flow-side-live' : ''}`}>
-                    <p className="text-xs font-bold text-danger">
-                      <span className="mr-1 rounded bg-danger px-1.5 py-0.5 text-on-primary">{node.escalation.no}</span>
-                      No → ✉ {node.escalation.title}
-                    </p>
-                    <p className="mt-0.5 text-xs text-on-surface-secondary">{node.escalation.action}</p>
-                    <p className="mt-0.5 text-[11px] font-semibold text-danger">✉ {node.escalation.mail}</p>
-                  </div>
-                ) : hasSide ? (
-                  <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${live ? 'oe-flow-side-live' : ''}`}>
-                    <p className="text-xs font-bold text-on-surface">{node.side!.label} → {node.side!.title}</p>
-                    <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side!.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
-                    {node.loop && (
-                      <button type="button" onClick={() => jump(NODES.findIndex((n) => n.id === node.loop))}
-                        className="mt-1 text-[11px] font-semibold text-primary hover:underline">↩ Back to: {TITLE_OF[node.loop]}</button>
-                    )}
-                  </div>
-                ) : <span className="hidden md:block" />}
-              </div>
-            </React.Fragment>
-          );
-        })}
-      </div>
-
-      <div className="card border-l-4 border-danger p-4 text-sm">
-        <p className="font-bold text-on-surface">✉ Escalation checkpoints ({ESCALATIONS.length})</p>
-        <p className="mt-0.5 text-on-surface-secondary">
-          Recipients are data: the Training and Operations teams in Company Setting → Teams, and the exhausted-alert recipients saved with the Trainer Invitation Email template. A declined or unanswered invitation is not an escalation: the next approved trainer is invited automatically.
-        </p>
-        <div className="mt-2 overflow-x-auto">
-          <table className="table text-xs">
-            <thead><tr><th>No.</th><th>Checkpoint</th><th>Alert sent when</th><th>What staff do</th><th>Who is emailed</th></tr></thead>
-            <tbody>
-              {ESCALATIONS.map((e) => (
-                <tr key={e.no}>
-                  <td className="font-bold text-danger">{e.no}</td><td className="font-semibold">{e.decision}</td>
-                  <td>{e.title}</td><td>{e.action}</td><td>{e.mail}</td>
-                </tr>
+        {variant === 'main' ? (
+          <>
+            <p className="mb-4 text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Two triggers, one subflow</p>
+            <div className="grid gap-6 md:grid-cols-2">
+              {TRIGGERS.map((t) => (
+                <div key={t.id}>
+                  <p className="mb-1 text-center text-[11px] font-bold uppercase tracking-wider text-info">⚡ {t.badge}</p>
+                  <NodeBox node={t} state={stateOf(t.id)} onClick={() => jump(t.id)} />
+                  <Connector lit={stateOf(t.id) !== 'idle'} />
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+            {/* Both triggers join, then one line down into the subflow (the columns are split by gap-6, 1.5rem). */}
+            <div className="relative hidden h-0.5 md:block" aria-hidden="true">
+              <span className={`absolute inset-y-0 left-[calc(25%-0.375rem)] right-[calc(25%-0.375rem)] ${mergeLit ? 'oe-flow-branch-dash' : 'oe-flow-line-strong'}`} />
+            </div>
+            <Connector lit={stateOf('sub') !== 'idle'} />
+
+            {(() => {
+              const state = stateOf('sub');
+              return (
+                <button type="button" onClick={() => (onOpenWorkflow ? open(TRAINER_SUBFLOW_WORKFLOW.id) : jump('sub'))}
+                  className={`mx-auto block w-full max-w-xl rounded-2xl border-2 p-4 text-left transition-all duration-500 ${
+                    state === 'active' ? 'oe-flow-active border-primary' : state === 'done' ? 'border-success' : 'border-default'} bg-surface hover:bg-surface-hover`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : '⧉ '}{TRAINER_SUBFLOW_WORKFLOW.title}</span>
+                    <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">One trainer at a time</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted">Invite the course&apos;s next approved trainer until one accepts</p>
+                  <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
+                    <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
+                    <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
+                    <li>3. Declined: the next trainer at once</li>
+                    <li>4. No answer: Thursday reminder, the next trainer on Monday</li>
+                    <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
+                  </ol>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {ESCALATIONS.map((e) => (
+                      <span key={e.no} className="rounded bg-danger-bg px-1.5 py-0.5 text-[11px] font-bold text-danger">{e.no} {e.decision}</span>
+                    ))}
+                  </div>
+                  <span className="mt-2 block text-xs font-semibold text-primary">Open the subflow →</span>
+                </button>
+              );
+            })()}
+
+            {TAIL.map((node) => (
+              <React.Fragment key={node.id}>
+                <Connector lit={stateOf(node.id) !== 'idle'} label={node.id === 'confirm' ? 'Accepted' : undefined} />
+                <div className="mx-auto max-w-md"><NodeBox node={node} state={stateOf(node.id)} onClick={() => jump(node.id)} /></div>
+              </React.Fragment>
+            ))}
+          </>
+        ) : (
+          <>
+            <div className="mb-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
+              <p className="text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Trainer assignment subflow</p>
+              <span />
+              <p className="hidden text-xs font-bold uppercase tracking-wider text-on-surface-secondary md:block">When the answer is No</p>
+            </div>
+            {pill('from', `From ${TRAINER_FLOW_WORKFLOW.title}`, 'Event trigger (a learner joins a class with no confirmed trainer) or schedule trigger (Monday, the next 3 weeks)')}
+            <div className={grid}><Connector lit={stateOf(SUBFLOW[0].id) !== 'idle'} /></div>
+            {SUBFLOW.map((node, i) => row(node, i))}
+            <div className={grid}><Connector lit={stateOf('to') !== 'idle'} /></div>
+            {pill('to', `Back to ${TRAINER_FLOW_WORKFLOW.title}`, 'Class Confirmed → trainer set up on the class → Trainer confirmed')}
+          </>
+        )}
       </div>
 
       <OeFlowStyles />
     </div>
   );
 };
+
+/** The escalation checkpoints of the trainer flows, shown on the Email Alerts tab (user request, 2026-12-17). */
+export const TrainerEscalationCheckpoints: React.FC = () => (
+  <div className="card border-l-4 border-danger p-4 text-sm">
+    <p className="font-bold text-on-surface">✉ Escalation checkpoints ({ESCALATIONS.length})</p>
+    <p className="mt-0.5 text-on-surface-secondary">
+      Recipients are data: the Training and Operations teams in Company Setting → Teams, and the exhausted-alert recipients saved with the Trainer Invitation Email template. A declined or unanswered invitation is not an escalation: the next approved trainer is invited automatically. Both triggers run only while Scheduler → Auto Send Trainer Invitations is on.
+    </p>
+    <div className="mt-2 overflow-x-auto">
+      <table className="table text-xs">
+        <thead><tr><th>No.</th><th>Checkpoint</th><th>Alert sent when</th><th>What staff do</th><th>Who is emailed</th></tr></thead>
+        <tbody>
+          {ESCALATIONS.map((e) => (
+            <tr key={e.no}>
+              <td className="font-bold text-danger">{e.no}</td><td className="font-semibold">{e.decision}</td>
+              <td>{e.title}</td><td>{e.action}</td><td>{e.mail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+);
 
 export default TrainerAssignmentFlowChart;

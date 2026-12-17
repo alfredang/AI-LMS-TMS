@@ -31,7 +31,7 @@ export function useSopFacts(workflowId: string | null): SopFacts {
 const STATE_STYLE: Record<string, { dot: string; chip: string; label: string }> = {
   active: { dot: 'bg-success', chip: 'bg-success-bg text-success', label: 'Active' },
   inactive: { dot: 'bg-muted', chip: 'bg-surface-elevated text-on-surface-secondary', label: 'Inactive' },
-  stopped: { dot: 'bg-danger', chip: 'bg-danger-bg text-danger', label: 'Stopped due to an issue' },
+  stopped: { dot: 'bg-danger', chip: 'bg-danger-bg text-danger', label: 'Stopped' },
 };
 
 /**
@@ -54,7 +54,7 @@ export const FlowStatusChip: React.FC<{ state?: 'active' | 'inactive' | 'stopped
         </span>
         {style.label}
       </span>
-      {lastRun && <span className="hidden text-xs text-muted lg:inline">Last run {lastRun}</span>}
+      {lastRun && <span className="hidden text-xs text-muted 2xl:inline">Last run {lastRun}</span>}
     </span>
   );
 };

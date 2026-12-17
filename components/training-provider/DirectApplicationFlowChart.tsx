@@ -230,10 +230,10 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
       <div className="flex flex-wrap items-center gap-2">
         <div className="tabs" role="tablist" aria-label="Direct Application Workflow">
           <button type="button" role="tab" aria-selected={tab === 'flow'} className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => setTab('flow')}>
-            Flow Chart
+            Flows
           </button>
           <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`tab ${tab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setTab('alerts')}>
-            ✉ Email Alerts and Escalation ({escalationCount})
+            Email Alerts ({escalationCount})
           </button>
           {extraTabs.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'tab-active' : ''}`} onClick={() => setTab(t.id)}>

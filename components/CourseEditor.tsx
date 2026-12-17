@@ -14,6 +14,7 @@ import QuizEditorModal, { QuizQuestion } from './QuizEditorModal';
 import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
+import { rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
 
 // Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
 // storefront's lesson builder: outlined, primary-coloured icon and label.
@@ -613,13 +614,15 @@ const CourseEditor: React.FC = () => {
     const [isGeneratingImage, setIsGeneratingImage] = useState(false);
     const [availableTrainers, setAvailableTrainers] = useState<TrainerOption[]>([]);
     const [trainerSearch, setTrainerSearch] = useState('');
-    const [draggedApprovedTrainer, setDraggedApprovedTrainer] = useState<string | null>(null);
+    // Approved trainers are ranked automatically (user rule, 2026-12-17): default trainer, starred,
+    // then average Course Feedback score. The numbers come from /api/course/approved-trainer-ranking.
+    const [trainerRanking, setTrainerRanking] = useState<ApprovedTrainerStats[]>([]);
+    const [starBusy, setStarBusy] = useState<string | null>(null);
     // Default trainer of this course (course.default_trainer_id): auto-assigned to every new
     // class and always first in the approved list. Saved immediately, not with "Save Course".
     const [defaultTrainerName, setDefaultTrainerName] = useState<string>('');
     const [defaultTrainerBusy, setDefaultTrainerBusy] = useState(false);
     const [defaultTrainerNote, setDefaultTrainerNote] = useState<{ ok: boolean; text: string } | null>(null);
-    const [approvedTrainerDropTarget, setApprovedTrainerDropTarget] = useState<string | null>(null);
 
     // State to track preview URL for cleanup
     const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -747,6 +750,16 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
     }, [role, isNewCourse, course.id]);
 
     useEffect(() => {
+        if (!course.id || isNewCourse) return;
+        let cancelled = false;
+        fetch(`/api/course/approved-trainer-ranking?courseId=${encodeURIComponent(course.id)}`)
+            .then(r => (r.ok ? r.json() : null))
+            .then(json => { if (!cancelled && json?.success) setTrainerRanking(json.trainers || []); })
+            .catch(() => undefined);
+        return () => { cancelled = true; };
+    }, [course.id, isNewCourse]);
+
+    useEffect(() => {
         if (role !== UserRole.Admin && role !== UserRole.Developer) return;
         let cancelled = false;
         const loadTrainers = async () => {
@@ -855,12 +868,44 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
         }
     });
 
-    // The default trainer always leads the approved list.
-    const defaultFirst = (names: string[]) => {
-        const d = defaultTrainerName.toLowerCase();
-        if (!d) return names;
-        const hit = names.find(n => n.toLowerCase() === d);
-        return hit ? [hit, ...names.filter(n => n !== hit)] : names;
+    // The approved list in its automatic order: default trainer, starred, average score (highest
+    // first), classes conducted. A trainer just added (not saved yet) has no numbers and ranks last.
+    const statsByKey = new Map(trainerRanking.map(t => [trainerKey(t.name), t]));
+    const starredKeys = new Set((course.favoriteTrainers || []).map(trainerKey));
+    const rankedApprovedTrainers = rankApprovedTrainers(selectedApprovedTrainers.map((name, listIndex) => {
+        const st = statsByKey.get(trainerKey(name));
+        return {
+            name, listIndex,
+            isDefault: !!defaultTrainerName && trainerKey(defaultTrainerName) === trainerKey(name),
+            starred: starredKeys.has(trainerKey(name)),
+            classesConducted: st?.classesConducted ?? 0,
+            averageScore: st?.averageScore ?? null,
+            responses: st?.responses ?? 0,
+        };
+    }));
+
+    // Star (favourite / preferred) a trainer: starred trainers lead the list. Saved at once for a
+    // trainer already on the saved course; a trainer just added is saved with Save Course.
+    const toggleTrainerStar = async (trainerName: string) => {
+        const key = trainerKey(trainerName);
+        const starring = !starredKeys.has(key);
+        const next = starring
+            ? [...(course.favoriteTrainers || []), trainerName]
+            : (course.favoriteTrainers || []).filter(n => trainerKey(n) !== key);
+        setCourse(prev => ({ ...prev, favoriteTrainers: next }));
+        if (!course.id || isNewCourse || !statsByKey.has(key)) return;
+        setStarBusy(trainerName);
+        try {
+            const res = await fetch('/api/course/approved-trainer-ranking', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ courseId: course.id, trainerName, starred: starring }),
+            });
+            const json = await res.json().catch(() => null);
+            if (res.ok && json?.success) setTrainerRanking(json.trainers || []);
+        } catch { /* kept in the form; Save Course stores it */ } finally {
+            setStarBusy(null);
+        }
     };
 
     // Set (or clear) the course's default trainer. Every new class, and the upcoming classes
@@ -936,43 +981,6 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
             trainersList: updated.join(' | '),
             trainersEmailList: buildTrainersEmailList(updated),
         }));
-    };
-
-    const reorderApprovedTrainers = (draggedName: string, targetName: string) => {
-        if (!draggedName || !targetName || draggedName === targetName) return;
-
-        const draggedIndex = selectedApprovedTrainers.indexOf(draggedName);
-        const targetIndex = selectedApprovedTrainers.indexOf(targetName);
-        if (draggedIndex < 0 || targetIndex < 0) return;
-
-        const moved = [...selectedApprovedTrainers];
-        const [movedTrainer] = moved.splice(draggedIndex, 1);
-        moved.splice(targetIndex, 0, movedTrainer);
-        const updated = defaultFirst(moved);
-
-        setCourse(prev => ({
-            ...prev,
-            approvedTrainers: updated,
-            numOfTrainers: updated.length,
-            trainersList: updated.join(' | '),
-            trainersEmailList: buildTrainersEmailList(updated),
-        }));
-    };
-
-    const handleApprovedTrainerDragStart = (trainerName: string) => {
-        setDraggedApprovedTrainer(trainerName);
-    };
-
-    const handleApprovedTrainerDragEnd = () => {
-        setDraggedApprovedTrainer(null);
-        setApprovedTrainerDropTarget(null);
-    };
-
-    const handleApprovedTrainerDrop = (targetTrainerName: string) => {
-        if (draggedApprovedTrainer) {
-            reorderApprovedTrainers(draggedApprovedTrainer, targetTrainerName);
-        }
-        handleApprovedTrainerDragEnd();
     };
 
     // Clean up invalid blob URLs from database when editing existing courses
@@ -1440,9 +1448,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                 assessmentSummaryRecordUrl: course.assessmentSummaryRecordUrl || '',
                 numOfTrainers: selectedApprovedTrainers.length,
                 trainersList: selectedApprovedTrainers.join(' | '),
-                // Favourite stars were removed; the default trainer covers that need.
-                // Sending blank clears any stars saved earlier.
-                favoriteTrainers: '',
+                // Starred (favourite / preferred) trainers lead the approved list (user rule, 2026-12-17).
+                favoriteTrainers: selectedApprovedTrainers.filter(n => starredKeys.has(trainerKey(n))).join(' | '),
                 // Sync assessmentMethods links to legacy columns so view mode always shows latest.
                 // A disabled method clears its legacy column, otherwise the stale link keeps showing.
                 writtenAssessmentLink: course.assessmentMethods?.writtenAssessment?.enabled
@@ -2135,19 +2142,28 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     <table className="min-w-full text-sm">
                                         <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                             <tr>
-                                                <th className="px-3 py-2 w-10">#</th>
+                                                <th className="px-3 py-2 w-10">Rank</th>
                                                 <th className="px-3 py-2">Trainer</th>
+                                                <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
+                                                <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                 <th className="px-3 py-2">Telephone</th>
                                                 <th className="px-3 py-2">Email</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-default">
-                                            {selectedApprovedTrainers.map((trainerName, index) => {
-                                                const contact = trainerContactByName.get(trainerName);
+                                            {rankedApprovedTrainers.map((t) => {
+                                                const contact = trainerContactByName.get(t.name);
                                                 return (
-                                                    <tr key={trainerName} className="bg-surface">
-                                                        <td className="px-3 py-2 font-semibold text-muted">{index + 1}.</td>
-                                                        <td className="px-3 py-2 font-medium dark:text-white whitespace-nowrap">{trainerName}</td>
+                                                    <tr key={t.name} className="bg-surface">
+                                                        <td className="px-3 py-2 font-semibold text-muted">{t.rank}.</td>
+                                                        <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">
+                                                            {t.starred && <span className="mr-1 text-warning" title="Starred: preferred trainer">★</span>}{t.name}
+                                                            {t.isDefault && <span className="ml-2 rounded-full bg-success-bg px-2 py-0.5 text-xs text-success">Default</span>}
+                                                        </td>
+                                                        <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
+                                                        <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
+                                                            {t.averageScore != null ? <>{t.averageScore.toFixed(2)} <span className="text-xs text-muted">/ 5 ({t.responses})</span></> : '—'}
+                                                        </td>
                                                         <td className="px-3 py-2 text-on-surface-secondary whitespace-nowrap">{contact?.telephone || '—'}</td>
                                                         <td className="px-3 py-2 text-on-surface-secondary">{contact?.email || '—'}</td>
                                                     </tr>
@@ -2799,19 +2815,22 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                             onToggle={toggleSection}
                         >
                             <div className="space-y-4">
-                                {/* Approved trainers — ORDERED table (order = invitation preference).
-                                    Rows drag to reorder; the default trainer is set per row. */}
+                                {/* Approved trainers, ranked automatically (user rule, 2026-12-17): default trainer,
+                                    starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'} — order is the invitation preference (drag rows to reorder)
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}, ranked automatically by average score (highest first). Star a trainer to put them at the top. Invitations follow this order.
                                     </div>
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
                                             <table className="min-w-full text-sm">
                                                 <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                                     <tr>
-                                                        <th className="px-3 py-2 w-10">#</th>
+                                                        <th className="px-3 py-2 w-10">Rank</th>
+                                                        <th className="px-2 py-2 w-10" title="Star a preferred trainer: starred trainers lead the list">★</th>
                                                         <th className="px-3 py-2">Trainer</th>
+                                                        <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
+                                                        <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                         <th className="px-3 py-2">Telephone</th>
                                                         <th className="px-3 py-2">Email</th>
                                                         <th className="px-3 py-2" title="Assigned automatically to every new class of this course">Default</th>
@@ -2819,36 +2838,31 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-default">
-                                                    {selectedApprovedTrainers.map((trainerName, index) => {
+                                                    {rankedApprovedTrainers.map((t) => {
+                                                        const trainerName = t.name;
                                                         const contact = trainerContactByName.get(trainerName);
-                                                        const isDefaultTrainer = !!defaultTrainerName && defaultTrainerName.toLowerCase() === trainerName.toLowerCase();
+                                                        const isDefaultTrainer = !!t.isDefault;
                                                         return (
-                                                            <tr
-                                                                key={trainerName}
-                                                                draggable
-                                                                onDragStart={() => handleApprovedTrainerDragStart(trainerName)}
-                                                                onDragEnd={handleApprovedTrainerDragEnd}
-                                                                onDragOver={(e) => {
-                                                                    e.preventDefault();
-                                                                    if (trainerName !== draggedApprovedTrainer) {
-                                                                        setApprovedTrainerDropTarget(trainerName);
-                                                                    }
-                                                                }}
-                                                                onDragLeave={() => {
-                                                                    if (approvedTrainerDropTarget === trainerName) {
-                                                                        setApprovedTrainerDropTarget(null);
-                                                                    }
-                                                                }}
-                                                                onDrop={() => handleApprovedTrainerDrop(trainerName)}
-                                                                className={`cursor-grab ${
-                                                                    approvedTrainerDropTarget === trainerName
-                                                                        ? 'bg-info-bg'
-                                                                        : 'bg-surface'
-                                                                } ${draggedApprovedTrainer === trainerName ? 'opacity-60' : ''}`}
-                                                                title="Drag to reorder trainer"
-                                                            >
-                                                                <td className="px-3 py-2 font-semibold text-muted">{index + 1}.</td>
-                                                                <td className="px-3 py-2 font-medium dark:text-white whitespace-nowrap">{trainerName}</td>
+                                                            <tr key={trainerName} className="bg-surface">
+                                                                <td className="px-3 py-2 font-semibold text-muted">{t.rank}.</td>
+                                                                <td className="px-2 py-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => toggleTrainerStar(trainerName)}
+                                                                        disabled={starBusy === trainerName}
+                                                                        aria-pressed={t.starred}
+                                                                        aria-label={t.starred ? `Remove the star from ${trainerName}` : `Star ${trainerName} as a preferred trainer`}
+                                                                        title={t.starred ? 'Starred: preferred trainer, at the top of the list. Click to remove the star.' : 'Star as a preferred trainer: moves to the top of the list.'}
+                                                                        className={`text-lg leading-none disabled:opacity-50 ${t.starred ? 'text-warning' : 'text-muted hover:text-warning'}`}
+                                                                    >
+                                                                        {t.starred ? '★' : '☆'}
+                                                                    </button>
+                                                                </td>
+                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}</td>
+                                                                <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
+                                                                <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
+                                                                    {t.averageScore != null ? <>{t.averageScore.toFixed(2)} <span className="text-xs text-muted">/ 5 ({t.responses})</span></> : '—'}
+                                                                </td>
                                                                 <td className="px-3 py-2 text-on-surface-secondary whitespace-nowrap">{contact?.telephone || '—'}</td>
                                                                 <td className="px-3 py-2 text-on-surface-secondary">{contact?.email || '—'}</td>
                                                                 <td className="px-3 py-2 whitespace-nowrap">
@@ -2863,7 +2877,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                                 : 'Make this the default trainer: every new class, and upcoming classes without a trainer, are assigned to them and confirmed, with no invitation.'}
                                                                             className={`rounded-full px-2.5 py-0.5 text-xs font-medium disabled:opacity-50 ${isDefaultTrainer ? 'bg-success-bg text-success' : 'border border-default text-muted hover:text-on-surface'}`}
                                                                         >
-                                                                            {isDefaultTrainer ? '★ Default' : 'Set default'}
+                                                                            {isDefaultTrainer ? 'Default' : 'Set default'}
                                                                         </button>
                                                                     )}
                                                                 </td>
@@ -2871,7 +2885,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => removeApprovedTrainer(trainerName)}
-                                                                        className="font-bold leading-none text-muted hover:text-red-500"
+                                                                        className="font-bold leading-none text-muted hover:text-danger"
                                                                         aria-label={`Remove ${trainerName}`}
                                                                     >
                                                                         ×

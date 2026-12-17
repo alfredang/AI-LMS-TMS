@@ -23,8 +23,9 @@ substitute('../lib/db', { query: async (sql: string) => ({ rows: sql.includes('F
 const calendar = { events: {
   get: async ({ eventId }: { eventId: string }) => ({ data: structuredClone(events.get(eventId)) }),
   patch: async (params: any) => {
-    // Trainer confirmation's only direct Calendar mutation remains its invitation.
-    assert.deepEqual(Object.keys(params.requestBody), ['attendees']); assert.equal(params.sendUpdates, 'all');
+    // Trainer confirmation's only direct Calendar mutation remains adding the trainer as a guest,
+    // with no Google notice (user rule, 2026-12-17).
+    assert.deepEqual(Object.keys(params.requestBody), ['attendees']); assert.equal(params.sendUpdates, 'none');
     invitations.push(params.eventId); events.get(params.eventId).attendees = params.requestBody.attendees;
     return { data: {} };
   },

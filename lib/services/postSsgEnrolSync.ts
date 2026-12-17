@@ -6,6 +6,7 @@ import { enqueueInvoiceJob } from '@/lib/services/invoiceJobs';
 import { addDaLearnerToCalendar } from '@/lib/google-calendar/da-calendar-sync';
 import { getLocalYMD } from '@/lib/dateHelpers';
 import { COURSE_ID_BY_ANY_CODE_SQL } from '../courseCode';
+import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
 
 export interface PostSsgEnrolSyncInput {
   traineeEmail: string;
@@ -327,6 +328,8 @@ export async function runPostSsgEnrolSync(input: PostSsgEnrolSyncInput): Promise
       void addEnrolledLearnerToCalendar(dbEnrollmentId, traineeEmail, courseRunUuid).catch((e: unknown) =>
         console.warn('[post-ssg-enrol] calendar add failed (non-blocking):', e)
       );
+      // Trainer Assignment Agentic Flow, event trigger.
+      inviteTrainerForClassSoon(courseRunUuid, 'learner enrolled on SSG');
     }
 
     if (trimmedEnrolmentId) {
