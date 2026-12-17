@@ -13,7 +13,7 @@ test('the routine marks Course Feedback and TRAQOM mandatory and keeps the order
   assert.match(mandatory[1], /TRAQOM/);
   const text = steps.map((s) => s.text).join(' | ');
   for (const word of ['SWDA e-attendance as Trainer', 'Check in as Trainer', 'signs digitally on their mobile phone', 'manual attendance',
-    'Brief the learners', 'submitted all their assessments', 'Countersign', 'mark the learner Competent']) {
+    'topic quiz', 'Show the leaderboard', 'Brief the learners', 'submitted all their assessments', 'Countersign', 'mark the learner Competent']) {
     assert.ok(text.includes(word), word);
   }
   const html = renderTrainerClassRoutineHtml();

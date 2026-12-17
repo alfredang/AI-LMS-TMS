@@ -5,7 +5,7 @@ import Head from 'next/head';
 // PUBLIC page behind the form link and QR code of the storefront's course registration email
 // (user rule, 2026-12-17). The storefront writes that email the moment the order is placed, so
 // the link names the order item, signed (lib/orderIntake/storefrontLinkRule.ts). This page asks
-// the TMS where the order's form is and goes there: the Personal SWDA form for a self-sponsored
+// the TMS where the order's form is and goes there: the SWDA Personal form for a self-sponsored
 // order (once its class is ready) or the Company SWDA form for a company-sponsored one. While the
 // order is still on its way, it checks again every 20 seconds.
 

@@ -20,9 +20,9 @@ test('an IBF course is told apart by its course type', () => {
 });
 
 test('the forms are named Personal / Company, SWDA or IBF', () => {
-  assert.equal(enrolmentFormName('personal', false), 'Personal SWDA Form');
+  assert.equal(enrolmentFormName('personal', false), 'SWDA Personal Form');
   assert.equal(enrolmentFormName('company', false), 'Company SWDA Form');
-  assert.equal(enrolmentFormName('personal', true), 'Personal IBF Form');
+  assert.equal(enrolmentFormName('personal', true), 'IBF Personal Form');
   assert.equal(enrolmentFormName('company', true), 'Company IBF Form');
 });
 

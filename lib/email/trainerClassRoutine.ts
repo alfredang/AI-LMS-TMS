@@ -22,6 +22,11 @@ export const TRAINER_CLASS_ROUTINE: RoutineStage[] = [
     { text: 'Show the E-Attendance QR: every learner checks in on the TMS and signs digitally on their mobile phone.' },
     { text: 'Check that every learner has both attendances: SWDA e-attendance and the TMS manual attendance.' },
   ] },
+  // User request, 2026-12-18: at the end of each topic the trainer asks the learners to do the quiz and shows the leaderboard.
+  { title: 'End of each topic', when: 'After every topic', steps: [
+    { text: 'Ask the learners to do the topic quiz: show its QR code from the class page, and they answer on their phones.' },
+    { text: 'Show the leaderboard to the class: Quiz Results → Leaderboard on the class page.' },
+  ] },
   { title: 'Before the assessment', when: 'Assessment session', steps: [
     { text: 'Course Feedback: every learner completes it.', mandatory: true },
     { text: 'TRAQOM survey: every learner completes it.', mandatory: true },

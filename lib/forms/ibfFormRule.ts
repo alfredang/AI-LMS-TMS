@@ -4,7 +4,7 @@
  * receiving the SWDA IBF info").
  *
  * An IBF class (course type IBF) uses the same two forms as a WSQ class, named and asked for IBF:
- *   - IBF Personal Form (/ibf-enrol/<class>): the Personal SWDA Form plus an IBF-STS section;
+ *   - IBF Personal Form (/ibf-enrol/<class>): the SWDA Personal Form plus an IBF-STS section;
  *   - IBF Company Form (/ibf-company-enrol/<token>): the Company SWDA Form plus an IBF-STS section.
  * IBF courses are enrolled on TPGateway like WSQ courses, and TPGateway works out the IBF-STS funding,
  * so on submit the learner is enrolled automatically, exactly as from the SWDA forms. The IBF-STS answers
@@ -16,7 +16,7 @@ export type FormKind = 'personal' | 'company';
 
 /**
  * Each of the four forms has its own address (user request, 2026-12-17: "two different routes to be
- * more clear"): /enrol/<class> Personal SWDA, /ibf-enrol/<class> IBF Personal, /company-enrol/<token>
+ * more clear"): /enrol/<class> SWDA Personal, /ibf-enrol/<class> IBF Personal, /company-enrol/<token>
  * Company SWDA, /ibf-company-enrol/<token> IBF Company. The page still follows the class's course type,
  * so an older /enrol or /company-enrol link of an IBF class keeps working and moves to the IBF address.
  */
@@ -40,9 +40,14 @@ export function isIbfCourseType(courseType: unknown): boolean {
   return String(courseType ?? '').trim().toUpperCase() === 'IBF';
 }
 
-/** The form's name on the page, in emails and on the charts. */
+/**
+ * The form's name on the page, in emails and on the charts. The personal forms are named scheme first
+ * (user rule, 2026-12-18: "Rename Personal SWDA form to SWDA Personal Form"): SWDA Personal Form and
+ * IBF Personal Form. The company forms keep their names.
+ */
 export function enrolmentFormName(kind: FormKind, ibf: boolean): string {
-  return `${kind === 'company' ? 'Company' : 'Personal'} ${ibf ? 'IBF' : 'SWDA'} Form`;
+  if (kind === 'personal') return `${ibf ? 'IBF' : 'SWDA'} Personal Form`;
+  return `Company ${ibf ? 'IBF' : 'SWDA'} Form`;
 }
 export function ibfFormName(kind: FormKind): string {
   return kind === 'company' ? 'IBF Company Form' : 'IBF Personal Form';

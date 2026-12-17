@@ -9,6 +9,9 @@ import { maskEmail } from '../../../lib/attendance/checkin';
 import { validateIbfPersonal } from '../../../lib/forms/ibfFormRule';
 import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
 import { daForSwdaForm, onDaIdentityFormSubmitted } from '../../../lib/directApplicationIdentityRequest';
+import { claimCheck, claimIdFormatValid, cleanClaimId, mySkillsFutureCourseUrl } from '../../../lib/proforma/proformaRule';
+import { createProforma, formProformaFor, linkProformaToUser, recordProformaClaim } from '../../../lib/proforma/proformaStore';
+import { lookupSfcClaim } from '../../../lib/ssg/sfcClaimLookup';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -21,6 +24,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * POST { run, action: 'check', nric, traineeName } → { enrolled, enrolmentRef?, pending? } — enrolled
  *                                                   when the NRIC or the exact name is on the class's
  *                                                   SWDA enrolments
+ * POST { run, action: 'proforma', ...details }   → SkillsFuture Credit = Yes (user rule, 2026-12-18): the
+ *                                                   Proforma Invoice Subflow makes the learner's proforma
+ *                                                   (lib/proforma) and answers its PDF link, the figures and
+ *                                                   the course's MySkillsFuture page for the claim
+ * POST { run, action: 'claim', nric, claimId }    → checks the Claim ID with SSG (View Claim Details) and
+ *                                                   records it on the proforma; SSG not reachable = recorded
+ *                                                   unverified, for Finance to check, never a dead end
  * POST { run, action: 'submit', ...details }     → store the learner's details for staff to enrol on
  *                                                   TPGateway, and register the learner on the class
  *                                                   (account + local enrolment) so they can sign in
@@ -104,6 +114,62 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({ success: true, enrolled: false, pending });
     }
 
+    if (action === 'proforma') {
+      // Proforma Invoice Subflow: the details are checked exactly as on submit, then the proforma is made.
+      const pv = validateEnrolmentDetails(req.body);
+      const pIbf = run.ibf ? validateIbfPersonal(req.body) : null;
+      const pErrors = { ...(pv.ok ? {} : pv.errors), ...(pIbf && !pIbf.ok ? pIbf.errors : {}) };
+      if (!pv.ok || Object.keys(pErrors).length) {
+        return res.status(400).json({ success: false, error: 'Please correct the highlighted fields.', fieldErrors: pErrors });
+      }
+      if (pv.data.sponsorshipType !== 'Individual' || !pv.data.usesSfc) {
+        return res.status(400).json({ success: false, error: 'A proforma is made here only for a self-sponsored learner using SkillsFuture Credit.' });
+      }
+      if (await limited(`enrol-proforma:${run.id}:${pv.data.nric}`, 10, 60)) {
+        res.setHeader('Retry-After', '3600');
+        return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+      }
+      const p = await createProforma({
+        source: 'personal_form', courseRunUuid: run.id,
+        learner: { name: pv.data.traineeName, email: pv.data.email, nric: pv.data.nric, nationality: pv.data.nationality, dateOfBirth: pv.data.dateOfBirth },
+      });
+      return res.status(200).json({
+        success: true,
+        proforma: { number: p.number, url: p.url, fee: p.amounts.fee, grant: p.amounts.grant, grantLabel: p.amounts.grantLabel, gst: p.amounts.gst, netFee: p.amounts.netFee },
+        mySkillsFutureUrl: mySkillsFutureCourseUrl(p.courseCode),
+      });
+    }
+
+    if (action === 'claim') {
+      const nric = String(req.body?.nric || '').trim().toUpperCase();
+      const claimId = cleanClaimId(req.body?.claimId);
+      if (!NRIC_PATTERN.test(nric)) return res.status(400).json({ success: false, error: 'Enter a valid NRIC/FIN on the first page.' });
+      if (!claimIdFormatValid(claimId)) {
+        return res.status(400).json({ success: false, error: 'Check the Claim ID.', fieldErrors: { claimId: 'Enter the Claim ID shown on MySkillsFuture after you submitted the claim.' } });
+      }
+      const proforma = await formProformaFor(run.id, nric);
+      if (!proforma) return res.status(409).json({ success: false, error: 'Download the proforma invoice first, then submit your claim.' });
+      if (await limited(`enrol-claim:${run.id}:${nric}`, 10, 60)) {
+        res.setHeader('Retry-After', '3600');
+        return res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' });
+      }
+      const found = await lookupSfcClaim(claimId, nric);
+      const check = claimCheck(found, { courseCode: proforma.course_code });
+      if (!check.ok) return res.status(400).json({ success: false, error: check.error, fieldErrors: { claimId: check.error } });
+      if (!check.verified) console.warn(`[public enrolment-request] claim ${claimId} recorded unverified: ${check.reason}`);
+      await recordProformaClaim(proforma.id, {
+        claimId,
+        status: check.verified ? check.status : null,
+        amount: check.verified ? check.amount : null,
+        verified: check.verified,
+        note: check.verified ? null : check.reason,
+      });
+      return res.status(200).json({
+        success: true,
+        claim: { claimId, verified: check.verified, status: check.verified ? check.status : null, amount: check.verified ? check.amount : null },
+      });
+    }
+
     if (action !== 'submit') return res.status(400).json({ success: false, error: 'Unknown action' });
 
     const v = validateEnrolmentDetails(req.body);
@@ -115,6 +181,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const d = v.data;
     const ibfInfo = ibf && ibf.ok ? ibf.data : null;
+    // SkillsFuture Credit = Yes: the claim step must have recorded this Claim ID on the learner's proforma.
+    const usesSfc = d.sponsorshipType === 'Individual' && !!d.usesSfc;
+    const formProforma = usesSfc ? await formProformaFor(run.id, d.nric) : null;
+    if (usesSfc) {
+      const claimId = cleanClaimId(req.body?.claimId);
+      if (!formProforma || !formProforma.sfc_claim_id || formProforma.sfc_claim_id !== claimId) {
+        return res.status(400).json({
+          success: false, error: 'Go back to the SkillsFuture Credit step and check your Claim ID first.',
+          fieldErrors: { claimId: 'Check your Claim ID first.' },
+        });
+      }
+    }
     if (await limited(`enrol-request:nric:${run.id}:${d.nric}`, 10, 60)) {
       res.setHeader('Retry-After', '3600');
       return res.status(429).json({ success: false, error: 'Too many attempts. Please ask your trainer.' });
@@ -167,14 +245,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `INSERT INTO enrolment_detail_request
          (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth,
           sponsorship_type, employer_name, employer_uen, employer_contact_name, employer_contact_email, employer_contact_number,
-          nationality, uses_sfc, sfc_amount, sfc_balance_checked, ibf_info)
-       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb)
+          nationality, uses_sfc, sfc_amount, sfc_balance_checked, ibf_info,
+          sfc_claim_id, sfc_claim_status, sfc_claim_verified, proforma_id)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21::uuid)
        ON CONFLICT (course_run_uuid, nric) DO UPDATE SET
          trainee_name = EXCLUDED.trainee_name, contact_number = EXCLUDED.contact_number,
          email = EXCLUDED.email, date_of_birth = EXCLUDED.date_of_birth, sponsorship_type = EXCLUDED.sponsorship_type,
          nationality = EXCLUDED.nationality,
          uses_sfc = EXCLUDED.uses_sfc, sfc_amount = EXCLUDED.sfc_amount, sfc_balance_checked = EXCLUDED.sfc_balance_checked,
          ibf_info = EXCLUDED.ibf_info,
+         sfc_claim_id = EXCLUDED.sfc_claim_id, sfc_claim_status = EXCLUDED.sfc_claim_status,
+         sfc_claim_verified = EXCLUDED.sfc_claim_verified, proforma_id = EXCLUDED.proforma_id,
          employer_name = EXCLUDED.employer_name, employer_uen = EXCLUDED.employer_uen,
          employer_contact_name = EXCLUDED.employer_contact_name, employer_contact_email = EXCLUDED.employer_contact_email,
          employer_contact_number = EXCLUDED.employer_contact_number,
@@ -187,8 +268,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         employer ? d.employerName : null, (employer && d.employerUen) || null, (employer && d.employerContactName) || null,
         (employer && d.employerContactEmail) || null, (employer && d.employerContactNumber) || null,
         d.nationality,
-        employer ? null : d.usesSfc ?? null, employer ? null : d.sfcAmount ?? null, employer ? null : d.sfcBalanceChecked ?? null,
+        employer ? null : usesSfc,
+        // The SkillsFuture Credit amount is the claim's, as SSG gave it on the claim step.
+        usesSfc && formProforma?.sfc_claim_amount ? formProforma.sfc_claim_amount : null,
+        null,
         ibfInfo ? JSON.stringify(ibfInfo) : null,
+        usesSfc ? formProforma?.sfc_claim_id ?? null : null,
+        usesSfc ? formProforma?.sfc_claim_status ?? null : null,
+        usesSfc ? formProforma?.sfc_claim_verified ?? null : null,
+        usesSfc ? formProforma?.id ?? null : null,
       ]
     );
 
@@ -197,7 +285,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // they join the class only after TPGateway has enrolled them and the result has reached the
     // Finance and Operations teams (lib/orderIntake/orderIntake.ts).
     const row = saved.rows[0];
-    const r = row && !order ? await register(row) : { registered: false, signIn: {} };
+    const r = row && !order ? await register(row) : { registered: false, local: null, signIn: {} };
+    // The proforma's copy goes on the learner's account (Billing History). Before an account exists it is
+    // found by the learner's email.
+    if (usesSfc && r.local?.userId) {
+      await linkProformaToUser(run.id, d.nric, r.local.userId).catch((e) => console.warn('[public enrolment-request] proforma link:', e?.message));
+    }
     // From a storefront order: enrol a self-sponsored learner on TPGateway and email staff, after
     // the learner has their answer.
     if (order && row) setImmediate(() => { void onOrderSwdaFormSubmitted(order.id, row.id); });

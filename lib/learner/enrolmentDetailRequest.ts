@@ -55,6 +55,12 @@ export function ensureEnrolmentDetailRequestTable(): Promise<void> {
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS uses_sfc BOOLEAN;
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_amount NUMERIC(10,2);
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_balance_checked BOOLEAN;
+      -- The learner's SkillsFuture Credit claim, taken on the form's claim step and checked with SSG
+      -- (lib/proforma/proformaRule.ts, user rule 2026-12-18). verified = false: SSG could not answer.
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_id TEXT;
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_status TEXT;
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_verified BOOLEAN;
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS proforma_id UUID;
       -- The IBF Personal Form's IBF-STS answers (lib/forms/ibfFormRule.ts); NULL for a WSQ class.
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS ibf_info JSONB;
     `).then(() => undefined).catch((err) => { ensured = null; throw err; });
@@ -327,7 +333,7 @@ export async function resolveLocalEnrolment(
 export const REQUEST_COLUMNS = `id, enrollment_uuid, user_id, course_run_uuid, trainee_name, nric, contact_number, email,
   date_of_birth::text AS date_of_birth, nationality, sponsorship_type, employer_name, employer_uen, employer_contact_name,
   employer_contact_email, employer_contact_number, status, enrolment_ref, last_error, submitted_at, updated_at, processed_at,
-  uses_sfc, sfc_amount::float8 AS sfc_amount, sfc_balance_checked, ibf_info`;
+  uses_sfc, sfc_amount::float8 AS sfc_amount, sfc_balance_checked, sfc_claim_id, sfc_claim_status, sfc_claim_verified, ibf_info`;
 
 /** API shape of one request row (camelCase). */
 export function mapRequestRow(row: any) {

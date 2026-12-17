@@ -5,7 +5,7 @@
  *
  * A company-sponsored order is billed by the Company Application pipeline (bulkProcessCompanyApplications
  * → generateInvoicesForApplications → sendCompanyApplicationInvoiceEmails); this rule is the
- * self-sponsored side. Once a learner of the Personal SWDA form is enrolled on TPGateway (ENR-…),
+ * self-sponsored side. Once a learner of the SWDA Personal form is enrolled on TPGateway (ENR-…),
  * the same three QuickBooks invoices a Direct Application gets are made, by the Direct Application
  * invoice code itself (lib/quickbooks/createDirectApplication*Invoice.ts):
  *   1. the learner's tax invoice at the net fee (course fee − SSG grant − SkillsFuture Credit, + GST),
@@ -38,7 +38,7 @@ export const DEFAULT_GST_RATE = 0.09;
 export type OrderBillingGate = 'bill' | 'switch_off' | 'no_switch_date' | 'before_switch' | 'company_order' | 'cancelled';
 
 /**
- * Is this order billed by this step? Only a self-sponsored (Personal SWDA form) order, saved on or
+ * Is this order billed by this step? Only a self-sponsored (SWDA Personal form) order, saved on or
  * after the day the switch was first turned on, while the switch is on.
  */
 export function orderBillingGate(input: {
@@ -63,7 +63,7 @@ export const ORDER_BILLING_GATE_TEXT: Record<OrderBillingGate, string> = {
 
 export type RequestBillingGate = 'bill' | 'not_self_sponsored' | 'not_enrolled' | 'direct_application';
 
-/** Is this learner (one Personal SWDA form of the order) billed here? */
+/** Is this learner (one SWDA Personal form of the order) billed here? */
 export function requestBillingGate(r: {
   sponsorship_type?: string | null; status?: string | null; enrolment_ref?: string | null; daApplicationExists?: boolean;
 }): RequestBillingGate {

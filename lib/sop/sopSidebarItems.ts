@@ -49,7 +49,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'certificate', label: 'Certificate Subflow', title: 'Certificate Subflow', icon: '🎓' },
   ],
   finance: [
-    { id: 'proforma-invoice', label: 'Proforma Invoice', title: 'Proforma Invoice Agentic Flow', icon: '🧾' },
+    { id: 'proforma-invoice', label: 'Proforma Subflow', title: 'Proforma Invoice Subflow', icon: '🧾' },
     { id: 'personal-invoice', label: 'Personal Invoice', title: 'Personal Invoice Agentic Flow', icon: '📄' },
     { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Agentic Flow', icon: '🏢' },
     { id: 'receipt', label: 'Receipt', title: 'Receipt Agentic Flow', icon: '🧾' },

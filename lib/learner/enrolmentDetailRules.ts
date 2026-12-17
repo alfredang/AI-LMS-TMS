@@ -4,7 +4,7 @@ import {
   personNameValid, sgMobileValid, sgPhoneValid, uenValid,
 } from '../forms/swdaFieldRules';
 
-// The Personal SWDA Form's checks (public /enrol/<class>). Pure: the page runs them in the browser
+// The SWDA Personal Form's checks (public /enrol/<class>). Pure: the page runs them in the browser
 // before it submits, and pages/api/public/enrolment-request.ts runs them again on the server
 // (user rule, 2026-12-17: "The SWDA form must have validation for all the entries").
 
@@ -18,11 +18,11 @@ export interface EnrolmentDetailsInput {
   dateOfBirth: string; // YYYY-MM-DD
   nationality: string;
   sponsorshipType: SponsorshipChoice;
-  /** Self-sponsored only: the learner pays part of the fee with SkillsFuture Credit (user rule, 2026-12-17). */
+  /** Self-sponsored only: the learner pays part of the fee with SkillsFuture Credit (default No; user rule, 2026-12-18). */
   usesSfc?: boolean | null;
-  /** The SkillsFuture Credit amount the learner will claim, in dollars. */
+  /** The claim's amount, from SSG once the Claim ID is checked (no longer typed on the form). */
   sfcAmount?: number | null;
-  /** The learner confirmed their SkillsFuture Credit balance covers that amount. */
+  /** No longer asked (the remark replaces it); kept for older rows. */
   sfcBalanceChecked?: boolean | null;
   employerName?: string;
   employerUen?: string;
@@ -64,23 +64,13 @@ export function validateEnrolmentDetails(body: any): { ok: true; data: Enrolment
   else if (!learnerDobValid(data.dateOfBirth)) errors.dateOfBirth = 'Check your date of birth.';
 
   if (data.sponsorshipType === 'Individual') {
-    // SkillsFuture Credit (user rule, 2026-12-17): ask whether the learner claims it, how much, and
-    // that their balance covers it, so the invoice and the claim are right the first time.
+    // SkillsFuture Credit (user rule, 2026-12-18): a Yes / No toggle that starts at No. Yes takes the
+    // learner to the claim step (proforma, MySkillsFuture, Claim ID checked with SSG: lib/proforma);
+    // the amount is the claim's, read from SSG, so the form no longer asks for it.
     const uses = clean(body?.usesSfc).toLowerCase();
-    if (uses !== 'yes' && uses !== 'no') {
-      errors.usesSfc = 'Tell us whether you will use SkillsFuture Credit.';
-    } else if (uses === 'no') {
-      Object.assign(data, { usesSfc: false, sfcAmount: null, sfcBalanceChecked: null });
-    } else {
-      const amount = Number(clean(body?.sfcAmount).replace(/[$,\s]/g, ''));
-      data.usesSfc = true;
-      data.sfcAmount = Number.isFinite(amount) ? Math.round(amount * 100) / 100 : null;
-      data.sfcBalanceChecked = body?.sfcBalanceChecked === true || body?.sfcBalanceChecked === 'true';
-      if (!data.sfcAmount || data.sfcAmount <= 0 || data.sfcAmount > SFC_MAX_CLAIM) {
-        errors.sfcAmount = `Enter the SkillsFuture Credit amount to claim (up to $${SFC_MAX_CLAIM.toLocaleString('en-SG')}).`;
-      }
-      if (!data.sfcBalanceChecked) errors.sfcBalanceChecked = 'Check your SkillsFuture Credit balance on MySkillsFuture first, then tick the box.';
-    }
+    data.usesSfc = uses === 'yes' || body?.usesSfc === true;
+    data.sfcAmount = null;
+    data.sfcBalanceChecked = null;
   }
 
   if (data.sponsorshipType === 'Employer') {

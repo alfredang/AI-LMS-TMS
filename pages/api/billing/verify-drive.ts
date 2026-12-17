@@ -23,6 +23,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(400).json({ valid: false });
   }
 
+  // A proforma made in the TMS (lib/proforma, since 2026-12-18) is not on Drive: valid while its row is.
+  const tms = url.match(/\/api\/public\/proforma\/([0-9a-f-]{36})/i);
+  if (tms) {
+    const found = await pool.query(`SELECT 1 FROM proforma_invoice WHERE id = $1::uuid`, [tms[1]]).catch(() => ({ rows: [1] }));
+    return res.status(200).json({ valid: found.rows.length > 0 });
+  }
+
   // Extract file ID from Drive URL (e.g. /file/d/FILE_ID/view)
   const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/);
   if (!match) {

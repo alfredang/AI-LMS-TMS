@@ -76,7 +76,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { template: 'order_enrolment_result', field: 'to' }, cc: { template: 'order_enrolment_result', field: 'cc' },
       note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. A learner TPGateway refused puts the order at Needs attention, which escalates to the Operations team', configure: ORDER_TEMPLATES },
     { name: 'Invoice to the learner (website order)', kind: 'email', when: 'After a self-sponsored learner is enrolled on TPGateway and their QuickBooks invoices are made; a learner using SkillsFuture Credit waits for the claim ID. Once per invoice',
-      to: { text: 'The learner on the Personal SWDA form, with their QuickBooks invoice (PDF)' }, cc: { template: 'order_invoice_learner', field: 'cc' },
+      to: { text: 'The learner on the SWDA Personal form, with their QuickBooks invoice (PDF)' }, cc: { template: 'order_invoice_learner', field: 'cc' },
       note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while Order Enrolment Emails → Make the QuickBooks invoices of a self-sponsored website order is on', configure: ORDER_TEMPLATES },
     { name: 'Grant and SFC invoices to Finance (website order)', kind: 'alert', when: 'Once the grant invoice and, for a learner using SkillsFuture Credit, the SkillsFuture Credit invoice are made; one email per learner, once per invoice',
       to: { template: 'order_invoice_finance', field: 'to' }, cc: { template: 'order_invoice_finance', field: 'cc' },

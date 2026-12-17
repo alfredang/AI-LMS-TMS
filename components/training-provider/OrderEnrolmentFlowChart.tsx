@@ -38,6 +38,8 @@ export interface FlowNode {
 export const SFEC_WORKFLOW = { id: 'enhanced-sfec', title: 'Enhanced SFEC Subflow' };
 /** The same id and title as TRAINER_SUBFLOW_WORKFLOW in TrainerAssignmentFlowChart (which imports this file, so it is repeated here). */
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
+/** The Proforma Invoice Subflow, opened from the SWDA / IBF Personal Form's SkillsFuture Credit step (user rule, 2026-12-18). */
+const PROFORMA_SUBFLOW = { id: 'proforma-invoice', title: 'Proforma Invoice Subflow' };
 /** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
 const trainerSteps = (p: string): FlowNode[] => [
   { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
@@ -84,12 +86,13 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
     nodes: [
       { id: 's-route', kind: 'decision', system: 'TMS', title: 'IBF course?', routes: [
         { label: 'No: WSQ course', nodes: [
-          { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Personal SWDA Form emailed to the learner', lines: [
-            'Template: Personal SWDA Form', 'Option 1: a QR code; Option 2: the link /enrol/<class>', 'The form opens with the name and email filled in',
+          { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'SWDA Personal Form emailed to the learner', lines: [
+            'Template: SWDA Personal Form', 'Option 1: a QR code; Option 2: the link /enrol/<class>', 'The form opens with the name and email filled in',
           ] },
-          { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the Personal SWDA Form', lines: [
-            'NRIC / FIN, date of birth, nationality, contact number, email, SkillsFuture Credit',
-            'Every entry is checked before it is sent: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth',
+          { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the SWDA Personal Form', lines: [
+            'NRIC / FIN, date of birth, nationality, contact number, email',
+            'Use SkillsFuture Credit? A switch, No by default, with the note: enough SkillsFuture Credit balance, and not the $4,000 Mid-Career top-up',
+            'Every entry is checked before Next: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth',
           ] },
         ] },
         { label: 'Yes: IBF course', nodes: [
@@ -97,11 +100,24 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
             'Template: IBF Personal Form', 'Option 1: a QR code; Option 2: the link /ibf-enrol/<class>', 'The form opens with the name and email filled in',
           ] },
           { id: 's-ibf-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the IBF Personal Form', lines: [
-            'The Personal SWDA Form\'s fields, checked the same way',
+            'The SWDA Personal Form\'s fields, checked the same way',
             'Plus the IBF-STS questions: based in Singapore, employer type, job title, declaration',
             'The IBF-STS answers are facts for Finance; they never block the enrolment',
           ] },
         ] },
+      ] },
+      { id: 's-sfc', kind: 'decision', system: 'Buyer', title: 'Use SkillsFuture Credit?', down: 'Yes', side: {
+        label: 'No', title: 'Straight to the Submit page', rejoin: true, lines: [
+          'The default: Next goes to the Submit page, no proforma and no claim',
+        ] } },
+      { id: 's-proforma', kind: 'process', system: 'TMS', title: 'Proforma Invoice Subflow', opens: PROFORMA_SUBFLOW, lines: [
+        'The TMS makes the proforma (course fee, less the SSG grant, plus GST) and the form shows its PDF to download; a copy is on the learner\'s Billing History',
+        'A link to the course on MySkillsFuture, where the learner submits the SkillsFuture Credit claim',
+        'The learner types the Claim ID; Next checks it with SSG (View Claim Details): not found, cancelled or for another course is refused',
+      ] },
+      { id: 's-submit', kind: 'human', system: 'Buyer', title: 'Learner checks the Submit page and submits', lines: [
+        'Every answer on one page, the Claim ID among them; Back to change one',
+        'Submit shows "Submit Successful"',
       ] },
       { id: 's-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: [
         'The form is saved in the TMS', 'Enrolled on the course run at once; TPGateway works out the WSQ or IBF-STS funding', 'Enrolment reference saved on the learner',

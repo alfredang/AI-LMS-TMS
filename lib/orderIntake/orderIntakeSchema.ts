@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS order_invoice_email_log (
 );
 -- Templates beyond the first three are saved too (the invoice emails among them).
 ALTER TABLE order_intake_email_template DROP CONSTRAINT IF EXISTS order_intake_email_template_key_check;
--- The invoices of each learner of a website order (one Personal SWDA form = one learner).
+-- The invoices of each learner of a website order (one SWDA Personal form = one learner).
 DO $$ BEGIN
   IF to_regclass('public.enrolment_detail_request') IS NOT NULL THEN
     ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoice_id TEXT;

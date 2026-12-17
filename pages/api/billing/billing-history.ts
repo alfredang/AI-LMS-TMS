@@ -1,21 +1,29 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { BILLING_ENR_NORM_SQL } from '../../../lib/billing/canonicalEnrolmentRef';
 import { ensureInvoiceJobsTable } from '../../../lib/services/invoiceJobs';
+import { proformaLink, proformasForUser } from '../../../lib/proforma/proformaStore';
+
+const STAFF_ROLES = ['admin', 'trainingProvider', 'finance', 'developer'];
 
 /**
  * GET /api/billing/billing-history?userId=xxx
  * Returns all billing documents for a learner from their enrollments.
  * Each enrollment can have: pro_forma_url, company_invoice_url, personal_invoice_url, receipt_url
  * Each document type has its own invoice number column.
+ * Proforma History (user rule, 2026-12-18): every proforma made for the learner (lib/proforma), the
+ * SWDA / IBF Personal form's included, matched by account or by any of the learner's emails.
+ * A learner may read only their own (userId is their account); staff may read any learner's.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { userId } = req.query;
+  const auth = (req as AuthedApiRequest).authUser;
+  const staff = !!auth?.isService || STAFF_ROLES.some((r) => auth?.roles.has(r));
+  const userId = staff && typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : auth?.id;
   if (!userId || typeof userId !== 'string') {
     return res.status(400).json({ success: false, error: 'userId is required' });
   }
@@ -163,6 +171,25 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
+    // Proforma History: the proformas of this learner not already shown on an enrolment row above.
+    const listedLinks = new Set(rows.filter(r => r.type === 'Proforma Invoice').map(r => String(r.document_url || '')));
+    for (const p of await proformasForUser(userId)) {
+      const link = proformaLink(p.id);
+      if (listedLinks.has(link)) continue;
+      rows.push({
+        enrollment_id: p.id,
+        enrolment_id: null,
+        course_title: p.course_title || p.course_code || 'Proforma invoice',
+        course_code: p.course_code,
+        course_run_id: p.course_run_id,
+        enrolment_date: p.created_at,
+        type: 'Proforma Invoice',
+        document_url: link,
+        invoice_number: p.proforma_no,
+        status: 'Issued',
+      });
+    }
+
     const proformaCount = rows.filter(r => r.type === 'Proforma Invoice').length;
     const invoiceCount = rows.filter(r => r.type === 'Personal Invoice' || r.type === 'Company Invoice').length;
     const receiptCount = 0; // Receipts not yet implemented
@@ -178,4 +205,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'finance'] });
+export default withAuth(handler, { roles: [...STAFF_ROLES, 'learner'] });

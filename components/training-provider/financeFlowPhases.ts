@@ -8,47 +8,45 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  */
 
 /**
- * Proforma Invoice Agentic Flow: lib/services/proformaInvoiceService.ts (triggerProformaGeneration, called by
- * pages/api/admin/assign-student.ts and auto-create-learners), job auto_generate_proforma_invoices (4 AM),
- * Finance → ProForma Invoice (Generate, Send Email: pages/api/finance/invoice/send-proforma-email.ts).
+ * Proforma Invoice Subflow (user rule, 2026-12-18: "make it simpler and integrate to the SWDA and IBF Personal form"):
+ * lib/proforma (proformaRule: fees and the claim check; proformaPdf: the PDF; proformaStore: table proforma_invoice and the
+ * signed link /api/public/proforma/<id>), pages/api/public/enrolment-request.ts (actions proforma and claim),
+ * lib/ssg/sfcClaimLookup.ts (SSG View Claim Details), lib/services/proformaInvoiceService.ts (an enrolment's proforma:
+ * Assign Learners, Auto Create Learners, the 4 AM sweep, Finance Generate), Finance → ProForma Invoice (Send Email).
  */
 export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
-  { id: 'trigger', title: 'A learner joins a class', hint: 'Three ways in', nodes: [
-    { id: 'p-start', kind: 'start', who: 'TMS', title: 'Learner enrolled on a class', lines: [
-      'Admin adds the learner (Assign Learners), or job Auto Create Learners (daily 6 PM) creates the enrolment: the proforma is made at once, in the background',
-      'Job Auto Generate Pro Forma Invoices makes the missing ones nightly at 4 AM (Scheduler; off until it is switched on)',
-      'Finance can press Generate on Finance → Claim Management → Invoices → ProForma Invoice',
+  { id: 'trigger', title: 'A proforma is needed', hint: 'The Personal form, or an enrolment', nodes: [
+    { id: 'p-start', kind: 'start', who: 'Learner', title: 'SkillsFuture Credit: Yes on the form', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
+      'The SWDA Personal Form or the IBF Personal Form: the learner turns on Use SkillsFuture Credit and presses Next',
+      'Also an enrolment: Assign Learners, Auto Create Learners, the 4 AM sweep (Scheduler, off until switched on) or Finance\'s Generate',
     ] },
-    { id: 'p-needed', kind: 'decision', who: 'TMS', title: 'No proforma yet, enrolment active?', lines: [], no: {
-      title: 'Skipped', lines: [
-        'An enrolment that has a proforma, or is Admin Removed, Cancelled or Withdrawn, gets none (the Generate button checks only for an existing proforma)',
-        'Every result is in the Auto Generate Pro Forma Invoices log',
-      ] } },
   ] },
-  { id: 'build', title: 'Build the proforma', hint: 'Google Docs template → PDF', nodes: [
+  { id: 'build', title: 'Make the proforma', hint: 'In the TMS, no template', nodes: [
     { id: 'p-fee', kind: 'step', who: 'TMS', title: 'Work out the fee', lines: [
-      'Course fee, less the 50% course fee grant',
-      'Less the MCES, Enhanced SME or IBF STS grant when SSG has one for the learner',
-      'Plus GST on the full fee; due 25 days from today',
+      'The course fee, less the SSG grant: the course\'s net fee after baseline funding (Singapore Citizen or PR), after MCES (Citizen aged 40 or over), none for a foreigner',
+      'An enrolment with an SSG grant on record uses that grant; GST at the course\'s rate',
+      'Numbered PF-<date>-<code>; the same learner and class keep one proforma, brought up to date',
     ] },
-    { id: 'p-pdf', kind: 'store', who: 'Google Drive', title: 'Save the proforma PDF', lines: [
-      'Filled from the proforma Google Doc template and saved as PF-<enrolment ID>_<name>.pdf in the proforma folder',
-      'The PDF link and the proforma number are saved on the enrolment',
+    { id: 'p-pdf', kind: 'store', who: 'TMS', title: 'Save the proforma PDF', lines: [
+      'The PDF is made in the TMS and kept in the database (proforma_invoice), with a signed link',
+      'The form shows Download Proforma Invoice (PDF); an enrolment\'s proforma link and number are saved on it',
+      'Every proforma is listed on the learner\'s Billing History (matched by account or email)',
     ] },
-    { id: 'p-saved', kind: 'decision', who: 'TMS', title: 'Proforma saved?', lines: [], no: {
-      title: 'Error in the log', lines: [
-        'The error shows in the Auto Generate Pro Forma Invoices log and on screen; nobody is emailed',
-      ] } },
   ] },
-  { id: 'send', title: 'Email the learner', hint: 'Finance presses Send Email', nodes: [
-    { id: 'p-email', kind: 'step', who: 'Finance', title: 'Send the proforma by email', lines: [
-      'Finance → ProForma Invoice → Send Email, for every chosen enrolment that has a proforma',
-      'To the learner\'s email, Cc the Pro Forma Invoice email CC; wording in Training Provider → Templates',
-      'A learner with no email is skipped and counted; the Auto Send Pro Forma Invoice switch does not send it yet',
+  { id: 'claim', title: 'The SkillsFuture Credit claim', hint: 'Form only', nodes: [
+    { id: 'p-msf', kind: 'step', who: 'Learner', title: 'Submit the claim on MySkillsFuture', lines: [
+      'The form links to the course on MySkillsFuture; the learner submits the claim there with the proforma',
+      'And types the Claim ID on the form',
     ] },
-    { id: 'p-end', kind: 'end', who: 'Learner', title: 'Learner has the proforma', lines: [
-      'To claim SkillsFuture Credit or get the employer\'s approval',
-      'Also listed on the learner\'s Billing History page',
+    { id: 'p-check', kind: 'decision', who: 'SSG TPGateway', title: 'Claim ID valid on SSG?', lines: [], no: {
+      title: 'Learner asked to check it', lines: [
+        'SSG View Claim Details (GET skillsFutureCredits/claims/<id>): not found, cancelled, rejected, lapsed or for another course is refused on the form',
+        'When SSG cannot be reached the Claim ID is kept as not checked and the staff email says Finance must check it',
+      ] } },
+    { id: 'p-end', kind: 'end', who: 'Learner', title: 'Claim ID saved, back to the form', lines: [
+      'The Claim ID, its SSG status and amount are saved with the proforma and the form',
+      'The learner submits on the Submit page and sees Submit Successful; Finance gets the Claim ID in the form email',
+      'Finance can still email an enrolment\'s proforma with Send Email (Finance → ProForma Invoice)',
     ] },
   ] },
 ];

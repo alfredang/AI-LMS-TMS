@@ -57,7 +57,7 @@ export function orderTracker(f: OrderTrackerFacts): OrderTracker {
   const defs: { key: string; label: string; done: boolean }[] = [
     { key: 'received', label: 'Order received by the TMS', done: true },
     { key: 'class', label: f.courseRunId ? `Class ready (course run ${f.courseRunId})` : 'Class ready in the TMS', done: f.hasClass },
-    { key: 'form', label: company ? 'Company SWDA form emailed to the company' : 'Personal SWDA form emailed to the learner', done: !!f.formEmailedAt },
+    { key: 'form', label: company ? 'Company SWDA form emailed to the company' : 'SWDA Personal form emailed to the learner', done: !!f.formEmailedAt },
     { key: 'submitted', label: company ? 'Company form submitted with supporting documents' : 'Learner submitted the SWDA form', done: !!f.formSubmittedAt },
     ...(company ? [{ key: 'verified', label: 'Documents checked by Finance and Operations', done: enrolled }] : []),
     { key: 'enrol', label: 'Enrolled on TPGateway', done: enrolled },

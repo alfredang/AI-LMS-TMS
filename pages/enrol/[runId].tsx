@@ -4,18 +4,24 @@ import Head from 'next/head';
 import { NATIONALITY_OPTIONS } from '../../lib/learner/nationality';
 import { validateEnrolmentDetails } from '../../lib/learner/enrolmentDetailRules';
 import { enrolmentFormName, formRouteRedirect, IBF_DECLARATION, IBF_EMPLOYER_TYPES, IBF_STS_NOTE, validateIbfPersonal } from '../../lib/forms/ibfFormRule';
+import { claimIdFormatValid, cleanClaimId, SFC_REMARK } from '../../lib/proforma/proformaRule';
 
-// PUBLIC page behind the class's SWDA Enrolment QR code (class page → SWDA Enrolment).
-// For an IBF class it is the IBF Personal Form: the same page plus an IBF-STS section
-// (lib/forms/ibfFormRule.ts, user rule 2026-12-17).
-// One page, in the same format as the class check-in page (white, ai-mms style): the learner fills
-// in every enrolment detail, and the class details the QR already knows are shown read-only.
-// On submit the server checks the class's SWDA enrolments by NRIC/FIN or exact name: a learner
-// already enrolled is told so and nothing is stored; anyone else's details go to staff for
-// enrolment on TPGateway. Either way they are registered on the class, and the result screen sends
-// them to sign in with the exact email that opens it (or lets them correct that email).
+// PUBLIC page behind the class's SWDA Enrolment QR code (class page → SWDA Enrolment): the SWDA Personal
+// Form, and for an IBF class the IBF Personal Form (the same page plus an IBF-STS section,
+// lib/forms/ibfFormRule.ts). White, ai-mms style, in steps (user rules, 2026-12-18):
+//   1. Details: the learner's enrolment details, and "Will you use SkillsFuture Credit?" (default No).
+//   2. SkillsFuture Credit (Yes only): the Proforma Invoice Subflow makes the proforma (download link, a
+//      copy on the learner's Billing History), the course's MySkillsFuture page takes the claim, and the
+//      learner enters the Claim ID, which is checked with SSG before Next.
+//   3. Submit: the details to check, then Submit → "Submit Successful". No to SkillsFuture Credit goes
+//      from Details straight here.
+// On submit the server checks the class's SWDA enrolments by NRIC/FIN or exact name: a learner already
+// enrolled is told so and nothing more is stored; anyone else's details go to staff (or, from a website
+// order, to TPGateway) for enrolment. The result screen sends them to sign in with the exact email that
+// opens the class (or lets them correct that email).
 
 type Sponsorship = 'Individual' | 'Employer';
+type Step = 'details' | 'sfc' | 'submit';
 
 interface FormState {
   traineeName: string;
@@ -25,10 +31,8 @@ interface FormState {
   email: string;
   contactNumber: string;
   sponsorshipType: Sponsorship;
-  /** Self-sponsored: will the learner use SkillsFuture Credit (user rule, 2026-12-17). */
-  usesSfc: '' | 'yes' | 'no';
-  sfcAmount: string;
-  sfcBalanceChecked: boolean;
+  /** Self-sponsored: will the learner use SkillsFuture Credit. Starts at No (user rule, 2026-12-18). */
+  usesSfc: 'yes' | 'no';
   employerName: string;
   employerUen: string;
   employerContactName: string;
@@ -51,14 +55,15 @@ interface SignIn {
 }
 
 interface CourseInfo { title: string; code: string | null; courseRunId: string; startDate: string | null; endDate: string | null }
+interface Proforma { number: string; url: string; fee: number; grant: number; grantLabel: string | null; gst: number; netFee: number }
+interface Claim { claimId: string; verified: boolean; status: string | null; amount: number | null }
 
 const EMPTY: FormState = {
   traineeName: '', nric: '', dateOfBirth: '', nationality: '', email: '', contactNumber: '', sponsorshipType: 'Individual',
-  usesSfc: '', sfcAmount: '', sfcBalanceChecked: false,
+  usesSfc: 'no',
   employerName: '', employerUen: '', employerContactName: '', employerContactEmail: '', employerContactNumber: '',
   ibfBasedInSingapore: '', ibfEmployerType: '', ibfJobTitle: '', ibfDeclaration: false,
 };
-
 
 const inputCls = (err?: string) =>
   `w-full px-3 py-2.5 rounded-lg border text-base bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
@@ -72,6 +77,12 @@ const choiceOffCls = 'border-slate-400 text-gray-800'; // design-tokens-allow (a
 const sfcBoxCls = 'space-y-3 p-4 rounded-lg bg-slate-50 border border-slate-200'; // design-tokens-allow (always-white form)
 const linkCls = 'text-blue-700 underline'; // design-tokens-allow (always-white form)
 const errCls = 'text-xs text-red-600 mt-1'; // design-tokens-allow (always-white form)
+const mutedCls = 'text-gray-500'; // design-tokens-allow (always-white form)
+const bodyCls = 'text-gray-900'; // design-tokens-allow (always-white form)
+const backBtnCls = 'flex-1 border border-slate-400 text-gray-800 font-semibold py-3 rounded-lg'; // design-tokens-allow (always-white form)
+const toggleOffCls = 'bg-slate-300'; // design-tokens-allow (always-white form)
+const knobCls = 'inline-block h-6 w-6 rounded-full bg-white shadow transform transition'; // design-tokens-allow (always-white form)
+const primaryBtnCls = 'flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50';
 
 const Field: React.FC<{ id: string; label: string; error?: string; children: React.ReactNode }> = ({ id, label, error, children }) => (
   <div>
@@ -94,6 +105,11 @@ const fmtDay = (ymd: string | null) => {
   const [y, m, d] = ymd.slice(0, 10).split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 };
+const sgd = (n: number) => `${n < 0 ? '-' : ''}S$${Math.abs(n).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const masked = (nric: string) => (nric ? `${nric[0]}XXXX${nric.slice(-4)}` : '');
+
+/** The details fields that live on the first step (a server error on one sends the learner back there). */
+const SFC_FIELDS = new Set(['claimId']);
 
 export default function EnrolmentRequestPage() {
   const router = useRouter();
@@ -106,9 +122,15 @@ export default function EnrolmentRequestPage() {
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [available, setAvailable] = useState(true);
   // An IBF class: the IBF Personal Form.
-  const [ibf, setIbf] = useState(false);
+  // The address says IBF before the class has loaded, so the first paint (title, heading) is already right.
+  const [ibf, setIbf] = useState(() => router.pathname.startsWith('/ibf-enrol'));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
+  const [step, setStep] = useState<Step>('details');
+  const [proforma, setProforma] = useState<Proforma | null>(null);
+  const [msfUrl, setMsfUrl] = useState('');
+  const [claimId, setClaimId] = useState('');
+  const [claim, setClaim] = useState<Claim | null>(null);
   const [result, setResult] = useState<
     | null
     | ({ kind: 'enrolled'; ref: string } & SignIn)
@@ -143,12 +165,14 @@ export default function EnrolmentRequestPage() {
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
   }, [runId, orderToken, daToken]);
 
+  const go = (s: Step) => { setStep(s); setError(null); if (typeof window !== 'undefined') window.scrollTo({ top: 0 }); };
+  const clearErr = (k: string) => { if (fieldErrors[k]) setFieldErrors(fe => { const n = { ...fe }; delete n[k]; return n; }); };
   const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = k === 'nric' || k === 'employerUen' ? e.target.value.toUpperCase().trim() : e.target.value;
     setForm(f => ({ ...f, [k]: value }));
-    if (fieldErrors[k]) setFieldErrors(fe => { const n = { ...fe }; delete n[k]; return n; });
+    clearErr(k);
   };
-  const inp = (k: Exclude<keyof FormState, 'sfcBalanceChecked' | 'ibfDeclaration'>) => ({
+  const inp = (k: Exclude<keyof FormState, 'ibfDeclaration' | 'usesSfc'>) => ({
     id: `enr-${k}`,
     className: inputCls(fieldErrors[k]),
     value: form[k],
@@ -157,30 +181,85 @@ export default function EnrolmentRequestPage() {
     'aria-describedby': fieldErrors[k] ? `enr-${k}-err` : undefined,
   });
 
-  const submit = async (e: React.FormEvent) => {
+  const employer = form.sponsorshipType === 'Employer';
+  const usesSfc = !employer && form.usesSfc === 'yes';
+  const payload = () => ({ run: runId, ...(orderToken ? { order: orderToken } : {}), ...(daToken ? { da: daToken } : {}), ...form });
+
+  const showErrors = (errs: Record<string, string>, message: string) => {
+    setFieldErrors(errs);
+    setError(message);
+    const first = Object.keys(errs)[0];
+    if (first) setTimeout(() => document.getElementById(`enr-${first}`)?.focus(), 50);
+  };
+
+  // Step 1 → Next: every entry is checked here first, with the rules the server applies (user rule, 2026-12-17).
+  const nextFromDetails = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Every entry is checked here first, with the same rules the server applies (user rule, 2026-12-17).
     const check = validateEnrolmentDetails(form);
     const ibfCheck = ibf ? validateIbfPersonal(form) : null;
     const errs = { ...(check.ok ? {} : check.errors), ...(ibfCheck && !ibfCheck.ok ? ibfCheck.errors : {}) };
-    if (Object.keys(errs).length) {
-      setFieldErrors(errs);
-      setError('Please correct the fields marked in red.');
-      const first = Object.keys(errs)[0];
-      if (first) document.getElementById(`enr-${first}`)?.focus();
+    if (Object.keys(errs).length) { showErrors(errs, 'Please correct the fields marked in red.'); return; }
+    setFieldErrors({});
+    if (!usesSfc) { go('submit'); return; }
+    // SkillsFuture Credit: the Proforma Invoice Subflow makes the learner's proforma.
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch('/api/public/enrolment-request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload(), action: 'proforma' }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) { showErrors(json.fieldErrors || {}, json.error || 'Could not make your proforma invoice.'); return; }
+      setProforma(json.proforma);
+      setMsfUrl(json.mySkillsFutureUrl || '');
+      go('sfc');
+    } catch {
+      setError('Could not make your proforma invoice. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Step 2 → Next: the Claim ID is checked with SSG and recorded.
+  const nextFromSfc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = cleanClaimId(claimId);
+    if (!claimIdFormatValid(id)) {
+      showErrors({ claimId: 'Enter the Claim ID shown on MySkillsFuture after you submitted the claim.' }, 'Please enter your Claim ID.');
       return;
     }
     setBusy(true); setError(null); setFieldErrors({});
     try {
       const res = await fetch('/api/public/enrolment-request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ run: runId, action: 'submit', ...(orderToken ? { order: orderToken } : {}), ...(daToken ? { da: daToken } : {}), ...form }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run: runId, action: 'claim', nric: form.nric, claimId: id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) { showErrors(json.fieldErrors || {}, json.error || 'Could not check your Claim ID.'); return; }
+      setClaim(json.claim);
+      go('submit');
+    } catch {
+      setError('Could not check your Claim ID. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Step 3 → Submit.
+  const submit = async () => {
+    setBusy(true); setError(null); setFieldErrors({});
+    try {
+      const res = await fetch('/api/public/enrolment-request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload(), action: 'submit', ...(usesSfc && claim ? { claimId: claim.claimId } : {}) }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        setFieldErrors(json.fieldErrors || {});
-        setError(json.error || 'Could not submit your details.');
+        const errs: Record<string, string> = json.fieldErrors || {};
+        const keys = Object.keys(errs);
+        // Send the learner back to the step that holds the field.
+        if (keys.length) go(keys.every(k => SFC_FIELDS.has(k)) ? 'sfc' : 'details');
+        showErrors(errs, json.error || 'Could not submit your details.');
         return;
       }
       const signIn: SignIn = {
@@ -188,6 +267,7 @@ export default function EnrolmentRequestPage() {
         email: json.email || null, issue: json.registrationIssue || null,
       };
       setResult(json.enrolled ? { kind: 'enrolled', ref: json.enrolmentRef || '', ...signIn } : { kind: 'submitted', ...signIn });
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
     } catch {
       setError('Could not submit your details. Please try again.');
     } finally {
@@ -195,10 +275,13 @@ export default function EnrolmentRequestPage() {
     }
   };
 
-  const startOver = () => { setForm(EMPTY); setFieldErrors({}); setError(null); setResult(null); };
+  const startOver = () => {
+    setForm(EMPTY); setFieldErrors({}); setError(null); setResult(null);
+    setProforma(null); setClaim(null); setClaimId(''); setStep('details');
+  };
   // Back to the form with everything still filled in, to correct the email and submit again.
   const changeEmail = () => {
-    setError(null); setResult(null);
+    setError(null); setResult(null); setStep('details');
     setTimeout(() => { const el = document.getElementById('enr-email') as HTMLInputElement | null; el?.focus(); el?.select(); }, 100);
   };
 
@@ -238,50 +321,153 @@ export default function EnrolmentRequestPage() {
       )}
     </>
   );
-  const employer = form.sponsorshipType === 'Employer';
+
   const dates = course
     ? [fmtDay(course.startDate), fmtDay(course.endDate)].filter(Boolean).filter((d, i, a) => a.indexOf(d) === i).join(' – ')
     : '';
+  const stepNames: Array<[Step, string]> = usesSfc
+    ? [['details', 'Details'], ['sfc', 'SkillsFuture Credit'], ['submit', 'Submit']]
+    : [['details', 'Details'], ['submit', 'Submit']];
+  const stepIndex = stepNames.findIndex(([s]) => s === step);
+
+  const classFacts = course && (
+    <>
+      <div className="grid grid-cols-5 gap-3">
+        <div className="col-span-3"><ReadOnly label="Course Code" value={course.code || ''} /></div>
+        <div className="col-span-2"><ReadOnly label="Course Run ID" value={course.courseRunId} /></div>
+      </div>
+      <ReadOnly label="Date" value={dates} />
+    </>
+  );
 
   let body: React.ReactNode;
   if (loadError) {
     body = <p className="text-red-600 text-sm">{loadError}</p>;
   } else if (!course) {
-    body = <p className="text-gray-500 text-sm">Loading…</p>;
+    body = <p className={`${mutedCls} text-sm`}>Loading…</p>;
   } else if (!available) {
     body = <p className="text-gray-700 text-sm">This class is not open for {ibf ? 'IBF' : 'SWDA'} enrolment. Please speak to your trainer.</p>;
-  } else if (result?.kind === 'enrolled') {
+  } else if (result) {
     body = (
       <div className="space-y-4">
-        <div className="rounded-lg border border-green-300 bg-green-50 p-4">
-          <p className="font-semibold text-green-800">You are already enrolled in this class.</p>
-          <p className="text-sm text-green-800 mt-1">There is nothing more to submit for your SWDA enrolment.</p>
+        <div className="rounded-lg border border-green-300 bg-green-50 p-4" role="status">
+          <p className="text-lg font-bold text-green-800">✓ Submit Successful</p>
+          {result.kind === 'enrolled' ? (
+            <>
+              <p className="text-sm text-green-800 mt-1">You are already enrolled in this class. There is nothing more to submit for your enrolment.</p>
+            </>
+          ) : (
+            <p className="text-sm text-green-800 mt-1">
+              Thank you, {form.traineeName}. Your enrolment details are submitted.
+              {orderToken
+                ? ' We enrol you on SkillsFuture now and email you when it is done.'
+                : ' Your trainer or our admin team will complete your enrolment for this class. You do not need to do anything else for it.'}
+            </p>
+          )}
+          {usesSfc && claim && (
+            <p className="text-sm text-green-800 mt-2">
+              Your SkillsFuture Credit Claim ID <strong>{claim.claimId}</strong> is recorded with your enrolment
+              {claim.verified ? '.' : '; our team will check it with SkillsFuture.'} Your proforma invoice is in Billing History when you sign in.
+            </p>
+          )}
         </div>
         <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
-          <dt className="text-gray-500">Name</dt><dd className="font-medium text-gray-900">{form.traineeName}</dd>
-          <dt className="text-gray-500">NRIC/FIN</dt><dd className="text-gray-900">{form.nric ? `${form.nric[0]}XXXX${form.nric.slice(-4)}` : ''}</dd>
-          {result.ref && (<><dt className="text-gray-500">Enrolment ID</dt><dd className="font-mono text-gray-900">{result.ref}</dd></>)}
+          <dt className={mutedCls}>Name</dt><dd className={`font-medium ${bodyCls}`}>{form.traineeName}</dd>
+          <dt className={mutedCls}>NRIC/FIN</dt><dd className={bodyCls}>{masked(form.nric)}</dd>
+          {result.kind === 'enrolled' && result.ref && (<><dt className={mutedCls}>Enrolment ID</dt><dd className={`font-mono ${bodyCls}`}>{result.ref}</dd></>)}
         </dl>
         {signInBlock(result)}
         <button type="button" onClick={startOver} className="text-sm text-blue-700 hover:underline">Enrol someone else on this phone</button>
       </div>
     );
-  } else if (result?.kind === 'submitted') {
+  } else if (step === 'sfc' && proforma) {
     body = (
-      <div className="space-y-4">
-        <div className="rounded-lg border border-blue-300 bg-blue-50 p-4">
-          <p className="font-semibold text-blue-800">Thank you, {form.traineeName}. Your enrolment details are submitted.</p>
-          <p className="text-sm text-blue-800 mt-1">
-            Your trainer or our admin team will complete your SWDA enrolment for this class. You do not need to do anything else for it.
-          </p>
+      <form onSubmit={nextFromSfc} noValidate className="space-y-5">
+        <section className={sfcBoxCls}>
+          <p className={labelCls}>1. Download your proforma invoice</p>
+          <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm">
+            <dt className={mutedCls}>Course fee (before GST)</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.fee)}</dd>
+            {proforma.grant > 0 && (<><dt className={mutedCls}>{(proforma.grantLabel || 'Less: grant').replace(/^Less: /, 'Less ')}</dt><dd className={`text-right ${bodyCls}`}>{sgd(-proforma.grant)}</dd></>)}
+            <dt className={mutedCls}>GST</dt><dd className={`text-right ${bodyCls}`}>{sgd(proforma.gst)}</dd>
+            <dt className={`font-semibold ${bodyCls}`}>Net fee payable</dt><dd className={`text-right font-semibold ${bodyCls}`}>{sgd(proforma.netFee)}</dd>
+          </dl>
+          <a href={`${proforma.url}&download=1`} target="_blank" rel="noopener noreferrer"
+            className="block w-full text-center bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg">
+            Download Proforma Invoice (PDF)
+          </a>
+          <p className={hintCls}>Proforma {proforma.number}. A copy is saved to Billing History in your account.</p>
+        </section>
+
+        <section className={sfcBoxCls}>
+          <p className={labelCls}>2. Submit your SkillsFuture Credit claim</p>
+          <ol className={`list-decimal pl-5 space-y-1 text-sm ${bodyCls}`}>
+            <li>Open this course on MySkillsFuture and sign in with Singpass.</li>
+            <li>Choose the class that starts on {fmtDay(course.startDate) || 'your class date'} (Course Run ID {course.courseRunId}).</li>
+            <li>Claim up to the net fee payable, {sgd(proforma.netFee)}, and upload the proforma invoice.</li>
+            <li>Submit the claim and note the Claim ID it shows.</li>
+          </ol>
+          <a href={msfUrl} target="_blank" rel="noopener noreferrer"
+            className="block w-full text-center border-2 border-blue-600 text-blue-700 font-semibold py-3 rounded-lg">
+            Submit SFC claim on MySkillsFuture ↗
+          </a>
+          <p className={hintCls}>{SFC_REMARK}</p>
+        </section>
+
+        <section className="space-y-2">
+          <p className={labelCls}>3. Enter your Claim ID</p>
+          <input
+            id="enr-claimId"
+            className={inputCls(fieldErrors.claimId)}
+            value={claimId}
+            onChange={(e) => { setClaimId(e.target.value); clearErr('claimId'); }}
+            inputMode="numeric" autoComplete="off" maxLength={20} placeholder="e.g. 2004827743"
+            aria-invalid={!!fieldErrors.claimId || undefined}
+            aria-describedby={fieldErrors.claimId ? 'enr-claimId-err' : undefined}
+          />
+          {fieldErrors.claimId && <p id="enr-claimId-err" className={errCls}>{fieldErrors.claimId}</p>}
+          <p className={hintCls}>When you press Next we check the Claim ID with SkillsFuture.</p>
+        </section>
+
+        {error && !fieldErrors.claimId && <p className="text-sm text-red-600" role="alert">{error}</p>}
+        <div className="flex gap-3">
+          <button type="button" onClick={() => go('details')} className={backBtnCls}>Back</button>
+          <button type="submit" disabled={busy} className={primaryBtnCls}>{busy ? 'Checking…' : 'Next'}</button>
         </div>
-        {signInBlock(result)}
-        <button type="button" onClick={startOver} className="text-sm text-blue-700 hover:underline">Enrol someone else on this phone</button>
+      </form>
+    );
+  } else if (step === 'submit') {
+    const row = (k: string, v: React.ReactNode) => (<><dt className={mutedCls}>{k}</dt><dd className={`${bodyCls} break-words`}>{v || '—'}</dd></>);
+    body = (
+      <div className="space-y-5">
+        <p className={`text-sm ${bodyCls}`}>Check your details, then press Submit.</p>
+        <dl className="grid grid-cols-[8.5rem_1fr] gap-y-2 text-sm">
+          {row('Name', form.traineeName)}
+          {row('NRIC/FIN', masked(form.nric))}
+          {row('Date of birth', fmtDay(form.dateOfBirth))}
+          {row('Nationality', form.nationality)}
+          {row('Email', form.email)}
+          {row('Contact number', form.contactNumber)}
+          {row('Sponsorship', employer ? `Company sponsored: ${form.employerName}` : 'Self sponsored')}
+          {!employer && row('SkillsFuture Credit', usesSfc && claim
+            ? <>Yes, Claim ID <strong>{claim.claimId}</strong>{claim.verified ? ` (SkillsFuture: ${claim.status})` : ' (our team will check it)'}</>
+            : 'No')}
+          {ibf && row('IBF-STS', `${form.ibfEmployerType}${form.ibfJobTitle ? `, ${form.ibfJobTitle}` : ''}`)}
+        </dl>
+        {classFacts}
+        {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+        <div className="flex gap-3">
+          <button type="button" onClick={() => go(usesSfc ? 'sfc' : 'details')} className={backBtnCls}>Back</button>
+          <button type="button" onClick={submit} disabled={busy} className={primaryBtnCls}>{busy ? 'Submitting…' : 'Submit'}</button>
+        </div>
+        <p className={`text-xs ${mutedCls}`}>
+          If you are already enrolled in this class, we tell you and nothing more is submitted.{' '}
+          {orderToken ? 'You join the class once your enrolment is confirmed.' : 'Either way you are registered for the class and can sign in with an email code.'}
+        </p>
       </div>
     );
   } else {
     body = (
-      <form onSubmit={submit} noValidate className="space-y-4">
+      <form onSubmit={nextFromDetails} noValidate className="space-y-4">
         <Field id="enr-traineeName" label="Trainee Name (as in NRIC/FIN)" error={fieldErrors.traineeName}>
           <input {...inp('traineeName')} autoComplete="name" maxLength={200} />
         </Field>
@@ -295,10 +481,7 @@ export default function EnrolmentRequestPage() {
           <select
             id="enr-nationality"
             value={form.nationality}
-            onChange={e => {
-              setForm(f => ({ ...f, nationality: e.target.value }));
-              if (fieldErrors.nationality) setFieldErrors(fe => { const n = { ...fe }; delete n.nationality; return n; });
-            }}
+            onChange={e => { setForm(f => ({ ...f, nationality: e.target.value })); clearErr('nationality'); }}
             aria-invalid={!!fieldErrors.nationality || undefined}
             aria-describedby={fieldErrors.nationality ? 'enr-nationality-err' : undefined}
             className={`${inputCls(fieldErrors.nationality)} h-[2.875rem] ${form.nationality ? '' : 'text-gray-400'}`}
@@ -321,9 +504,7 @@ export default function EnrolmentRequestPage() {
             {([['Individual', 'Self Sponsored'], ['Employer', 'Company Sponsored']] as const).map(([value, label]) => (
               <label
                 key={value}
-                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${
-                  form.sponsorshipType === value ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-400 text-gray-800'
-                }`}
+                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${form.sponsorshipType === value ? choiceOnCls : choiceOffCls}`}
               >
                 <input
                   type="radio"
@@ -339,39 +520,30 @@ export default function EnrolmentRequestPage() {
         </fieldset>
 
         {!employer && (
-          <fieldset className={sfcBoxCls}>
-            <legend className={labelCls}>Will you use SkillsFuture Credit to pay part of the fee?</legend>
-            <div className="grid grid-cols-2 gap-3">
-              {([['yes', 'Yes'], ['no', 'No']] as const).map(([value, label]) => (
-                <label key={value} className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${form.usesSfc === value ? choiceOnCls : choiceOffCls}`}>
-                  <input type="radio" name="usesSfc" value={value} checked={form.usesSfc === value}
-                    onChange={() => { setForm(f => ({ ...f, usesSfc: value })); setFieldErrors(fe => { const n = { ...fe }; delete n.usesSfc; return n; }); }} />
-                  {label}
-                </label>
-              ))}
+          <div className={sfcBoxCls}>
+            <div className="flex items-center justify-between gap-3">
+              <span id="enr-usesSfc-label" className={`text-sm font-semibold ${bodyCls}`}>Will you use SkillsFuture Credit (SFC) to pay part of the fee?</span>
+              <button
+                id="enr-usesSfc"
+                type="button"
+                role="switch"
+                aria-checked={usesSfc}
+                aria-labelledby="enr-usesSfc-label"
+                onClick={() => setForm(f => ({ ...f, usesSfc: f.usesSfc === 'yes' ? 'no' : 'yes' }))}
+                className={`relative shrink-0 inline-flex h-8 w-14 items-center rounded-full p-1 transition ${usesSfc ? 'bg-blue-600' : toggleOffCls}`}
+              >
+                <span className={`${knobCls} ${usesSfc ? 'translate-x-6' : 'translate-x-0'}`} />
+              </button>
             </div>
-            {fieldErrors.usesSfc && <p className={errCls}>{fieldErrors.usesSfc}</p>}
-            {form.usesSfc === 'yes' && (
-              <>
-                <Field id="enr-sfcAmount" label="SkillsFuture Credit amount to claim (S$)" error={fieldErrors.sfcAmount}>
-                  <input {...inp('sfcAmount')} inputMode="decimal" placeholder="500.00" maxLength={10} />
-                </Field>
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-1" checked={form.sfcBalanceChecked}
-                    onChange={(e) => { const v = e.target.checked; setForm(f => ({ ...f, sfcBalanceChecked: v })); setFieldErrors(fe => { const n = { ...fe }; delete n.sfcBalanceChecked; return n; }); }} />
-                  <span>
-                    I have checked my SkillsFuture Credit balance on{' '}
-                    <a className={linkCls} href="https://www.myskillsfuture.gov.sg/content/portal/en/individual/skillsfuture-credit.html" target="_blank" rel="noopener noreferrer">MySkillsFuture</a>{' '}
-                    and it covers this amount.
-                  </span>
-                </label>
-                {fieldErrors.sfcBalanceChecked && <p className={errCls}>{fieldErrors.sfcBalanceChecked}</p>}
-                <p className={hintCls}>
-                  Claim it on MySkillsFuture with Singpass from 60 days before the class and no later than the class start date. Do not pay the amount you will claim.
-                </p>
-              </>
+            <p className={`text-sm font-medium ${bodyCls}`}>{usesSfc ? 'Yes' : 'No'}</p>
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-2">{SFC_REMARK}</p>
+            {usesSfc && (
+              <p className={hintCls}>
+                Next, you get your proforma invoice and submit the claim on MySkillsFuture with Singpass, from 60 days before the class
+                and no later than the class start date. Do not pay the amount you claim.
+              </p>
             )}
-          </fieldset>
+          </div>
         )}
 
         {employer && (
@@ -407,7 +579,7 @@ export default function EnrolmentRequestPage() {
                 {([['yes', 'Yes'], ['no', 'No']] as const).map(([value, label]) => (
                   <label key={value} className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${form.ibfBasedInSingapore === value ? choiceOnCls : choiceOffCls}`}>
                     <input type="radio" name="ibfBasedInSingapore" value={value} checked={form.ibfBasedInSingapore === value}
-                      onChange={() => { setForm(f => ({ ...f, ibfBasedInSingapore: value })); setFieldErrors(fe => { const n = { ...fe }; delete n.ibfBasedInSingapore; return n; }); }} />
+                      onChange={() => { setForm(f => ({ ...f, ibfBasedInSingapore: value })); clearErr('ibfBasedInSingapore'); }} />
                     {label}
                   </label>
                 ))}
@@ -433,27 +605,20 @@ export default function EnrolmentRequestPage() {
             )}
             <label className="flex items-start gap-2 text-sm">
               <input id="enr-ibfDeclaration" type="checkbox" className="mt-1" checked={form.ibfDeclaration}
-                onChange={(e) => { const v = e.target.checked; setForm(f => ({ ...f, ibfDeclaration: v })); setFieldErrors(fe => { const n = { ...fe }; delete n.ibfDeclaration; return n; }); }} />
+                onChange={(e) => { const v = e.target.checked; setForm(f => ({ ...f, ibfDeclaration: v })); clearErr('ibfDeclaration'); }} />
               <span>{IBF_DECLARATION}</span>
             </label>
             {fieldErrors.ibfDeclaration && <p className={errCls}>{fieldErrors.ibfDeclaration}</p>}
           </fieldset>
         )}
 
-        <div className="grid grid-cols-5 gap-3">
-          <div className="col-span-3"><ReadOnly label="Course Code" value={course.code || ''} /></div>
-          <div className="col-span-2"><ReadOnly label="Course Run ID" value={course.courseRunId} /></div>
-        </div>
-        <ReadOnly label="Date" value={dates} />
+        {classFacts}
 
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         <button type="submit" disabled={busy} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg disabled:opacity-50">
-          {busy ? 'Submitting…' : 'Submit Enrolment'}
+          {busy ? 'Making your proforma invoice…' : 'Next'}
         </button>
-        <p className="text-xs text-gray-500">
-          Enter your name and date of birth exactly as on your NRIC/FIN card. If you are already enrolled in this class, we tell you
-          and nothing more is submitted. {orderToken ? 'You join the class once your enrolment is confirmed.' : 'Either way you are registered for the class and can sign in with an email code.'}
-        </p>
+        <p className={`text-xs ${mutedCls}`}>Enter your name and date of birth exactly as on your NRIC/FIN card.</p>
       </form>
     );
   }
@@ -468,8 +633,21 @@ export default function EnrolmentRequestPage() {
         <div className="max-w-md mx-auto bg-white rounded-xl shadow p-6 space-y-5">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">{enrolmentFormName('personal', ibf)}</h1>
-            {course && <p className="text-sm text-gray-500 mt-1">{course.title}</p>}
+            {course && <p className={`text-sm ${mutedCls} mt-1`}>{course.title}</p>}
           </div>
+          {course && available && !result && (
+            <ol className="flex items-center gap-2 text-xs" aria-label="Steps">
+              {stepNames.map(([s, name], i) => (
+                <li key={s} className="flex items-center gap-2" aria-current={s === step ? 'step' : undefined}>
+                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-semibold ${
+                    i < stepIndex ? 'bg-green-600 text-white' : i === stepIndex ? 'bg-blue-600 text-white' : toggleOffCls
+                  }`}>{i < stepIndex ? '✓' : i + 1}</span>
+                  <span className={i === stepIndex ? `font-semibold ${bodyCls}` : mutedCls}>{name}</span>
+                  {i < stepNames.length - 1 && <span className={mutedCls} aria-hidden>›</span>}
+                </li>
+              ))}
+            </ol>
+          )}
           {body}
         </div>
       </div>

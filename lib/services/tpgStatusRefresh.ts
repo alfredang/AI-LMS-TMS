@@ -1,9 +1,7 @@
-import crypto from 'crypto';
 import pool from '@/lib/db';
 import { ensureColumns } from '@/lib/dbSchemaGuard';
 import { refreshGrantsForEnrolments } from './billingSync';
-import { getSSGCredentialsService } from '@/lib/ssg/services/credentials-service';
-import { HttpClient, HTTPRequestBuilder, HttpMethod } from '@/lib/ssg/utils/http-utils';
+import { lookupSfcClaim } from '@/lib/ssg/sfcClaimLookup';
 
 /**
  * Live TPG status refresh for the Financial Dashboard (Grants + SFC Claims tabs).
@@ -28,7 +26,6 @@ export const CLAIM_FINAL_STATUSES = ['paid', 'cancelled', 'rejected', 'lapsed', 
 export const TPG_REFRESH_GRANT_BATCH = 60;
 export const TPG_REFRESH_CLAIM_BATCH = 40;
 const RECHECK_AFTER_HOURS = 6;
-const SFC_CLAIMS_SSG_APP = (process.env.SFC_CLAIMS_SSG_APP || 'app1').trim() || 'app1';
 
 export interface TpgStatusRefreshResult {
   success: boolean;
@@ -69,14 +66,6 @@ export async function refreshClaimStatuses(claimIds: string[]): Promise<{ checke
   )).rows as Array<{ claim_id: string; nric: string | null; claim_status: string | null }>;
 
   const failures: Array<{ id: string; error?: string }> = [];
-  const credentials = await getSSGCredentialsService().getSSGCredentials(undefined, SFC_CLAIMS_SSG_APP);
-  if (!credentials?.encryptionKey || !credentials.certificateContent || !credentials.privateKeyContent) {
-    return { checked: 0, changed: 0, failures: rows.map((r) => ({ id: r.claim_id, error: `SSG ${SFC_CLAIMS_SSG_APP} credentials not configured` })) };
-  }
-  const base = credentials.ssgApiBaseUrl || process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
-  const key = Buffer.from(credentials.encryptionKey, 'base64');
-  const iv = Buffer.from('SSGAPIInitVector', 'utf8');
-
   let checked = 0;
   let changed = 0;
   for (const row of rows) {
@@ -84,35 +73,21 @@ export async function refreshClaimStatuses(claimIds: string[]): Promise<{ checke
       failures.push({ id: row.claim_id, error: 'No NRIC stored for this claim' });
       continue;
     }
+    // One SSG call for every caller: lib/ssg/sfcClaimLookup.ts (also used by the SWDA / IBF Personal forms).
+    const found = await lookupSfcClaim(row.claim_id, row.nric);
+    if (found.kind === 'unavailable') { failures.push({ id: row.claim_id, error: found.reason }); continue; }
+    if (found.kind === 'not_found') { failures.push({ id: row.claim_id, error: 'TPG returned no claim status' }); continue; }
     try {
-      const req = new HTTPRequestBuilder()
-        .withEndpoint(base, `/skillsFutureCredits/claims/${encodeURIComponent(row.claim_id)}`)
-        .withMethod(HttpMethod.GET)
-        .withHeader('x-api-version', 'v2')
-        .withParam('nric', row.nric)
-        .withCertificate(credentials.certificateContent, credentials.privateKeyContent)
-        .build();
-      const res = await new HttpClient(base, { Accept: 'application/json' }).request(req);
-      if (res.status !== 200) throw new Error(`TPG returned ${res.status}`);
-      let body: any = res.data;
-      if (typeof body === 'string') {
-        const de = crypto.createDecipheriv('aes-256-cbc', key, iv);
-        body = JSON.parse(de.update(body, 'base64', 'utf8') + de.final('utf8'));
-      }
-      const claim = body?.data?.claim ?? {};
-      const status = String(claim.status ?? '').trim();
-      if (!status) throw new Error('TPG returned no claim status');
-      const amount = Number(claim.amount);
       await pool.query(
         `UPDATE public.ssg_claims
             SET claim_status = $2,
                 claim_amount = COALESCE($3, claim_amount),
                 tpg_checked_at = now()
           WHERE claim_id = $1`,
-        [row.claim_id, status, Number.isFinite(amount) ? amount : null]
+        [row.claim_id, found.status, found.amount]
       );
       checked++;
-      if (status !== row.claim_status) changed++;
+      if (found.status !== row.claim_status) changed++;
     } catch (e) {
       failures.push({ id: row.claim_id, error: e instanceof Error ? e.message : String(e) });
     }

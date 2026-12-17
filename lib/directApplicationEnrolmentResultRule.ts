@@ -41,7 +41,7 @@ export function daEnrolmentResultHtml(outcome: DaEnrolmentOutcome): string {
   if (outcome.kind === 'enrolled') {
     return `<p style="padding:10px 12px;border-left:4px solid #047857;background:#ecfdf5;"><strong>Enrolled on TPGateway.</strong> Enrolment ID ${esc(outcome.enrolmentId)}.</p>`;
   }
-  const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment.' : 'Not enrolled yet: the learner is asked for the missing details (Personal SWDA Form).';
+  const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment.' : 'Not enrolled yet: the learner is asked for the missing details (SWDA Personal Form).';
   return `<p style="padding:10px 12px;border-left:4px solid #b91c1c;background:#fef2f2;"><strong>${head}</strong><br>${esc(outcome.reason)}</p>`;
 }
 

@@ -95,10 +95,14 @@ const PHASES: FlowPhase[] = [
       'A check-in with a different email can create a second account for one learner',
       'The TMS merges accounts of the same person in the class into one (Auto Merge on the grading roster; hourly job)',
     ] },
-    { id: 'd-quiz', kind: 'step', who: 'Trainer', title: 'Quiz at the end of each topic', lines: [
-      'The trainer asks learners to do the topic quiz from its QR code',
-      'The trainer shows the leaderboard to the class',
+    { id: 'd-quiz', kind: 'step', who: 'Trainer', title: 'End of each topic: the trainer asks learners to do the quiz', lines: [
+      'The trainer shows the topic quiz\'s QR code from the class page; learners answer on their phones',
+      'Each learner\'s score is recorded for this class (class page → Quiz Results)',
       'Completed subtopics are marked in the learning unit tracker, so a multi-day course resumes from the right place',
+    ] },
+    { id: 'd-leaderboard', kind: 'step', who: 'Trainer', title: 'Show the leaderboard', lines: [
+      'The trainer shows the class the quiz leaderboard full screen: Quiz Results → Leaderboard',
+      'Highest total of best scores first, then more quizzes taken',
     ] },
   ] },
   { id: 'assessment', title: 'Assessment', hint: 'The assessment session', nodes: [
@@ -365,6 +369,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
       'One email per assigned trainer, with the class routine drawn as a step-by-step flow:',
       'Every session: take your own SWDA e-attendance as Trainer, check in as Trainer on the TMS, learners check in and sign on their phones, check every learner has both attendances',
+      'End of each topic: ask the learners to do the topic quiz, then show the leaderboard',
       'Before the assessment: Course Feedback and TRAQOM (both mandatory), then the assessment briefing',
       'Grading: every assessment submitted, CF, TRAQOM and the ASR signed by the learner, the trainer countersigns, signs the grading and marks Competent',
       'Cc the Operations team (Company Setting → Teams)',

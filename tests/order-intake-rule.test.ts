@@ -218,7 +218,7 @@ test('a submitted company form reaches the Finance and Operations teams with a d
     { to: ['fin@x.sg', 'staff@x.sg'], cc: ['boss@x.sg', 'ops@x.sg'] });
   assert.deepEqual(formDataRecipients('Company-sponsored', [], ['boss@x.sg'], teams),
     { to: ['fin@x.sg'], cc: ['boss@x.sg', 'ops@x.sg', 'staff@x.sg'] });
-  // A learner's own (Personal SWDA) form reaches the same teams.
+  // A learner's own (SWDA Personal) form reaches the same teams.
   assert.deepEqual(formDataRecipients('Self-sponsored', [], [], teams), { to: ['fin@x.sg'], cc: ['ops@x.sg', 'staff@x.sg'] });
   assert.deepEqual(formDataRecipients('Company-sponsored', [], [], {}), { to: [], cc: [] });
 

@@ -706,7 +706,7 @@ const ProFormaInvoiceView: React.FC = () => {
                   <td className={`${cell} text-right tabular-nums font-medium text-on-surface`}>{formatCurrency(record.course_fees_exclude_gst)}</td>
                   <td className={`${cell} text-center`}>
                     {record.pro_forma_url ? (
-                      <button onClick={() => handleDriveLink(record)} disabled={verifyingId === record.id} title="Open in Google Drive"
+                      <button onClick={() => handleDriveLink(record)} disabled={verifyingId === record.id} title="Open the proforma"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-success-bg text-success hover:bg-green-100 dark:hover:bg-green-900/40 transition-colors disabled:opacity-60">
                         {verifyingId === record.id ? <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-green-700 dark:border-green-400" /> : <Icon name={IconName.ExternalLink} className="w-3.5 h-3.5" />}
                         {verifyingId === record.id ? 'Checking...' : 'View'}

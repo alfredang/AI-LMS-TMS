@@ -2,7 +2,7 @@
  * Website Course Registration → QuickBooks invoices for a self-sponsored order, after enrolment
  * (user request, 2026-12-17). Rule: ./orderInvoiceRule.ts.
  *
- * Each learner of the order (one Personal SWDA form, enrolment_detail_request) enrolled on TPGateway
+ * Each learner of the order (one SWDA Personal form, enrolment_detail_request) enrolled on TPGateway
  * gets the three invoices a Direct Application gets, made by the Direct Application invoice code
  * (same numbering, same per-enrolment lock, same "adopt, never duplicate" search), and the two emails
  * of Direct Application point (13), as Order Enrolment templates:
@@ -512,7 +512,7 @@ export async function billStorefrontOrders(options: { dryRun?: boolean; intakeId
  * Orders whose learners may still need an invoice or an invoice email: enrolled, self-sponsored
  * (a company form is billed by the Company Application pipeline), not cancelled, saved in the last
  * 60 days and on or after the switch date (`fromParam`, a SQL placeholder for the date; NULL = any),
- * with an enrolled Personal SWDA form not finished. Table alias `oi`.
+ * with an enrolled SWDA Personal form not finished. Table alias `oi`.
  */
 export const ordersToBillSql = (fromParam: string) => `oi.cancelled_at IS NULL AND NOT oi.historical_calendar_only
         AND oi.state IN ('enrolled', 'form_submitted') AND COALESCE(oi.form_kind, '') <> 'company'

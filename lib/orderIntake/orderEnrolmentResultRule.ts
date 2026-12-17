@@ -36,7 +36,7 @@ export function companyLearnerOutcome(row: { enrolment_id?: string | null; auto_
   return row.auto_enrol_status === 'failed' ? 'failed' : 'waiting';
 }
 /**
- * A Personal SWDA form request → its outcome. Enrolled means TPGateway's enrolment ID is on record
+ * A SWDA Personal form request → its outcome. Enrolled means TPGateway's enrolment ID is on record
  * (user rule, 2026-12-17: "enrolled to the TPG successfully with the enrollment ID"), as for a
  * company learner: a request marked enrolled with no ID is still waiting for it.
  */

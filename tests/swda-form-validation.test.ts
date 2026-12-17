@@ -53,7 +53,7 @@ const personal = {
   dateOfBirth: '1990-02-01', nationality: 'Singapore Citizen', sponsorshipType: 'Individual', usesSfc: 'no',
 };
 
-test('the Personal SWDA form checks every entry', () => {
+test('the SWDA Personal form checks every entry', () => {
   assert.equal(validateEnrolmentDetails(personal).ok, true);
   const bad = validateEnrolmentDetails({ ...personal, traineeName: 'T4n', nric: 'S1234567A', contactNumber: '6123', email: 'x', dateOfBirth: '' });
   assert.equal(bad.ok, false);

@@ -832,8 +832,10 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
         ['Sponsorship', self ? 'Self-sponsored' : 'Company-sponsored'],
         ...(self ? [
           ['SkillsFuture Credit', request.uses_sfc === true ? 'Yes, will claim' : request.uses_sfc === false ? 'No' : 'Not asked'],
-          ['SkillsFuture Credit amount', request.uses_sfc ? `S$${Number(request.sfc_amount || 0).toFixed(2)}` : null],
-          ['SFC balance checked by the learner', request.uses_sfc ? (request.sfc_balance_checked ? 'Yes' : 'No') : null],
+          ['SkillsFuture Credit claim ID', request.uses_sfc ? (request.sfc_claim_id || 'Not given') : null],
+          ['Claim checked with SSG', request.uses_sfc && request.sfc_claim_id
+            ? (request.sfc_claim_verified ? `Yes: ${request.sfc_claim_status || 'found'}` : 'No: SSG could not be reached, Finance to check') : null],
+          ['SkillsFuture Credit amount', request.uses_sfc && Number(request.sfc_amount) > 0 ? `S$${Number(request.sfc_amount).toFixed(2)}` : null],
         ] as Array<[string, unknown]> : []),
         ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
         ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],

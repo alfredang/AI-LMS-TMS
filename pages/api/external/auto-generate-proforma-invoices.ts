@@ -1,11 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import crypto from 'crypto';
 import pool from '../../../lib/db';
-import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
 import {
     ensureProformaLogTable,
     logProformaResult,
-    downloadTemplateBuffer,
     generateProformaForEnrollment,
 } from '../../../lib/services/proformaInvoiceService';
 
@@ -79,16 +77,12 @@ async function _runAutomationInner() {
             return { success: true, runId, stats: { totalGenerated: 0, totalSkipped: 0, totalErrors: 0, totalCandidates: 0 } };
         }
 
-        // Pre-load template + Drive client once to avoid per-row overhead
-        const templateBuffer = await downloadTemplateBuffer();
-        const uploadDrive = await getDriveClient();
-
         let totalGenerated = 0;
         let totalSkipped = 0;
         let totalErrors = 0;
 
         for (const row of targets) {
-            const res = await generateProformaForEnrollment(row.enrollment_id, { templateBuffer, uploadDrive });
+            const res = await generateProformaForEnrollment(row.enrollment_id);
 
             await logProformaResult(runId, 'scheduled', res, {
                 enrolmentId: row.enrolment_id,

@@ -1,6 +1,6 @@
 /**
  * Field checks shared by the SWDA forms (user rule, 2026-12-17: "The SWDA form must have validation
- * for all the entries"): the Personal SWDA Form (/enrol/<class>, lib/learner/enrolmentDetailRules.ts)
+ * for all the entries"): the SWDA Personal Form (/enrol/<class>, lib/learner/enrolmentDetailRules.ts)
  * and the Company SWDA Form (/company-enrol/<token>, validateCompanySubmission in
  * lib/orderIntake/orderIntakeRule.ts). Pure, so the pages run the same checks in the browser before
  * they submit and the server runs them again on what arrives.

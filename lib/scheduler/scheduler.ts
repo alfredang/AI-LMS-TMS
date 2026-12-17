@@ -531,7 +531,7 @@ async function seedDefaults() {
         {
             id: 'auto_generate_proforma_invoices',
             name: 'Auto Generate Proforma Invoices',
-            description: 'Nightly sweep that generates a proforma invoice PDF for every active enrollment still missing pro_forma_url. Saves to the Google Drive proforma folder and writes the URL back to the enrollment row so it appears in Finance → Proforma Invoice and the learner\'s Billing History. Idempotent - enrollments that already have a proforma are skipped. Default 04:00 SGT daily.',
+            description: 'Nightly sweep that makes a proforma invoice PDF for every active enrollment still missing pro_forma_url. The PDF is made and kept in the TMS (proforma_invoice) and its signed link is written back to the enrollment row so it appears in Finance → Proforma Invoice and the learner\'s Billing History. Idempotent - enrollments that already have a proforma are skipped. Default 04:00 SGT daily.',
             cron_expression: '0 4 * * *', // 4:00 AM SGT daily
             api_endpoint: '/api/external/auto-generate-proforma-invoices',
             default_enabled: false,

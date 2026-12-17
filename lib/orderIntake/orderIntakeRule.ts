@@ -475,7 +475,7 @@ export interface OrderEmailTemplate {
 
 export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: string; when: string }> = {
   swda_form_request: {
-    title: 'Personal SWDA form (self-sponsored website order)',
+    title: 'SWDA Personal form (self-sponsored website order)',
     sentTo: 'The learner who placed the order',
     when: 'When a self-sponsored order for a funded course arrives',
   },
@@ -487,7 +487,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   ibf_form_request: {
     title: 'IBF Personal Form (self-sponsored website order for an IBF course)',
     sentTo: 'The learner who placed the order',
-    when: 'When a self-sponsored order for an IBF course arrives: in place of the Personal SWDA form',
+    when: 'When a self-sponsored order for an IBF course arrives: in place of the SWDA Personal form',
   },
   ibf_company_form_request: {
     title: 'IBF Company Form (corporate application for an IBF course: UEN and supporting documents)',
@@ -510,7 +510,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     when: 'After every run of the order flow: sent when an order stops at Needs attention, once a day for each order until it is fixed',
   },
   da_swda_form_request: {
-    title: 'Personal SWDA form (Direct Application, no NRIC)',
+    title: 'SWDA Personal form (Direct Application, no NRIC)',
     sentTo: 'The learner of a confirmed Direct Application that has no NRIC / ID. Cc: the list below, plus the Finance team and the Operations team (Company Setting → Teams)',
     when: 'After a Fetch & Enrol Direct Applications run, and once more two days later if the form is not in',
   },
@@ -561,7 +561,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   },
   order_invoice_learner: {
     title: 'Invoice to the learner (self-sponsored website order)',
-    sentTo: 'The learner of the Personal SWDA form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    sentTo: 'The learner of the SWDA Personal form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
     when: 'Once per invoice, after the learner is enrolled on TPGateway and their QuickBooks invoice is made; a learner using SkillsFuture Credit waits for the claim ID. The invoice PDF is attached',
   },
   order_invoice_finance: {
@@ -650,7 +650,7 @@ export type OrderFormKind = 'personal' | 'company';
 export function orderFormQrUrl(site: string, token: string, kind: OrderFormKind): string {
   return `${site.replace(/\/+$/, '')}/api/public/order-form-qr?t=${encodeURIComponent(token)}&k=${kind}`;
 }
-/** The form a token opens: the Company SWDA form, or the Personal SWDA form of the order's class. */
+/** The form a token opens: the Company SWDA form, or the SWDA Personal form of the order's class. */
 export function orderFormLink(site: string, token: string, kind: OrderFormKind, runUuid: string | null, ibf = false): string | null {
   const base = site.replace(/\/+$/, '');
   if (kind === 'company') return `${base}${formRoute('company', ibf)}/${token}`;

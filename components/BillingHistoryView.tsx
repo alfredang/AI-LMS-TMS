@@ -86,7 +86,8 @@ const BillingHistoryView: React.FC = () => {
       let cleanedAny = false;
 
       for (const row of rows) {
-        if (!row.document_url) continue;
+        // Only Google Drive documents can go missing; a TMS proforma (/api/public/proforma/…) is served by the TMS.
+        if (!row.document_url || !/drive\.google\.com|docs\.google\.com/.test(row.document_url)) continue;
 
         const key = `${row.enrollment_id}-${row.type}-${row.document_url}`;
         if (autoVerifiedKeys.current.has(key)) continue;
@@ -97,7 +98,8 @@ const BillingHistoryView: React.FC = () => {
             `/api/billing/verify-drive?url=${encodeURIComponent(row.document_url)}&enrollmentId=${row.enrollment_id}`
           );
           const json = await res.json();
-          if (!json.valid) {
+          // Only a definite "gone" hides the link: a check the learner may not run (403) keeps it.
+          if (json.valid === false) {
             cleanedAny = true;
             setBrokenLinks((prev) => new Set(prev).add(`${row.enrollment_id}-${row.type}`));
           }
@@ -298,13 +300,17 @@ const BillingHistoryView: React.FC = () => {
                               <button
                                 onClick={async () => {
                                   const key = `${row.enrollment_id}-${row.type}`;
+                                  if (!/drive\.google\.com|docs\.google\.com/.test(row.document_url!)) {
+                                    window.open(row.document_url!, '_blank');
+                                    return;
+                                  }
                                   setVerifyingId(key);
                                   try {
                                     const res = await fetch(
                                       `/api/billing/verify-drive?url=${encodeURIComponent(row.document_url!)}&enrollmentId=${row.enrollment_id}`
                                     );
                                     const json = await res.json();
-                                    if (json.valid) {
+                                    if (json.valid !== false) {
                                       window.open(row.document_url!, '_blank');
                                     } else {
                                       setBrokenLinks((prev) => new Set(prev).add(key));

@@ -36,9 +36,9 @@ const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'all', title: 'Every workflow' },
 ];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
-  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', ibf_form_request: 'IBF Personal Form', ibf_company_form_request: 'IBF Company Form', staff_form_data: 'Form Data to Staff', order_enrolment_result: 'Enrolment Result to Finance', order_review_alert: 'Needs Attention Alert',
+  swda_form_request: 'SWDA Personal Form', company_form_request: 'Company SWDA Form', ibf_form_request: 'IBF Personal Form', ibf_company_form_request: 'IBF Company Form', staff_form_data: 'Form Data to Staff', order_enrolment_result: 'Enrolment Result to Finance', order_review_alert: 'Needs Attention Alert',
   order_invoice_learner: 'Invoice to Learner (order)', order_invoice_finance: 'Grant and SFC Invoices to Finance (order)',
-  da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
+  da_swda_form_request: 'SWDA Personal Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
   da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
   ca_sfec_invoice_company: 'SFEC: Net Fee Invoice to Company', ca_sfec_invoice_finance: 'SFEC Invoice to Finance',
   da_enrolment_result: 'Enrolment Result to Finance', ca_sfec_apply_guide: 'SFEC: How to Claim (Company)',
@@ -239,7 +239,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <div>
             <label htmlFor="oe-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list <span className="font-normal text-muted">(optional)</span></label>
             <input id="oe-cc" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.cc} onChange={(e) => setT('cc', e.target.value)} />
-            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : tab === 'order_invoice_learner' ? 'the learner on the Personal SWDA form; the Finance team is added to the Cc' : 'the person who placed the order'}.</p>}
+            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : tab === 'order_invoice_learner' ? 'the learner on the SWDA Personal form; the Finance team is added to the Cc' : 'the person who placed the order'}.</p>}
           </div>
           <div>
             <label htmlFor="oe-subject" className="mb-1 block text-sm font-semibold text-on-surface">Subject</label>
