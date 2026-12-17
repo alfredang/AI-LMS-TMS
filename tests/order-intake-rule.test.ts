@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_VARIABLES, ORDER_INTAKE_CRON, ORDER_INTAKE_TASK_ID, STOREFRONT_ORDER_SOURCE,
+  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_VARIABLES, RETIRED_ORDER_INTAKE_TASK_ID, STOREFRONT_ORDER_SOURCE,
   SUPPORTING_DOCS_FOLDER_NAME, formKindFor, normaliseIncomingOrder, orderHandledHere, renderOrderEmail, safeFileName,
   splitAddresses, sponsorshipOf, supportingDocAllowed, supportingDocFolderName, toDmy, parseFormDate, validateCompanySubmission,
 } from '../lib/orderIntake/orderIntakeRule';
 import { calendarHasLearnersSql, STOREFRONT_ORDER_ENROLMENT_SOURCE } from '../lib/calendar/myCalendarRule';
+import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 
 // User rule, 2026-12-15: a new website (ai-mms) order for a funded course is matched to its
 // class, the buyer gets the SWDA form (self-sponsored) or the company form (company-sponsored,
@@ -128,15 +129,10 @@ test('the migration file and the schema the app creates are the same SQL', () =>
   assert.equal(body(file), body(twin));
 });
 
-test('the scheduler job, its endpoint and the rule agree; the flow is off until a tenant turns it on', () => {
+test('no scheduled job: the storefront posts each order; the flow is off until a tenant turns it on', () => {
   const scheduler = read('lib/scheduler/scheduler.ts');
-  const job = scheduler.slice(scheduler.indexOf(`id: '${ORDER_INTAKE_TASK_ID}'`));
-  assert.ok(job.startsWith('id:'), 'job missing from the scheduler');
-  const block = job.slice(0, job.indexOf('},'));
-  assert.ok(block.includes(`cron_expression: '${ORDER_INTAKE_CRON}'`));
-  assert.ok(block.includes("api_endpoint: '/api/external/mms-order'"));
-  assert.ok(block.includes('default_enabled: false'));
-  assert.match(scheduler, new RegExp(`directHandlers\\.set\\('${ORDER_INTAKE_TASK_ID}'`));
+  assert.ok(!scheduler.includes(`'${RETIRED_ORDER_INTAKE_TASK_ID}'`), 'the order flow must not be scheduled (user rule, 2026-12-17)');
+  assert.equal(SOP_FLOW_JOBS['storefront-order'].length, 0);
   assert.match(read('database/migrations/order_intake.sql'), /enabled BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(read('pages/api/external/mms-order.ts'), /withServiceAuth\(handler\)/);
 });
@@ -257,4 +253,32 @@ test('Finance and Operations can always review a company form; only an admin enr
   assert.equal(learnerEnrolState(l('awaiting_verification', null, true)), 'cancelled');
   // The claim is one UPDATE guarded by the waiting status, so two clicks enrol nobody twice.
   assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /auto_enrol_status = '\$\{AWAITING_VERIFICATION\}' AND ca_cancelled_at IS NULL/);
+});
+
+test('an order posted by the storefront at placement carries the learner, course, dates, sponsorship and company', () => {
+  // The shape ai-mms posts (MMD_Courses_Model_LmsOrderPush, a registration-feed receipt).
+  const order = normaliseIncomingOrder({
+    orderId: 9001, orderItemId: 12345, registrationNumber: '100045678', courseCode: 'TGS-2024043854',
+    courseTitle: 'Agentic AI for Business', sourceStatus: 'Received', paymentStatus: 'paid',
+    startDate: '2027-01-12', endDate: '2027-01-13', externalRunId: '1494051',
+    person: { email: 'Learner@Example.com', name: 'Tan Ah Kow', phone: '+65 9123 4567' },
+    facts: { quantity: '1.0000', courseDateLabel: '12 Jan 2027 - 13 Jan 2027', sponsorship: 'Employer-Sponsored',
+      company: { name: 'Acme Pte Ltd', uen: '201912345k', contactName: 'Mary Lim', contactEmail: 'HR@acme.example' } },
+  });
+  assert.ok(order);
+  assert.equal(order!.orderItemId, 12345);
+  assert.equal(order!.orderNumber, '100045678');
+  assert.equal(order!.courseCode, 'TGS-2024043854');
+  assert.equal(order!.courseTitle, 'Agentic AI for Business');
+  assert.equal(order!.startDate, '2027-01-12');
+  assert.equal(order!.endDate, '2027-01-13');
+  assert.equal(order!.externalRunId, '1494051');
+  assert.equal(order!.buyerEmail, 'learner@example.com');
+  assert.equal(order!.buyerName, 'Tan Ah Kow');
+  assert.equal(order!.buyerPhone, '+65 9123 4567');
+  assert.equal(order!.sponsorship, 'company');
+  assert.equal(order!.company?.uen, '201912345K');
+  assert.equal(order!.company?.contactEmail, 'hr@acme.example');
+  assert.equal(order!.cancelled, false);
+  assert.equal(normaliseIncomingOrder({ orderItemId: 12345, courseCode: 'TGS-2024043854', sourceStatus: 'Cancelled' })!.cancelled, true);
 });

@@ -13,7 +13,8 @@ export type SopFlowReason = 'ok' | 'manual' | 'job_off' | 'scheduler_off' | 'job
 
 /** The Scheduler jobs each workflow depends on. Add the job here when a workflow gains one. */
 export const SOP_FLOW_JOBS: Record<string, string[]> = {
-  'storefront-order': ['process_storefront_orders'],
+  // No job: the storefront posts each order the moment it is placed (user rule, 2026-12-17).
+  'storefront-order': [],
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates'],
   'lesson-delivery': ['sync_ssg_attendance_live', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],

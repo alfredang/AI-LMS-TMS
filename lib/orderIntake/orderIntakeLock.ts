@@ -2,8 +2,8 @@ import { createHash } from 'crypto';
 import type { Pool } from 'pg';
 
 /**
- * One real run of the order enrolment flow at a time. The storefront calls the flow when an
- * order is placed and the Scheduler runs it every 10 minutes; two runs side by side would each
+ * One real run of the order enrolment flow at a time. The storefront calls the flow each time
+ * an order is placed or cancelled, and staff can run it (Retry); two runs side by side would each
  * see the same new order and email its form twice. A second caller waits for the first (up to
  * `waitMs`), then runs and finds the order already moved on. Returns null when the lock is
  * still held after the wait: nothing was done, and the caller says so.

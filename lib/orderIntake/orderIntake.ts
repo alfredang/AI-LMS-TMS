@@ -408,6 +408,12 @@ export interface OrderIntakeRunReport {
   created: number;
   processed: number;
   orders: IntakeStepReport[];
+  /**
+   * The posted orders (`orders` in the request) that are now saved in the TMS, by storefront
+   * order item ID. The storefront checks every item it posted is here and escalates when one is
+   * not (user rule, 2026-12-17). Absent on a preview.
+   */
+  savedItemIds?: number[];
   /** The Needs attention alert of this run: how many orders are waiting and whether the email went. */
   reviewAlert?: { open: number; sendNow: number; email: string; to: string | null; cc: string[] };
 }
@@ -437,6 +443,32 @@ export async function runOrderIntake(options: OrderIntakeOptions = {}): Promise<
   };
 }
 
+/** The storefront order item IDs of the posted orders. */
+function postedItemIds(orders?: unknown[]): number[] {
+  return Array.from(new Set((orders || []).map((o) => normaliseIncomingOrder(o)?.orderItemId).filter((id): id is number => !!id)));
+}
+
+/** Which of these storefront order items the TMS holds (the storefront's receipt check). */
+export async function savedOrderItemIds(itemIds: number[]): Promise<number[]> {
+  if (!itemIds.length) return [];
+  await ensureOrderIntakeSchema();
+  const rows = (await pool.query<{ order_item_id: string }>(
+    `SELECT order_item_id FROM order_intake WHERE source = $1 AND order_item_id = ANY($2::bigint[])`, [SOURCE, itemIds])).rows;
+  return rows.map((r) => Number(r.order_item_id)).sort((a, b) => a - b);
+}
+
+/** The receipt check's lookup: the TMS state of each storefront order item it holds. */
+export async function orderItemReceipts(itemIds: number[]): Promise<Array<{ orderItemId: number; orderNumber: string | null;
+  courseCode: string; startDate: string | null; state: string; lastError: string | null; receivedAt: string }>> {
+  if (!itemIds.length) return [];
+  await ensureOrderIntakeSchema();
+  const rows = (await pool.query(
+    `SELECT order_item_id, order_number, course_code, start_date::text AS start_date, state, last_error, created_at
+       FROM order_intake WHERE source = $1 AND order_item_id = ANY($2::bigint[]) ORDER BY order_item_id`, [SOURCE, itemIds])).rows;
+  return rows.map((r: any) => ({ orderItemId: Number(r.order_item_id), orderNumber: r.order_number, courseCode: r.course_code,
+    startDate: r.start_date, state: r.state, lastError: r.last_error, receivedAt: new Date(r.created_at).toISOString() }));
+}
+
 async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<OrderIntakeRunReport> {
   const dryRun = options.dryRun !== false;
   const settings = await loadOrderIntakeSettings();
@@ -446,6 +478,7 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
   if (!settings.enabled && !dryRun) {
     report.feed = 'The order enrolment flow is off (Training Provider → Order Enrolment Emails): nothing saved or sent';
     report.received = (options.orders || []).length;
+    report.savedItemIds = await savedOrderItemIds(postedItemIds(options.orders));
     return report;
   }
 
@@ -460,7 +493,12 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
     const fed = await pullStorefrontOrders({ dryRun });
     checkpoint = fed.checkpoint;
     report.feed = fed.detail ? `${fed.status}: ${fed.detail}` : fed.status;
-    for (const order of fed.orders) { incoming.push(order); raw.set(order.orderItemId, fed.raw.get(order.orderItemId)); }
+    // An order the storefront just posted is also in the feed: the posted copy is kept once.
+    const posted = new Set(incoming.map((o) => o.orderItemId));
+    for (const order of fed.orders) {
+      if (posted.has(order.orderItemId)) continue;
+      incoming.push(order); raw.set(order.orderItemId, fed.raw.get(order.orderItemId));
+    }
   }
   report.received = incoming.length;
 
@@ -485,6 +523,7 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
     report.created = saved.created;
     ids = saved.ids;
   }
+  if (!dryRun) report.savedItemIds = await savedOrderItemIds(postedItemIds(options.orders));
   if (!dryRun && checkpoint) {
     // Only advance after all receipts have been saved. Another successful pull may have advanced it already.
     await pool.query(`UPDATE order_intake_setting SET feed_cursor=$1::jsonb,updated_at=NOW()

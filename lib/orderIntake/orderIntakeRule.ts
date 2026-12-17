@@ -29,9 +29,14 @@
  */
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
 
-export const ORDER_INTAKE_TASK_ID = 'process_storefront_orders';
-/** Every 10 minutes, 7 AM to 11 PM SGT: the fallback when the storefront does not call at order time. */
-export const ORDER_INTAKE_CRON = '*/10 7-23 * * *';
+/**
+ * No scheduled job (user rule, 2026-12-17: "instead of scheduling to check, auto trigger from
+ * the ai-mms"). The storefront (ai-mms) posts each order to POST /api/external/mms-order with all
+ * its details the moment it is placed or cancelled; that call also reads the registration feed,
+ * so an order an earlier call missed comes in with the next one. The retired job id stays here
+ * so a test can keep it out of the Scheduler.
+ */
+export const RETIRED_ORDER_INTAKE_TASK_ID = 'process_storefront_orders';
 /** `enrollment.raw_data->>'source'` of a learner put on a class by a storefront order. */
 export const STOREFRONT_ORDER_SOURCE = 'storefront-order';
 

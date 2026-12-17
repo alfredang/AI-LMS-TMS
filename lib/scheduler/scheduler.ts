@@ -233,15 +233,6 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
-            id: 'process_storefront_orders',
-            name: 'Storefront Orders → Class and SWDA Enrolment',
-            description: 'Every 10 minutes, 7 AM to 11 PM SGT (the storefront also calls it when an order is placed): a new website order for a funded (TGS) course is matched to its class; when the course run is not in the TMS it is imported from TPGateway, or created there when it does not exist. A self-sponsored buyer joins the class (Admin Calendar, then Google Calendar) and is emailed the SWDA form; when it comes back the learner is enrolled on TPGateway. A company-sponsored order emails the company its online form (company, learners, supporting documents, saved to Google Drive); the learners are enrolled after staff verify the documents. Every submitted form is emailed to staff with the documents. Non-WSQ (C-code) orders are left to the storefront. Emails, To/Cc lists and the on/off switch: Training Provider → Order Enrolment Emails. Off by default; enable per tenant.',
-            cron_expression: '*/10 7-23 * * *', // every 10 minutes, 7 AM – 11 PM SGT
-            api_endpoint: '/api/external/mms-order',
-            // Tenant opt-in: it emails buyers and enrols learners on TPGateway (user rule for Tertiary, 2026-12-15).
-            default_enabled: false,
-        },
-        {
             id: 'auto_merge_duplicate_learners',
             name: 'Merge Duplicate Learner Accounts',
             description: 'Hourly: in every class running now, starting tomorrow or ended in the last 14 days, a learner\'s second account (made when they checked in, filled the Course Feedback form or self-registered with another or mistyped email) is merged into the account to keep, normally the SSG-enrolled one: attendance, signatures, assessments, feedback and TRAQOM move over, the other email still signs in, and the grading roster shows the learner once. Same person = same NRIC, same name, same email before the @, or one name inside the other. A pair with a conflict a person must settle (two signed ASRs, different grades, two SSG enrolments) is left alone. Off by default; enable per tenant.',
@@ -626,10 +617,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('sop_flow_status_check', async () => {
             const { runAutomation } = await import('../../pages/api/external/sop-flow-status');
-            return runAutomation();
-        });
-        directHandlers.set('process_storefront_orders', async () => {
-            const { runAutomation } = await import('../../pages/api/external/mms-order');
             return runAutomation();
         });
         directHandlers.set('auto_merge_duplicate_learners', async () => {

@@ -1,7 +1,7 @@
 import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { runOrderIntake, INTAKE_COLUMNS, type OrderIntakeRunReport } from '../../../lib/orderIntake/orderIntake';
+import { runOrderIntake, INTAKE_COLUMNS, orderItemReceipts } from '../../../lib/orderIntake/orderIntake';
 import { ensureOrderIntakeSchema } from '../../../lib/orderIntake/orderIntakeSchema';
 import { loadOrderIntakeSettings } from '../../../lib/orderIntake/orderIntakeSettings';
 import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../lib/orderIntake/historicalCalendarBackfill';
@@ -9,10 +9,14 @@ import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../
 /**
  * External API: a new storefront (ai-mms) order for a funded course → class → SWDA enrolment.
  *
- * TRIGGER: the storefront calls this when an order is placed (its backend worker POSTs the
- * order). Job `process_storefront_orders` (every 10 minutes, 7 AM to 11 PM SGT, tenant opt-in)
- * also reads the storefront's registration feed, so an order is picked up even when that call
- * is missed, and moves every open order forward (class being created on TPGateway, retries).
+ * TRIGGER (no scheduled job, user rule 2026-12-17): the storefront (ai-mms,
+ * MMD_Courses_Model_LmsOrderPush) POSTs each order the moment it is placed or cancelled, with
+ * all its details as registration-feed receipts in `orders`: learner (name, email, phone),
+ * course (code, title), class dates, course run ID, sponsorship, company, quantity, payment.
+ * The call also reads the registration feed (`pull`), so an order an earlier call missed comes
+ * in with the next one, and moves every open order forward. The answer's `savedItemIds` lists
+ * the posted order items the TMS now holds; the storefront emails an escalation for any that is
+ * missing, after looking again with GET ?orderItemIds= when the answer was slow.
  *
  * What happens to an order (lib/orderIntake/orderIntake.ts, rule orderIntakeRule.ts):
  *   funded (TGS) course only → find the class, else import or create the course run on
@@ -38,16 +42,20 @@ import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../
  *
  * GET /api/external/mms-order → the last 50 orders and their state (no personal details
  * beyond the buyer's name and email).
+ * GET /api/external/mms-order?orderItemIds=123,124 → the storefront's receipt check: which of
+ * these order items the TMS holds, with their state (no personal details).
  */
-export async function runAutomation(): Promise<OrderIntakeRunReport | { skipped: string }> {
-  const settings = await loadOrderIntakeSettings();
-  if (!settings.enabled) return { skipped: 'The order enrolment flow is off (Training Provider → Order Enrolment Emails)' };
-  return runOrderIntake({ dryRun: false });
-}
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     if (req.method === 'GET') {
+      if (req.query.orderItemIds !== undefined) {
+        const ids = String(req.query.orderItemIds).split(',').map((v) => Number(v.trim()))
+          .filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 200);
+        if (!ids.length) return res.status(400).json({ success: false, error: 'orderItemIds: give order item IDs, comma separated' });
+        const settings = await loadOrderIntakeSettings();
+        return res.status(200).json({ success: true, enabled: settings.enabled, orders: await orderItemReceipts(ids) });
+      }
       await ensureOrderIntakeSchema();
       const rows = (await pool.query(`SELECT ${INTAKE_COLUMNS} FROM order_intake ORDER BY created_at DESC LIMIT 50`)).rows;
       return res.status(200).json({ success: true, settings: await loadOrderIntakeSettings(), orders: rows.map(({ token, ...row }) => row) });

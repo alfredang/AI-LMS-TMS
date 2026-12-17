@@ -27,8 +27,9 @@ interface FlowNode {
 const TRUNK: FlowNode[] = [
   { id: 'order', kind: 'start', system: 'Storefront', title: 'New order on the website', lines: ['A buyer registers for a course and picks Self-Sponsored or Employer-Sponsored'] },
   { id: 'trigger', kind: 'trigger', system: 'TMS', title: 'Order reaches the TMS', lines: [
-    'The storefront sends the order when it is placed',
-    'Every 10 minutes (7 AM to 11 PM) the TMS also reads the storefront feed, so no order is missed',
+    'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship and company',
+    'The TMS confirms which orders it saved; an order it does not confirm is emailed to staff by the storefront as an escalation',
+    'No schedule: each new order also brings in any order an earlier call missed, and any cancellation',
   ] },
   { id: 'funded', kind: 'decision', system: 'TMS', title: 'Funded (TGS) course?', down: 'Yes', side: {
     label: 'No', title: 'Left to the storefront', lines: ['A non-WSQ (C-code) class is scheduled on the storefront calendar', 'Nothing is done in the TMS'],

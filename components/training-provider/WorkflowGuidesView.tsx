@@ -364,7 +364,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Form data emailed to staff', detail: '', type: 'email' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/mms-order', description: 'The trigger (x-api-key): the storefront posts a new order; the 10-minute job also reads the storefront feed. dryRun is on by default.' },
+      { method: 'POST', url: '/api/external/mms-order', description: 'The trigger (x-api-key): the storefront posts each new or cancelled order with its details (learner, course, dates, sponsorship, company) the moment it happens, and the TMS also reads the storefront feed for any order an earlier call missed. No scheduled job. dryRun is on by default.' },
       { method: 'GET', url: '/api/public/enrolment-request', description: 'The SWDA form at /enrol/<class>?order=<token>' },
       { method: 'POST', url: '/api/public/company-enrolment', description: 'The company form at /company-enrol/<token>: company, learners and supporting documents' },
       { method: 'POST', url: '/api/admin/ca-verify-and-send', description: 'Check Supporting Document: a verified learner from the company form is enrolled on TPGateway' },

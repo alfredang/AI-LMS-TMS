@@ -59,8 +59,8 @@ test('a failed last run is Stopped and names the job; a switched-off failed job 
 });
 
 test('a run started over 60 minutes ago and not finished is Stopped; a fresh one is Active', () => {
-  const hung = job('process_storefront_orders', { last_started_at: '2026-12-16T02:30:00Z', last_run_at: '2026-12-16T02:00:00Z' });
-  assert.equal(sopFlowStatus({ workflowId: 'storefront-order', jobs: [hung], runtimeEnabled: true, now }).reason, 'job_hung');
-  const fresh = job('process_storefront_orders', { last_started_at: '2026-12-16T03:55:00Z', last_run_at: '2026-12-16T03:50:00Z' });
-  assert.equal(sopFlowStatus({ workflowId: 'storefront-order', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
+  const hung = job('auto_generate_proforma_invoices', { last_started_at: '2026-12-16T02:30:00Z', last_run_at: '2026-12-16T02:00:00Z' });
+  assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [hung], runtimeEnabled: true, now }).reason, 'job_hung');
+  const fresh = job('auto_generate_proforma_invoices', { last_started_at: '2026-12-16T03:55:00Z', last_run_at: '2026-12-16T03:50:00Z' });
+  assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
 });
