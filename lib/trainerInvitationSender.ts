@@ -194,6 +194,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         cr.course_run_id,
         cr.start_date,
         cr.end_date,
+        cr.class_type,
         cr.mode_of_learning AS course_mode,
         cr.tpg_assigned_trainer_name,
         c.title AS course_title,

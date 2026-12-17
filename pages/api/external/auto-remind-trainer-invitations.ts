@@ -133,9 +133,7 @@ async function sendReminderForInvitation(
     declineUrl,
   });
 
-  // The reminder is an exact duplicate of the Monday invitation email — same
-  // body, same Accept/Decline buttons and links — with only the subject
-  // prefixed "Reminder:".
+  // Render the latest class details with the original Accept/Decline links.
   const subject = 'Reminder: ' + renderInvitationTemplate(
     tp.trainer_invitation_email_subject || DEFAULT_TRAINER_INVITATION_SUBJECT,
     replacements
@@ -228,6 +226,7 @@ async function _runInner(): Promise<ReminderSummary> {
         ti.reminder_sent_at,
         cr.course_run_id AS external_course_run_id,
         cr.start_date, cr.end_date,
+        cr.class_type,
         cr.mode_of_learning AS course_mode,
         cr.tpg_assigned_trainer_name,
         c.title AS course_title,

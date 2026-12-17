@@ -9,7 +9,7 @@ We hope this message finds you well. As one of our valued trainers, we are pleas
 **Course Schedule**
 **Course Title:** {COURSE_TITLE}
 **Course Code:** {COURSE_CODE}
-**Class Type:** {COURSE_TYPE}
+**Class Type:** {CLASS_TYPE}
 **Start Date:** {START_DATE}
 **End Date:** {END_DATE}
 **Total Class Duration:** {DURATION}
@@ -109,7 +109,8 @@ export interface InvitationClassRow {
   external_course_run_id?: string | null; // same value under the alias used by trainer_invitation-shaped rows
   course_title?: string | null;
   course_code?: string | null;
-  course_mode?: string | null;            // mode_of_learning: Physical/Virtual/Hybrid
+  class_type?: string | null;            // TMS delivery arrangement shown in Admin Calendar
+  course_mode?: string | null;           // legacy fallback for the COURSE_TYPE placeholder
   course_type?: string | null;            // WSQ, Non-WSQ, etc.
   training_hours?: string | number | null;
   assessment_hours?: string | number | null;
@@ -216,7 +217,7 @@ export function buildInvitationReplacements(opts: {
     TRAINER_NAME: trainerName,
     COURSE_TITLE: classRow.course_title || '',
     COURSE_CODE: classRow.course_code || '',
-    CLASS_TYPE: classRow.course_mode || 'N/A',
+    CLASS_TYPE: classRow.class_type?.trim() || 'N/A',
     COURSE_TYPE: classRow.course_type || classRow.course_mode || 'N/A',
     COURSE_RUN_ID: resolveExternalCourseRunId(classRow),
     START_DATE: formatDateLabel(classRow.start_date),
