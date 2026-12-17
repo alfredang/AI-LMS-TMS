@@ -5,7 +5,7 @@ import { Icon, IconName } from '../ui/Icon';
 import DirectApplicationFlowChart from './DirectApplicationFlowChart';
 import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnrolmentFlowChart';
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
-import TrainingDeliveryFlowChart, { CLASS_PROCESS_PHASES } from './TrainingDeliveryFlowChart';
+import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_PROCESS_PHASES } from './TrainingDeliveryFlowChart';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
@@ -41,7 +41,7 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes';
+  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes' | 'certificate-subflow';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
@@ -142,24 +142,33 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'certificate',
     category: 'training',
-    title: 'Certificate Workflow',
+    title: 'Certificate Subflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
-    description: 'Auto-generate certificates after class completion, store in Google Drive, and email to learners.',
+    description: 'Called by Lesson Delivery and Assessment after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
+    flowChart: 'certificate-subflow',
+    updated: '17 Dec 2026',
+    // Summary only: the detail page draws TrainingDeliveryFlowChart with CERTIFICATE_SUBFLOW_PHASES, which is the source of truth.
     steps: [
-      { title: '1. Class Ends', detail: 'When a course run end date passes and the class status is "Confirmed", the class becomes eligible for certificate generation.', type: 'logic' },
-      { title: '2. Trigger Certificate Generation', detail: 'The scheduler task "Auto Create Certificates" runs daily (or admin triggers manually from Task Scheduler). It identifies completed classes where certificates have not yet been generated.', type: 'action' },
-      { title: '3. Generate Certificate PDF', detail: 'For each enrolled learner who passed the assessment, the system generates a certificate PDF using the configured template. The certificate includes: learner name, course title, course code, completion date, and training provider details.', type: 'logic' },
-      { title: '4. Upload to Google Drive', detail: 'The generated certificate PDF is uploaded to the Google Drive certificate folder (configured in Company Settings). Files are named with the learner name and course title for easy identification.', type: 'storage' },
-      { title: '5. Save Certificate URL', detail: 'The Google Drive URL is saved to the enrollment record (enrollment.certificate field) so it can be accessed from the learner\'s profile and course detail pages.', type: 'storage' },
-      { title: '6. Send Certificate Email', detail: 'A certificate email is sent to the learner with the certificate attached or linked. The email template is configurable from Templates → Certificate Email.', type: 'email' },
-      { title: '7. Learner Views Certificate', detail: 'The learner can view and download their certificate from the TMS portal under their course detail page. Admins can also view it from the class management views.', type: 'success' },
+      { title: 'Every day at 6:30 PM: funded classes ended in the last 30 days, not Cancelled, with attendance taken', detail: '', type: 'logic' },
+      { title: 'Each learner graded Competent who met the attendance minimum and has no certificate yet', detail: '', type: 'logic' },
+      { title: 'Create the Certificate of Achievement and save it in Google Drive', detail: '', type: 'storage' },
+      { title: 'One email per learner, To that learner alone, Cc the Operations team', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/auto-create-certificates', description: 'The daily 6:30 PM job (x-api-key): certificates and emails for classes ended in the last 30 days; date in the body runs one class end date' },
+      { method: 'POST', url: '/api/external/certificates/issue', description: 'Issue one learner\'s certificate (x-api-key), with a preview mode' },
+      { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Congratulations and Certificate email, one per learner' },
     ],
     emailTemplates: [
-      { name: 'Certificate Email', email: 'Congratulations and Certificate of Achievement', path: 'Training Provider → Templates → Certificate Email', description: 'Email sent to learners with their certificate after class completion' },
+      { name: 'Certificate Email', email: 'Congratulations and Certificate of Achievement', path: 'Training Provider → Templates → Certificate Email', description: 'One email per learner with their own certificate attached; Cc the template\'s Cc list and the Operations team' },
     ],
     dbTables: [
-      { name: 'enrollment', description: 'Stores certificate URL in the certificate column for each enrolled learner' },
+      { name: 'enrollment', description: 'The learner\'s grade (assessment_status) and the certificate link (certificate)' },
+      { name: 'course_attendance', description: 'Present marks per session, for the attendance minimum' },
+      { name: 'certificate_delivery_log', description: 'Each certificate email: sent, failed or uncertain, so nobody gets it twice' },
+      { name: 'auto_create_certificates_log', description: 'What each daily run did, learner by learner: created, skipped or error' },
+      { name: 'staff_team_member', description: 'The Operations team the email is copied to' },
     ],
   },
   {
@@ -272,9 +281,9 @@ const WORKFLOWS: Workflow[] = [
     title: 'Lesson Delivery and Assessment',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'One flow from class preparation and lesson delivery to assessment, grading and the assessment records.',
+    description: 'One flow from class preparation and lesson delivery to assessment, grading and the assessment records; it then calls the Certificate Subflow, every day at 6:30 PM.',
     flowChart: 'training-delivery',
-    updated: '16 Dec 2026',
+    updated: '17 Dec 2026',
     steps: [
       { title: '1. Trainer Receives Class Assignment', detail: 'After accepting the trainer invitation (or being manually assigned), the trainer can see the class under "My Classes" in the TMS portal. The class card shows course title, dates, class type (Physical/Virtual/Hybrid), and Google Meet link if virtual.', type: 'action' },
       { title: '2. Access Courseware & Resources', detail: 'Trainer clicks "View Class" to access the Course Detail page. This includes: Courseware Link, Lesson Plan, Learner Guide, Facilitator Guide, Trainer Slides, and Assessment materials. All resources are linked from Google Drive.', type: 'action' },
@@ -1093,7 +1102,12 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       ) : workflow.flowChart === 'training-delivery' ? (
         <div>
-          <TrainingDeliveryFlowChart lead={sopTabs} trail={sopTrail} />
+          <TrainingDeliveryFlowChart lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
+        </div>
+      ) : workflow.flowChart === 'certificate-subflow' ? (
+        <div>
+          <TrainingDeliveryFlowChart phases={CERTIFICATE_SUBFLOW_PHASES} lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
+          <p className="mt-3 text-xs text-muted">The time is the job&apos;s schedule in Scheduler (Congratulations and Certificate Email, daily 6:30 PM); the wording and the Cc list are the Certificate Email template in Training Provider → Templates; the Operations team is Company Setting → Teams.</p>
         </div>
       ) : (
       <div>

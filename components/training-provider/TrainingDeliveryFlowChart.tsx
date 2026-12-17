@@ -12,6 +12,8 @@ interface FlowNode {
   id: string; kind: 'start' | 'step' | 'check' | 'store' | 'end' | 'decision'; who: Who; title: string; lines: string[];
   /** Decision only: the No branch, drawn beside the diamond; Yes carries on down the flow. */
   no?: FlowBranch;
+  /** A box that stands for another workflow (a subflow call, or the flow that called this one): clicking opens it. */
+  opens?: { id: string; label: string };
 }
 export interface FlowPhase { id: string; title: string; hint: string; nodes: FlowNode[] }
 
@@ -71,6 +73,82 @@ const PHASES: FlowPhase[] = [
     { id: 'a-past', kind: 'end', who: 'Trainer', title: 'Past assessments and summary reports', lines: [
       'The trainer reviews past results under Past Assessment',
       'Admin sees all results in the class detail view and generates assessment summary reports',
+    ] },
+  ] },
+  // The main flow calls the Certificate Subflow (user request, 2026-12-17).
+  { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
+    { id: 'c-subflow', kind: 'end', who: 'TMS', title: 'Call the Certificate Subflow', opens: { id: 'certificate', label: 'Open the Certificate Subflow' }, lines: [
+      'Every day at 6:30 PM: each learner graded Competent who met the attendance minimum gets the Certificate of Achievement',
+      'One email per learner, To that learner alone, Cc the Operations team',
+    ] },
+  ] },
+];
+
+/**
+ * Agentic Workflows → Training → Certificate Subflow (user requests, 2026-12-17: "Make this a visual
+ * animated subflow", "called by the Lesson Delivery main flow", "sent daily at 6:30PM", "send to
+ * individual learner email and cc to the operation team"). It draws job auto_create_certificates:
+ * pages/api/external/auto-create-certificates.ts and lib/services/certificateDelivery.ts.
+ * Change it with the process.
+ */
+export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
+  { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 6:30 PM', nodes: [
+    { id: 's-start', kind: 'start', who: 'TMS', title: 'Called by Lesson Delivery and Assessment', opens: { id: 'lesson-delivery', label: 'Open Lesson Delivery and Assessment' }, lines: [
+      'After the class has ended and the trainer has graded the learners',
+      'Job Congratulations and Certificate Email runs every day at 6:30 PM (Scheduler); staff can also run it by hand',
+    ] },
+    { id: 's-class', kind: 'decision', who: 'TMS', title: 'Funded class ended in the last 30 days, not Cancelled?', lines: [], no: {
+      title: 'The job leaves the class alone', lines: [
+        'Only TGS classes that have ended; a Cancelled class gets no certificates',
+        'A class that ended over 30 days ago: staff issue the certificate by hand (Certificate → Create Certificate)',
+      ] } },
+    { id: 's-attendance', kind: 'decision', who: 'TMS', title: 'Attendance taken for the class?', lines: [], no: {
+      title: 'No certificates yet', lines: [
+        'With no attendance on any session the class is skipped',
+        'It is checked again every day for 30 days',
+      ] } },
+  ] },
+  { id: 'learner', title: 'Each learner of the class', hint: 'One learner at a time', nodes: [
+    { id: 's-competent', kind: 'decision', who: 'TMS', title: 'Graded Competent by the trainer?', lines: [], no: {
+      title: 'No certificate yet', lines: [
+        'Not Yet Competent, or not graded',
+        'A learner graded Competent later is picked up on a later daily run, within the 30 days',
+      ] } },
+    { id: 's-minimum', kind: 'decision', who: 'TMS', title: 'Attendance minimum met?', lines: [], no: {
+      title: 'No certificate', lines: [
+        'The minimum is in Admin settings (default 60%), counted on the sessions where attendance was taken',
+      ] } },
+    { id: 's-new', kind: 'decision', who: 'TMS', title: 'No certificate issued yet?', lines: [], no: {
+      title: 'Nothing is sent again', lines: [
+        'A learner who already has a certificate is left alone; nobody gets the email twice',
+      ] } },
+  ] },
+  { id: 'issue', title: 'Certificate and email', hint: 'One certificate, one email per learner', nodes: [
+    { id: 's-create', kind: 'step', who: 'TMS', title: 'Create the Certificate of Achievement', lines: [
+      'A PDF from the certificate template in Company Settings',
+      'Printed with the learner\'s registered name (SSG enrolment name, else the TMS name)',
+    ] },
+    { id: 's-drive', kind: 'store', who: 'Google Drive', title: 'Save the certificate', lines: [
+      'The PDF goes to the Certificates folder on Google Drive (Company Settings → Google Integration)',
+      'Its link is saved on the learner\'s enrolment',
+    ] },
+    { id: 's-email', kind: 'decision', who: 'TMS', title: 'Learner has an email address?', lines: [], no: {
+      title: 'Certificate saved, no email', lines: [
+        'The learner still sees the certificate in the TMS',
+      ] } },
+    { id: 's-send', kind: 'step', who: 'Learner', title: 'Send the Congratulations and Certificate email', lines: [
+      'One email per learner, To that learner\'s own registered email, with their own certificate attached; never Bcc',
+      'Cc the template\'s Cc list and the Operations team (Company Setting → Teams)',
+    ] },
+    { id: 's-sent', kind: 'decision', who: 'TMS', title: 'Email sent?', lines: [], no: {
+      title: 'Error in the Auto Create Certificates Log', lines: [
+        'The certificate is kept; the job does not send this email again, and nobody is alerted',
+        'Staff resend it from Certificate → Send Certificate',
+        'A job that fails altogether shows the workflow as Stopped',
+      ] } },
+    { id: 's-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
+      'In the email, and to view and download in the TMS',
+      'Each certificate is recorded in the Auto Create Certificates Log',
     ] },
   ] },
 ];
@@ -216,12 +294,16 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'Printed with the learner\'s registered name (SSG enrolment name, else the TMS name)',
     ] },
     { id: 'z-mail', kind: 'end', who: 'Learner', title: 'Send the Congratulations and Certificate email', lines: [
-      'At 6:30 PM, one email per learner with their own certificate: To the learner\'s registered email, Cc the template\'s Cc list',
+      'At 6:30 PM, one email per learner with their own certificate: To the learner\'s registered email, Cc the template\'s Cc list and the Operations team',
     ] },
   ] },
 ];
 
-const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.ReactNode; trail?: React.ReactNode }> = ({ phases = PHASES, lead, trail }) => {
+const TrainingDeliveryFlowChart: React.FC<{
+  phases?: FlowPhase[]; lead?: React.ReactNode; trail?: React.ReactNode;
+  /** Opens another workflow from a box that stands for one (FlowNode.opens); without it the box only stops the animation. */
+  onOpenWorkflow?: (id: string) => void;
+}> = ({ phases = PHASES, lead, trail, onOpenWorkflow }) => {
   const ALL = useMemo(() => phases.flatMap((p) => p.nodes), [phases]);
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
@@ -276,7 +358,7 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
                   return (
                     <React.Fragment key={node.id}>
                       {i > 0 && <Connector lit={state !== 'idle'} label={phase.nodes[i - 1].kind === 'decision' ? 'Yes' : undefined} />}
-                      <button type="button" onClick={() => { setActive(at); setPlaying(false); }} aria-label={node.title}
+                      <button type="button" onClick={() => { setActive(at); setPlaying(false); if (node.opens) onOpenWorkflow?.(node.opens.id); }} aria-label={node.title}
                         aria-current={state === 'active' ? 'step' : undefined} className="block w-full text-left focus:outline-none">
                         {node.kind === 'decision' ? <DecisionNode node={node} state={state} /> : <div className={`border-2 bg-surface px-4 py-3 transition-all duration-500 ${node.kind === 'start' || node.kind === 'end' ? 'rounded-3xl' : 'rounded-xl'} ${
                           state === 'active' ? 'td-flow-live border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
@@ -288,6 +370,7 @@ const TrainingDeliveryFlowChart: React.FC<{ phases?: FlowPhase[]; lead?: React.R
                             <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${WHO_CHIP[node.who]}`}>{node.who}</span>
                           </div>
                           <ul className="mt-1 space-y-0.5 text-xs text-on-surface-secondary">{node.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+                          {node.opens && onOpenWorkflow && <span className="mt-1 block text-xs font-semibold text-primary">{node.opens.label} →</span>}
                         </div>}
                       </button>
                     </React.Fragment>

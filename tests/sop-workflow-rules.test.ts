@@ -73,3 +73,23 @@ test('Class Info Agentic Workflow: the trainer emails take the whole Scheduler C
   assert.deepEqual(rows.find((r) => r.name === 'Class Evaluation (trainer)')?.cc.addresses, ['a@example.com', 't@example.com']);
   assert.deepEqual(rows.find((r) => r.name === 'Assessment Summary Records (trainer)')?.cc.addresses, ['box@example.com']);
 });
+
+// User requests, 2026-12-17: the Certificate Subflow is an animated chart called by Lesson Delivery,
+// runs daily at 6:30 PM, and its email goes To the learner alone, Cc the Operations team.
+test('Certificate Subflow: called by Lesson Delivery, daily 6:30 PM, learner To and Operations team Cc', async () => {
+  const fs = await import('node:fs');
+  const read = (p: string) => fs.readFileSync(p, 'utf8');
+  const { ccWithTeams, EMAIL_TEAM_CC } = await import('../lib/staffTeams/staffTeamRule');
+  assert.deepEqual(EMAIL_TEAM_CC.certificate, ['operations']);
+  const teams = { operations: [{ name: 'Ops', email: 'Ops@x.sg' }, { name: 'Learner', email: 'learner@x.sg' }] };
+  assert.deepEqual(ccWithTeams('certificate', ['cc@x.sg', ''], teams, ['learner@x.sg']), ['cc@x.sg', 'ops@x.sg']);
+  assert.match(read('lib/services/certificateDelivery.ts'), /ccWithTeams\('certificate'/);
+  assert.match(read('lib/scheduler/scheduler.ts'), /id: 'auto_create_certificates',[\s\S]{0,900}cron_expression: '30 18 \* \* \*'/);
+  const chart = read('components/training-provider/TrainingDeliveryFlowChart.tsx');
+  assert.match(chart, /opens: \{ id: 'certificate', label: 'Open the Certificate Subflow' \}/);
+  assert.match(chart, /opens: \{ id: 'lesson-delivery'/);
+  const page = read('components/training-provider/WorkflowGuidesView.tsx');
+  assert.match(page, /title: 'Certificate Subflow'/);
+  assert.match(page, /flowChart: 'certificate-subflow'/);
+  assert.equal(SOP_EMAILS.certificate[0].note?.includes('Operations team'), true);
+});

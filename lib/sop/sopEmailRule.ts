@@ -40,7 +40,7 @@ const CERTIFICATE: SopEmailDef = {
   name: 'Congratulations and Certificate of Achievement', kind: 'email',
   when: 'Daily at 6:30 PM, after the class: learners marked Competent who met the attendance minimum',
   to: { text: 'The learner (registered email)' }, cc: { column: 'certificate_email_cc' },
-  note: 'One email per learner, with their own certificate', configure: CLASS_TEMPLATES,
+  note: 'One email per learner, To that learner alone, with their own certificate attached. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES,
 };
 const TRAINER_REMINDER: SopEmailDef = {
   name: 'Daily trainer reminder', kind: 'alert',

@@ -56,6 +56,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   courseware_attendance: ['operations'],
   trainer_confirmation: ['operations'],
   trainer_welcome: ['operations'],
+  // The Congratulations and Certificate email goes To the learner alone and is copied to the Operations team (user rule, 2026-12-17).
+  certificate: ['operations'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */

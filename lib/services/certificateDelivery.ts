@@ -8,6 +8,8 @@ import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { generateAndUploadCertificate } from './certificateService';
 import { checkCertificateIssuance } from './certificateIssuance';
 import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, registeredLearnerEmails } from '../learner/registeredLearner';
+import { ccWithTeams } from '../staffTeams/staffTeamRule';
+import { loadStaffTeams } from '../staffTeams/staffTeams';
 import type { CertificateEligibilityMode, CertificateIssueInput } from './certificateDeliveryRules';
 
 const GENERATING_MARKER = '__generating__';
@@ -396,11 +398,13 @@ async function sendIssuedCertificate(
 
   // One message per learner, To the learner's own registered email(s) and greeting them by
   // their registered name, with their own certificate attached (user rule, 2026-12-13); the
-  // template's CC (danny@, angch@) is copied. Never Bcc: the attachment is personal.
+  // template's CC is copied, then the Operations team of Company Setting → Teams (user rule,
+  // 2026-12-17: "send to individual learner email and cc to the operation team"). Never Bcc: the
+  // attachment is personal. An unreadable team store leaves the template's list, so a send never fails on it.
   const toList = registeredLearnerEmails(target.learnerEmail, target.ssgEmail);
   if (!toList.length) return { ok: false, error: 'The learner has no email address.' };
-  const ccList = String(row.certificate_email_cc || '').split(/[,;\n]+/).map((e: string) => e.trim())
-    .filter((e: string) => e && !toList.some(t => t.toLowerCase() === e.toLowerCase()));
+  const teams = await loadStaffTeams().catch(() => ({}));
+  const ccList = ccWithTeams('certificate', String(row.certificate_email_cc || '').split(/[,;\n]+/), teams, toList);
   return sendViaGmailOAuth({
     to: toList.join(', '),
     cc: ccList.length ? ccList : undefined,
