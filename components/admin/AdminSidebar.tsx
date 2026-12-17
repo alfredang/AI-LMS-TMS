@@ -307,6 +307,54 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 </SubSection>
             </NavSection>
 
+            <NavSection title="Agentic Workflows" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')} onSelect={openSopHome} active={adminPage === AdminPage.WorkflowGuides}>
+                <SubSection title="Admin" isOpen={openSections.wfAdmin} onToggle={() => toggleSection('wfAdmin')} onSelect={() => openSop('admin')}>
+                    {[
+                        { id: 'direct-application', label: 'Direct Application', icon: '📋' },
+                        { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
+                        { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
+                        { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
+                        { id: 'enhanced-sfec', label: 'Enhanced SFEC Subflow', icon: '💳' },
+                        { id: 'class-processes', label: 'Class Info Agentic Workflow', icon: '📅' },
+                        { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
+                        { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
+                    ].map(item => (
+                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
+                            <span className="text-sm">{item.icon}</span>
+                            <span>{item.label}</span>
+                        </a>
+                    ))}
+                </SubSection>
+                <SubSection title="Training" isOpen={openSections.wfTraining} onToggle={() => toggleSection('wfTraining')} onSelect={() => openSop('training')}>
+                    {[
+                        { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
+                        { id: 'trainer-invitation', label: 'Trainer Assignment Agentic Flow', icon: '📨' },
+                        { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow', icon: '🔁' },
+                        { id: 'trainer-ranking-subflow', label: 'Trainer Ranking Subflow', icon: '⭐' },
+                        { id: 'certificate', label: 'Certificate Subflow', icon: '🎓' },
+                    ].map(item => (
+                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
+                            <span className="text-sm">{item.icon}</span>
+                            <span>{item.label}</span>
+                        </a>
+                    ))}
+                </SubSection>
+                <SubSection title="Finance" isOpen={openSections.wfFinance} onToggle={() => toggleSection('wfFinance')} onSelect={() => openSop('finance')}>
+                    {[
+                        { id: 'billing-history', label: 'Billing History', icon: '💰' },
+                        { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },
+                        { id: 'personal-invoice', label: 'Personal Invoice', icon: '📄' },
+                        { id: 'company-invoice', label: 'Company Invoice', icon: '🏢' },
+                        { id: 'receipt', label: 'Receipt', icon: '🧾' },
+                    ].map(item => (
+                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
+                            <span className="text-sm">{item.icon}</span>
+                            <span>{item.label}</span>
+                        </a>
+                    ))}
+                </SubSection>
+            </NavSection>
+
             <NavItem page={AdminPage.RescheduleCancel} label="Reschedule & Cancel" icon={IconName.Calendar} />
 
             <NavSection title="Direct Application" icon={IconName.FileText} collapsed={collapsed} isOpen={openSections.directApplication} onToggle={() => toggleSection('directApplication')}>
@@ -412,54 +460,6 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 <NavItem page={AdminPage.SendCertificateSG} label="Send Certificate (SG)" isSubItem />
                 <NavItem page={AdminPage.SendCertificateGH} label="Send Certificate (GH)" isSubItem />
                 <NavItem page={AdminPage.MicrosoftCertificate} label="Microsoft Certificate" isSubItem />
-            </NavSection>
-
-            <NavSection title="Agentic Workflows" icon={IconName.BookOpen} collapsed={collapsed} isOpen={openSections.workflowGuides} onToggle={() => toggleSection('workflowGuides')} onSelect={openSopHome} active={adminPage === AdminPage.WorkflowGuides}>
-                <SubSection title="Admin" isOpen={openSections.wfAdmin} onToggle={() => toggleSection('wfAdmin')} onSelect={() => openSop('admin')}>
-                    {[
-                        { id: 'direct-application', label: 'Direct Application', icon: '📋' },
-                        { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-                        { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
-                        { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
-                        { id: 'enhanced-sfec', label: 'Enhanced SFEC Subflow', icon: '💳' },
-                        { id: 'class-processes', label: 'Class Info Agentic Workflow', icon: '📅' },
-                        { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
-                        { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
-                    ].map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                            <span className="text-sm">{item.icon}</span>
-                            <span>{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
-                <SubSection title="Training" isOpen={openSections.wfTraining} onToggle={() => toggleSection('wfTraining')} onSelect={() => openSop('training')}>
-                    {[
-                        { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-                        { id: 'trainer-invitation', label: 'Trainer Assignment Agentic Flow', icon: '📨' },
-                        { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow', icon: '🔁' },
-                        { id: 'trainer-ranking-subflow', label: 'Trainer Ranking Subflow', icon: '⭐' },
-                        { id: 'certificate', label: 'Certificate Subflow', icon: '🎓' },
-                    ].map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                            <span className="text-sm">{item.icon}</span>
-                            <span>{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
-                <SubSection title="Finance" isOpen={openSections.wfFinance} onToggle={() => toggleSection('wfFinance')} onSelect={() => openSop('finance')}>
-                    {[
-                        { id: 'billing-history', label: 'Billing History', icon: '💰' },
-                        { id: 'proforma-invoice', label: 'Proforma Invoice', icon: '🧾' },
-                        { id: 'personal-invoice', label: 'Personal Invoice', icon: '📄' },
-                        { id: 'company-invoice', label: 'Company Invoice', icon: '🏢' },
-                        { id: 'receipt', label: 'Receipt', icon: '🧾' },
-                    ].map(item => (
-                        <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">
-                            <span className="text-sm">{item.icon}</span>
-                            <span>{item.label}</span>
-                        </a>
-                    ))}
-                </SubSection>
             </NavSection>
 
             <NavItem page={AdminPage.SoftwareCredentials} label="Software Credentials" icon={IconName.Shield} />
