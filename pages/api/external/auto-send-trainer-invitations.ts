@@ -9,7 +9,7 @@ import {
 import { runHasLearnersSql } from '../../../lib/class/confirmedClassRule';
 import { ensureCourseDefaultTrainerSchema } from '../../../lib/trainers/courseDefaultTrainer';
 import { expireUnansweredInvitations } from '../../../lib/trainers/expireTrainerInvitations';
-import { pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import { invitationExpiredSql, pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * External API — Auto Send Trainer Invitations
@@ -36,6 +36,8 @@ import { pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../l
  *
  * POST /api/external/auto-send-trainer-invitations
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
+ * Body: { dryRun?: boolean }. dryRun defaults to TRUE: a preview that sends nothing. Send
+ *       { "dryRun": false } to run the sweep for real.
  */
 
 const DEFAULT_WINDOW_DAYS = TRAINER_INVITATION_WINDOW_DAYS;
@@ -137,6 +139,65 @@ async function getMinLeadDays(): Promise<number> {
   return 1;
 }
 
+// ── Eligible classes ─────────────────────────────────────────────────────────
+// Lower bound = today + minLeadDays (default 1 → excludes same-day starts so the
+// trainer has time to respond/prepare). Upper bound = today + windowDays.
+// $1 = minLeadDays, $2 = windowDays. Shared by the real sweep and the preview.
+export function eligibleRunsSql(columns: string): string {
+  return `SELECT ${columns}
+     FROM course_run cr
+     WHERE cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($1::int * INTERVAL '1 day')
+       AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($2::int * INTERVAL '1 day')
+       AND COALESCE(cr.invitation_paused, false) = false
+       AND COALESCE(cr.is_deleted, false) = false
+       AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+       -- A class needs its SSG course run ID before a trainer is invited (user rule, 2026-12-17).
+       AND cr.course_run_id ~ '^[0-9]{5,10}$'
+       AND NOT EXISTS (
+         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
+       )
+       -- One invitation out at a time: the next trainer only after this one answers or expires.
+       AND NOT ${pendingInvitationSql('cr')}
+       AND ${runHasLearnersSql('cr')}
+     ORDER BY cr.start_date ASC`;
+}
+
+/**
+ * Read-only preview of the sweep (dryRun): the invitations a real run would expire and the classes
+ * it would invite a trainer for. Sends nothing and writes nothing (no log rows, no expiry).
+ * A pending invitation older than a week counts as expired here, as the real run expires it first.
+ */
+export async function previewAutomation() {
+  const windowDays = await getWindowDays();
+  const minLeadDays = await getMinLeadDays();
+  const expiring = await pool.query(
+    `SELECT ti.course_run_id::text AS course_run_uuid, ti.trainer_name
+       FROM trainer_invitation ti
+      WHERE ti.status = 'pending' AND ${invitationExpiredSql('ti')}
+        -- Same as expireUnansweredInvitations: a class that has a trainer keeps its invitation.
+        AND EXISTS (SELECT 1 FROM course_run cr WHERE cr.id = ti.course_run_id)
+        AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)`
+  ).catch(() => ({ rows: [] as Array<{ course_run_uuid: string; trainer_name: string }> }));
+  const expiringRuns = new Set(expiring.rows.map((r) => r.course_run_uuid));
+  // The classes whose only pending invitation expires now become eligible too.
+  const eligible = await pool.query(
+    `${eligibleRunsSql(`cr.id::text AS id, cr.course_run_id, cr.start_date::text AS start_date,
+        (SELECT c.title FROM course c WHERE c.id = cr.course_id) AS course_title`)}`,
+    [minLeadDays, windowDays]
+  );
+  return {
+    dryRun: true as const,
+    windowDays,
+    minLeadDays,
+    wouldExpire: expiring.rows.length,
+    wouldInviteFor: eligible.rows.length,
+    note: expiringRuns.size
+      ? `${expiringRuns.size} class(es) with an expiring invitation are not in wouldInviteFor; a real run invites their next trainer too.`
+      : undefined,
+    classes: eligible.rows,
+  };
+}
+
 // ── Global in-flight lock ─────────────────────────────────────────────────────
 const g = globalThis as unknown as { __trainerInvitationsRunning?: boolean };
 if (g.__trainerInvitationsRunning === undefined) g.__trainerInvitationsRunning = false;
@@ -200,27 +261,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
     console.error('❌ [auto-send-trainer-invitations] expiry pass failed:', expErr);
   }
 
-  // Lower bound = today + minLeadDays (default 1 → excludes same-day starts so the
-  // trainer has time to respond/prepare). Upper bound = today + windowDays.
-  const eligibleRes = await pool.query(
-    `SELECT cr.id
-     FROM course_run cr
-     WHERE cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($1::int * INTERVAL '1 day')
-       AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($2::int * INTERVAL '1 day')
-       AND COALESCE(cr.invitation_paused, false) = false
-       AND COALESCE(cr.is_deleted, false) = false
-       AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
-       -- A class needs its SSG course run ID before a trainer is invited (user rule, 2026-12-17).
-       AND cr.course_run_id ~ '^[0-9]{5,10}$'
-       AND NOT EXISTS (
-         SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
-       )
-       -- One invitation out at a time: the next trainer only after this one answers or expires.
-       AND NOT ${pendingInvitationSql('cr')}
-       AND ${runHasLearnersSql('cr')}
-     ORDER BY cr.start_date ASC`,
-    [minLeadDays, windowDays]
-  );
+  const eligibleRes = await pool.query(eligibleRunsSql('cr.id'), [minLeadDays, windowDays]);
 
   const results: TrainerInvitationSendResult[] = [];
   let sent = 0;
@@ -319,8 +360,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    // dryRun defaults to true (2026-12-17: a {"dryRun":true} preview call sent 17 real invitations
+    // because this endpoint ignored the flag). Only an explicit dryRun:false sends. The Scheduler and
+    // the admin Run buttons call runAutomation() directly and are not affected.
+    if (req.body?.dryRun !== false) {
+      return res.status(200).json({ success: true, ...(await previewAutomation()) });
+    }
     const summary = await runAutomation();
-    return res.status(200).json({ success: true, ...summary });
+    return res.status(200).json({ success: true, dryRun: false, ...summary });
   } catch (err) {
     console.error('❌ auto-send-trainer-invitations error:', err);
     return res.status(500).json({

@@ -753,13 +753,14 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/external/auto-send-trainer-invitations',
         title: 'Auto: Send Trainer Invitations',
-        description: 'Scheduler job (default Mon/Thu 10:00 AM SGT). Finds upcoming course runs in the lookahead window (scheduler_config.days_in_advance, default 30) with no locally-assigned trainer and at least one confirmed enrolment, then invites the next eligible trainer in the cascade for each. Respects training_provider.trainer_invitation_min_lead_days (default 1, skips same-day starts) and course_run.invitation_paused. If a run’s invite cascade is exhausted (everyone declined), sends a one-time exhausted-list alert instead of silently stalling.',
+        description: 'Schedule trigger of the Trainer Assignment Agentic Flow (Mondays 10:00 AM SGT). Body { dryRun } defaults to TRUE: a preview listing the classes it would invite for, sending nothing; { "dryRun": false } runs it. A real run first expires invitations unanswered for a week, then for each class in the lookahead window (scheduler_config.days_in_advance, default 21) with a course run ID, a learner, no assigned trainer and no pending invitation, invites the next approved trainer in the ranked order. Respects training_provider.trainer_invitation_min_lead_days (default 1, skips same-day starts) and course_run.invitation_paused. If a run’s invite cascade is exhausted (everyone declined), sends a one-time exhausted-list alert instead of silently stalling.',
         headers: [
           { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
         ],
         exampleRequest: `curl -X POST "__BASE_URL__/api/external/auto-send-trainer-invitations" \\
-  -H "x-api-key: YOUR_API_KEY"`,
-        exampleResponse: `{ "success": true, "runId": "trainer_invite_...", "windowDays": 30, "minLeadDays": 1, "totalEligible": 3, "sent": 2, "skipped": 1, "errors": 0, "results": [...] }`,
+  -H "x-api-key: YOUR_API_KEY" -H "Content-Type: application/json" \\
+  -d '{"dryRun": false}'`,
+        exampleResponse: `{ "success": true, "dryRun": false, "runId": "trainer_invite_...", "windowDays": 21, "minLeadDays": 1, "totalEligible": 3, "sent": 2, "skipped": 1, "errors": 0, "results": [...] }`,
       },
       {
         method: 'POST',
