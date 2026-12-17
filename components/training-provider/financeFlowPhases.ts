@@ -249,7 +249,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
     { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create the payout (Pending)', lines: [
       'One row per class and trainer, bill number TX + class start date + a 2-digit number',
       'Pax = learners with a Confirmed SSG enrolment who took e-attendance',
-      'Estimated payout = course fee × pax × tier % (Company Settings payroll tiers: 1 pax 70%, 2 pax 60%, 3–4 pax 50%, 5+ pax 40%)',
+      'Estimated payout = course fee × pax × tier % (Company Settings payroll tiers; default 1 pax 70%, 2 pax 60%, 3–4 pax 50%, 5+ pax 40%)',
     ] },
   ] },
   { id: 'review', title: 'Payroll review', hint: 'Payroll or Admin', nodes: [

@@ -987,53 +987,6 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                 </div>
             )}
 
-            {/* Upcoming window slider: the KPI cards and the list both follow it */}
-            {showTitle && !includeOngoing && (
-                <Card className="p-4 mb-6">
-                    <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-6">
-                        <label htmlFor="upcoming-window-slider" className="text-sm font-medium text-on-surface whitespace-nowrap">
-                            Classes starting in the next{' '}
-                            <span className="inline-block min-w-[2.5rem] text-center px-2 py-0.5 rounded-md bg-primary text-on-primary font-bold">
-                                {upcomingWindowDays}
-                            </span>{' '}
-                            day{upcomingWindowDays === 1 ? '' : 's'}
-                        </label>
-                        <div className="flex-1 flex items-center gap-3">
-                            <span className="text-xs text-muted">1</span>
-                            <input
-                                id="upcoming-window-slider"
-                                type="range"
-                                min={1}
-                                max={UPCOMING_SLIDER_MAX}
-                                step={1}
-                                value={Math.min(upcomingWindowDays, UPCOMING_SLIDER_MAX)}
-                                onChange={(e) => setUpcomingWindowDays(Number(e.target.value))}
-                                className="flex-1 h-2 cursor-pointer accent-primary"
-                                aria-valuetext={`${upcomingWindowDays} days`}
-                                title="Show only classes starting within this many days (1–30)"
-                            />
-                            <span className="text-xs text-muted">{UPCOMING_SLIDER_MAX}</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                            {[7, 14, 21, 30].map(d => (
-                                <button
-                                    key={d}
-                                    type="button"
-                                    onClick={() => setUpcomingWindowDays(d)}
-                                    className={`px-2 py-1 text-xs rounded-md border ${upcomingWindowDays === d ? 'bg-primary text-on-primary border-primary' : 'border-default text-on-surface-secondary hover:bg-surface-hover'}`}
-                                >
-                                    {d}d
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                    <p className="text-xs text-muted mt-2">
-                        From tomorrow to {upcomingWindowEndLabel}.
-                        {upcomingWindowDays > UPCOMING_SLIDER_MAX && ' Set to a longer window in Advanced Filters; move the slider to return to 1–30 days.'}
-                    </p>
-                </Card>
-            )}
-
             {/* KPI Stats */}
             {showTitle && (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6 gap-6 mb-8">
@@ -1103,6 +1056,53 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     </Button>
                                 </div>
                             </div>
+
+                            {/* Upcoming window slider, below the search: the KPI cards and the list both follow it */}
+                            {showTitle && !includeOngoing && (
+                                <div className="rounded-lg border border-default p-4 mb-4">
+                                    <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-6">
+                                        <label htmlFor="upcoming-window-slider" className="text-sm font-medium text-on-surface whitespace-nowrap">
+                                            Classes starting in the next{' '}
+                                            <span className="inline-block min-w-[2.5rem] text-center px-2 py-0.5 rounded-md bg-primary text-on-primary font-bold">
+                                                {upcomingWindowDays}
+                                            </span>{' '}
+                                            day{upcomingWindowDays === 1 ? '' : 's'}
+                                        </label>
+                                        <div className="flex-1 flex items-center gap-3">
+                                            <span className="text-xs text-muted">1</span>
+                                            <input
+                                                id="upcoming-window-slider"
+                                                type="range"
+                                                min={1}
+                                                max={UPCOMING_SLIDER_MAX}
+                                                step={1}
+                                                value={Math.min(upcomingWindowDays, UPCOMING_SLIDER_MAX)}
+                                                onChange={(e) => setUpcomingWindowDays(Number(e.target.value))}
+                                                className="flex-1 h-2 cursor-pointer accent-primary"
+                                                aria-valuetext={`${upcomingWindowDays} days`}
+                                                title="Show only classes starting within this many days (1–30)"
+                                            />
+                                            <span className="text-xs text-muted">{UPCOMING_SLIDER_MAX}</span>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            {[7, 14, 21, 30].map(d => (
+                                                <button
+                                                    key={d}
+                                                    type="button"
+                                                    onClick={() => setUpcomingWindowDays(d)}
+                                                    className={`px-2 py-1 text-xs rounded-md border ${upcomingWindowDays === d ? 'bg-primary text-on-primary border-primary' : 'border-default text-on-surface-secondary hover:bg-surface-hover'}`}
+                                                >
+                                                    {d}d
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <p className="text-xs text-muted mt-2">
+                                        From tomorrow to {upcomingWindowEndLabel}.
+                                        {upcomingWindowDays > UPCOMING_SLIDER_MAX && ' Set to a longer window in Advanced Filters; move the slider to return to 1–30 days.'}
+                                    </p>
+                                </div>
+                            )}
 
                             {/* Advanced Filters */}
                             {showAdvancedFilters && (
