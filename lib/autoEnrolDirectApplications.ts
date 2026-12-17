@@ -321,9 +321,11 @@ async function placeDaLearnerInClass(row: any, appId: string, applicationId: str
   } catch (err) {
     console.warn(`⚠️  auto-enrol [${applicationId}] SSG enrolment record (non-fatal):`, err instanceof Error ? err.message : err);
   }
+  let classUuid: string | null = null;
   try {
     const { ensureDaClassInTms } = await import('./directApplicationClass');
     const cls = await ensureDaClassInTms(String(row.course_run_id || ''));
+    if (cls.status === 'found') classUuid = cls.courseRunUuid;
     if (cls.status === 'found' && cls.how === 'imported') console.log(`✅ auto-enrol [${applicationId}] class created in the TMS from TPGateway run ${row.course_run_id}`);
     if (cls.status === 'failed') console.warn(`⚠️  auto-enrol [${applicationId}] class not in the TMS: ${cls.reason}`);
   } catch (err) {
@@ -333,6 +335,12 @@ async function placeDaLearnerInClass(row: any, appId: string, applicationId: str
     await createNativeEnrolmentForPipeline(appId);
   } catch (err) {
     console.warn(`⚠️  auto-enrol [${applicationId}] class enrolment (non-fatal):`, err instanceof Error ? err.message : err);
+  }
+  // A class with a learner and no trainer invites its next approved trainer at once
+  // (user rule, 2026-12-17; lib/trainers/trainerInvitationTriggerRule.ts).
+  if (classUuid) {
+    const { inviteTrainerForClassSoon } = await import('./trainers/trainerInvitationTrigger');
+    inviteTrainerForClassSoon(classUuid, `direct application ${applicationId}`);
   }
 }
 

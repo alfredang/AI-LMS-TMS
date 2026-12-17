@@ -44,6 +44,8 @@ export const ORDER_INTAKE_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS order_intake 
 CREATE INDEX IF NOT EXISTS order_intake_state_idx ON order_intake (state, updated_at);
 CREATE INDEX IF NOT EXISTS order_intake_run_idx ON order_intake (course_run_uuid);
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS calendar_result JSONB;
+-- The last enrolment result emailed to Finance (lib/orderIntake/orderEnrolmentResultRule.ts, user rule 2026-12-17).
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enrolment_result_key TEXT;
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS historical_calendar_only BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS order_intake_company_submission (
@@ -65,6 +67,8 @@ CREATE TABLE IF NOT EXISTS order_intake_company_submission (
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS order_intake_company_submission_intake_idx ON order_intake_company_submission (order_intake_id);
+-- The automatic supporting-document check (lib/orderIntake/supportingDocCheckRule.ts, user rule 2026-12-17).
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS document_check JSONB;
 
 CREATE TABLE IF NOT EXISTS order_intake_document (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -156,6 +160,39 @@ DO $$ BEGIN
   END IF;
   IF to_regclass('public.company_application') IS NOT NULL THEN
     ALTER TABLE public.company_application ADD COLUMN IF NOT EXISTS order_intake_id UUID;
+  END IF;
+END $$;
+
+-- Website orders follow the Direct Application workflow after enrolment (user request, 2026-12-17):
+-- a self-sponsored learner's QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) and their
+-- emails (lib/orderIntake/orderInvoiceRule.ts). Tenant opt-in; order_invoice_from is the day the switch
+-- was first turned on: orders saved before it are never billed.
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS order_invoice_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS order_invoice_from DATE;
+CREATE TABLE IF NOT EXISTS order_invoice_email_log (
+  request_id UUID NOT NULL,
+  kind TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  sent_to TEXT,
+  cc TEXT,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (request_id, kind, invoice_id)
+);
+-- Templates beyond the first three are saved too (the invoice emails among them).
+ALTER TABLE order_intake_email_template DROP CONSTRAINT IF EXISTS order_intake_email_template_key_check;
+-- The invoices of each learner of a website order (one Personal SWDA form = one learner).
+DO $$ BEGIN
+  IF to_regclass('public.enrolment_detail_request') IS NOT NULL THEN
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoice_id TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoice_doc_number TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS grant_invoice_id TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS grant_invoice_doc_number TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_invoice_id TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_invoice_doc_number TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_id TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoice_sfc_amount NUMERIC(10,2);
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoice_error TEXT;
+    ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS invoiced_at TIMESTAMPTZ;
   END IF;
 END $$;
 `;

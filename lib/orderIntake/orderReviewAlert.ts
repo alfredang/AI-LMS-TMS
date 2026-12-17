@@ -2,11 +2,15 @@
  * Website orders that stopped at Needs attention (state 'review'): tell staff by email.
  * Wording, To and Cc: Training Provider → Templates → Order Enrolment Emails → Needs Attention Alert;
  * while its To is empty, the Escalation Recipients of the Direct Application job in Scheduler. Never code.
+ * The Operations team (Company Setting → Teams) is always added: a stopped order, a failed TPGateway
+ * enrolment among them, is escalated to Operations (orderReviewRecipients, user rule 2026-12-17).
  * Rule and wording helpers: ./orderIntakeRule.ts.
  */
 import pool from '../db';
 import { loadTrainingProviderEmailConfig, sendGmail } from '../trainerInvitationSender';
 import { daStaffEmailRecipients } from '../directApplicationEscalation';
+import { loadStaffTeams } from '../staffTeams/staffTeams';
+import { orderReviewRecipients } from '../staffTeams/staffTeamRule';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { loadOrderEmailTemplates } from './orderIntakeSettings';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
@@ -53,7 +57,9 @@ export async function loadOrdersInReview(): Promise<OrderReviewItem[]> {
 export async function alertOrdersInReview(options: { dryRun?: boolean; previewTo?: string } = {}): Promise<OrderReviewAlertSummary> {
   const open = await loadOrdersInReview();
   const template = (await loadOrderEmailTemplates()).order_review_alert;
-  const recipients = options.previewTo ? [options.previewTo.trim().toLowerCase()] : await daStaffEmailRecipients(template);
+  const recipients = options.previewTo
+    ? [options.previewTo.trim().toLowerCase()]
+    : orderReviewRecipients(await daStaffEmailRecipients(template), await loadStaffTeams().catch(() => ({})));
   const summary: OrderReviewAlertSummary = {
     open: open.length, sendNow: 0, items: [], to: recipients[0] ?? null, cc: recipients.slice(1), email: 'nothing to report',
   };
@@ -80,7 +86,7 @@ export async function alertOrdersInReview(options: { dryRun?: boolean; previewTo
   summary.subject = mail.subject;
   if (options.dryRun) { summary.email = 'dry run'; return summary; }
   if (!recipients.length) {
-    summary.email = 'skipped: no recipients set (Training Provider → Templates → Order Enrolment Emails → Needs Attention Alert)';
+    summary.email = 'skipped: no recipients set (Needs Attention Alert template, Scheduler Escalation Recipients, or the Operations team in Company Setting → Teams)';
     return summary;
   }
   const tp = await loadTrainingProviderEmailConfig().catch(() => null);

@@ -217,7 +217,8 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                         {wfAdminOpen && [
                             { id: 'direct-application', label: 'Direct Application', icon: '📋' },
                             { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-                            { id: 'company-application', label: 'Company Application', icon: '🏢' },
+                            { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
+                            { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
                             { id: 'class-processes', label: 'Class Processes', icon: '📅' },
                             { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
                             { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
@@ -236,7 +237,7 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
                         </div>
                         {wfTrainingOpen && [
                             { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-                            { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
+                            { id: 'trainer-invitation', label: 'Trainer Assignment Subflow', icon: '📨' },
                             { id: 'certificate', label: 'Certificate', icon: '🎓' },
                         ].map(item => (
                             <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); handleClick(View.WorkflowGuides); onSelectWorkflow?.(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">

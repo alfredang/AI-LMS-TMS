@@ -8,7 +8,7 @@ import { EMAIL_TEAM_CC, EMAIL_TEAM_TO_FALLBACK, STAFF_TEAMS, isStaffTeamId, norm
  * Emails that copy a team read its members from here (lib/staffTeams/staffTeamRule.ts).
  *
  * GET → { teams: { finance: [{ name, email }], operations: [...] }, definitions, emailCc, emailToFallback }
- * PUT { team: 'finance' | 'operations', members: [{ name, email }] } → replaces that team's members
+ * PUT { team: 'finance' | 'operations' | 'training', members: [{ name, email }] } → replaces that team's members
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {

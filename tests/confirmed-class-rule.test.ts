@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { deriveClassStatus, runHasLearnersSql, trainerClassVisible, trainerClassVisibleSql } from '../lib/class/confirmedClassRule';
+import { deriveClassStatus, runHasLearnersSql, runHasTrainerSql, trainerClassVisible, trainerClassVisibleSql } from '../lib/class/confirmedClassRule';
 
 test('an empty class is never Confirmed', () => {
   assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: true, hasLearners: false }), 'Pending');
@@ -14,8 +14,16 @@ test('a Pending class with a trainer and a learner becomes Confirmed', () => {
   assert.equal(deriveClassStatus({ current: 'Pending', hasTrainer: false, hasLearners: true }), 'Pending');
 });
 
-test('a Confirmed class with learners stays Confirmed', () => {
-  assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: false, hasLearners: true }), 'Confirmed');
+test('Confirmed needs a learner and a trainer (user rule, 2026-12-17)', () => {
+  assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: true, hasLearners: true }), 'Confirmed');
+  assert.equal(deriveClassStatus({ current: 'Confirmed', hasTrainer: false, hasLearners: true }), 'Pending');
+  assert.equal(deriveClassStatus({ current: null, hasTrainer: false, hasLearners: true }), 'Pending');
+  assert.equal(runHasTrainerSql('cr'), 'public.course_run_has_trainer(cr.id)');
+  assert.throws(() => runHasTrainerSql('cr; drop'));
+  const sql = readFileSync('database/migrations/confirmed_class_needs_trainer.sql', 'utf8');
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.course_run_has_trainer/);
+  assert.match(sql, /trg_course_run_trainer_confirm_class/);
+  assert.match(sql, /UPDATE OF class_status, assigned_trainer_id, assigned_trainer_name/);
 });
 
 test('manual statuses and ended classes are kept', () => {

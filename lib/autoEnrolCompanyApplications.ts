@@ -1098,6 +1098,20 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
     }
   }
 
+  // Learners from a website order's Company SWDA form: the order flow reports the enrolment result
+  // To Finance, Cc Operations, and escalates a refused learner (user rules, 2026-12-17). Never fatal.
+  try {
+    const orders = (await pool.query<{ order_intake_id: string }>(
+      `SELECT DISTINCT order_intake_id::text AS order_intake_id FROM public.company_application
+        WHERE id = ANY($1::uuid[]) AND order_intake_id IS NOT NULL`, [uniqueIds])).rows;
+    if (orders.length) {
+      const { processOrderIntake } = await import('./orderIntake/orderIntake');
+      for (const o of orders) await processOrderIntake(o.order_intake_id, { dryRun: false }).catch(() => undefined);
+    }
+  } catch (err) {
+    console.warn('[bulkProcessCompanyApplications] order enrolment result (non-fatal):', err instanceof Error ? err.message : err);
+  }
+
   // Grant materialisation polling — SSG creates the grant asynchronously as a
   // side-effect of POST /tpg/enrolments. The grant typically appears within
   // seconds but can take 15+ minutes. Re-run the wide-net sweep for a bounded

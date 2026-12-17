@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
+import { validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
 // (lib/orderIntake). It replaces the Employer-Sponsored Excel template: the company fills in
@@ -13,7 +14,7 @@ interface Learner {
 }
 interface Company {
   companyName: string; uen: string; contactName: string; contactDesignation: string; contactPhone: string; contactEmail: string;
-  consentTerms: boolean; declarationTrue: boolean; consentMarketing: boolean;
+  consentTerms: boolean; declarationTrue: boolean; declarationDocuments: boolean; consentMarketing: boolean;
 }
 interface Info {
   order: { orderNumber: string | null; seats: number; submittedBefore: boolean };
@@ -27,7 +28,7 @@ const newLearner = (): Learner => ({
 });
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
-  consentTerms: false, declarationTrue: false, consentMarketing: false,
+  consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
 };
 
 const fmtDay = (ymd: string | null) => {
@@ -100,6 +101,15 @@ export default function CompanyEnrolmentPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Every entry is checked here first, with the same rules the server applies (user rule, 2026-12-17).
+    const check = validateCompanySubmission({ ...company, learners });
+    const found: Record<string, string> = check.ok ? {} : { ...check.errors };
+    if (!companyDocs.length) found.documents = 'Upload at least one supporting document';
+    if (Object.keys(found).length) {
+      setErrors(found);
+      setError('Please correct the fields marked in red.');
+      return;
+    }
     setBusy(true); setError(null); setErrors({});
     try {
       const body = new FormData();
@@ -279,6 +289,7 @@ export default function CompanyEnrolmentPage() {
           {([
             ['consentTerms', 'We consent to the collection and use of the learners\' personal data for SkillsFuture Singapore (SSG) course enrolment and training grant applications, and accept the SSG terms for funded training.', true],
             ['declarationTrue', 'We declare that the information given is true and that the learners are employees of the company.', true],
+            ['declarationDocuments', 'We declare that the supporting documents uploaded above (for example the latest CPF contribution statement) show every learner on this form as an employee of the company.', true],
             ['consentMarketing', 'We would like to receive course updates and promotions (optional).', false],
           ] as Array<[keyof Company, string, boolean]>).map(([key, label]) => (
             <div key={key}>

@@ -27,7 +27,12 @@
  * Pure module (no DB import): the tables are in ./orderIntakeSchema.ts, the service in
  * ./orderIntake.ts, the company form in ./companySubmission.ts.
  */
+import {
+  cleanSgPhone, companyNameValid, emailValid, learnerDobValid, nricFinValid, nricFitsIdentityType, personNameValid,
+  sgMobileValid, sgPhoneValid, uenValid,
+} from '../forms/swdaFieldRules';
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
+import { orderEscalationLabel } from './orderEscalationRule';
 
 /**
  * No scheduled job (user rule, 2026-12-17: "instead of scheduling to check, auto trigger from
@@ -267,12 +272,13 @@ export interface CompanySubmissionInput {
   contactEmail: string;
   consentTerms: boolean;
   declarationTrue: boolean;
+  /** The supporting documents show every learner is employed by the company (user rule, 2026-12-17). */
+  declarationDocuments: boolean;
   consentMarketing: boolean;
   learners: CompanyLearnerInput[];
 }
 
 const NRIC_RE = /^[STFGM]\d{7}[A-Z]$/;
-const UEN_RE = /^[0-9A-Z]{9,10}$/;
 const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
 const yes = (v: unknown) => v === true || /^(yes|true|1|on)$/i.test(String(v ?? '').trim());
 
@@ -309,27 +315,30 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
     uen: text(body?.uen, 20).toUpperCase().replace(/\s+/g, ''),
     contactName: text(body?.contactName, 200),
     contactDesignation: text(body?.contactDesignation, 60),
-    contactPhone: digits(body?.contactPhone).slice(0, 15),
+    contactPhone: cleanSgPhone(body?.contactPhone).slice(0, 15),
     contactEmail: text(body?.contactEmail, 254).toLowerCase(),
     consentTerms: yes(body?.consentTerms),
     declarationTrue: yes(body?.declarationTrue),
+    declarationDocuments: yes(body?.declarationDocuments),
     consentMarketing: yes(body?.consentMarketing),
     learners: [],
   };
-  if (data.companyName.length < 2) errors.companyName = 'Enter the company name';
-  if (!UEN_RE.test(data.uen)) errors.uen = 'Enter the company UEN (9 or 10 letters and digits)';
-  if (data.contactName.length < 2) errors.contactName = 'Enter the contact person';
+  if (!companyNameValid(data.companyName)) errors.companyName = 'Enter the company name';
+  if (!uenValid(data.uen)) errors.uen = 'Enter the company UEN as registered with ACRA, e.g. 201200696W';
+  if (!personNameValid(data.contactName)) errors.contactName = 'Enter the contact person (letters only)';
   if (!(CONTACT_DESIGNATIONS as readonly string[]).includes(data.contactDesignation)) errors.contactDesignation = 'Choose a designation';
-  if (data.contactPhone.length < 8) errors.contactPhone = 'Enter a contact number';
-  if (!isEmail(data.contactEmail)) errors.contactEmail = 'Enter a valid email';
+  if (!sgPhoneValid(data.contactPhone)) errors.contactPhone = 'Enter an 8-digit Singapore number';
+  if (!emailValid(data.contactEmail)) errors.contactEmail = 'Enter a valid email';
   if (!data.consentTerms) errors.consentTerms = 'Consent is needed to apply for the training grant';
   if (!data.declarationTrue) errors.declarationTrue = 'Please confirm the declaration';
+  if (!data.declarationDocuments) errors.declarationDocuments = 'Please confirm the supporting documents cover every learner';
 
   const rows: any[] = Array.isArray(body?.learners) ? body.learners : [];
   if (rows.length === 0) errors.learners = 'Add at least one learner';
   if (rows.length > COMPANY_FORM_MAX_LEARNERS) errors.learners = `At most ${COMPANY_FORM_MAX_LEARNERS} learners in one form`;
   const todayIso = today.toISOString().slice(0, 10);
   const seen = new Set<string>();
+  const seenEmail = new Set<string>();
   rows.slice(0, COMPANY_FORM_MAX_LEARNERS).forEach((row, i) => {
     const key = (field: string) => `learners.${i}.${field}`;
     const learner: CompanyLearnerInput = {
@@ -339,24 +348,30 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
       nric: text(row?.nric, 20).toUpperCase().replace(/\s+/g, ''),
       dateOfBirth: parseFormDate(row?.dateOfBirth),
       email: text(row?.email, 254).toLowerCase(),
-      mobile: digits(row?.mobile).slice(0, 15),
+      mobile: cleanSgPhone(row?.mobile).slice(0, 15),
       qualification: text(row?.qualification, 60),
       fundedBefore: yes(row?.fundedBefore) ? 'Yes' : 'No',
     };
-    if (learner.fullName.length < 2) errors[key('fullName')] = 'Enter the full name as on the ID';
+    if (!personNameValid(learner.fullName)) errors[key('fullName')] = 'Enter the full name as on the ID (letters only)';
     if (!(TRAINEE_IDENTITY_TYPES as readonly string[]).includes(learner.identityType)) errors[key('identityType')] = 'Choose NRIC, FIN or Others';
     if (!(TRAINEE_ID_TYPES as readonly string[]).includes(learner.idType)) errors[key('idType')] = 'Choose the ID type';
-    if (learner.identityType === 'Others' ? learner.nric.length < 5 : !NRIC_RE.test(learner.nric)) {
-      errors[key('nric')] = 'Enter the full NRIC/FIN, e.g. S1234567A';
+    if (learner.identityType === 'Others' ? !/^[A-Z0-9]{5,20}$/.test(learner.nric) : !NRIC_RE.test(learner.nric)) {
+      errors[key('nric')] = 'Enter the full NRIC/FIN, e.g. S1234567D';
+    } else if (learner.identityType !== 'Others' && !nricFinValid(learner.nric)) {
+      errors[key('nric')] = 'This NRIC/FIN is not valid: check the letters and digits';
+    } else if (!nricFitsIdentityType(learner.nric, learner.identityType)) {
+      errors[key('nric')] = learner.identityType === 'FIN' ? 'A FIN starts with F, G or M' : 'An NRIC starts with S or T';
     } else if (seen.has(learner.nric)) {
       errors[key('nric')] = 'This NRIC/FIN is on the form twice';
     }
     seen.add(learner.nric);
-    if (!learner.dateOfBirth || learner.dateOfBirth >= todayIso || learner.dateOfBirth < '1920-01-01') {
+    if (!learner.dateOfBirth || learner.dateOfBirth >= todayIso || !learnerDobValid(learner.dateOfBirth, today)) {
       errors[key('dateOfBirth')] = 'Enter the date of birth (DD-MM-YYYY)';
     }
-    if (!isEmail(learner.email)) errors[key('email')] = 'Enter a valid email';
-    if (learner.mobile.length < 8) errors[key('mobile')] = 'Enter a mobile number';
+    if (!emailValid(learner.email)) errors[key('email')] = 'Enter a valid email';
+    else if (seenEmail.has(learner.email)) errors[key('email')] = 'Each learner needs their own email';
+    seenEmail.add(learner.email);
+    if (!sgMobileValid(learner.mobile)) errors[key('mobile')] = 'Enter an 8-digit Singapore mobile number starting with 8 or 9';
     if (!(QUALIFICATIONS as readonly string[]).includes(learner.qualification)) errors[key('qualification')] = 'Choose the highest qualification';
     data.learners.push(learner);
   });
@@ -365,27 +380,29 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 
 // ── Emails ────────────────────────────────────────────────────────────────────────────────
 
-export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_review_alert'
+export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_enrolment_result' | 'order_review_alert'
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
-  | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance';
+  | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
-  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_review_alert: 'order',
+  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_enrolment_result: 'order', order_review_alert: 'order',
   da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
+  order_invoice_learner: 'order', order_invoice_finance: 'order',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
   swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   da_swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  order_enrolment_result: { name: 'ITEMS', why: 'or the email does not list the learners and their enrolment' },
   order_review_alert: { name: 'ITEMS', why: 'or the email does not list the orders that stopped' },
   da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
   da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
@@ -395,6 +412,8 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
   ca_sfec_invoice_company: { name: 'NET_FEE', why: 'or the email does not say what the company still has to pay' },
   ca_sfec_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  order_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
+  order_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
 };
 
 export interface OrderEmailTemplate {
@@ -420,6 +439,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     title: 'Enrolment form data to staff',
     sentTo: 'The To and Cc addresses below',
     when: 'When a learner or a company submits the form; supporting documents are attached',
+  },
+  order_enrolment_result: {
+    title: 'Enrolment result to Finance',
+    sentTo: 'The Finance team (Cc the Operations team), plus the To and Cc addresses below',
+    when: 'Once every learner of an order is enrolled or refused on TPGateway; again only if the result changes',
   },
   order_review_alert: {
     title: 'Order needs attention alert',
@@ -471,12 +495,23 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'Once per SFEC claim, when its Enhanced SFEC invoice is made in QuickBooks. The invoice PDF is attached',
   },
+  order_invoice_learner: {
+    title: 'Invoice to the learner (self-sponsored website order)',
+    sentTo: 'The learner of the Personal SWDA form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'Once per invoice, after the learner is enrolled on TPGateway and their QuickBooks invoice is made; a learner using SkillsFuture Credit waits for the claim ID. The invoice PDF is attached',
+  },
+  order_invoice_finance: {
+    title: 'Grant and SkillsFuture Credit invoices to Finance (website order)',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
+    when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
+  },
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
-  swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
-  company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'COMPANY_NAME'],
+  order_enrolment_result: ['SUMMARY', 'SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'ITEMS', 'ORDERS_LINK', 'COMPANY_NAME'],
   order_review_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'ORDERS_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'FORM_LINK', 'FORM_QR', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
@@ -487,7 +522,61 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_invoice_company: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'INVOICE_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'GST_AMOUNT', 'NET_FEE', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  order_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ORDER_NUMBER', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
 };
+
+/**
+ * The SWDA form emails offer the QR code first and the website link second (user rule, 2026-12-17:
+ * "QR code as first option and website link as 2nd option"), for the Personal and the Company form alike.
+ */
+const FORM_LINK_BUTTON = (label: string) =>
+  `<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">${label}</a></p>`;
+export function formQrOptionLines(label: string): string[] {
+  return [
+    '<p>There are two ways to open the form. Use either one.</p>',
+    '<p style="margin-bottom:6px;"><strong>Option 1: scan the QR code.</strong> Point your phone camera at the code below, fill in the form on your phone and submit it.</p>',
+    '{FORM_QR}',
+    '<p style="margin-top:18px;margin-bottom:6px;"><strong>Option 2: open the website link.</strong> Fill in the same form on a computer or a phone and submit it.</p>',
+    FORM_LINK_BUTTON(label),
+    '<p style="font-size:12px;color:#6b7280;">If the button does not open, copy this link into your browser:<br>{FORM_LINK}</p>',
+  ];
+}
+
+/**
+ * A form email saved before {FORM_QR} existed still leads with the QR code: the QR block goes in
+ * front of the first paragraph that holds {FORM_LINK} (else at the end), and that link becomes Option 2.
+ */
+export function withFormQrFirst(body: string): string {
+  if (body.includes('{FORM_QR}')) return body;
+  const qr = [
+    '<p style="margin-bottom:6px;"><strong>Option 1: scan the QR code.</strong> Point your phone camera at the code below, fill in the form on your phone and submit it.</p>',
+    '{FORM_QR}',
+    '<p style="margin-top:18px;margin-bottom:6px;"><strong>Option 2: open the website link.</strong></p>',
+  ].join('\n');
+  const at = body.indexOf('{FORM_LINK}');
+  if (at < 0) return `${body}\n${qr}\n${FORM_LINK_BUTTON('Open the form')}`;
+  const start = body.lastIndexOf('<p', at);
+  return start < 0 ? `${qr}\n${body}` : `${body.slice(0, start)}${qr}\n${body.slice(start)}`;
+}
+
+/** The {FORM_QR} block: the QR picture, linked to the form. */
+export function formQrHtml(link: string, qrUrl: string): string {
+  const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return `<a href="${attr(link)}"><img src="${attr(qrUrl)}" width="200" height="200" alt="QR code: scan to open the enrolment form" style="display:block;border:1px solid #d1d5db;border-radius:8px;"></a>`;
+}
+
+export type OrderFormKind = 'personal' | 'company';
+/** The QR picture's address: drawn only for a token the TMS issued (pages/api/public/order-form-qr.ts). */
+export function orderFormQrUrl(site: string, token: string, kind: OrderFormKind): string {
+  return `${site.replace(/\/+$/, '')}/api/public/order-form-qr?t=${encodeURIComponent(token)}&k=${kind}`;
+}
+/** The form a token opens: the Company SWDA form, or the Personal SWDA form of the order's class. */
+export function orderFormLink(site: string, token: string, kind: OrderFormKind, runUuid: string | null): string | null {
+  const base = site.replace(/\/+$/, '');
+  if (kind === 'company') return `${base}/company-enrol/${token}`;
+  return runUuid ? `${base}/enrol/${runUuid}?order=${encodeURIComponent(token)}` : null;
+}
 
 /** Shipped wording. Company name, phone and email come from Company Settings through the variables. */
 export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemplate> = {
@@ -497,7 +586,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p>Dear {LEARNER_NAME},</p>',
       '<p>Thank you for registering for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}) on <strong>{COURSE_DATES}</strong>. Your order number is {ORDER_NUMBER}.</p>',
       '<p>This is a SkillsFuture-funded course. To enrol you and apply for your course fee funding, we need a few details as they appear on your NRIC/FIN: full name, NRIC/FIN number, date of birth, nationality and contact number.</p>',
-      '<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Complete the enrolment form</a></p>',
+      ...formQrOptionLines('Open the enrolment form'),
       '<p>It takes about two minutes. If more than one person is attending under this order, each learner fills in the form once.</p>',
       '<p>If your company is paying for the course, choose <strong>Company sponsored</strong> on the form and give the company details.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
@@ -517,7 +606,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<li>Each learner: full name as on the ID, NRIC/FIN, date of birth, company email, mobile number and highest qualification</li>',
       '<li>Supporting documents showing each learner is a direct employee of the sponsoring company (for example the latest CPF contribution statement or an employment letter)</li>',
       '</ul>',
-      '<p><a href="{FORM_LINK}" style="display:inline-block;padding:10px 18px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Open the company enrolment form</a></p>',
+      ...formQrOptionLines('Open the company enrolment form'),
       '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',
@@ -554,6 +643,21 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p>Your place is confirmed once the form is in.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  order_enrolment_result: {
+    subject: '[{SPONSORSHIP}] Enrolment result: {SUMMARY}, {COURSE_TITLE} ({COURSE_DATES}), order {ORDER_NUMBER}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear team,</p>',
+      '<p>The TPGateway enrolment of order {ORDER_NUMBER} is done: <strong>{SUMMARY}</strong>.</p>',
+      '<p><strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), {COURSE_DATES}, course run {COURSE_RUN_ID}. Sponsorship: {SPONSORSHIP}.</p>',
+      '{ITEMS}',
+      '<p>A learner TPGateway did not enrol puts the order at <strong>Needs attention</strong>, and the escalation team is alerted. Recent orders: <a href="{ORDERS_LINK}">{ORDERS_LINK}</a></p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once the order\'s learners are enrolled or refused on TPGateway, and again only if the result changes.</p>',
+      '</div>',
     ].join('\n'),
     to: '',
     cc: '',
@@ -691,6 +795,35 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     to: '',
     cc: '',
   },
+  order_invoice_learner: {
+    subject: 'Your invoice {INVOICE_NUMBER}: {COURSE_TITLE}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you for registering for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES} (order {ORDER_NUMBER}). Your enrolment with SkillsFuture Singapore is confirmed, and your invoice is attached.</p>',
+      '{INVOICE_DETAILS}',
+      '<p style="margin-top:14px;"><strong>{PAYMENT_NOTE}</strong></p>',
+      '<p>If anything on the invoice is not right, reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  order_invoice_finance: {
+    subject: 'Grant and SkillsFuture Credit invoices: {LEARNER_NAME}, run {COURSE_RUN_ID} (website order {ORDER_NUMBER})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>The TMS enrolled a self-sponsored website order learner on SSG and made the invoices below in QuickBooks. They are attached.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Website order:</strong> {ORDER_NUMBER}<br><strong>SSG enrolment ID:</strong> {ENROLMENT_ID}<br><strong>Learner invoice:</strong> {LEARNER_INVOICE_NUMBER}, net fee {NET_FEE}, emailed to the learner<br><strong>Learner payment:</strong> {PAYMENT_NOTE}</p>',
+      '{ITEMS}',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once per invoice, when a website order learner has their SSG enrolment ID, grant ID and, when they use SkillsFuture Credit, the claim ID.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
 };
 
 export const escapeHtml = (v: unknown) => String(v ?? '')
@@ -780,9 +913,10 @@ export const orderReviewSummary = (count: number) => `${count} order${count === 
 /** The {ITEMS} table. Built here, so every value is escaped once. */
 export function orderReviewItemsHtml(items: OrderReviewItem[]): string {
   const cell = 'padding:6px 10px;border:1px solid #e5e7eb;vertical-align:top;';
-  const head = ['Order', 'Buyer', 'Course', 'Class date', 'Who pays', 'Why it stopped']
+  const head = ['Checkpoint', 'Order', 'Buyer', 'Course', 'Class date', 'Who pays', 'Why it stopped']
     .map((h) => `<th style="${cell}background:#f3f4f6;text-align:left;">${h}</th>`).join('');
   const rows = items.map((i) => `<tr>${[
+    orderEscalationLabel(i.reason) || 'Needs attention',
     i.orderNumber || '(no order number)',
     [i.buyerName, i.buyerEmail].filter(Boolean).join(', ') || '(not given)',
     [i.courseTitle, i.courseCode].filter(Boolean).join(' / '),

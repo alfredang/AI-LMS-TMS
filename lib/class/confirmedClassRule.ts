@@ -1,5 +1,6 @@
 /**
- * A class is Confirmed only when it has learners (user rule, 2026-12-09).
+ * A class is Confirmed only when it has learners (user rule, 2026-12-09) and a
+ * trainer (user rule, 2026-12-17).
  *
  * A class that has not ended is Confirmed only when it has a trainer AND a learner.
  * With no learner it is Pending, and on its start date the job
@@ -35,11 +36,22 @@ export function runHasLearnersSql(alias = 'cr'): string {
 }
 
 /**
+ * SQL boolean: the class aliased `alias` has a trainer on the TMS or TPGateway, the trainer half
+ * of Confirmed (database/migrations/confirmed_class_needs_trainer.sql).
+ */
+export function runHasTrainerSql(alias = 'cr'): string {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error(`Invalid SQL alias: ${alias}`);
+  return `public.course_run_has_trainer(${alias}.id)`;
+}
+
+/**
  * The status a class should show, the same as the database triggers decide it.
  * Cancelled and Unconfirmed are manual and kept; an ended class keeps its stored
- * status (history is not rewritten). Otherwise: no learner → Pending; a Confirmed
- * class with learners stays Confirmed; a Pending class becomes Confirmed once it
- * has a trainer and a learner.
+ * status (history is not rewritten). Otherwise a class is Confirmed only with at
+ * least one learner AND one trainer (user rule, 2026-12-17: "The class is only
+ * confirmed if at least one enrolled learner and one confirmed trainer"); without
+ * either it is Pending. The database holds the same rule
+ * (database/migrations/confirmed_class_needs_trainer.sql).
  */
 export function deriveClassStatus(input: {
   current: string | null | undefined;
@@ -50,9 +62,7 @@ export function deriveClassStatus(input: {
   const current = (input.current || '').trim();
   if (current === 'Cancelled' || current === 'Unconfirmed') return current;
   if (input.ended && current) return current;
-  if (!input.hasLearners) return 'Pending';
-  if (current === 'Confirmed') return 'Confirmed';
-  return input.hasTrainer ? 'Confirmed' : 'Pending';
+  return input.hasLearners && input.hasTrainer ? 'Confirmed' : 'Pending';
 }
 
 /**

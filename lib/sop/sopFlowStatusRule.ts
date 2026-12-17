@@ -15,13 +15,15 @@ export type SopFlowReason = 'ok' | 'manual' | 'job_off' | 'scheduler_off' | 'job
 export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // No job: the storefront posts each order the moment it is placed (user rule, 2026-12-17).
   'storefront-order': [],
+  'storefront-order-personal': [],
+  'storefront-order-company': [],
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates'],
   'lesson-delivery': ['sync_ssg_attendance_live', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],
   'trainer-invitation': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
   certificate: ['auto_create_certificates'],
   'proforma-invoice': ['auto_generate_proforma_invoices'],
-  'company-application': [], 'support-ticketing': [], 'ssg-process-steps': [],
+  'support-ticketing': [], 'ssg-process-steps': [],
   'personal-invoice': [], 'company-invoice': [], receipt: [], 'billing-history': [],
 };
 

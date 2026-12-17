@@ -158,12 +158,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `INSERT INTO enrolment_detail_request
          (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth,
           sponsorship_type, employer_name, employer_uen, employer_contact_name, employer_contact_email, employer_contact_number,
-          nationality)
-       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13)
+          nationality, uses_sfc, sfc_amount, sfc_balance_checked)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
        ON CONFLICT (course_run_uuid, nric) DO UPDATE SET
          trainee_name = EXCLUDED.trainee_name, contact_number = EXCLUDED.contact_number,
          email = EXCLUDED.email, date_of_birth = EXCLUDED.date_of_birth, sponsorship_type = EXCLUDED.sponsorship_type,
          nationality = EXCLUDED.nationality,
+         uses_sfc = EXCLUDED.uses_sfc, sfc_amount = EXCLUDED.sfc_amount, sfc_balance_checked = EXCLUDED.sfc_balance_checked,
          employer_name = EXCLUDED.employer_name, employer_uen = EXCLUDED.employer_uen,
          employer_contact_name = EXCLUDED.employer_contact_name, employer_contact_email = EXCLUDED.employer_contact_email,
          employer_contact_number = EXCLUDED.employer_contact_number,
@@ -176,6 +177,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         employer ? d.employerName : null, (employer && d.employerUen) || null, (employer && d.employerContactName) || null,
         (employer && d.employerContactEmail) || null, (employer && d.employerContactNumber) || null,
         d.nationality,
+        employer ? null : d.usesSfc ?? null, employer ? null : d.sfcAmount ?? null, employer ? null : d.sfcBalanceChecked ?? null,
       ]
     );
 

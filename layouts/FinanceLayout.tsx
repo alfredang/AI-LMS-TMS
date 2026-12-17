@@ -663,7 +663,7 @@ const FinanceLayout: React.FC = () => {
               showSopHome(sopCategory);
               if (!openSections[sectionKey]) toggleSection(sectionKey);
             }}
-            title={`Open ${title} Workflows`}
+            title={`Open ${title} Agentic Workflows`}
             className="flex-1 text-left text-xs font-semibold uppercase tracking-wider cursor-pointer text-muted hover:text-primary"
           >
             {title}
@@ -697,7 +697,8 @@ const FinanceLayout: React.FC = () => {
           {[
             { id: 'direct-application', label: 'Direct Application', icon: '📋' },
             { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-            { id: 'company-application', label: 'Company Application', icon: '🏢' },
+            { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
+            { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
             { id: 'class-processes', label: 'Class Processes', icon: '📅' },
             { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
             { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
@@ -711,7 +712,7 @@ const FinanceLayout: React.FC = () => {
         <SubSection title="Training" sectionKey="wfTraining" sopCategory="training">
           {[
             { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-            { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
+            { id: 'trainer-invitation', label: 'Trainer Assignment Subflow', icon: '📨' },
             { id: 'certificate', label: 'Certificate', icon: '🎓' },
           ].map(item => (
             <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); navigateTo('workflowGuides'); setSelectedWorkflowId(item.id); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">

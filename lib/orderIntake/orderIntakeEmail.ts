@@ -4,7 +4,7 @@ import { loadOrderEmailTemplates } from './orderIntakeSettings';
 import { loadStaffTeams, type StaffTeams } from '../staffTeams/staffTeams';
 import { formDataRecipients } from '../staffTeams/staffTeamRule';
 import {
-  courseDatesLabel, downloadAllLinkHtml, escapeHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink,
+  courseDatesLabel, downloadAllLinkHtml, escapeHtml, formQrHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink, withFormQrFirst,
   STAFF_EMAIL_MAX_ATTACHMENT_BYTES,
   type OrderEmailKey,
 } from './orderIntakeRule';
@@ -54,9 +54,13 @@ export interface OrderEmailResult {
 export async function sendFormRequestEmail(
   key: Extract<OrderEmailKey, 'swda_form_request' | 'company_form_request'>,
   ctx: OrderEmailContext, recipient: { name: string; email: string }, formLink: string, options: { dryRun: boolean },
+  qrUrl?: string | null,
 ): Promise<OrderEmailResult> {
-  const template = (await loadOrderEmailTemplates())[key];
-  const vars = { ...(await baseVars(ctx)), LEARNER_NAME: recipient.name || 'Learner', CONTACT_NAME: recipient.name || 'Sir/Madam', FORM_LINK: formLink };
+  const saved = (await loadOrderEmailTemplates())[key];
+  // QR code first, website link second (user rule, 2026-12-17), also for a template saved before {FORM_QR}.
+  const template = { ...saved, body: withFormQrFirst(saved.body) };
+  const vars = { ...(await baseVars(ctx)), LEARNER_NAME: recipient.name || 'Learner', CONTACT_NAME: recipient.name || 'Sir/Madam', FORM_LINK: formLink,
+    FORM_QR: qrUrl ? formQrHtml(formLink, qrUrl) : '' };
   const mail = renderOrderEmail(template, vars);
   const cc = splitAddresses(template.cc).valid.filter((a) => a !== recipient.email);
   const result: OrderEmailResult = { status: 'dry_run', to: [recipient.email], cc, subject: mail.subject };
@@ -65,10 +69,31 @@ export async function sendFormRequestEmail(
   return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
 }
 
+/** The order's enrolment result: To the Finance team, Cc the Operations team, beside the template's lists. */
+export async function sendEnrolmentResultEmail(
+  ctx: OrderEmailContext,
+  input: { sponsorship: 'Self-sponsored' | 'Company-sponsored'; summary: string; itemsHtml: string },
+  options: { dryRun: boolean; previewTo?: string },
+): Promise<OrderEmailResult> {
+  const template = (await loadOrderEmailTemplates()).order_enrolment_result;
+  const mail = renderOrderEmail(template, {
+    ...(await baseVars(ctx)), SPONSORSHIP: input.sponsorship, SUMMARY: input.summary, ITEMS: input.itemsHtml,
+    ORDERS_LINK: `${siteUrl()}/?view=orderEnrolmentEmails`,
+  });
+  const teams = options.previewTo ? {} : await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
+  const lists = formDataRecipients(input.sponsorship, splitAddresses(template.to).valid, splitAddresses(template.cc).valid, teams);
+  const to = options.previewTo ? splitAddresses(options.previewTo).valid : lists.to;
+  const cc = options.previewTo ? [] : lists.cc;
+  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject };
+  if (options.dryRun) return result;
+  if (!to.length) return { ...result, status: 'skipped', detail: 'No Finance team member (Company Setting → Teams) and no To address on the Enrolment Result template' };
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html });
+  return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
+}
+
 /**
- * The submitted form to staff. To and Cc are the template's lists; a company form also goes to
- * the Finance and Operations teams (lib/staffTeams/staffTeamRule.ts: Cc, or To while the
- * template has no To address) and carries the link that downloads all its supporting documents.
+ * The submitted form to staff: To the Finance team, Cc the Operations team, beside the template's
+ * own To and Cc lists (lib/staffTeams/staffTeamRule.ts, user rule 2026-12-17). A company form carries the link that downloads all its supporting documents.
  * With nobody to send to, nothing is sent (and the caller reports it). Documents are attached while they fit in one message;
  * otherwise the email carries the Drive folder link only.
  */

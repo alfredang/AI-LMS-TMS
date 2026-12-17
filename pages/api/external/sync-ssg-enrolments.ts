@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { triggerClassCalendarSync } from '../../../lib/calendar/triggerClassCalendarSync';
 import { createSSGEnrolmentAPI } from '../../../lib/ssg/api/enrolment-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
@@ -37,6 +38,7 @@ export async function runAutomation(): Promise<{ success: boolean; inserted: num
 
 async function _runAutomationInner(): Promise<{ success: boolean; inserted: number; skipped: number; errors: number; daysChecked: number }> {
   let inserted = 0;
+  const runsWithNewLearners = new Set<string>();
   let skipped = 0;
   let errors = 0;
 
@@ -94,7 +96,7 @@ async function _runAutomationInner(): Promise<{ success: boolean; inserted: numb
         };
 
         try {
-          await pool.query(
+          const added = await pool.query(
             `INSERT INTO ssg_enrolment_record
               (enrolment_reference, enrolment_date, learner_name, learner_nric, learner_email,
                course_title, course_ref_code, course_run_id, start_date, status, raw_data)
@@ -117,6 +119,10 @@ async function _runAutomationInner(): Promise<{ success: boolean; inserted: numb
           // Check if it was actually inserted (rowCount = 1) or skipped (0)
           // pg doesn't distinguish on ON CONFLICT DO NOTHING, so we count all as processed
           inserted++;
+          // A new SSG enrolment: its class gets its Google event and Meet like a Direct Application's
+          // (user rule, 2026-12-17). Once per class per sync; the trigger never blocks.
+          const runId = String(enr?.course?.run?.id || '');
+          if (added.rowCount && runId && !runsWithNewLearners.has(runId)) { runsWithNewLearners.add(runId); triggerClassCalendarSync(runId); }
         } catch (dbErr: any) {
           if (dbErr.code === '23505') {
             // Unique constraint violation — already exists

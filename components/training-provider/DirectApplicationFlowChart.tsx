@@ -111,17 +111,22 @@ const FLOW: FlowNode[] = [
   ] },
   { kind: 'process', system: 'Google Calendar', title: 'Google event from the class', lines: [
     'The class\'s own event is looked up first (by its course run ID); one that exists is used, never a duplicate',
-    'None yet: one event per session day is created from the Admin Calendar class, with the course title, course code, course run ID, mode and venue',
-    'One Google Meet link for the class: day one\'s room is copied to every other day, with auto-recording on',
+    'None yet, class of two days or more: ONE recurring event is created from the Admin Calendar class, with every session day in it and the course title, course code, course run ID, mode and venue',
+    'One-day class: a single event',
+    'One Google Meet link for the class, the same on every session day, with auto-recording on',
+    'A class that already has separate day events (made before the recurring event) keeps them: they are never merged or deleted automatically, and day one\'s Meet room is copied to the other days',
     'The Meet link is saved on the TMS class (Virtual Class Link) and shows on the Admin Calendar',
-    'The learner is added as a guest, with no Google email',
+    'The learner is added as a guest on every session day; Google Calendar sends the learner no email or notice',
     'Needs Auto-add learner to calendar and Sync Google Calendar on',
+    'One way only: the TMS Admin Calendar creates, edits and removes the Google event. Nothing changed on Google Calendar (guests, title, time, Meet link) is copied back into the TMS: Google Calendar is for viewing',
   ] },
   { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
   { kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
-    'When Auto QuickBooks invoice is on, three invoices are made, in the current format and numbering',
-    'Learner invoice: the net fee = course fee, less SSG funding, less SkillsFuture Credit, plus GST; its lines carry the grant ID, the Application ID and the SkillsFuture Claim ID',
-    'SWDA grant invoice and SkillsFuture Credit invoice to SSG, each referring to the learner invoice number',
+    'When Auto QuickBooks invoice is on, the invoices are made in the current format and numbering',
+    'Learner uses SkillsFuture Credit: THREE invoices, the net fee invoice, the SWDA grant invoice and the SkillsFuture Credit invoice',
+    'Learner uses no SkillsFuture Credit, or has none left: TWO invoices, the net fee invoice and the SWDA grant invoice; no SkillsFuture Credit invoice is made',
+    'Net fee invoice (to the learner): course fee, less SSG funding, less SkillsFuture Credit, plus GST; its lines carry the grant ID, the Application ID and the SkillsFuture Claim ID',
+    'The SWDA grant invoice and the SkillsFuture Credit invoice go to SSG, each referring to the net fee invoice number',
     'PDFs to Google Drive, row in Billing History',
   ] },
   { kind: 'decision', system: 'QuickBooks', title: 'Invoices done?', escalate: 'later_step_failed' },
@@ -140,8 +145,10 @@ const FLOW: FlowNode[] = [
     ],
     then: 'No claim ID 3 days after the application was saved',
   } },
-  { kind: 'process', system: 'TMS', title: 'Email the invoices', lines: [
-    '✉ To the learner: the learner invoice (PDF) with the invoice number, enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee. Cc the Finance team (Company Setting → Teams)',
+  { kind: 'process', system: 'TMS', title: 'Email the final invoice', lines: [
+    '✉ To the learner: the final QuickBooks invoice, after the SSG subsidy and SkillsFuture Credit, attached as a PDF',
+    'The email lists the invoice number, enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee left to pay, if any',
+    'Cc: every member of the Finance team (Company Setting → Teams), plus the template\'s own Cc list',
     'Net fee paid on TPGateway: the invoice and the email say "Net fee paid on TPGateway", and no further payment is asked for',
     '✉ To the Finance team: one email with the SWDA grant invoice and the SkillsFuture Credit invoice (PDFs)',
     'Each invoice is emailed once; applications saved before the switch was turned on are never emailed',
@@ -193,14 +200,15 @@ const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) =
   );
 };
 
-const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ trail }) => {
+/** extraTabs: the workflow's API and Database Tables tabs (WorkflowGuidesView), after Email Alerts and Escalation. */
+const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?: { id: string; label: string; panel: React.ReactNode }[] }> = ({ trail, extraTabs = [] }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
   );
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState(!reduceMotion);
-  const [tab, setTab] = useState<'flow' | 'alerts'>('flow');
+  const [tab, setTab] = useState<string>('flow');
   const { recipients, status } = useFlowFacts();
 
   useEffect(() => {
@@ -227,6 +235,11 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
           <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`tab ${tab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setTab('alerts')}>
             ✉ Email Alerts and Escalation ({escalationCount})
           </button>
+          {extraTabs.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'tab-active' : ''}`} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
         </div>
         {tab === 'flow' && (
           <>
@@ -255,6 +268,8 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
         </div>
       </div>
       )}
+
+      {extraTabs.find((t) => t.id === tab)?.panel}
 
       {tab === 'alerts' && (
       <div className="card border-l-4 border-danger p-4">
@@ -360,17 +375,17 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
                   )}
                   {node.kind === 'decision' ? (
                     <div className={`da-flow-diamond ${isActive ? 'da-flow-diamond-active' : ''} ${lit ? 'da-flow-lit' : ''}`}>
-                      <span className="da-flow-diamond-inner"><span className="da-flow-diamond-text text-sm font-bold text-warning">{node.title}</span></span>
+                      <span className="da-flow-diamond-inner"><span className="da-flow-diamond-text text-sm font-bold text-warning">{done && <span className="da-flow-tick mr-0.5 text-success" aria-label="Done">✓</span>}{node.title}</span></span>
                     </div>
                   ) : (
                     <div className={`w-full max-w-md border-2 px-4 py-3 text-left transition-all duration-500 ${
                       node.kind === 'start' || node.kind === 'end' ? 'rounded-full' : node.kind === 'timer' ? 'rounded-2xl border-dashed' : 'rounded-xl'
                     } ${node.kind === 'end' ? 'bg-success-bg' : 'bg-surface'} ${
-                      isActive ? 'da-flow-active border-primary' : lit ? 'border-primary' : 'border-default opacity-80'
+                      isActive ? 'da-flow-active border-primary' : lit ? 'border-success' : 'border-default opacity-80'
                     }`}>
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-on-surface">
-                          {node.kind === 'timer' ? '⏱ ' : node.kind === 'end' ? '✓ ' : ''}{node.title}
+                          {done ? <span className="da-flow-tick mr-1 text-success" aria-label="Done">✓</span> : node.kind === 'timer' ? '⏱ ' : node.kind === 'end' ? '✓ ' : ''}{node.title}
                         </span>
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${SYSTEM_CHIP[node.system]}`}>{node.system}</span>
                       </div>
@@ -448,6 +463,9 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
         .da-flow-diamond-active { transform: scale(1.08); animation: daFlowBlink 1.2s ease-in-out infinite; }
         @keyframes daFlowBlink { 50% { background: rgb(var(--c-primary)); } }
         .da-flow-active { animation: daFlowPulse 1.2s ease-in-out infinite; }
+        /* A finished step gets a green tick that pops in as the flow passes it (as on Class Processes). */
+        .da-flow-tick { display: inline-block; animation: daTickPop 0.45s ease-out both; }
+        @keyframes daTickPop { 0% { transform: scale(0); opacity: 0; } 60% { transform: scale(1.45); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
         .da-flow-diamond.da-flow-active { transform: scale(1.06); }
         .da-flow-dash {
           background-image: repeating-linear-gradient(180deg, rgb(var(--c-primary)) 0 6px, transparent 6px 10px);
@@ -474,7 +492,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode }> = ({ tra
           50% { box-shadow: 0 0 0 0.4rem rgb(var(--c-danger) / 0); }
         }
         @media (prefers-reduced-motion: reduce) {
-          .da-flow-active, .da-flow-diamond-active, .da-flow-dash, .da-flow-packet, .da-flow-escalate, .da-flow-branch-live span:first-child, .da-flow-branch-stem-live { animation: none; }
+          .da-flow-active, .da-flow-tick, .da-flow-diamond-active, .da-flow-dash, .da-flow-packet, .da-flow-escalate, .da-flow-branch-live span:first-child, .da-flow-branch-stem-live { animation: none; }
         }
       `}</style>
     </div>

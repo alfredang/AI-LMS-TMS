@@ -449,8 +449,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_trainer_invitations',
             name: 'Auto Send Trainer Invitations',
-            description: 'Weekly Monday sweep: first EXPIRES any invitation still pending after a week with no response (its links stop working), then, for every upcoming class with no locally-assigned trainer, invites the next approved trainer in the course\'s preference order. Together with the Thursday reminder task this forms the weekly cycle: invite Monday → remind Thursday → expire & move to the next trainer the following Monday. Default schedule is Monday at 10:00 AM SGT.',
-            cron_expression: '0 10 * * 1', // 10:00 AM SGT every Monday
+            description: 'Daily sweep (user rule, 2026-12-17), for new classes and existing classes with no confirmed trainer: first, on Monday, EXPIRES any invitation the trainer has not answered after the Thursday reminder (its links stop working), then, for every upcoming class with a course run ID, a learner, no trainer assigned on the TMS and no invitation pending, invites the next approved trainer in the course\'s preference order. When every approved trainer was invited and none took the class, emails the Training team (To) and the Operations team (Cc) from Company Setting → Teams. A class that gets a learner from a Direct Application or a website order is invited at once, without waiting for this sweep. While this task is off, nothing is invited automatically. Default schedule is daily at 10:00 AM SGT.',
+            cron_expression: '0 10 * * *', // 10:00 AM SGT daily (user rule, 2026-12-17; was Mondays)
             api_endpoint: '/api/external/auto-send-trainer-invitations',
             days_in_advance: 30,
         },
@@ -465,7 +465,7 @@ async function seedDefaults() {
         {
             id: 'auto_remind_trainer_invitations',
             name: 'Remind Pending Trainer Invitations',
-            description: 'Thursday follow-up to the Monday invitation sweep: re-emails every trainer whose invitation is still PENDING (not accepted/declined) for an upcoming class, using the same accept/decline links as the original email. Sends nothing when there are no pending invitations. Default schedule is Thursday at 10:00 AM SGT.',
+            description: 'Thursday reminder (user rule, 2026-12-17): re-emails every trainer whose invitation is still PENDING (not accepted or declined) for an upcoming class with no trainer, with the same accept/decline links, plus a WhatsApp nudge. An invitation sent today waits for next Thursday. With no answer by Monday, the daily invitation sweep expires it and invites the next approved trainer. Sends nothing when there are no pending invitations. Default schedule is Thursday at 10:00 AM SGT.',
             cron_expression: '0 10 * * 4', // 10:00 AM SGT every Thursday
             api_endpoint: '/api/external/auto-remind-trainer-invitations',
         },

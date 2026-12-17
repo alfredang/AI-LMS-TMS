@@ -4,16 +4,18 @@
  * settings, and emails that copy a team read its members from there. Who is in a team is data,
  * never code; which emails copy which team is this file. Pure (no database). Store: ./staffTeams.ts.
  */
-export type StaffTeamId = 'finance' | 'operations';
+export type StaffTeamId = 'finance' | 'operations' | 'training';
 
 export const STAFF_TEAMS: { id: StaffTeamId; label: string; hint: string }[] = [
   { id: 'finance', label: 'Finance team', hint: 'Invoices, payments, grants and claims' },
   { id: 'operations', label: 'Operations team', hint: 'Classes, enrolment and escalations' },
+  // User rule, 2026-12-17: the Training team hears when no trainer could be found for a class.
+  { id: 'training', label: 'Training team', hint: 'Trainers for classes: no trainer after every approved trainer was invited' },
 ];
 
-export const STAFF_TEAM_LABEL: Record<StaffTeamId, string> = { finance: 'Finance team', operations: 'Operations team' };
+export const STAFF_TEAM_LABEL: Record<StaffTeamId, string> = { finance: 'Finance team', operations: 'Operations team', training: 'Training team' };
 
-export const isStaffTeamId = (v: unknown): v is StaffTeamId => v === 'finance' || v === 'operations';
+export const isStaffTeamId = (v: unknown): v is StaffTeamId => v === 'finance' || v === 'operations' || v === 'training';
 
 export interface StaffTeamMember { name: string; email: string }
 
@@ -46,6 +48,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   da_invoice_learner: ['finance'],
   // The company's net-fee invoice after an Enhanced SFEC claim is copied to Finance (user rule, 2026-12-17).
   ca_sfec_invoice_company: ['finance'],
+  // A self-sponsored website order learner's invoice is copied to Finance, as a Direct Application's (user request, 2026-12-17).
+  order_invoice_learner: ['finance'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */
@@ -54,6 +58,8 @@ export const EMAIL_TEAM_TO_FALLBACK: Record<string, StaffTeamId> = {
   da_invoice_finance: 'finance',
   // The Enhanced SFEC invoice goes to the Finance team (user rule, 2026-12-17).
   ca_sfec_invoice_finance: 'finance',
+  // A website order learner's grant and SkillsFuture Credit invoices go to the Finance team (user request, 2026-12-17).
+  order_invoice_finance: 'finance',
 };
 
 /**
@@ -72,28 +78,35 @@ export function ccWithTeams(
 }
 
 /**
- * The submitted enrolment form (template staff_form_data), by who pays. A company form goes to
- * the Finance team and the Operations team as well as the template's own lists (user rule,
- * 2026-12-16); a learner's own form keeps the template's lists.
+ * Every submitted form (user rule, 2026-12-17: "all the SWDA form information must be sent to the
+ * finance team and cc to the operation team"; the same for the IBF form and the Request for
+ * Postponement / Withdrawal / Refund form): To the Finance team, Cc the Operations team.
+ * The template's own To and Cc lists are added to them, so nobody set there is dropped.
  */
-export const FORM_DATA_TEAMS: Record<'Self-sponsored' | 'Company-sponsored', StaffTeamId[]> = {
-  'Self-sponsored': [],
-  'Company-sponsored': ['finance', 'operations'],
+export const FORM_DATA_TEAM_TO: StaffTeamId[] = ['finance'];
+export const FORM_DATA_TEAM_CC: StaffTeamId[] = ['operations'];
+
+/** Kept for callers that name the sponsorship: both kinds of form now reach the same teams. */
+export const FORM_DATA_TEAMS: Record<'Self-sponsored' | 'Company-sponsored', { to: StaffTeamId[]; cc: StaffTeamId[] }> = {
+  'Self-sponsored': { to: FORM_DATA_TEAM_TO, cc: FORM_DATA_TEAM_CC },
+  'Company-sponsored': { to: FORM_DATA_TEAM_TO, cc: FORM_DATA_TEAM_CC },
 };
 
 /**
- * To and Cc of the submitted-form email: the template's To and Cc, then the teams as Cc.
- * While the template has no To address, the teams are the To list, so the form still arrives.
+ * To and Cc of a submitted-form email, and of the order's enrolment result (user rule, 2026-12-17:
+ * "Send the enrollment result to the Finance team and cc to Operation team"): To = the Finance team,
+ * then the template's To; Cc = the template's Cc, then the Operations team. Each address once;
+ * nobody in To is copied again.
  */
 export function formDataRecipients(
   sponsorship: 'Self-sponsored' | 'Company-sponsored', templateTo: string[], templateCc: string[],
   teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
 ): { to: string[]; cc: string[] } {
   const clean = (list: string[]) => list.map((a) => a.trim().toLowerCase()).filter((a, i, all) => a && all.indexOf(a) === i);
-  const team = clean(FORM_DATA_TEAMS[sponsorship].flatMap((t) => (teams[t] || []).map((m) => m.email)));
-  const own = clean(templateTo);
-  const to = own.length ? own : team;
-  return { to, cc: clean([...templateCc, ...team]).filter((a) => !to.includes(a)) };
+  const members = (ids: StaffTeamId[]) => ids.flatMap((t) => (teams[t] || []).map((m) => m.email));
+  const rule = FORM_DATA_TEAMS[sponsorship] || FORM_DATA_TEAMS['Self-sponsored'];
+  const to = clean([...members(rule.to), ...templateTo]);
+  return { to, cc: clean([...templateCc, ...members(rule.cc)]).filter((a) => !to.includes(a)) };
 }
 
 /**
@@ -112,5 +125,40 @@ export function recipientsWithEscalationTeams(
   for (const kind of kinds) for (const team of ESCALATION_TEAM_CC[kind] || []) {
     for (const m of teams[team] || []) { const e = m.email.trim().toLowerCase(); if (e && !out.includes(e)) out.push(e); }
   }
+  return out;
+}
+
+/**
+ * No trainer for a class after every approved trainer was invited (user rule, 2026-12-17):
+ * To the Training team, Cc the Operations team. The addresses saved as "exhausted-alert
+ * recipients" on the training provider stay in the To list beside the team.
+ */
+export const TRAINER_EXHAUSTED_TEAMS: { to: StaffTeamId[]; cc: StaffTeamId[] } = { to: ['training'], cc: ['operations'] };
+
+export function trainerExhaustedRecipients(
+  configured: string[], teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
+): { to: string[]; cc: string[] } {
+  const clean = (list: string[]) => list.map((a) => a.trim().toLowerCase()).filter((a, i, all) => a && all.indexOf(a) === i);
+  const members = (ids: StaffTeamId[]) => ids.flatMap((t) => (teams[t] || []).map((m) => m.email));
+  const to = clean([...members(TRAINER_EXHAUSTED_TEAMS.to), ...configured]);
+  return { to, cc: clean(members(TRAINER_EXHAUSTED_TEAMS.cc)).filter((a) => !to.includes(a)) };
+}
+
+/**
+ * A website order that stops at Needs attention, a failed TPGateway enrolment among them, is an
+ * escalation for the Operations team (user rule, 2026-12-17): the Operations team is always on the
+ * Needs Attention Alert. The template's To and Cc (or, while its To is empty, the Scheduler
+ * Escalation Recipients) stay first, so their first address remains the To; a team member not
+ * already there is added. With no other recipient, the first Operations member is the To.
+ */
+export const ORDER_REVIEW_TEAMS: StaffTeamId[] = ['operations'];
+
+export function orderReviewRecipients(
+  base: string[], teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
+): string[] {
+  const out: string[] = [];
+  const add = (a: string) => { const e = a.trim().toLowerCase(); if (e && !out.includes(e)) out.push(e); };
+  base.forEach(add);
+  for (const team of ORDER_REVIEW_TEAMS) (teams[team] || []).forEach((m) => add(m.email));
   return out;
 }

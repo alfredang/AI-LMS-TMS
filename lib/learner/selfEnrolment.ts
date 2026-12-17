@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import pool from '../db';
+import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
 import { emailService } from '../services/emailService';
 import {
   DEFAULT_WELCOME_SIGNIN_SUBJECT, DEFAULT_WELCOME_SIGNIN_BODY, fillWelcomeSigninTemplate, passwordSectionHtml,
@@ -157,6 +158,9 @@ export async function enrolLearner(
     await client.query(`UPDATE app_user SET courses_updated_at = NOW() WHERE id = $1`, [userId]);
 
     await client.query('COMMIT');
+    // The class has a learner now: its Google event and Meet (one event, one Meet for every day) and
+    // the Virtual Class Link, as for a Direct Application (user rule, 2026-12-17). Never blocks.
+    triggerClassCalendarSync(run.id);
     return { outcome: 'enrolled', accountAction, userId, tempPassword };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

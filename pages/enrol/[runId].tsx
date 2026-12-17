@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { NATIONALITY_OPTIONS } from '../../lib/learner/nationality';
+import { validateEnrolmentDetails } from '../../lib/learner/enrolmentDetailRules';
 
 // PUBLIC page behind the class's SWDA Enrolment QR code (class page → SWDA Enrolment).
 // One page, in the same format as the class check-in page (white, ai-mms style): the learner fills
@@ -21,6 +22,10 @@ interface FormState {
   email: string;
   contactNumber: string;
   sponsorshipType: Sponsorship;
+  /** Self-sponsored: will the learner use SkillsFuture Credit (user rule, 2026-12-17). */
+  usesSfc: '' | 'yes' | 'no';
+  sfcAmount: string;
+  sfcBalanceChecked: boolean;
   employerName: string;
   employerUen: string;
   employerContactName: string;
@@ -41,6 +46,7 @@ interface CourseInfo { title: string; code: string | null; courseRunId: string; 
 
 const EMPTY: FormState = {
   traineeName: '', nric: '', dateOfBirth: '', nationality: '', email: '', contactNumber: '', sponsorshipType: 'Individual',
+  usesSfc: '', sfcAmount: '', sfcBalanceChecked: false,
   employerName: '', employerUen: '', employerContactName: '', employerContactEmail: '', employerContactNumber: '',
 };
 
@@ -52,6 +58,11 @@ const inputCls = (err?: string) =>
 const roCls = 'w-full min-h-[2.875rem] px-3 py-2.5 rounded-lg border border-slate-300 text-base bg-slate-100 text-slate-700 break-words';
 const labelCls = 'block text-sm font-semibold text-gray-900 mb-1.5';
 const hintCls = 'text-xs text-gray-600'; // design-tokens-allow (this public form is always white)
+const choiceOnCls = 'border-blue-600 bg-blue-50 text-blue-800'; // design-tokens-allow (always-white form)
+const choiceOffCls = 'border-slate-400 text-gray-800'; // design-tokens-allow (always-white form)
+const sfcBoxCls = 'space-y-3 p-4 rounded-lg bg-slate-50 border border-slate-200'; // design-tokens-allow (always-white form)
+const linkCls = 'text-blue-700 underline'; // design-tokens-allow (always-white form)
+const errCls = 'text-xs text-red-600 mt-1'; // design-tokens-allow (always-white form)
 
 const Field: React.FC<{ id: string; label: string; error?: string; children: React.ReactNode }> = ({ id, label, error, children }) => (
   <div>
@@ -122,7 +133,7 @@ export default function EnrolmentRequestPage() {
     setForm(f => ({ ...f, [k]: value }));
     if (fieldErrors[k]) setFieldErrors(fe => { const n = { ...fe }; delete n[k]; return n; });
   };
-  const inp = (k: keyof FormState) => ({
+  const inp = (k: Exclude<keyof FormState, 'sfcBalanceChecked'>) => ({
     id: `enr-${k}`,
     className: inputCls(fieldErrors[k]),
     value: form[k],
@@ -133,6 +144,15 @@ export default function EnrolmentRequestPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Every entry is checked here first, with the same rules the server applies (user rule, 2026-12-17).
+    const check = validateEnrolmentDetails(form);
+    if (!check.ok) {
+      setFieldErrors(check.errors);
+      setError('Please correct the fields marked in red.');
+      const first = Object.keys(check.errors)[0];
+      if (first) document.getElementById(`enr-${first}`)?.focus();
+      return;
+    }
     setBusy(true); setError(null); setFieldErrors({});
     try {
       const res = await fetch('/api/public/enrolment-request', {
@@ -300,6 +320,42 @@ export default function EnrolmentRequestPage() {
             ))}
           </div>
         </fieldset>
+
+        {!employer && (
+          <fieldset className={sfcBoxCls}>
+            <legend className={labelCls}>Will you use SkillsFuture Credit to pay part of the fee?</legend>
+            <div className="grid grid-cols-2 gap-3">
+              {([['yes', 'Yes'], ['no', 'No']] as const).map(([value, label]) => (
+                <label key={value} className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${form.usesSfc === value ? choiceOnCls : choiceOffCls}`}>
+                  <input type="radio" name="usesSfc" value={value} checked={form.usesSfc === value}
+                    onChange={() => { setForm(f => ({ ...f, usesSfc: value })); setFieldErrors(fe => { const n = { ...fe }; delete n.usesSfc; return n; }); }} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            {fieldErrors.usesSfc && <p className={errCls}>{fieldErrors.usesSfc}</p>}
+            {form.usesSfc === 'yes' && (
+              <>
+                <Field id="enr-sfcAmount" label="SkillsFuture Credit amount to claim (S$)" error={fieldErrors.sfcAmount}>
+                  <input {...inp('sfcAmount')} inputMode="decimal" placeholder="500.00" maxLength={10} />
+                </Field>
+                <label className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" className="mt-1" checked={form.sfcBalanceChecked}
+                    onChange={(e) => { const v = e.target.checked; setForm(f => ({ ...f, sfcBalanceChecked: v })); setFieldErrors(fe => { const n = { ...fe }; delete n.sfcBalanceChecked; return n; }); }} />
+                  <span>
+                    I have checked my SkillsFuture Credit balance on{' '}
+                    <a className={linkCls} href="https://www.myskillsfuture.gov.sg/content/portal/en/individual/skillsfuture-credit.html" target="_blank" rel="noopener noreferrer">MySkillsFuture</a>{' '}
+                    and it covers this amount.
+                  </span>
+                </label>
+                {fieldErrors.sfcBalanceChecked && <p className={errCls}>{fieldErrors.sfcBalanceChecked}</p>}
+                <p className={hintCls}>
+                  Claim it on MySkillsFuture with Singpass from 60 days before the class and no later than the class start date. Do not pay the amount you will claim.
+                </p>
+              </>
+            )}
+          </fieldset>
+        )}
 
         {employer && (
           <div className="space-y-4 p-4 rounded-lg bg-slate-50 border border-slate-200">

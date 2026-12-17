@@ -23,6 +23,8 @@ import { invitationAccess } from './mmsSync/accessContext';
 import { normalOperationsEnabled } from './mmsSync/operationPolicy';
 import { accessInstruction } from './mmsSync/accessPolicy';
 import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
+import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
+import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
 import {
   buildInvitationReplacements,
   createInvitationToken,
@@ -611,9 +613,13 @@ export async function sendExhaustedListAlert(
     const tp = tpIn || (await loadTrainingProviderEmailConfig());
     if (!tp) return { status: 'skipped_no_oauth', message: 'Gmail OAuth not configured' };
 
-    const recipients = parseCcList(tp.trainer_exhausted_alert_recipients);
+    // To the Training team (plus any saved exhausted-alert recipients), Cc the Operations team
+    // (user rule, 2026-12-17; lib/staffTeams/staffTeamRule.ts).
+    const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
+    const lists = trainerExhaustedRecipients(parseCcList(tp.trainer_exhausted_alert_recipients), teams);
+    const recipients = lists.to;
     if (recipients.length === 0) {
-      return { status: 'skipped_no_recipients', message: 'No exhausted-alert recipients configured' };
+      return { status: 'skipped_no_recipients', message: 'No Training team member (Company Setting → Teams) and no exhausted-alert recipients configured' };
     }
 
     // Load run + course + assignment + invitation tallies in one go.
@@ -624,7 +630,7 @@ export async function sendExhaustedListAlert(
               (SELECT COUNT(*) FROM course_run_trainer crt WHERE crt.course_run_id = cr.id) AS local_cnt,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id) AS inv_total,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('pending','accepted')) AS inv_open,
-              (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('declined','blocked')) AS inv_declined
+              (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('declined','blocked','expired')) AS inv_declined
          FROM course_run cr JOIN course c ON c.id = cr.course_id
         WHERE cr.id = $1 LIMIT 1`,
       [courseRunUuid]
@@ -637,13 +643,13 @@ export async function sendExhaustedListAlert(
       return { status: 'skipped_already_alerted' };
     }
 
-    // True exhaustion: no trainer assigned, at least one invitation sent, and
-    // none of them are still pending/accepted (i.e. all declined/blocked).
+    // True exhaustion: no trainer assigned, at least one invitation sent, and none of them still
+    // pending or accepted: every approved trainer declined, was blocked, or let the invitation
+    // expire unanswered (user rule, 2026-12-17: "no trainer is assigned after all the trainers invited").
     const exhausted =
       Number(run.local_cnt) === 0 &&
       Number(run.inv_total) > 0 &&
-      Number(run.inv_open) === 0 &&
-      Number(run.inv_declined) > 0;
+      Number(run.inv_open) === 0;
     if (!exhausted) return { status: 'skipped_not_exhausted' };
 
     const fmt = (v: any) => formatDateLabel(v);
@@ -651,14 +657,14 @@ export async function sendExhaustedListAlert(
     const declinedList = splitTrainerList(run.trainers_list).map((n) => `&bull; ${n}`).join('<br/>');
     const htmlBody = `
 <div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.6;">
-  <p><strong>Action needed:</strong> every approved trainer for this course run has declined the invitation, and no trainer is assigned. The automatic cascade has no one left to invite.</p>
+  <p><strong>Action needed:</strong> every approved trainer for this course run was invited and none took the class (declined, or no answer within a week), so no trainer is assigned. The automatic invitations have no one left to invite.</p>
   <table style="border-collapse:collapse;margin:12px 0;">
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course</td><td style="padding:2px 0;"><strong>${run.course_title}</strong></td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course code</td><td style="padding:2px 0;">${run.course_code || 'N/A'}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course run ID</td><td style="padding:2px 0;">${run.course_run_id || 'N/A'}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Dates</td><td style="padding:2px 0;">${fmt(run.start_date)} &rarr; ${fmt(run.end_date)}</td></tr>
   </table>
-  <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers (all invited / declined):</p>
+  <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers (all invited):</p>
   <p style="margin:0 0 12px;">${declinedList || '<em>none configured</em>'}</p>
   <p><strong>Next step:</strong> add or reorder approved trainers for this course, assign a trainer manually, or reschedule/cancel the run.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:12px;margin-top:20px;">
@@ -667,15 +673,15 @@ export async function sendExhaustedListAlert(
 </div>`;
 
     try {
-      // Reuse the same Gmail sender; recipients go in the To line.
-      await sendGmail(tp, recipients[0], subject, htmlBody, recipients.slice(1));
+      // To: the Training team; Cc: the Operations team.
+      await sendGmail(tp, recipients.join(', '), subject, htmlBody, lists.cc);
     } catch (err) {
       return { status: 'error', message: err instanceof Error ? err.message : 'Gmail send failed', recipients };
     }
 
     await pool.query(`UPDATE course_run SET exhausted_alert_sent_at = NOW() WHERE id = $1`, [courseRunUuid]);
     console.log(`🚨 [exhausted-alert] sent for course_run=${courseRunUuid} (${run.course_run_id}) to ${recipients.join(', ')}`);
-    return { status: 'sent', recipients };
+    return { status: 'sent', recipients: [...recipients, ...lists.cc] };
   } catch (err) {
     console.error('❌ [exhausted-alert] failed:', err);
     return { status: 'error', message: err instanceof Error ? err.message : String(err) };

@@ -43,7 +43,8 @@ import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../
  * GET /api/external/mms-order → the last 50 orders and their state (no personal details
  * beyond the buyer's name and email).
  * GET /api/external/mms-order?orderItemIds=123,124 → the storefront's receipt check: which of
- * these order items the TMS holds, with their state (no personal details).
+ * these order items the TMS holds, with their state and `tracker`, the order's steps for the
+ * storefront's admin order page (lib/orderIntake/orderTrackerRule.ts; no personal details).
  */
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {

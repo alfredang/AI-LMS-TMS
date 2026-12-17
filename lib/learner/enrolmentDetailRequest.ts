@@ -1,6 +1,13 @@
 import pool from '../db';
 import { enrolLearner } from './selfEnrolment';
-import { NATIONALITY_OPTIONS } from './nationality';
+import {
+  cleanEmployerDetails, employerDetailErrors, missingEmployerDetails, NRIC_PATTERN, SFC_MAX_CLAIM, validateEnrolmentDetails,
+  type EmployerDetails, type EnrolmentDetailsInput, type SponsorshipChoice,
+} from './enrolmentDetailRules';
+export {
+  cleanEmployerDetails, employerDetailErrors, missingEmployerDetails, NRIC_PATTERN, SFC_MAX_CLAIM, validateEnrolmentDetails,
+  type EmployerDetails, type EnrolmentDetailsInput, type SponsorshipChoice,
+};
 
 // Enrolment-details requests: a learner with no SSG/TPGateway enrolment for a class scans the
 // class's enrolment QR code (shown by the trainer on the E-Attendance page) and submits their
@@ -11,23 +18,7 @@ import { NATIONALITY_OPTIONS } from './nationality';
 // (account + local enrolment, linked to the request) so they can sign in with an email code.
 // Twin of database/migrations/add_enrolment_detail_request.sql.
 
-export type SponsorshipChoice = 'Individual' | 'Employer';
 export type RequestStatus = 'submitted' | 'enrolled' | 'failed' | 'dismissed';
-
-export interface EnrolmentDetailsInput {
-  traineeName: string;
-  nric: string;
-  contactNumber: string;
-  email: string;
-  dateOfBirth: string; // YYYY-MM-DD
-  nationality: string;
-  sponsorshipType: SponsorshipChoice;
-  employerName?: string;
-  employerUen?: string;
-  employerContactName?: string;
-  employerContactEmail?: string;
-  employerContactNumber?: string;
-}
 
 let ensured: Promise<void> | null = null;
 export function ensureEnrolmentDetailRequestTable(): Promise<void> {
@@ -60,107 +51,12 @@ export function ensureEnrolmentDetailRequestTable(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS enrolment_detail_request_run_idx ON enrolment_detail_request (course_run_uuid, status);
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS nationality TEXT;
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS uses_sfc BOOLEAN;
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_amount NUMERIC(10,2);
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_balance_checked BOOLEAN;
     `).then(() => undefined).catch((err) => { ensured = null; throw err; });
   }
   return ensured;
-}
-
-const NRIC_RE = /^[STFGM]\d{7}[A-Z]$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const UEN_RE = /^[0-9A-Z]{9,10}$/;
-
-const clean = (v: unknown) => String(v ?? '').trim();
-const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
-
-/** Normalise + validate a submission. Returns the cleaned input or a list of field errors. */
-export function validateEnrolmentDetails(body: any): { ok: true; data: EnrolmentDetailsInput } | { ok: false; errors: Record<string, string> } {
-  const errors: Record<string, string> = {};
-  const data: EnrolmentDetailsInput = {
-    traineeName: clean(body?.traineeName).replace(/\s+/g, ' '),
-    nric: clean(body?.nric).toUpperCase(),
-    contactNumber: digits(body?.contactNumber),
-    email: clean(body?.email).toLowerCase(),
-    dateOfBirth: clean(body?.dateOfBirth),
-    nationality: clean(body?.nationality).replace(/\s+/g, ' ').slice(0, 60),
-    sponsorshipType: clean(body?.sponsorshipType) === 'Employer' ? 'Employer' : 'Individual',
-  };
-
-  if (data.traineeName.length < 2) errors.traineeName = 'Enter your full name as in your NRIC/FIN.';
-  if (!NRIC_RE.test(data.nric)) errors.nric = 'Enter a valid NRIC/FIN, e.g. S1234567A.';
-  // Local numbers are 8 digits; allow a +65 prefix to be typed.
-  if (data.contactNumber.length === 10 && data.contactNumber.startsWith('65')) data.contactNumber = data.contactNumber.slice(2);
-  if (!/^[3689]\d{7}$/.test(data.contactNumber)) errors.contactNumber = 'Enter an 8-digit Singapore number.';
-  if (!EMAIL_RE.test(data.email)) errors.email = 'Enter a valid email address.';
-  if (!(NATIONALITY_OPTIONS as readonly string[]).includes(data.nationality)) {
-    errors.nationality = 'Select Singapore Citizen, Singapore PR or Foreigner.';
-  }
-
-  const dob = /^\d{4}-\d{2}-\d{2}$/.test(data.dateOfBirth) ? new Date(`${data.dateOfBirth}T00:00:00Z`) : null;
-  if (!dob || isNaN(dob.getTime())) {
-    errors.dateOfBirth = 'Enter your date of birth.';
-  } else {
-    const age = (Date.now() - dob.getTime()) / (365.25 * 24 * 3600 * 1000);
-    if (age < 13 || age > 100) errors.dateOfBirth = 'Check your date of birth.';
-  }
-
-  if (data.sponsorshipType === 'Employer') {
-    Object.assign(data, cleanEmployerDetails(body));
-    // Only the company name is required: learners often do not know the UEN or the HR contact.
-    // Staff add what is missing (Enrolment Requests → Edit company) before enrolling on TPGateway.
-    Object.assign(errors, employerDetailErrors(data, { requireAll: false }));
-  }
-
-  return Object.keys(errors).length ? { ok: false, errors } : { ok: true, data };
-}
-
-export const NRIC_PATTERN = NRIC_RE;
-
-export interface EmployerDetails {
-  employerName?: string | null;
-  employerUen?: string | null;
-  employerContactName?: string | null;
-  employerContactEmail?: string | null;
-  employerContactNumber?: string | null;
-}
-
-/**
- * Field errors for the company details of a company-sponsored request. A value that is filled in
- * must be valid; with `requireAll` (what TPGateway needs) a blank UEN or contact detail is an error too.
- */
-export function employerDetailErrors(d: EmployerDetails, { requireAll }: { requireAll: boolean }): Record<string, string> {
-  const errors: Record<string, string> = {};
-  const name = clean(d.employerName), uen = clean(d.employerUen), contact = clean(d.employerContactName);
-  const email = clean(d.employerContactEmail), phone = clean(d.employerContactNumber);
-  if (name.length < 2) errors.employerName = 'Enter the company name.';
-  if (uen ? !UEN_RE.test(uen) : requireAll) errors.employerUen = 'Enter the company UEN, e.g. 201200696W.';
-  if (contact ? contact.length < 2 : requireAll) errors.employerContactName = 'Enter the company contact person (e.g. HR).';
-  if (email ? !EMAIL_RE.test(email) : requireAll) errors.employerContactEmail = 'Enter a valid email address.';
-  if (phone ? !/^[3689]\d{7}$/.test(phone) : requireAll) errors.employerContactNumber = 'Enter an 8-digit Singapore number.';
-  return errors;
-}
-
-/** Normalise company details typed by a learner or by staff (blank stays blank). */
-export function cleanEmployerDetails(body: any): Required<{ [K in keyof EmployerDetails]: string }> {
-  let phone = digits(body?.employerContactNumber);
-  if (phone.length === 10 && phone.startsWith('65')) phone = phone.slice(2);
-  return {
-    employerName: clean(body?.employerName).replace(/\s+/g, ' ').slice(0, 200),
-    employerUen: clean(body?.employerUen).toUpperCase(),
-    employerContactName: clean(body?.employerContactName).replace(/\s+/g, ' ').slice(0, 200),
-    employerContactEmail: clean(body?.employerContactEmail).toLowerCase(),
-    employerContactNumber: phone,
-  };
-}
-
-/** The company details TPGateway needs that a company-sponsored request does not have yet. */
-export function missingEmployerDetails(row: any): string[] {
-  if (row?.sponsorship_type !== 'Employer') return [];
-  const missing: string[] = [];
-  if (!clean(row.employer_uen)) missing.push('company UEN');
-  if (!clean(row.employer_contact_name)) missing.push('contact person');
-  if (!clean(row.employer_contact_email)) missing.push('contact email');
-  if (!clean(row.employer_contact_number)) missing.push('contact number');
-  return missing;
 }
 
 export interface EnrolmentRunContext {
@@ -421,7 +317,8 @@ export async function resolveLocalEnrolment(
 /** Column list for request reads — DOB as text so it never shifts through a JS Date. */
 export const REQUEST_COLUMNS = `id, enrollment_uuid, user_id, course_run_uuid, trainee_name, nric, contact_number, email,
   date_of_birth::text AS date_of_birth, nationality, sponsorship_type, employer_name, employer_uen, employer_contact_name,
-  employer_contact_email, employer_contact_number, status, enrolment_ref, last_error, submitted_at, updated_at, processed_at`;
+  employer_contact_email, employer_contact_number, status, enrolment_ref, last_error, submitted_at, updated_at, processed_at,
+  uses_sfc, sfc_amount::float8 AS sfc_amount, sfc_balance_checked`;
 
 /** API shape of one request row (camelCase). */
 export function mapRequestRow(row: any) {

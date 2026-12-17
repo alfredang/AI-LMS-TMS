@@ -321,7 +321,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                     onClick={(e) => {
                         e.preventDefault();
                         setAdminPage(AdminPage.WorkflowGuides);
-                        onSelectWorkflow?.('company-application');
+                        onSelectWorkflow?.('storefront-order-company');
                         if (onNavigate) onNavigate();
                     }}
                     className="flex items-center gap-2 rounded-md pl-8 py-2 text-sm font-medium text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors"
@@ -419,7 +419,8 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                     {[
                         { id: 'direct-application', label: 'Direct Application', icon: '📋' },
                         { id: 'storefront-order', label: 'Website Course Registration', icon: '🛒' },
-                        { id: 'company-application', label: 'Company Application', icon: '🏢' },
+                        { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow', icon: '👤' },
+                        { id: 'storefront-order-company', label: 'Website Registration - Company Subflow', icon: '🏢' },
                         { id: 'class-processes', label: 'Class Processes', icon: '📅' },
                         { id: 'support-ticketing', label: 'Support Ticketing', icon: '🎫' },
                         { id: 'ssg-process-steps', label: 'SSG Process Steps', icon: '🏛️' },
@@ -433,7 +434,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                 <SubSection title="Training" isOpen={openSections.wfTraining} onToggle={() => toggleSection('wfTraining')} onSelect={() => openSop('training')}>
                     {[
                         { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
-                        { id: 'trainer-invitation', label: 'Trainer Invitation', icon: '📨' },
+                        { id: 'trainer-invitation', label: 'Trainer Assignment Subflow', icon: '📨' },
                         { id: 'certificate', label: 'Certificate', icon: '🎓' },
                     ].map(item => (
                         <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">

@@ -1,0 +1,34 @@
+import type { NextApiRequest, NextApiResponse } from 'next';
+import QRCode from 'qrcode';
+import pool from '../../../lib/db';
+import { orderFormLink, type OrderFormKind } from '../../../lib/orderIntake/orderIntakeRule';
+import { siteUrl } from '../../../lib/orderIntake/orderIntakeEmail';
+
+/**
+ * PUBLIC: the QR picture in the Personal and Company SWDA form emails of a website order
+ * (Option 1 of the email; the website link is Option 2, user rule 2026-12-17).
+ *
+ * GET ?t=<order token>&k=personal|company → a PNG of the QR code that opens the order's form.
+ *
+ * Draws a code only for a token the TMS itself issued (order_intake.token, order not cancelled), so it
+ * is not an open QR generator, and returns nothing about the buyer or the order.
+ */
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== 'GET') return res.status(405).end();
+  try {
+    const token = String(req.query.t || '').trim();
+    const kind: OrderFormKind = req.query.k === 'company' ? 'company' : 'personal';
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(token)) return res.status(404).end();
+    const row = (await pool.query<{ course_run_uuid: string | null }>(
+      `SELECT course_run_uuid::text AS course_run_uuid FROM order_intake WHERE token = $1 AND cancelled_at IS NULL LIMIT 1`, [token])).rows[0];
+    const link = row ? orderFormLink(siteUrl(), token, kind, row.course_run_uuid) : null;
+    if (!link) return res.status(404).end();
+    const png = await QRCode.toBuffer(link, { type: 'png', width: 400, margin: 2, errorCorrectionLevel: 'M' });
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.status(200).send(png);
+  } catch (err: any) {
+    console.error('[order-form-qr] failed:', err?.message);
+    return res.status(500).end();
+  }
+}

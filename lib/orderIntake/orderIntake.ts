@@ -5,15 +5,20 @@ import { withOrderIntakeLock } from './orderIntakeLock';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
 import { alertOrdersInReview } from './orderReviewAlert';
-import { sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
+import { sendEnrolmentResultEmail, sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import {
-  formKindFor, htmlFactTable, normaliseIncomingOrder, orderHandledHere, OPEN_ORDER_STATES, STOREFRONT_ORDER_SOURCE,
+  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, personalLearnerOutcome,
+  type EnrolmentResultDecision, type OrderLearnerResult,
+} from './orderEnrolmentResultRule';
+import {
+  formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormQrUrl, orderHandledHere, OPEN_ORDER_STATES, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
+import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
 import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncExistingCalendarCourseInfo } from '../calendar/ensureClassCalendarEvent';
 import { loadBasicLmsClass } from '../calendar/basicCalendarRuntime';
 import { pendingFundedCalendar } from '../calendar/mmsCalendarResolution';
@@ -21,6 +26,8 @@ import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
 import { withDaLock } from '../daAutomationLock';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
+import { orderTracker, type OrderTracker } from './orderTrackerRule';
+import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
 
 /**
  * Storefront order → class → SWDA enrolment: the service (rule: ./orderIntakeRule.ts).
@@ -55,6 +62,7 @@ export interface IntakeRow {
   course_run_uuid: string | null;
   calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
   historical_calendar_only: boolean;
+  enrolment_result_key: string | null;
   token: string;
   state: OrderIntakeState;
   last_error: string | null;
@@ -71,7 +79,7 @@ export interface IntakeRow {
 
 export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
   start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
-  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, historical_calendar_only, token, state, last_error, run_request, form_kind,
+  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, historical_calendar_only, enrolment_result_key, token, state, last_error, run_request, form_kind,
   form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
 
 export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
@@ -254,6 +262,8 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
         const joined = await enrolLearner({ fullName: row.buyer_name || email, email, run, source: STOREFRONT_ORDER_SOURCE });
         adminReady = joined.outcome === 'enrolled' || joined.outcome === 'already_enrolled';
         report.steps.push(`Learner on the class: ${joined.outcome}`);
+        // The class now has a learner: invite its next approved trainer when it has none (user rule, 2026-12-17).
+        if (adminReady) inviteTrainerForClassSoon(runUuid, `website order ${row.order_number || row.id}`);
         if (!adminReady) throw new Error('The learner needs staff review before joining this class');
       }
       await fetchAndSyncRunSessions(runUuid).catch(() => undefined);
@@ -311,6 +321,15 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!dryRun) await setState(row!.id, state, error, extra);
     return report;
   };
+  // A QuickBooks invoice step that cannot go on: Needs attention, and staff are told now.
+  const stopForBilling = async (reason: string, extra: Record<string, unknown>) => {
+    await stop('review', reason, extra);
+    if (!dryRun) {
+      const alert = await alertOrdersInReview({ dryRun: false }).catch(() => null);
+      if (alert) report.steps.push(`Needs attention alert: ${alert.email}`);
+    }
+    return report;
+  };
 
   if (!orderHandledHere(row.course_code)) return stop('skipped', null);
   if (row.cancelled_at || ['cancelled', 'skipped'].includes(row.state)) return report;
@@ -337,7 +356,13 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
   }
   await syncOrderCalendar(row, report, dryRun);
-  if (calendarOnly || row.state === 'enrolled') return report;
+  if (calendarOnly) return report;
+  if (row.state === 'enrolled') {
+    // Everyone is enrolled: only the QuickBooks invoices and their emails may still be owed.
+    const billingReason = await billEnrolledLearners(row, settings, dryRun, report);
+    if (billingReason) return stopForBilling(billingReason, {});
+    return report;
+  }
   const ctx = await emailContext(row);
   if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
 
@@ -357,7 +382,7 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
       ? `${base}/company-enrol/${row.token}` : `${base}/enrol/${ctx.runUuid}?order=${encodeURIComponent(row.token)}`;
     const name = formKind === 'company' ? (row.company?.contactName || row.buyer_name || '') : (row.buyer_name || '');
     const mail = await sendFormRequestEmail(formKind === 'company' ? 'company_form_request' : 'swda_form_request',
-      ctx, { name, email: row.buyer_email }, link, { dryRun });
+      ctx, { name, email: row.buyer_email }, link, { dryRun }, orderFormQrUrl(base, row.token, formKind === 'company' ? 'company' : 'personal'));
     report.steps.push(`${formKind === 'company' ? 'Company' : 'SWDA'} form email ${mail.status} → ${mail.to.join(', ')}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
     if (mail.status === 'failed') return stop('review', `The form email could not be sent: ${mail.detail}`);
     if (dryRun) return report;
@@ -366,15 +391,13 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
 
   // 4. After the form: is everyone enrolled?
   if (row.form_kind === 'company') {
-    const apps = (await pool.query<{ total: number; enrolled: number; failed: number }>(
-      `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE NULLIF(TRIM(enrolment_id), '') IS NOT NULL)::int AS enrolled,
-              COUNT(*) FILTER (WHERE auto_enrol_status = 'failed')::int AS failed
-         FROM public.company_application WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL`, [row.id],
-    )).rows[0];
-    if (!apps.total) { report.steps.push('Waiting for the company form'); return report; }
-    report.steps.push(`${apps.enrolled} of ${apps.total} learner(s) enrolled on TPGateway${apps.failed ? `, ${apps.failed} failed` : ''}`);
-    if (apps.enrolled === apps.total) return stop('enrolled', null, { enrolled_at: new Date() });
+    const learners = await orderLearnerResults(row);
+    if (!learners.length) { report.steps.push('Waiting for the company form'); return report; }
+    const decision = enrolmentResultDecision(learners);
+    report.steps.push(`${decision.enrolled} of ${learners.length} learner(s) enrolled on TPGateway${decision.failed ? `, ${decision.failed} failed` : ''}`);
+    await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
+    if (decision.enrolled === learners.length) return stop('enrolled', null, { enrolled_at: new Date() });
+    if (decision.reviewReason) return stop('review', decision.reviewReason);
     if (row.state !== 'form_submitted') return stop('form_submitted', null);
     return report;
   }
@@ -389,13 +412,84 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     const outcome = await enrolDetailRequestOnTpg(request, null);
     request.status = outcome.success ? 'enrolled' : 'failed';
     report.steps.push(`${request.trainee_name}: ${outcome.message}`);
-    if (outcome.success) triggerClassCalendarSync(ctx.runUuid);
+    if (outcome.success) { triggerClassCalendarSync(ctx.runUuid); inviteTrainerForClassSoon(ctx.runUuid, 'website order SWDA form'); }
   }
   const enrolled = requests.filter((r) => r.status === 'enrolled').length;
   report.steps.push(`${enrolled} of ${Math.max(row.quantity, requests.length)} learner(s) enrolled on TPGateway`);
-  if (enrolled >= row.quantity && enrolled === requests.length) return stop('enrolled', null, { enrolled_at: new Date() });
+  const learners = requests.map(personalResultOf);
+  const decision = enrolmentResultDecision(learners);
+  await reportEnrolmentResult(row, ctx, 'Self-sponsored', learners, decision, dryRun, report);
+  // 5. The enrolled learners' QuickBooks invoices and invoice emails, as a Direct Application's.
+  const billingReason = enrolled > 0 ? await billEnrolledLearners(row, settings, dryRun, report) : null;
+  if (enrolled >= row.quantity && enrolled === requests.length) {
+    if (billingReason) return stopForBilling(billingReason, { enrolled_at: row.enrolled_at || new Date() });
+    return stop('enrolled', null, { enrolled_at: new Date() });
+  }
+  if (decision.reviewReason) return stop('review', decision.reviewReason);
+  if (billingReason) return stopForBilling(billingReason, {});
   if (row.state !== 'form_submitted') return stop('form_submitted', null);
   return report;
+}
+
+/**
+ * The QuickBooks invoices of the order's enrolled self-sponsored learners (lib/orderIntake/orderInvoice.ts).
+ * Only while the Order invoices switch is on and only for real: a dry run says what would follow.
+ * Returns the Needs-attention reason, if billing cannot go on.
+ */
+async function billEnrolledLearners(row: IntakeRow, settings: OrderIntakeSettings, dryRun: boolean, report: IntakeStepReport): Promise<string | null> {
+  if (!settings.orderInvoiceEnabled || row.form_kind === 'company') return null;
+  if (dryRun) { report.steps.push('QuickBooks invoices: made for the enrolled learners when the flow runs for real'); return null; }
+  const billing = await billOrderAfterEnrolment(row, { dryRun: false, settings });
+  report.steps.push(...billing.steps);
+  return billing.reviewReason;
+}
+
+async function markEnrolmentResultReported(row: IntakeRow, key: string): Promise<void> {
+  await pool.query(`UPDATE order_intake SET enrolment_result_key = $2, updated_at = NOW() WHERE id = $1`, [row.id, key]);
+  row.enrolment_result_key = key;
+}
+
+const personalResultOf = (r: any): OrderLearnerResult => ({
+  name: r.trainee_name || '', nric: r.nric || '', outcome: personalLearnerOutcome(r),
+  enrolmentId: r.enrolment_ref || null, error: r.status === 'failed' ? (r.last_error || 'TPGateway did not accept the enrolment') : null,
+});
+
+/** Every learner of an order and where their TPGateway enrolment stands. */
+export async function orderLearnerResults(row: IntakeRow): Promise<OrderLearnerResult[]> {
+  if (row.form_kind === 'company') {
+    const apps = (await pool.query(
+      `SELECT trainee_full_name, trainee_nric, enrolment_id, auto_enrol_status, auto_enrol_error
+         FROM public.company_application WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL ORDER BY created_at`, [row.id])).rows;
+    return apps.map((a: any) => ({
+      name: a.trainee_full_name || '', nric: a.trainee_nric || '', outcome: companyLearnerOutcome(a),
+      enrolmentId: String(a.enrolment_id || '').trim() || null, error: a.auto_enrol_status === 'failed' ? (a.auto_enrol_error || 'TPGateway did not accept the enrolment') : null,
+    }));
+  }
+  const requests = (await pool.query(
+    `SELECT ${REQUEST_COLUMNS} FROM enrolment_detail_request WHERE order_intake_id = $1 ORDER BY submitted_at`, [row.id])).rows;
+  return requests.map(personalResultOf);
+}
+
+/**
+ * The order's enrolment result To the Finance team, Cc the Operations team, once per result
+ * (order_intake.enrolment_result_key). A refused learner sets the order to Needs attention (the caller)
+ * and sends the Needs attention escalation now, without waiting for the next order.
+ */
+async function reportEnrolmentResult(row: IntakeRow, ctx: OrderEmailContext, sponsorship: 'Self-sponsored' | 'Company-sponsored',
+  learners: OrderLearnerResult[], decision: EnrolmentResultDecision, dryRun: boolean, report: IntakeStepReport): Promise<void> {
+  if (!decision.done) return;
+  if (decision.key !== row.enrolment_result_key) {
+    const mail = await sendEnrolmentResultEmail(ctx, { sponsorship, summary: decision.summary, itemsHtml: enrolmentResultItemsHtml(learners) }, { dryRun });
+    report.steps.push(`Enrolment result email ${mail.status} → ${mail.to.join(', ') || 'nobody'}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
+    if (mail.status === 'sent' && !dryRun) await markEnrolmentResultReported(row, decision.key);
+  }
+  if (dryRun) return;
+  if (decision.reviewReason && row.state !== 'review') {
+    // Set the state first, so the alert lists this order.
+    await setState(row.id, 'review', decision.reviewReason, {});
+    const alert = await alertOrdersInReview({ dryRun: false }).catch(() => null);
+    if (alert) report.steps.push(`Needs attention alert: ${alert.email}`);
+  }
 }
 
 export interface OrderIntakeRunReport {
@@ -459,14 +553,30 @@ export async function savedOrderItemIds(itemIds: number[]): Promise<number[]> {
 
 /** The receipt check's lookup: the TMS state of each storefront order item it holds. */
 export async function orderItemReceipts(itemIds: number[]): Promise<Array<{ orderItemId: number; orderNumber: string | null;
-  courseCode: string; startDate: string | null; state: string; lastError: string | null; receivedAt: string }>> {
+  courseCode: string; startDate: string | null; state: string; lastError: string | null; receivedAt: string; tracker: OrderTracker }>> {
   if (!itemIds.length) return [];
   await ensureOrderIntakeSchema();
   const rows = (await pool.query(
-    `SELECT order_item_id, order_number, course_code, start_date::text AS start_date, state, last_error, created_at
-       FROM order_intake WHERE source = $1 AND order_item_id = ANY($2::bigint[]) ORDER BY order_item_id`, [SOURCE, itemIds])).rows;
+    `SELECT oi.order_item_id, oi.order_number, oi.course_code, oi.start_date::text AS start_date, oi.state, oi.last_error, oi.created_at,
+            oi.sponsorship, oi.form_kind, oi.course_run_uuid, oi.form_email_sent_at, oi.form_submitted_at, oi.enrolled_at,
+            oi.cancelled_at, oi.calendar_result, cr.course_run_id::text AS course_run_id,
+            -- Self-sponsored: every enrolled learner of the order has its QuickBooks invoices (NULL: none enrolled yet).
+            (SELECT bool_and(r.invoiced_at IS NOT NULL) FROM enrolment_detail_request r
+              WHERE r.order_intake_id = oi.id AND r.status = 'enrolled') AS self_invoiced
+       FROM order_intake oi
+       LEFT JOIN course_run cr ON cr.id = oi.course_run_uuid
+      WHERE oi.source = $1 AND oi.order_item_id = ANY($2::bigint[]) ORDER BY oi.order_item_id`, [SOURCE, itemIds])).rows;
+  // The invoice step shows only while self-sponsored billing is switched on (Order Enrolment Emails).
+  const billing = (await loadOrderIntakeSettings().catch(() => null))?.orderInvoiceEnabled === true;
   return rows.map((r: any) => ({ orderItemId: Number(r.order_item_id), orderNumber: r.order_number, courseCode: r.course_code,
-    startDate: r.start_date, state: r.state, lastError: r.last_error, receivedAt: new Date(r.created_at).toISOString() }));
+    startDate: r.start_date, state: r.state, lastError: r.last_error, receivedAt: new Date(r.created_at).toISOString(),
+    // The steps for the storefront's admin order page (lib/orderIntake/orderTrackerRule.ts).
+    tracker: orderTracker({
+      state: r.state, sponsorship: r.sponsorship || 'unknown', formKind: r.form_kind, hasClass: !!r.course_run_uuid,
+      courseRunId: r.course_run_id || null, formEmailedAt: r.form_email_sent_at, formSubmittedAt: r.form_submitted_at,
+      enrolledAt: r.enrolled_at, calendarStatus: r.calendar_result?.status ?? null, lastError: r.last_error, cancelledAt: r.cancelled_at,
+      invoiced: billing && r.form_kind !== 'company' && r.sponsorship !== 'company' ? (r.self_invoiced ?? false) : null,
+    }) }));
 }
 
 async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<OrderIntakeRunReport> {
@@ -532,14 +642,17 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
   if (options.intakeId) ids = [options.intakeId];
   else if (!options.calendarOnly) {
     const open = await pool.query<{ id: string }>(
-      `SELECT id FROM order_intake WHERE cancelled_at IS NULL AND (
+      `SELECT id FROM order_intake oi WHERE cancelled_at IS NULL AND (
         (NOT historical_calendar_only AND state = ANY($1::text[]))
+        -- Enrolled self-sponsored orders whose QuickBooks invoices or invoice emails are not finished.
+        OR ($3::boolean AND ${ordersToBillSql('$4')})
         OR (historical_calendar_only AND start_date >= $2::date AND calendar_result->>'status' IS DISTINCT FROM 'verified')
         OR (NOT historical_calendar_only AND state IN ('review','enrolled') AND start_date >= $2::date
           AND (calendar_result->>'status' IS DISTINCT FROM 'verified')
           AND (state='enrolled' OR calendar_result->>'status'='retry'
             OR (course_run_uuid IS NULL AND calendar_result->>'status'='provisional'))))
-        ORDER BY historical_calendar_only, (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`, [OPEN_ORDER_STATES, sgtToday()]);
+        ORDER BY historical_calendar_only, (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`,
+      [OPEN_ORDER_STATES, sgtToday(), settings.orderInvoiceEnabled, settings.orderInvoiceFrom]);
     ids = Array.from(new Set([...ids, ...open.rows.map((r) => r.id)]));
   }
   for (const id of ids) {
@@ -587,7 +700,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       const outcome = await enrolDetailRequestOnTpg(request, null);
       request = { ...request, status: outcome.success ? 'enrolled' : 'failed', enrolment_ref: outcome.request?.enrolmentRef ?? request.enrolment_ref };
       result = outcome.success ? `Enrolled on TPGateway: ${outcome.message}` : `TPGateway did not accept the enrolment: ${outcome.message}`;
-      if (outcome.success) triggerClassCalendarSync(request.course_run_uuid);
+      if (outcome.success) { triggerClassCalendarSync(request.course_run_uuid); inviteTrainerForClassSoon(request.course_run_uuid, 'website order SWDA form'); }
     }
 
     const ctx = await emailContext(row);
@@ -598,10 +711,19 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
         ['Full name (as in NRIC)', request.trainee_name], ['NRIC / FIN', request.nric], ['Date of birth', request.date_of_birth],
         ['Nationality', request.nationality], ['Contact number', request.contact_number], ['Email', request.email],
         ['Sponsorship', self ? 'Self-sponsored' : 'Company-sponsored'],
+        ...(self ? [
+          ['SkillsFuture Credit', request.uses_sfc === true ? 'Yes, will claim' : request.uses_sfc === false ? 'No' : 'Not asked'],
+          ['SkillsFuture Credit amount', request.uses_sfc ? `S$${Number(request.sfc_amount || 0).toFixed(2)}` : null],
+          ['SFC balance checked by the learner', request.uses_sfc ? (request.sfc_balance_checked ? 'Yes' : 'No') : null],
+        ] as Array<[string, unknown]> : []),
         ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
         ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],
       ]),
     }, { dryRun: false });
+    // That email already gave Finance the result: the order flow does not send it a second time.
+    const learners = await orderLearnerResults(row).catch(() => []);
+    const decision = enrolmentResultDecision(learners);
+    if (email.status === 'sent' && decision.done) await markEnrolmentResultReported(row, decision.key);
     await processOrderIntake(intakeId, { dryRun: false, settings }).catch(() => undefined);
     return { enrolled: request.status === 'enrolled', email };
   } catch (e: any) {

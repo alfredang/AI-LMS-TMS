@@ -6,13 +6,17 @@ import {
   sendExhaustedListAlert,
   TrainerInvitationSendResult,
 } from '../../../lib/trainerInvitationSender';
+import { runHasLearnersSql } from '../../../lib/class/confirmedClassRule';
+import { invitationExpiredSql, pendingInvitationSql } from '../../../lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * External API — Auto Send Trainer Invitations
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * SCHEDULE: Runs on the schedule configured in the Task Scheduler (default
- *           10:00 AM SGT on Monday and Thursday). Window controlled by
+ *           10:00 AM SGT daily, since 2026-12-17; was Mondays). A class that gets a learner
+ *           from a Direct Application or a website order is invited at once
+ *           (lib/trainers/trainerInvitationTrigger.ts); this sweep catches the rest. Window controlled by
  *           `days_in_advance` on the scheduler_config row (default 30 days).
  * ─────────────────────────────────────────────────────────────────────────────
  *
@@ -171,12 +175,13 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
   // Ensure invitation_paused column exists (idempotent)
   await pool.query(`ALTER TABLE course_run ADD COLUMN IF NOT EXISTS invitation_paused BOOLEAN DEFAULT false`);
 
-  // ── Weekly no-response expiry ────────────────────────────────────────────
-  // An invitation left PENDING for a week (sent last Monday, reminded Thursday,
-  // still no answer by this Monday's sweep) is EXPIRED: its accept/decline
-  // links stop working and the cascade below moves on to the next approved
-  // trainer. 6-day threshold so the Mon→Mon cycle can't miss by cron jitter.
+  // ── No-response expiry: Thursday reminder, Monday next trainer ────────────
+  // A pending invitation the trainer has not answered gets the Thursday reminder; on the Monday
+  // after it (this daily sweep; a missed Monday is caught the next day) it EXPIRES: its accept /
+  // decline links stop working and the cascade below invites the next approved trainer
+  // (user rule, 2026-12-17; invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts).
   // Runs that meanwhile got a trainer are left alone (nothing to escalate).
+  await pool.query(`ALTER TABLE trainer_invitation ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ`);
   try {
     const expired = await pool.query(
       `UPDATE trainer_invitation ti
@@ -184,7 +189,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
          FROM course_run cr
         WHERE cr.id = ti.course_run_id
           AND ti.status = 'pending'
-          AND ti.sent_at <= NOW() - INTERVAL '6 days'
+          AND ${invitationExpiredSql('ti')}
           AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
         RETURNING ti.trainer_name, ti.trainer_email, ti.course_run_id, cr.course_run_id AS external_run_id`
     );
@@ -198,11 +203,11 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
         courseRunId: row.external_run_id,
         trainerName: row.trainer_name,
         trainerEmail: row.trainer_email,
-        message: 'Invitation expired after 1 week without a response — escalating to the next approved trainer',
+        message: 'No answer after the Thursday reminder: invitation expired on Monday, inviting the next approved trainer',
       } as unknown as TrainerInvitationSendResult);
     }
     if (expired.rowCount) {
-      console.log(`⌛ [auto-send-trainer-invitations] ${expired.rowCount} pending invitation(s) expired (no response in a week)`);
+      console.log(`⌛ [auto-send-trainer-invitations] ${expired.rowCount} pending invitation(s) expired (no answer after the Thursday reminder)`);
     }
   } catch (expErr) {
     console.error('❌ [auto-send-trainer-invitations] expiry pass failed:', expErr);
@@ -216,12 +221,16 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
      WHERE cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($1::int * INTERVAL '1 day')
        AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + ($2::int * INTERVAL '1 day')
        AND COALESCE(cr.invitation_paused, false) = false
+       AND COALESCE(cr.is_deleted, false) = false
+       AND COALESCE(cr.class_status, '') <> 'Cancelled'
+       -- A class needs its SSG course run ID before a trainer is invited (user rule, 2026-12-17).
+       AND cr.course_run_id ~ '^[0-9]{5,10}$'
        AND NOT EXISTS (
          SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id
        )
-       AND EXISTS (
-         SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND e.enrolment_status = 'Confirmed'
-       )
+       -- One invitation out at a time: the next trainer only after this one answers or expires.
+       AND NOT ${pendingInvitationSql('cr')}
+       AND ${runHasLearnersSql('cr')}
      ORDER BY cr.start_date ASC`,
     [minLeadDays, windowDays]
   );

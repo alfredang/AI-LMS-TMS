@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type TeamId = 'finance' | 'operations';
+type TeamId = 'finance' | 'operations' | 'training';
 interface Member { name: string; email: string }
 interface Definition { id: TeamId; label: string; hint: string }
 

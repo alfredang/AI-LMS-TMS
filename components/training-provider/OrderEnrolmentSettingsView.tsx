@@ -9,7 +9,7 @@ import { renderOrderEmail, type OrderEmailKey } from '@lib/orderIntake/orderInta
  * The flow itself is drawn in SOP → Admin → Website Course Registration.
  */
 interface Template { subject: string; body: string; to: string; cc: string; saved: boolean }
-interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; daInvoiceEmailEnabled?: boolean; daInvoiceEmailFrom?: string | null; daInvoiceIdSyncEnabled?: boolean }
+interface Settings { enabled: boolean; autoEnrol: boolean; autoCreateRun: boolean; driveParentFolderId: string; daIdFormEnabled: boolean; orderInvoiceEnabled?: boolean; orderInvoiceFrom?: string | null; daInvoiceEmailEnabled?: boolean; daInvoiceEmailFrom?: string | null; daInvoiceIdSyncEnabled?: boolean }
 interface Order {
   id: string; order_number: string | null; course_code: string; course_title: string | null; start_date: string | null;
   sponsorship: 'self' | 'company' | 'unknown'; buyer_name: string | null; buyer_email: string | null; quantity: number;
@@ -29,14 +29,15 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_review_alert', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
   { id: 'all', title: 'Every workflow' },
 ];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
-  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_review_alert: 'Needs Attention Alert',
+  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_enrolment_result: 'Enrolment Result to Finance', order_review_alert: 'Needs Attention Alert',
+  order_invoice_learner: 'Invoice to Learner (order)', order_invoice_finance: 'Grant and SFC Invoices to Finance (order)',
   da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
   da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
   ca_sfec_invoice_company: 'SFEC: Net Fee Invoice to Company', ca_sfec_invoice_finance: 'SFEC Invoice to Finance',
@@ -134,7 +135,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   const t = draft[tab];
   const setT = (field: keyof Template, value: string) => setDraft({ ...draft, [tab]: { ...t, [field]: value } });
   const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE }
-    : tab === 'da_invoice_learner' || tab === 'da_invoice_finance' ? { ...SAMPLE, ...INVOICE_SAMPLE } : SAMPLE);
+    : ['da_invoice_learner', 'da_invoice_finance', 'order_invoice_learner', 'order_invoice_finance'].includes(tab) ? { ...SAMPLE, ...INVOICE_SAMPLE } : SAMPLE);
   const staff = data.staffKeys.includes(tab);
   const daAlert = staff && data.groups[tab] !== 'order';
 
@@ -145,7 +146,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
         <p className="mt-1 text-sm text-muted">
           When a website order for a funded (TGS) course arrives, the TMS finds or creates the class, emails the enrolment form, enrols the learners on
           TPGateway and emails the form data to staff. The steps are drawn in Agentic Workflows → Admin → Website Course Registration. Every email the
-          Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Workflow).
+          Direct Application flow sends is listed here too, with its To and Cc lists (Agentic Workflows → Admin → Direct Application Agentic Workflow).
         </p>
       </div>
 
@@ -183,6 +184,9 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <Toggle label="Add the SkillsFuture claim ID to an issued Direct Application invoice in QuickBooks" disabled={busy}
             hint="The enrolment ID and grant reference are on the invoice when it is made. When TPGateway gives the SkillsFuture Credit claim ID later, it is added as one line to the invoice's SkillsFuture line after each Fetch & Enrol run. No amount changes, no other wording changes, and the learner is not emailed again. Applications of the last 30 days only. Off: an issued invoice is left as it is."
             checked={!!data.settings.daInvoiceIdSyncEnabled} onChange={(v) => send('PUT', { settings: { daInvoiceIdSyncEnabled: v } }, 'Saved.')} />
+          <Toggle label="Make the QuickBooks invoices of a self-sponsored website order after enrolment, and email them" disabled={busy}
+            hint={`After each self-sponsored learner of a website order is enrolled on TPGateway, the TMS makes their three QuickBooks invoices with the Direct Application invoice code: the learner's invoice at the net fee, the SWDA grant invoice and, when the learner uses SkillsFuture Credit, the SkillsFuture Credit invoice once its claim ID is in (Finance's SFC claim import). The learner then gets their invoice (PDF), Cc the Finance team, and the Finance team gets one email with the grant and SkillsFuture Credit invoices. An enrolment already invoiced (Consolidated Finance, or a Direct Application) is never invoiced again. A step that cannot go on puts the order on Needs attention with a reason starting "QuickBooks invoice". Company orders are billed by the company application invoices as before. Orders saved before the switch was first turned on are never billed${data.settings.orderInvoiceFrom ? ` (on since ${data.settings.orderInvoiceFrom})` : ''}.`}
+            checked={!!data.settings.orderInvoiceEnabled} onChange={(v) => send('PUT', { settings: { orderInvoiceEnabled: v } }, 'Saved.')} />
           <Toggle label="Email Direct Application invoices to the learner and the Finance team" disabled={busy}
             hint={`After each Fetch & Enrol run, once per invoice. The learner gets their QuickBooks invoice (PDF) with the SSG enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee, Cc the Finance team; an invoice whose net fee was paid on TPGateway says so. The Finance team gets one email with the grant invoice and the SkillsFuture Credit invoice. An application that uses SkillsFuture Credit waits for its claim ID; one that does not is sent without it. Applications saved before the switch was first turned on are never emailed${data.settings.daInvoiceEmailFrom ? ` (on since ${data.settings.daInvoiceEmailFrom})` : ''}. While on, QuickBooks does not email the invoice itself.`}
             checked={!!data.settings.daInvoiceEmailEnabled} onChange={(v) => send('PUT', { settings: { daInvoiceEmailEnabled: v } }, 'Saved.')} />
@@ -225,14 +229,16 @@ const OrderEnrolmentSettingsView: React.FC = () => {
               <p className="mt-1 text-xs text-on-surface-secondary">
                 {daAlert
                   ? 'Comma-separated. While this is empty the alert goes to the Escalation Recipients of the Scheduler job Fetch & Enrol Direct Applications (first address To, the others Cc).'
-                  : 'Comma-separated. With no To address the staff email is not sent.'}
+                  : tab === 'order_invoice_finance'
+                    ? 'Comma-separated. While this is empty the email goes to the Finance team (Company Setting → Teams).'
+                    : 'Comma-separated. With no To address the staff email is not sent.'}
               </p>
             </div>
           )}
           <div>
             <label htmlFor="oe-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list <span className="font-normal text-muted">(optional)</span></label>
             <input id="oe-cc" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.cc} onChange={(e) => setT('cc', e.target.value)} />
-            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : 'the person who placed the order'}.</p>}
+            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : tab === 'order_invoice_learner' ? 'the learner on the Personal SWDA form; the Finance team is added to the Cc' : 'the person who placed the order'}.</p>}
           </div>
           <div>
             <label htmlFor="oe-subject" className="mb-1 block text-sm font-semibold text-on-surface">Subject</label>

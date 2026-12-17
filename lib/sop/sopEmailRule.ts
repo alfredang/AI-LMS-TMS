@@ -58,15 +58,38 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'The company contact on the order' }, cc: { template: 'company_form_request', field: 'cc' }, configure: ORDER_TEMPLATES },
     { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
-      note: 'A company form also goes to the Finance and Operations teams (Company Setting → Teams) with a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled only after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
+      note: 'Every form (Personal and Company SWDA) goes To the Finance team and Cc the Operations team (Company Setting → Teams), beside the lists set here; a company form carries a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled only after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
+    { name: 'Enrolment result to Finance', kind: 'alert', when: 'Once every learner of an order is enrolled or refused on TPGateway; again only if the result changes',
+      to: { template: 'order_enrolment_result', field: 'to' }, cc: { template: 'order_enrolment_result', field: 'cc' },
+      note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. A learner TPGateway refused puts the order at Needs attention, which escalates to the Operations team', configure: ORDER_TEMPLATES },
+    { name: 'Invoice to the learner (website order)', kind: 'email', when: 'After a self-sponsored learner is enrolled on TPGateway and their QuickBooks invoices are made; a learner using SkillsFuture Credit waits for the claim ID. Once per invoice',
+      to: { text: 'The learner on the Personal SWDA form, with their QuickBooks invoice (PDF)' }, cc: { template: 'order_invoice_learner', field: 'cc' },
+      note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while Order Enrolment Emails → Make the QuickBooks invoices of a self-sponsored website order is on', configure: ORDER_TEMPLATES },
+    { name: 'Grant and SFC invoices to Finance (website order)', kind: 'alert', when: 'Once the grant invoice and, for a learner using SkillsFuture Credit, the SkillsFuture Credit invoice are made; one email per learner, once per invoice',
+      to: { template: 'order_invoice_finance', field: 'to' }, cc: { template: 'order_invoice_finance', field: 'cc' },
+      note: 'While To is empty: the Finance team (Company Setting → Teams). Only while the order invoice switch is on', configure: ORDER_TEMPLATES },
     { name: 'Order did not reach the TMS (escalation)', kind: 'alert', when: 'Sent by the storefront right after an order is placed or cancelled, when the TMS has not confirmed it holds the order',
       to: { text: 'Storefront: Agentic Workflows → Registration → Email alerts and escalation (To)' },
       cc: { text: 'The Cc list on that storefront page' },
       configure: 'Storefront (ai-mms) admin → Agentic Workflows → Registration → Email alerts and escalation' },
-    { name: 'Order needs attention alert', kind: 'alert', when: 'After every run of the order flow, when an order stops at Needs attention; once a day for each order',
+    { name: 'Order needs attention alert (escalation to Operations)', kind: 'alert', when: 'After every run of the order flow, when an order stops at Needs attention (a failed TPGateway enrolment among them); once a day for each order',
       to: { template: 'order_review_alert', field: 'to' }, cc: { template: 'order_review_alert', field: 'cc' },
-      note: 'While To is empty: the Escalation Recipients of the Direct Application job in Scheduler', configure: ORDER_TEMPLATES },
+      note: 'The Operations team (Company Setting → Teams) is always added. While To is empty: the Escalation Recipients of the Direct Application job in Scheduler', configure: ORDER_TEMPLATES },
   ],
+  // The two subflows of Website Course Registration (user request, 2026-12-17): their own emails, from the main list.
+  get 'storefront-order-personal'() {
+    return pickSopEmails('storefront-order', ['SWDA enrolment form to the learner', 'Submitted form to staff', 'Enrolment result to Finance', 'Invoice to the learner (website order)',
+      'Grant and SFC invoices to Finance (website order)', 'Order needs attention alert (escalation to Operations)']);
+  },
+  get 'storefront-order-company'() {
+    return [
+      ...pickSopEmails('storefront-order', ['Company enrolment form to the company', 'Submitted form to staff', 'Enrolment result to Finance']),
+      { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified',
+        to: { text: 'The company contact on the company form (QuickBooks invoice email)' }, cc: { column: 'ca_invoice_email_cc' },
+        note: 'Held while Company Application → Auto-send invoice email is off. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
+      ...pickSopEmails('storefront-order', ['Order needs attention alert (escalation to Operations)']),
+    ];
+  },
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',
       ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc', configure: CLASS_TEMPLATES },
@@ -77,13 +100,6 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Trainer Welcome to TMS', kind: 'email', when: '3 days before the class, daily at 10 AM',
       to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_welcome_email_cc' }, configure: CLASS_TEMPLATES },
     CERTIFICATE,
-  ],
-  'company-application': [
-    { name: 'Company invoice email', kind: 'email', when: 'When the company application invoice is sent',
-      to: { text: 'The company contact' }, cc: { column: 'ca_invoice_email_cc' }, configure: 'Company Settings → invoice email' },
-    { name: 'Submitted company form to staff', kind: 'alert', when: 'Every time a company submits the enrolment form; documents attached',
-      to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
-      note: 'Also sent to the Finance and Operations teams (Company Setting → Teams), with a link to the review page: the completed form, all the supporting documents as one ZIP, and the Enrol all learners button for the admin', configure: ORDER_TEMPLATES },
   ],
   'support-ticketing': [
     { name: 'New ticket to support', kind: 'alert', when: 'When a user opens a ticket, and when the user replies',
@@ -99,14 +115,15 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     TRAINER_REMINDER,
   ],
   'trainer-invitation': [
-    { name: 'Trainer invitation and reminder', kind: 'email', when: 'Monday invitation, Thursday reminder to the same trainer',
+    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer (new class at once, existing classes daily at 10 AM); Thursday reminder to the same trainer; no answer by Monday: the next trainer',
       to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation accepted', kind: 'email', when: 'When the trainer accepts',
       to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation declined', kind: 'email', when: 'When the trainer declines',
       to: { text: 'The trainer' }, cc: { column: 'trainer_decline_email_cc' }, configure: CLASS_TEMPLATES },
-    { name: 'No trainer accepted (escalation)', kind: 'alert', when: 'When every trainer of the course has been invited and none accepted',
-      to: { column: 'trainer_exhausted_alert_recipients' }, configure: CLASS_TEMPLATES },
+    { name: 'No trainer accepted (escalation)', kind: 'alert', when: 'When every approved trainer of the course was invited and none took the class (declined or no answer); once per class',
+      to: { column: 'trainer_exhausted_alert_recipients' },
+      note: 'The Training team is always added To, and the Operations team Cc (Company Setting → Teams)', configure: CLASS_TEMPLATES },
     TRAINER_REMINDER,
   ],
   certificate: [CERTIFICATE],
@@ -172,4 +189,10 @@ export function sopEmailRows(workflowId: string, facts: SopAddressFacts): SopEma
     return { name: d.name, kind: d.kind, when: d.when, note: d.note, configure: d.configure, to,
       cc: { ...cc, addresses: cc.addresses.filter((a) => !to.addresses.includes(a)) } };
   });
+}
+
+/** Emails of one workflow chosen by name, for a subflow that shows part of a bigger workflow's list. */
+function pickSopEmails(workflowId: string, names: string[]): SopEmailDef[] {
+  const all = SOP_EMAILS[workflowId] || [];
+  return names.map((n) => all.find((e) => e.name === n)).filter((e): e is SopEmailDef => !!e);
 }

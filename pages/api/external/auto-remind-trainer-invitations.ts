@@ -9,6 +9,7 @@ import {
   TrainingProviderEmailConfig,
 } from '../../../lib/trainerInvitationSender';
 import { queueTrainerWhatsAppNotification } from '../../../lib/trainerWhatsapp';
+import { invitationDueReminderSql } from '../../../lib/trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
   DEFAULT_TRAINER_INVITATION_BODY,
@@ -246,6 +247,8 @@ async function _runInner(): Promise<ReminderSummary> {
      JOIN course_run cr ON cr.id = ti.course_run_id
      JOIN course c ON c.id = cr.course_id
      WHERE ti.status = 'pending'
+       -- Sent before today (SGT): an invitation sent this Thursday waits for next Thursday (user rule, 2026-12-17).
+       AND ${invitationDueReminderSql('ti')}
        AND cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
        AND COALESCE(cr.invitation_paused, false) = false
        AND COALESCE(cr.invitation_replies_blocked, false) = false

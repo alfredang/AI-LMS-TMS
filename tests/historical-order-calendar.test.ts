@@ -22,7 +22,7 @@ test('a historical order stays calendar-only when the regular scheduler processe
         start_date: args[5], end_date: args[6], buyer_email: args[11], state: args[16], historical_calendar_only: args[19] };
       return { rows: [{ id: row.id }] };
     }
-    if (sql.includes('SELECT id FROM order_intake WHERE cancelled_at IS NULL')) return { rows: row ? [{ id: row.id }] : [] };
+    if (/SELECT id FROM order_intake (oi )?WHERE cancelled_at IS NULL/.test(sql)) return { rows: row ? [{ id: row.id }] : [] };
     if (sql.includes('UPDATE order_intake SET course_run_uuid')) row!.course_run_uuid = args[1];
     else if (sql.includes('UPDATE order_intake SET calendar_result')) row!.calendar_result = JSON.parse(String(args[1]));
     else throw new Error(`Unexpected fixture query: ${sql}`);

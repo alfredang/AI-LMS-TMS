@@ -4,6 +4,8 @@ import { getDriveClient, findSubfolder, createSubfolder } from '../google-drive/
 import { getEnrolmentRunContext } from '../learner/enrolmentDetailRequest';
 import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { checkSupportingDocuments, docCheckHtml, type DocCheckResult } from './supportingDocCheckRule';
+import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
@@ -45,6 +47,7 @@ export interface CompanySubmissionResult {
   alreadyEnrolled: number;
   documents: number;
   driveFolderLink: string | null;
+  documentCheck: DocCheckResult;
   email: OrderEmailResult;
 }
 
@@ -87,14 +90,24 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
     }
   }
 
+  // The automatic document check (lib/orderIntake/supportingDocCheckRule.ts): advisory, for Finance.
+  const texts = await Promise.all(docs.map((d) => supportingDocText(d.path, d.filename, d.mimeType)));
+  const docCheck = checkSupportingDocuments({
+    learners: data.learners.map((l) => ({ fullName: l.fullName, nric: l.nric })),
+    docs: stored.length
+      ? stored.map((d) => ({ name: d.name, learnerNric: d.learnerNric ?? null, text: texts[docs.findIndex((x) => x.path === d.path)] ?? null }))
+      : docs.map((d, i) => ({ name: d.filename, learnerNric: d.learnerNric ?? null, text: texts[i] ?? null })),
+    declarationTrue: data.declarationTrue, declarationDocuments: data.declarationDocuments,
+  });
+
   // 2. The submission, its documents and one company application per learner.
   const submission = (await pool.query<{ id: string }>(
     `INSERT INTO order_intake_company_submission
        (order_intake_id, company_name, uen, contact_name, contact_designation, contact_phone, contact_email,
-        consent_marketing, learner_count, drive_folder_id, drive_folder_link)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING id`,
     [intake.id, data.companyName, data.uen, data.contactName, data.contactDesignation, data.contactPhone, data.contactEmail,
-      data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null],
+      data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck)],
   )).rows[0];
   for (const doc of stored) {
     await pool.query(
@@ -189,12 +202,14 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
     htmlFactTable([
       ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
       ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
-      ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
+      ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
+      ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
     ]) +
     htmlRowTable(
       ['#', 'Full name', 'Identity', 'ID type', 'NRIC / FIN', 'Date of birth', 'Email', 'Mobile', 'Highest qualification', 'SSG funding before'],
       data.learners.map((l, i) => [i + 1, l.fullName, l.identityType, l.idType, l.nric, toDmy(l.dateOfBirth), l.email, l.mobile, l.qualification, l.fundedBefore]),
-    );
+    ) +
+    docCheckHtml(docCheck);
   let email: OrderEmailResult;
   try {
     email = await sendStaffFormEmail(
@@ -215,7 +230,7 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
 
   return {
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,
-    documents: stored.length, driveFolderLink: folder?.link ?? null, email,
+    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, email,
   };
 }
 

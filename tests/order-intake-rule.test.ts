@@ -65,11 +65,11 @@ const learner = {
 };
 const company = {
   companyName: 'Acme Pte Ltd', uen: '201200696w', contactName: 'Jane Lim', contactDesignation: 'HR', contactPhone: '6123 4567',
-  contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, consentMarketing: false,
+  contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, consentMarketing: false,
 };
 
 test('the company form takes many learners and cleans what was typed', () => {
-  const v = validateCompanySubmission({ ...company, learners: [learner, { ...learner, nric: 'T0123456J', email: 'b@example.com' }] });
+  const v = validateCompanySubmission({ ...company, learners: [learner, { ...learner, nric: 'T0123456G', email: 'b@example.com' }] });
   assert.equal(v.ok, true);
   if (!v.ok) return;
   assert.equal(v.data.uen, '201200696W');
@@ -205,14 +205,14 @@ test('a submitted company form reaches the Finance and Operations teams with a d
   const { formDataRecipients } = await import('../lib/staffTeams/staffTeamRule');
   const { downloadAllLinkHtml, staffEmailWithDownloadLink, supportingDocsDownloadPath } = await import('../lib/orderIntake/orderIntakeRule');
   const teams = { finance: [{ name: 'F', email: 'Fin@x.sg' }], operations: [{ name: 'O', email: 'ops@x.sg' }, { name: 'S', email: 'staff@x.sg' }] };
-  // The template's lists stay; the teams are copied, each address once.
+  // Every submitted form goes To the Finance team and Cc the Operations team (user rule, 2026-12-17);
+  // the template's own lists are kept beside them, each address once.
   assert.deepEqual(formDataRecipients('Company-sponsored', ['staff@x.sg'], ['boss@x.sg'], teams),
-    { to: ['staff@x.sg'], cc: ['boss@x.sg', 'fin@x.sg', 'ops@x.sg'] });
-  // No To address on the template: the teams receive it, so the form is never lost.
+    { to: ['fin@x.sg', 'staff@x.sg'], cc: ['boss@x.sg', 'ops@x.sg'] });
   assert.deepEqual(formDataRecipients('Company-sponsored', [], ['boss@x.sg'], teams),
-    { to: ['fin@x.sg', 'ops@x.sg', 'staff@x.sg'], cc: ['boss@x.sg'] });
-  // A learner's own form keeps the template's lists.
-  assert.deepEqual(formDataRecipients('Self-sponsored', ['staff@x.sg'], ['boss@x.sg'], teams), { to: ['staff@x.sg'], cc: ['boss@x.sg'] });
+    { to: ['fin@x.sg'], cc: ['boss@x.sg', 'ops@x.sg', 'staff@x.sg'] });
+  // A learner's own (Personal SWDA) form reaches the same teams.
+  assert.deepEqual(formDataRecipients('Self-sponsored', [], [], teams), { to: ['fin@x.sg'], cc: ['ops@x.sg', 'staff@x.sg'] });
   assert.deepEqual(formDataRecipients('Company-sponsored', [], [], {}), { to: [], cc: [] });
 
   const url = `https://tms.example${supportingDocsDownloadPath('11111111-2222-3333-4444-555555555555')}`;

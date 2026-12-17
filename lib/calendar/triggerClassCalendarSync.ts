@@ -1,5 +1,9 @@
 import pool from '../db';
-import { ensureClassCalendarEvent, removeClassCalendarEvents, syncClassAttendees } from './ensureClassCalendarEvent';
+import { runHasLearnersSql } from '../class/confirmedClassRule';
+import { calendarWsqCourseSql } from './myCalendarRule';
+import {
+  ensureClassCalendarEvent, removeClassCalendarEvents, storeClassMeetIfMissing, syncClassAttendees, syncExistingCalendarCourseInfo,
+} from './ensureClassCalendarEvent';
 
 /**
  * Fire-and-forget calendar reconciliation for one class after a learner/trainer
@@ -7,8 +11,12 @@ import { ensureClassCalendarEvent, removeClassCalendarEvents, syncClassAttendees
  * issues must never break enrollment/assignment flows.
  *
  * Enforces the gating per change:
- *   has >=1 confirmed learner AND not Cancelled  -> ensure event + sync attendees
- *   otherwise (no learners, or Cancelled)        -> remove the class's events
+ *   has a learner (any source: runHasLearnersSql) AND not Cancelled
+ *       -> ensure the class's ONE Google event (later days as repeat dates) with ONE Meet room for
+ *          every day, store that Meet as the class's Virtual Class Link, sync attendees, then the
+ *          course-info/Meet pass, the same steps a Direct Application takes (user rule, 2026-12-17)
+ *   Cancelled -> remove the class's events
+ * A non-WSQ (C-code) class is left to the ai-mms calendar (calendarWsqCourseSql).
  *
  * `courseRunId` may be the course_run UUID or the SSG run id.
  */
@@ -16,10 +24,13 @@ export function triggerClassCalendarSync(courseRunId: string): void {
   if (!courseRunId) return;
   void (async () => {
     try {
-      const row = (await pool.query<{ id: string; class_status: string | null; has_learner: boolean }>(
+      const row = (await pool.query<{ id: string; class_status: string | null; has_learner: boolean; funded: boolean }>(
         `SELECT cr.id, cr.class_status,
-                EXISTS(SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND e.enrolment_status='Confirmed') AS has_learner
-           FROM course_run cr WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
+                (EXISTS(SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND e.enrolment_status='Confirmed')
+                  OR ${runHasLearnersSql('cr')}) AS has_learner,
+                ${calendarWsqCourseSql('cr')} AS funded
+           FROM course_run cr
+          WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
         [courseRunId]
       )).rows[0];
       if (!row) return;
@@ -30,9 +41,11 @@ export function triggerClassCalendarSync(courseRunId: string): void {
       // via reconcileRunCalendar (also UI-triggered).
       if (row.class_status === 'Cancelled') {
         await removeClassCalendarEvents(row.id, { reason: 'class cancelled' });
-      } else if (row.has_learner) {
-        await ensureClassCalendarEvent(row.id);
+      } else if (row.has_learner && row.funded) {
+        const applied = await ensureClassCalendarEvent(row.id);
+        if (applied.meetLink) await storeClassMeetIfMissing(row.id, applied.meetLink);
         await syncClassAttendees(row.id);
+        await syncExistingCalendarCourseInfo({ courseRunId: row.id });
       }
       // else: not cancelled + no confirmed learners → leave the calendar untouched.
     } catch { /* best-effort — never surface to the caller */ }
