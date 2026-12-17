@@ -1146,7 +1146,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       ) : workflow.flowChart === 'direct-application' ? (
         <div>
-          <DirectApplicationFlowChart trail={shareMenu} extraTabs={[
+          <DirectApplicationFlowChart trail={shareMenu} onOpenWorkflow={(id) => setSelectedWorkflow(id)} extraTabs={[
             ...(workflow.endpoints?.length ? [{ id: 'api', label: `API (${workflow.endpoints.length})`, panel: <ApiEndpointsPanel endpoints={workflow.endpoints} /> }] : []),
             ...(workflow.dbTables?.length ? [{ id: 'db', label: `DB (${workflow.dbTables.length})`, panel: <DbTablesPanel tables={workflow.dbTables} /> }] : []),
             ...(workflow.emailTemplates?.length ? [{ id: 'templates', label: `Templates (${workflow.emailTemplates.length})`, panel: <EmailTemplatesPanel templates={workflow.emailTemplates} facts={sopFacts} /> }] : []),

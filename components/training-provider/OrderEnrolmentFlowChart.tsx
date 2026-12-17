@@ -36,6 +36,20 @@ export interface FlowNode {
 
 /** The Enhanced SFEC Subflow, opened from the Company Subflow. */
 export const SFEC_WORKFLOW = { id: 'enhanced-sfec', title: 'Enhanced SFEC Subflow' };
+/** The same id and title as TRAINER_SUBFLOW_WORKFLOW in TrainerAssignmentFlowChart (which imports this file, so it is repeated here). */
+const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
+/** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
+const trainerSteps = (p: string): FlowNode[] => [
+  { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
+    label: 'Yes', title: 'No invitation is sent', rejoin: true, lines: [
+      'The class already has a confirmed trainer, or an invitation is waiting for an answer',
+    ] } },
+  { id: `${p}-trainer-sub`, kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
+    'Starts at once: the course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order',
+    'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
+    'The order does not wait for the trainer: billing carries on',
+  ] },
+];
 
 /** Every box of a list, the boxes of its routes included. */
 const routeSteps = (n: FlowNode): string[] =>
@@ -103,8 +117,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'A refused enrolment, or a result email that could not be sent, leaves the learner off the Admin Calendar (the order goes to Needs attention)',
         'The learner is added to the class, so it shows on the Admin Calendar',
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
-        'A class with no confirmed trainer: the trainer invitation is triggered (Training → Trainer Assignment Agentic Flow)',
       ] },
+      ...trainerSteps('s'),
       { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
         'Three invoices, as for a Direct Application: the learner\'s tax invoice at the net fee (course fee, less the SSG grant, less SkillsFuture Credit, plus GST)',
         'The SWDA grant invoice and the SkillsFuture Credit invoice, each referring to the learner invoice number',
@@ -187,8 +201,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Only now, after TPGateway has enrolled the learners with their enrolment IDs, and the enrolment IDs and SSG grants have been emailed to the Finance and Operations teams',
         'A result email that could not be sent: the class waits and the order goes to Needs attention',
         'The enrolled learners show on the class on the Admin Calendar and are added to its Google Calendar event (one way, no Google email)',
-        'A class with no confirmed trainer: the trainer invitation is triggered (Training → Trainer Assignment Agentic Flow)',
       ] },
+      ...trainerSteps('c'),
       { id: 'c-qbo', kind: 'decision', system: 'QuickBooks', title: 'Company in QuickBooks?', down: 'Yes', side: {
         label: 'No', title: 'New company created in QuickBooks', rejoin: true, lines: [
           'Looked for by its UEN first, then by its name',

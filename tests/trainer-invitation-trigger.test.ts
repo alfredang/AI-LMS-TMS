@@ -133,3 +133,21 @@ test('trainer invitation queries never compare the class_status enum with an emp
     assert.doesNotMatch(fs.readFileSync(p, 'utf8'), /COALESCE\(\s*[a-z_.]*class_status\s*,\s*''/i, `${p} compares the class_status enum with ''`);
   }
 });
+
+test('Direct Application and Website Registration call the Trainer Assignment Subflow as a step', () => {
+  const read = (f: string) => fs.readFileSync(`components/training-provider/${f}`, 'utf8');
+  const trainer = read('TrainerAssignmentFlowChart.tsx');
+  assert.match(trainer, /TRAINER_SUBFLOW_WORKFLOW = \{ id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' \}/);
+  for (const f of ['DirectApplicationFlowChart.tsx', 'OrderEnrolmentFlowChart.tsx']) {
+    const src = read(f);
+    // The same workflow id and title as the subflow's own page, so the link opens it.
+    assert.match(src, /const TRAINER_SUBFLOW = \{ id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' \}/, f);
+    assert.match(src, /title: 'Confirmed trainer on the class\?'/, f);
+    assert.match(src, /title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW/, f);
+  }
+  const order = read('OrderEnrolmentFlowChart.tsx');
+  // Both registration subflows, Personal and Company, right after the class is settled.
+  assert.match(order, /\.\.\.trainerSteps\('s'\),\s*\{ id: 's-inv'/);
+  assert.match(order, /\.\.\.trainerSteps\('c'\),\s*\{ id: 'c-qbo'/);
+  assert.match(read('WorkflowGuidesView.tsx'), /<DirectApplicationFlowChart trail=\{shareMenu\} onOpenWorkflow=/);
+});

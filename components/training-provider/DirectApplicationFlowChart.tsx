@@ -24,8 +24,13 @@ interface FlowNode {
   /** Decision: what the TMS does by itself on the "No" branch, before the admin is needed. */
   auto?: { title: string; lines: string[]; then: string };
   /** Decision whose "Yes" branch is a normal side path (Cancelled on TPGateway). */
-  side?: { label: string; title: string; lines: string[]; escalate: DaEscalationKind };
+  side?: { label: string; title: string; lines: string[]; escalate?: DaEscalationKind };
+  /** A step that is another workflow: drawn with a link that opens it. */
+  opens?: { id: string; title: string };
 }
+
+/** The same id and title as TRAINER_SUBFLOW_WORKFLOW (tests/trainer-invitation-trigger.test.ts keeps them equal). */
+const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
 
 const FLOW: FlowNode[] = [
   { kind: 'start', system: 'TPGateway', title: 'Learner applies', lines: ['Direct Application on MySkillsFuture / TPGateway'] },
@@ -114,10 +119,16 @@ const FLOW: FlowNode[] = [
     'A class that already exists gets the new learner: never a second class for the same run',
     'The class shows on the Admin Calendar: green with a trainer, orange without (daily trainer reminder)',
   ] },
-  { kind: 'process', system: 'TMS', title: 'Trainer invitation triggered', lines: [
-    'A new class, or an existing class that has no confirmed trainer: the Trainer Assignment Subflow starts at once and invites the course\'s next approved trainer (email and WhatsApp)',
-    'A class with a confirmed trainer, or an invitation already out: nothing is sent',
-    'Also every Monday 10 AM for classes in the next 3 weeks, with a reminder on Thursday (Training → Trainer Assignment Agentic Flow)',
+  { kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', side: {
+    label: 'Yes', title: 'No invitation is sent', lines: [
+      'The class already has a confirmed trainer, or an invitation is waiting for an answer',
+      'The flow carries on with the Google event',
+    ] } },
+  { kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
+    'Starts at once, for a new class or an existing class with no confirmed trainer',
+    'The course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order (starred, default, score)',
+    'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
+    'Also every Monday 10 AM for classes in the next 3 weeks; an unanswered invitation gets a reminder',
   ] },
   { kind: 'process', system: 'Google Calendar', title: 'Google event from the class', lines: [
     'The class\'s own event is looked up first (by its course run ID); one that exists is used, never a duplicate',
@@ -211,7 +222,7 @@ const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) =
 };
 
 /** extraTabs: the workflow's API and Database Tables tabs (WorkflowGuidesView), after Email Alerts and Escalation. */
-const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?: { id: string; label: string; panel: React.ReactNode }[] }> = ({ trail, extraTabs = [] }) => {
+const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?: { id: string; label: string; panel: React.ReactNode }[]; onOpenWorkflow?: (id: string) => void }> = ({ trail, extraTabs = [], onOpenWorkflow }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
@@ -351,7 +362,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
           const isActive = i === active;
           const lit = done || isActive;
           const escalation = node.escalate ? DA_ESCALATION_POINTS[node.escalate] : null;
-          const sideEsc = node.side ? DA_ESCALATION_POINTS[node.side.escalate] : null;
+          const sideEsc = node.side?.escalate ? DA_ESCALATION_POINTS[node.side.escalate] : null;
           return (
             <React.Fragment key={node.title}>
               {i > 0 && (
@@ -435,18 +446,28 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
                       ✉ {mailLine}{node.escalate === 'enrolment_refused' ? ' · also Cc the Finance team and the Operations team (Company Setting → Teams)' : ''}
                     </p>
                   </div>
-                ) : node.side && sideEsc ? (
+                ) : node.side ? (
                   <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${isActive ? 'da-flow-escalate' : ''}`}>
                     <p className="text-xs font-bold text-on-surface">{node.side.label} → {node.side.title}</p>
                     <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+                    {sideEsc && node.side.escalate && (<>
                     <p className="mt-1 text-xs font-semibold text-danger">
                       <span className="mr-1 rounded bg-danger px-1.5 py-0.5 text-on-primary">{escalationNo(node.side.escalate)}</span>
                       Clean-up not finished → ✉ {sideEsc.title}
                     </p>
                     <p className="mt-0.5 text-[11px] font-semibold text-danger">✉ {mailLine}</p>
+                    </>)}
                   </div>
                 ) : <span className="hidden md:block" />}
               </div>
+              {node.opens && (
+                <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
+                  <button type="button" disabled={!onOpenWorkflow} onClick={() => onOpenWorkflow?.(node.opens!.id)}
+                    className="mt-1 justify-self-center rounded-lg border border-primary bg-surface px-3 py-1 text-xs font-semibold text-primary hover:bg-surface-hover">
+                    ⧉ Open the {node.opens.title} →
+                  </button>
+                </div>
+              )}
             </React.Fragment>
           );
         })}
