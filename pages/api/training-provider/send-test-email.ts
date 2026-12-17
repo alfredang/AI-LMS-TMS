@@ -210,7 +210,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ...confirmationSample(kind, {
           companyName, companyShortName, companyWebsite, companyEmail: tp.supportEmail || tp.companyEmail, companyPhone: tp.contactTel,
         }),
-        trainerName: 'Example Trainer', learnerCount: 12, siteUrl: tp.siteUrl,
+        trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12, siteUrl: tp.siteUrl,
       });
       sampleSubject = `[TEST: ${kind}] ${rendered.subject}`;
       htmlBody = `${rendered.html}<p style="font:12px Arial;color:#999;">--- This is a test email sent from the Email Template editor. Class details are sample data. ---</p>`;

@@ -263,11 +263,11 @@ export async function runFundedClassEmails(
         courseStartTime: session.startTime, courseEndTime: session.endTime, courseVenue: session.venue,
         classType: run.class_type, meetLink: run.virtual_meeting_link, ...company,
       };
-      const renderFor = (trainerName?: string | null) => renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', {
-        ...classValues, trainerName: trainerName || 'Trainer', learnerCount: learners.length, siteUrl: tp.siteUrl,
+      const renderFor = (trainerName?: string | null, trainerEmail?: string | null) => renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', {
+        ...classValues, trainerName: trainerName || 'Trainer', trainerEmail: trainerEmail || '', learnerCount: learners.length, siteUrl: tp.siteUrl,
       });
       const rendered = forTrainers
-        ? renderFor(newTrainers[0]?.name || trainers[0]?.name || 'Trainer')
+        ? renderFor(newTrainers[0]?.name || trainers[0]?.name || 'Trainer', newTrainers[0]?.email || trainers[0]?.email)
         : kind === 'confirmation'
         ? renderConfirmationEmail(tpRow.subject || '', tpRow.body || '', { studentName: 'Learner', ...classValues })
         : renderCoursewareEmail(tpRow.subject || '', tpRow.body || '', {
@@ -297,7 +297,7 @@ export async function runFundedClassEmails(
         try {
           // A trainer email goes To that trainer, personalised; a learner email Bccs the batch.
           const trainer = forTrainers ? newTrainers.find(t => t.email === bcc[0]) : undefined;
-          const msg = trainer ? renderFor(trainer.name) : rendered;
+          const msg = trainer ? renderFor(trainer.name, trainer.email) : rendered;
           const res = await gmail!.users.messages.send({ userId: 'me', requestBody: { raw: toGmailRaw(buildClassEmail(trainer
             ? { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to: [trainer.email], cc: cc.filter(c => c !== trainer.email), subject: msg.subject, html: msg.html }
             : { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to, cc, bcc, subject: msg.subject, html: msg.html },

@@ -21,7 +21,7 @@ export const CONFIRMATION_VARIABLES = [
   'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE', 'COURSE_DATES', 'COURSE_START_DATE',
   'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE', 'CLASS_TYPE', 'MEET_LINK',
   'COMPANY_NAME', 'COMPANY_SHORT_NAME', 'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE',
-  'TRAINER_NAME', 'LEARNER_COUNT', 'SITE_URL',
+  'TRAINER_NAME', 'TRAINER_EMAIL', 'LEARNER_COUNT', 'SITE_URL',
 ] as const;
 export const CONFIRMATION_CONDITION_HELP: Record<Condition, string> = {
   FUNDED: 'WSQ course (code starts with TGS-)', NOT_FUNDED: 'any other course code',
@@ -53,6 +53,8 @@ export interface ConfirmationValues {
   companyPhone?: string;
   /** Trainer emails (trainer_confirmation, trainer_welcome): the trainer's name, the class's learner count and the TMS address. */
   trainerName?: string;
+  /** The trainer's own address, which is also their TMS sign-in (OTP) email (user request, 2026-12-17). */
+  trainerEmail?: string;
   learnerCount?: number | string;
   siteUrl?: string;
 }
@@ -123,7 +125,7 @@ export function renderConfirmationEmail(subject: string, body: string, v: Confir
     COURSE_VENUE: v.courseVenue || '', CLASS_TYPE: `${classType} class`, MEET_LINK: meetLink,
     COMPANY_NAME: v.companyName || 'Training Provider', COMPANY_SHORT_NAME: v.companyShortName || v.companyName || 'Training Provider',
     COMPANY_WEBSITE: v.companyWebsite || '', COMPANY_EMAIL: v.companyEmail || '', COMPANY_PHONE: v.companyPhone || '',
-    TRAINER_NAME: v.trainerName || 'Trainer', LEARNER_COUNT: v.learnerCount == null ? '' : String(v.learnerCount),
+    TRAINER_NAME: v.trainerName || 'Trainer', TRAINER_EMAIL: v.trainerEmail || '', LEARNER_COUNT: v.learnerCount == null ? '' : String(v.learnerCount),
     SITE_URL: v.siteUrl || '',
   };
   const fill = (source: string, html: boolean) => source.replace(/\{([A-Z][A-Z0-9_]*)\}/g,
@@ -166,6 +168,7 @@ export function confirmationSample(kind: 'physical' | 'virtual' | 'other', compa
     courseStartTime: '09:30', courseEndTime: '18:30',
     classType: kind === 'virtual' ? 'Virtual' : 'Physical',
     meetLink: kind === 'virtual' ? 'https://meet.google.com/abc-defg-hij' : '',
+    trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com',
     ...company,
   };
 }

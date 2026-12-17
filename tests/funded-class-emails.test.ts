@@ -150,3 +150,14 @@ test('every funded class email Ccs the Operations team beside the template Cc, e
   // Never Cc the person the email is addressed to.
   assert.deepEqual(ccWithTeams('final_course_confirmation', [], teams, ['ops@example.com']), ['lead@example.com']);
 });
+
+test('trainer emails print the trainer\'s own sign-in email; trainer set-up never enrols the trainer as a learner (user request, 2026-12-17)', async () => {
+  const { renderConfirmationEmail } = await import('../lib/email/confirmationEmailTemplate');
+  const body = '<!-- cw:if FUNDED --><p>Sign in with {TRAINER_EMAIL}</p><!-- cw:end -->';
+  const r = renderConfirmationEmail('s', body, { courseCode: 'TGS-1', courseName: 'X', trainerName: 'T', trainerEmail: 'tr@example.com' });
+  assert.match(r.html, /Sign in with tr@example\.com/);
+  const { readFileSync } = await import('node:fs');
+  const setup = readFileSync('lib/trainers/classTrainerSetup.ts', 'utf8');
+  assert.doesNotMatch(setup, /INSERT\s+INTO\s+enrollment/i, 'a trainer joins the class on course_run_trainer, never as an enrolled learner');
+  assert.match(setup, /INSERT INTO user_role_map \(user_id, role\) VALUES \(\$1, 'Trainer'\)/);
+});

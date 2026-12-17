@@ -154,6 +154,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
 
   const variables = [
     { name: '{TRAINER_NAME}', desc: "The trainer's name" },
+    { name: '{TRAINER_EMAIL}', desc: "The trainer's own email: their TMS sign-in (OTP) address" },
     { name: '{COURSE_NAME}', desc: 'The course title' },
     { name: '{COURSE_CODE}', desc: 'The course code (a renewed course shows its new code)' },
     { name: '{COURSE_RUN_CODE}', desc: 'The Class No (Course Run ID)' },
@@ -175,7 +176,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
   try {
     preview = renderConfirmationEmail(subject, body, {
       ...confirmationSample(previewKind),
-      trainerName: 'Example Trainer', learnerCount: 12,
+      trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12,
       siteUrl: typeof window !== 'undefined' ? window.location.origin : '',
     });
   } catch (e) {
