@@ -3,19 +3,20 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { isStaff } from '../../../lib/auth/courseRunAccess';
 import { ensureCourseDefaultTrainerSchema, listTrainerOptions, listUnassignedUpcomingRuns, putDefaultTrainerFirst } from '../../../lib/trainers/courseDefaultTrainer';
-import { assignTrainerToRun } from '../../../lib/trainers/assignTrainerToRun';
+import { inviteTrainerForClassNow } from '../../../lib/trainers/trainerInvitationTrigger';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Course editor → Approved Trainers → Default, and Assign Trainer → ★ (`course.default_trainer_id`).
- * New runs of the course created without a trainer get this trainer automatically
- * (course_run trigger, see database/migrations/add_course_default_trainer.sql). Staff only.
+ * The default trainer is rank 1 of the course's approved trainers (the star of the stars): the
+ * first trainer invited to every class of the course, to accept or decline like any other; no
+ * answer, and the next trainer is invited after the Thursday reminder (user rule, 2026-12-17;
+ * database/migrations/default_trainer_is_invited.sql). Nobody is assigned without asking. Staff only.
  *
  * GET  ?courseId=                                  → { trainer, trainers[], unassignedUpcoming }
- * POST { courseId, trainerId|trainerEmail|null, applyToUpcoming } → save; optionally assign the trainer
- *      (LMS + TPGateway + calendar) to every upcoming run that has no trainer yet and
- *      confirm those runs (a default trainer is pre-agreed: no invitation is sent).
+ * POST { courseId, trainerId|trainerEmail|null, applyToUpcoming } → save; optionally invite the trainer
+ *      to every upcoming run with learners and no trainer yet → { applied[], invited }.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = (req as AuthedApiRequest).authUser!;
@@ -69,32 +70,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (trainerId) await putDefaultTrainerFirst(courseId);
     console.log(`[course default-trainer] ${user.id} set course ${courseId} default trainer → ${trainer?.email ?? 'none'}`);
 
-    // Optionally bring the existing upcoming, trainer-less runs in line.
-    const applied: { course_run_id: string; start_date: string; tpg: string; calendar: string; error?: string }[] = [];
+    // The upcoming classes with learners and no trainer: the default trainer is invited to each
+    // (rank 1 of the approved trainers), to accept or decline; nobody is assigned without asking
+    // (user rule, 2026-12-17). A class with an invitation already out keeps it.
+    const applied: { course_run_id: string; start_date: string; status: string; error?: string }[] = [];
     if (trainer && (req.body?.applyToUpcoming === true || req.body?.applyToUpcoming === 'true')) {
       const runs = await listUnassignedUpcomingRuns(courseId);
       for (const run of runs) {
         try {
-          const r = await assignTrainerToRun({
-            runUuid: run.id,
-            emailNorm: trainer.email.toLowerCase(),
-            notes: 'course default trainer',
-          });
-          // Pre-agreed trainer: no invitation needed, and the class has learners (the
-          // list only holds such runs), so it is confirmed. The database stores
-          // Pending instead if it has none (lib/class/confirmedClassRule.ts).
-          await pool.query(
-            `UPDATE course_run SET class_status = 'Confirmed', updated_at = NOW()
-              WHERE id = $1 AND class_status = 'Pending'`, [run.id]
-          );
-          applied.push({ course_run_id: run.course_run_id, start_date: run.start_date, tpg: r.tpg?.status ?? 'unknown', calendar: r.calendar?.status ?? 'unknown' });
+          const r = await inviteTrainerForClassNow(run.id, 'default trainer set');
+          applied.push({ course_run_id: run.course_run_id, start_date: run.start_date, status: r.status || (r.decision.invite ? 'sent' : r.decision.reason) });
         } catch (e: any) {
-          applied.push({ course_run_id: run.course_run_id, start_date: run.start_date, tpg: 'error', calendar: 'error', error: e?.message || 'failed' });
+          applied.push({ course_run_id: run.course_run_id, start_date: run.start_date, status: 'error', error: e?.message || 'failed' });
         }
       }
     }
+    const invited = applied.filter((a) => a.status === 'sent').length;
 
-    return res.status(200).json({ success: true, trainer, applied });
+    return res.status(200).json({ success: true, trainer, applied, invited });
   } catch (err: any) {
     console.error('[course default-trainer] failed:', err?.message);
     return res.status(500).json({ success: false, error: err?.message || 'Internal server error' });

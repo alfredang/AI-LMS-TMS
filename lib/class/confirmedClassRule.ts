@@ -6,8 +6,8 @@
  * With no learner it is Pending, and on its start date the job
  * auto_cancel_empty_classes cancels it (./emptyClassRule.ts). No learners also means
  * no trainer: the trainer invitation job waits for a confirmed enrolment, and the
- * course's default trainer is assigned when the first learner joins, not when the
- * run is created. Cancelled and Unconfirmed are set by people and never derived.
+ * course's default trainer gets the first invitation when the first learner joins
+ * (they accept or decline; nobody is assigned without asking, 2026-12-17). Cancelled and Unconfirmed are set by people and never derived.
  *
  * A learner is any of: an enrolment that is not Admin Removed / Withdrawn /
  * Cancelled, a learner marked present, an SSG enrolment record that is not
@@ -16,7 +16,7 @@
  * confirmed_class_needs_learners.sql): `public.course_run_has_learners(id, code)`,
  * a BEFORE trigger on course_run that stores Pending for an empty Confirmed class,
  * and triggers on enrollment / ssg_enrolment_record that confirm a Pending class
- * (and bring in the default trainer) when its first learner arrives.
+ * with a trainer when its first learner arrives.
  *
  * 2026-12-09: trainer Dr. Alfred Ang saw three Confirmed classes for 9 Dec; two
  * (runs 1361798, 1361799) were empty, confirmed by the default-trainer trigger the

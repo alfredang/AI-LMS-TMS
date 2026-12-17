@@ -13,6 +13,7 @@ import { IncomingForm, File as FormidableFile } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { putDefaultTrainerFirst } from '@/lib/trainers/courseDefaultTrainer';
+import { capStarred } from '@/lib/trainers/approvedTrainerRankRule';
 
 // Configure formidable
 export const config = {
@@ -651,7 +652,7 @@ async function handler(
         await client.query(`ALTER TABLE course ADD COLUMN IF NOT EXISTS favorite_trainers TEXT`);
         await client.query(
           `UPDATE course SET favorite_trainers = $2 WHERE id = $1`,
-          [courseId, courseData.favoriteTrainers || null]
+          [courseId, capStarred(String(courseData.favoriteTrainers || '').split('|').map((n) => n.trim())).join(' | ') || null]
         );
       }
 

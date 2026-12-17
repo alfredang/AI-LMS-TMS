@@ -3,7 +3,7 @@ import { trainingHoursClassSql } from '../trainer/trainingHoursRule';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
 import { splitTrainerList } from '../trainerInvitations';
 import {
-  averageScore, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
+  averageScore, canStarAnother, MAX_STARRED_TRAINERS, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
 } from './approvedTrainerRankRule';
 
 /**
@@ -102,6 +102,9 @@ export async function setTrainerStar(courseId: string, trainerName: string, star
   const hit = approved.find((n) => trainerKey(n) === key);
   if (!hit) throw new Error(`${trainerName} is not an approved trainer of this course`);
   const stars = starredSet(row.favorite_trainers);
+  if (starred && !stars.has(key) && !canStarAnother(approved.filter((n) => stars.has(trainerKey(n))))) {
+    throw new Error(`A course has at most ${MAX_STARRED_TRAINERS} starred trainers: remove a star first`);
+  }
   if (starred) stars.add(key); else stars.delete(key);
   // Saved as the approved list's own spelling, in list order.
   const value = approved.filter((n) => stars.has(trainerKey(n))).join(' | ');

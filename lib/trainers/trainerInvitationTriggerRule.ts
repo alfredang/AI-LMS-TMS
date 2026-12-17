@@ -9,7 +9,7 @@
  *
  * The invitation itself walks the course's approved trainers in order (lib/trainerInvitationSender.ts);
  * this rule only says when to start one, so a class never has two invitations out at once: a
- * pending invitation is answered (accept / decline) or expires after a week, and only then is the
+ * pending invitation is answered (accept / decline) or expires after a week (7 days), and only then is the
  * next approved trainer invited. Pure: no database.
  */
 export const TRAINER_INVITATION_TASK_ID = 'auto_send_trainer_invitations';
@@ -64,20 +64,25 @@ export const pendingInvitationSql = (cr = 'cr') =>
   `EXISTS (SELECT 1 FROM trainer_invitation ti WHERE ti.course_run_id = ${cr}.id AND ti.status = 'pending')`;
 
 /**
- * No answer: the Thursday reminder, then the next trainer on Monday (user rule, 2026-12-17:
- * "if the trainer did not respond, then send a reminder on Thursday, and invite the next approved
- * trainer on Monday"). Applies to new classes and to existing classes with no confirmed trainer.
+ * No answer within a week: the next trainer (user rules, 2026-12-17: "if the trainer did not
+ * respond, then send a reminder on Thursday"; "if the default trainer did not accept within a week,
+ * then send the invitation to the next trainer"). Applies to every invitation, the default
+ * trainer's included, for new classes and for existing classes with no confirmed trainer.
  *
  *   - Reminder: job auto_remind_trainer_invitations, Thursdays 10 AM SGT, to the same trainer with the
  *     same Accept / Decline links; an invitation sent that same day waits for the next Thursday.
- *   - Expiry: on the Monday after the reminder (the Monday 10 AM sweep; the scheduler re-runs a missed
- *     slot the same day), the invitation expires, its links stop working, and the same sweep invites
- *     the next approved trainer. Declined is never waited for: the next trainer is invited at once.
- *   - An invitation with no reminder recorded (the reminder job off, or it failed) expires on the
- *     Monday after the first Thursday that followed the day it was sent: sent before last Thursday,
- *     i.e. sent_at + 4 days is before this Monday. One sent on a Thursday is not expired that Monday.
+ *   - Expiry: a pending invitation expires on the 7th day after the day it was sent (SGT dates: sent
+ *     on a Monday, it expires the next Monday). Job expire_trainer_invitations (daily 9:30 AM SGT,
+ *     before the Thursday reminder, so a week-old invitation is never reminded) expires it, its links
+ *     stop working, and the next approved trainer is invited at once. The Monday sweep applies the
+ *     same rule first. Declined is never waited for: the next trainer is invited at once.
  */
 export const INVITATION_REMINDER_CRON = '0 10 * * 4';
+/** Days a trainer has to answer an invitation before the next trainer is invited. */
+export const INVITATION_ANSWER_DAYS = 7;
+/** The daily expiry job: 9:30 AM SGT, before the 10 AM jobs. */
+export const INVITATION_EXPIRY_CRON = '30 9 * * *';
+export const INVITATION_EXPIRY_TASK_ID = 'expire_trainer_invitations';
 const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -95,11 +100,10 @@ export function sgtDayStart(now: Date): Date {
   return new Date(Date.UTC(sgt.getUTCFullYear(), sgt.getUTCMonth(), sgt.getUTCDate()) - SGT_OFFSET_MS);
 }
 
-/** A pending invitation expires (and the next trainer is invited) once a Monday has passed since its reminder. */
-export function invitationExpired(i: { status: string; sentAt: Date; reminderSentAt?: Date | null; now: Date }): boolean {
+/** A pending invitation expires (and the next trainer is invited) from the 7th day after it was sent (SGT). */
+export function invitationExpired(i: { status: string; sentAt: Date; now: Date }): boolean {
   if (i.status !== 'pending') return false;
-  const reminded = i.reminderSentAt ?? new Date(i.sentAt.getTime() + 4 * DAY_MS);
-  return reminded.getTime() < sgtWeekStart(i.now).getTime();
+  return sgtDayStart(i.now).getTime() >= sgtDayStart(i.sentAt).getTime() + INVITATION_ANSWER_DAYS * DAY_MS;
 }
 
 /** A pending invitation gets the Thursday reminder only when it was sent before today (SGT). */
@@ -109,8 +113,8 @@ export function invitationDueReminder(i: { status: string; sentAt: Date; now: Da
 
 /** SQL form of invitationExpired for trainer_invitation aliased `ti` (status checked by the caller). */
 export const invitationExpiredSql = (ti = 'ti') =>
-  `COALESCE(${ti}.reminder_sent_at, ${ti}.sent_at + INTERVAL '4 days')
-     < (date_trunc('week', NOW() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')`;
+  `(${ti}.sent_at AT TIME ZONE 'Asia/Singapore')::date + ${INVITATION_ANSWER_DAYS}
+     <= (NOW() AT TIME ZONE 'Asia/Singapore')::date`;
 
 /** SQL form of invitationDueReminder for trainer_invitation aliased `ti` (status checked by the caller). */
 export const invitationDueReminderSql = (ti = 'ti') =>

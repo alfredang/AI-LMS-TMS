@@ -1,6 +1,7 @@
 import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun } from '../trainerInvitationSender';
+import { ensureCourseDefaultTrainerSchema } from './courseDefaultTrainer';
 import { inviteDecision, pendingInvitationSql, TRAINER_INVITATION_TASK_ID, type InviteDecision } from './trainerInvitationTriggerRule';
 
 /**
@@ -12,7 +13,8 @@ import { inviteDecision, pendingInvitationSql, TRAINER_INVITATION_TASK_ID, type 
  * Every path that puts a learner in a class calls inviteTrainerForClassSoon: a Direct Application,
  * a website order or SWDA form (enrolLearner), a company application, Assign Student, bulk
  * enrolment, an SSG enrolment made on TMS or found on TPGateway, a learner moved to another class.
- * A new class gets its invitation with its first learner (no learners, no trainer). Runs only while
+ * A new class gets its invitation with its first learner (no learners, no trainer), and the first
+ * invitation goes to the course's default trainer, who accepts or declines like every trainer. Runs only while
  * the Auto Send Trainer Invitations job is switched on (tenant opt-in), never throws, and sends the
  * Training team alert when every approved trainer was already invited.
  *
@@ -22,6 +24,8 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   const on = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
     .rows[0]?.enabled === true;
   if (!on) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
+  // The default trainer is invited, never assigned without asking: make sure the database agrees.
+  await ensureCourseDefaultTrainerSchema().catch((e) => console.warn('[trainerInvitationTrigger] default-trainer schema:', e instanceof Error ? e.message : e));
   const row = (await pool.query(
     `SELECT cr.course_run_id,
             (COALESCE(cr.is_deleted, false) OR cr.class_status = 'Cancelled') AS cancelled,

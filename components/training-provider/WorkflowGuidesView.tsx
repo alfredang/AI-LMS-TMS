@@ -74,7 +74,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The schedule trigger, Mondays 10 AM (x-api-key): expires unanswered invitations, then runs the subflow for every class in the next 3 weeks with no confirmed trainer' },
+      { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The schedule trigger, Mondays 10 AM (x-api-key): expires invitations unanswered for a week, then runs the subflow for every class in the next 3 weeks with no confirmed trainer' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The Thursday 10 AM reminder to trainers who have not answered (x-api-key)' },
       { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
@@ -107,20 +107,21 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Assignment Subflow',
     icon: '🔁',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the course\'s next approved trainer → declined: the next trainer at once → no answer: reminder on Thursday, the next trainer on Monday → accepted: trainer assigned and pushed to TPGateway; nobody left to invite: the Training team is emailed (Cc Operations).',
+    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the course\'s next approved trainer → declined: the next trainer at once → no answer: reminder on Thursday, the next trainer after a week (the default trainer too) → accepted: trainer assigned and pushed to TPGateway; nobody left to invite: the Training team is emailed (Cc Operations).',
     flowChart: 'trainer-assignment-subflow',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
     steps: [
       { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
-      { title: 'Invite the next approved trainer in ranked order (Trainer Ranking Subflow): starred, default, then highest average score', detail: '', type: 'email' },
-      { title: 'Declined: next trainer at once; no answer: Thursday reminder, next trainer on Monday', detail: '', type: 'logic' },
+      { title: 'Invite the next approved trainer in ranked order (Trainer Ranking Subflow): default trainer, up to 3 starred, then highest average score', detail: '', type: 'email' },
+      { title: 'Declined: next trainer at once; no answer: Thursday reminder, next trainer after a week', detail: '', type: 'logic' },
       { title: 'Accepted: trainer on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice)', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next approved trainer now' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The Thursday 10 AM reminder to trainers who have not answered (x-api-key)' },
+      { method: 'POST', url: '/api/external/expire-trainer-invitations', description: 'Daily 9:30 AM (x-api-key, dryRun): expires invitations unanswered for a week and invites the next approved trainer' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'Accept: assigns the trainer to the class and pushes them to TPGateway' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=decline', description: 'Decline: invites the next approved trainer at once' },
       { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
@@ -145,7 +146,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Ranking Subflow',
     icon: '⭐',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The course\'s approved trainers are ranked automatically by average Course Feedback score and classes conducted; the admin\'s stars overwrite that rank, so starred trainers go first.',
+    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then up to 3 starred trainers, then the others ranked by average Course Feedback score and classes conducted. Every trainer shows their score and classes conducted.',
     flowChart: 'trainer-ranking-subflow',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="ranking", which is the source of truth.
@@ -153,7 +154,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Count the classes each approved trainer conducted for the course', detail: '', type: 'logic' },
       { title: 'Average the 1 to 5 Course Feedback ratings of those classes', detail: '', type: 'logic' },
       { title: 'Automatic rank: highest average score, then most classes conducted', detail: '', type: 'logic' },
-      { title: 'Starred by the admin: first, above the automatic rank', detail: '', type: 'success' },
+      { title: 'The default trainer first (invited, accepts or declines), then up to 3 starred trainers', detail: '', type: 'success' },
       { title: 'The first trainer in the ranked list not yet invited for the class is invited', detail: '', type: 'email' },
     ],
     endpoints: [

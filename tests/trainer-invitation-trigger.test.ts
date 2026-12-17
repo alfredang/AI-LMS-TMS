@@ -31,6 +31,7 @@ test('the schedule trigger is Monday 10 AM, three weeks ahead, and the Training 
 // ── No answer: Thursday reminder, Monday next trainer (user rule, 2026-12-17) ──
 import {
   invitationDueReminder, invitationExpired, invitationDueReminderSql, invitationExpiredSql, sgtWeekStart, INVITATION_REMINDER_CRON,
+  INVITATION_ANSWER_DAYS, INVITATION_EXPIRY_CRON,
 } from '../lib/trainers/trainerInvitationTriggerRule';
 
 // SGT wall-clock time as a Date (SGT = UTC+8).
@@ -42,39 +43,41 @@ test('week start is Monday 00:00 SGT', () => {
   assert.equal(sgtWeekStart(sgt('2026-12-20T23:59:00')).toISOString(), sgt('2026-12-14T00:00:00').toISOString()); // Sun
 });
 
-test('invited Monday, reminded Thursday, next trainer the following Monday', () => {
-  const sentAt = sgt('2026-12-14T10:00:00');
-  const reminderSentAt = sgt('2026-12-17T10:00:00');
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt, now: sgt('2026-12-17T12:00:00') }), false);
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt, now: sgt('2026-12-20T18:00:00') }), false);
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt, now: sgt('2026-12-21T10:00:00') }), true);
-  // A missed Monday is caught on Tuesday.
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt, now: sgt('2026-12-22T10:00:00') }), true);
+test('no answer within a week: the invitation expires on the 7th day after it was sent (SGT)', () => {
+  const sentAt = sgt('2026-12-14T10:00:00'); // Monday
+  assert.equal(invitationExpired({ status: 'pending', sentAt, now: sgt('2026-12-17T12:00:00') }), false);
+  assert.equal(invitationExpired({ status: 'pending', sentAt, now: sgt('2026-12-20T23:59:00') }), false);
+  assert.equal(invitationExpired({ status: 'pending', sentAt, now: sgt('2026-12-21T09:30:00') }), true);
+  // Sent Thursday: the 10 AM reminder of the next Thursday never reaches it (expired at 9:30).
+  const thu = sgt('2026-12-17T10:00:00');
+  assert.equal(invitationExpired({ status: 'pending', sentAt: thu, now: sgt('2026-12-23T23:00:00') }), false);
+  assert.equal(invitationExpired({ status: 'pending', sentAt: thu, now: sgt('2026-12-24T09:30:00') }), true);
+  // Sent late at night SGT still counts by its SGT date.
+  assert.equal(invitationExpired({ status: 'pending', sentAt: sgt('2026-12-14T23:30:00'), now: sgt('2026-12-21T09:30:00') }), true);
   // Answered invitations never expire.
-  assert.equal(invitationExpired({ status: 'declined', sentAt, reminderSentAt, now: sgt('2026-12-21T10:00:00') }), false);
+  assert.equal(invitationExpired({ status: 'declined', sentAt, now: sgt('2026-12-28T10:00:00') }), false);
+  assert.equal(INVITATION_ANSWER_DAYS, 7);
 });
 
-test('an invitation sent on Thursday waits for next Thursday\'s reminder, then the Monday after', () => {
+test('a reminder only for an invitation sent before today; the daily expiry runs before it', () => {
   const sentAt = sgt('2026-12-17T09:00:00');
   assert.equal(invitationDueReminder({ status: 'pending', sentAt, now: sgt('2026-12-17T10:00:00') }), false);
-  assert.equal(invitationDueReminder({ status: 'pending', sentAt, now: sgt('2026-12-24T10:00:00') }), true);
-  // No reminder yet on Monday the 21st: it has not had its Thursday, so it is not expired.
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt: null, now: sgt('2026-12-21T10:00:00') }), false);
-  // Reminder job off: expires on the Monday after the next Thursday.
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt: null, now: sgt('2026-12-28T10:00:00') }), true);
-  // Sent on a Wednesday with the reminder job off: that Thursday counts, so the next Monday.
-  assert.equal(invitationExpired({ status: 'pending', sentAt: sgt('2026-12-16T15:00:00'), reminderSentAt: null, now: sgt('2026-12-21T10:00:00') }), true);
-  // With the reminder on the 24th it waits for Monday the 28th.
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt: sgt('2026-12-24T10:00:00'), now: sgt('2026-12-21T10:00:00') }), false);
-  assert.equal(invitationExpired({ status: 'pending', sentAt, reminderSentAt: sgt('2026-12-24T10:00:00'), now: sgt('2026-12-28T10:00:00') }), true);
+  assert.equal(invitationDueReminder({ status: 'pending', sentAt: sgt('2026-12-16T15:00:00'), now: sgt('2026-12-17T10:00:00') }), true);
+  assert.equal(INVITATION_EXPIRY_CRON, '30 9 * * *');
+  const scheduler = fs.readFileSync('lib/scheduler/scheduler.ts', 'utf8');
+  assert.match(scheduler, /id: 'expire_trainer_invitations'[\s\S]{0,1200}cron_expression: '30 9 \* \* \*'/);
+  assert.match(scheduler, /directHandlers\.set\('expire_trainer_invitations'/);
+  const job = fs.readFileSync('lib/trainers/expireTrainerInvitations.ts', 'utf8');
+  assert.match(job, /inviteTrainerForClassNow\(row\.course_run_id/);
+  assert.match(job, /TRAINER_INVITATION_TASK_ID/);
 });
 
 test('reminder on Thursday; the SQL and the jobs use the rule', () => {
   assert.equal(INVITATION_REMINDER_CRON, '0 10 * * 4');
-  assert.match(invitationExpiredSql('ti'), /date_trunc\('week'/);
+  assert.match(invitationExpiredSql('ti'), /::date \+ 7/);
   assert.match(invitationDueReminderSql('ti'), /ti\.sent_at </);
   const sweep = fs.readFileSync('pages/api/external/auto-send-trainer-invitations.ts', 'utf8');
-  assert.match(sweep, /invitationExpiredSql\('ti'\)/);
+  assert.match(sweep, /expireUnansweredInvitations\(\)/);
   assert.doesNotMatch(sweep, /INTERVAL '6 days'/);
   assert.match(fs.readFileSync('pages/api/external/auto-remind-trainer-invitations.ts', 'utf8'), /invitationDueReminderSql\('ti'\)/);
 });

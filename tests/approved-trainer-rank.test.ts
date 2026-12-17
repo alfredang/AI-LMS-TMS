@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { averageScore, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
+import { averageScore, canStarAnother, capStarred, MAX_STARRED_TRAINERS, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
 
 // User rule, 2026-12-17: the approved trainers of a course show how many times each conducted the
 // course and their average score, ranked by score (highest first), starred trainers at the top;
@@ -21,9 +21,41 @@ test('starred trainers lead the list, among themselves by score', () => {
   assert.deepEqual(ranked.map((r) => r.name), ['C', 'B', 'A']);
 });
 
-test('starred trainers lead, then the default trainer; equal scores fall back to classes conducted, then the order added', () => {
+test('the default trainer leads (the star of the stars), then starred, then by score; ties by classes conducted, then order added', () => {
   const ranked = rankApprovedTrainers([t('A', 4.5, 2, {}, 0), t('B', 4.5, 6, {}, 1), t('C', 4.5, 2, {}, 2), t('D', 1.0, 0, { isDefault: true }, 3), t('E', 5, 1, { starred: true }, 4)]);
-  assert.deepEqual(ranked.map((r) => r.name), ['E', 'D', 'B', 'A', 'C']);
+  assert.deepEqual(ranked.map((r) => r.name), ['D', 'E', 'B', 'A', 'C']);
+  // A starred default trainer is still first, once.
+  const both = rankApprovedTrainers([t('X', 5, 9, { starred: true }, 0), t('D', null, 0, { isDefault: true, starred: true }, 1)]);
+  assert.deepEqual(both.map((r) => r.name), ['D', 'X']);
+});
+
+test('at most 3 starred trainers', () => {
+  assert.equal(MAX_STARRED_TRAINERS, 3);
+  assert.equal(canStarAnother(['A', 'B']), true);
+  assert.equal(canStarAnother(['A', 'B', 'c ']), false);
+  assert.equal(canStarAnother(['A', 'a', 'B']), true);
+  assert.deepEqual(capStarred(['A', 'a', 'B', 'C', 'D']), ['A', 'B', 'C']);
+  const stats = fs.readFileSync('lib/trainers/approvedTrainerStats.ts', 'utf8');
+  assert.match(stats, /canStarAnother\(/);
+  assert.match(fs.readFileSync('pages/api/courses/update-course.ts', 'utf8'), /capStarred\(/);
+});
+
+test('the default trainer is invited, never assigned without asking', () => {
+  const sql = fs.readFileSync('database/migrations/default_trainer_is_invited.sql', 'utf8');
+  const body = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.apply_course_default_trainer_to_run'));
+  assert.match(body, /RETURN false;/);
+  assert.doesNotMatch(body, /INSERT INTO|UPDATE public\.course_run/);
+  assert.match(sql, /COMMENT ON FUNCTION public\.apply_course_default_trainer_to_run\(uuid\) IS\s+'default-trainer-invited/);
+  const ensure = fs.readFileSync('lib/trainers/courseDefaultTrainer.ts', 'utf8');
+  assert.match(ensure, /DEFAULT_TRAINER_INVITED_MARK = 'default-trainer-invited'/);
+  assert.match(ensure, /default_trainer_is_invited\.sql/);
+  // The two triggers make the database agree before inviting.
+  assert.match(fs.readFileSync('lib/trainers/trainerInvitationTrigger.ts', 'utf8'), /ensureCourseDefaultTrainerSchema\(\)/);
+  assert.match(fs.readFileSync('pages/api/external/auto-send-trainer-invitations.ts', 'utf8'), /ensureCourseDefaultTrainerSchema\(\)/);
+  // Setting a default trainer invites them; it never assigns.
+  const api = fs.readFileSync('pages/api/course/default-trainer.ts', 'utf8');
+  assert.match(api, /inviteTrainerForClassNow\(run\.id/);
+  assert.doesNotMatch(api, /assignTrainerToRun|class_status = 'Confirmed'/);
 });
 
 test('a score is the mean of the 1 to 5 ratings of the form; other answers are ignored', () => {

@@ -15,8 +15,8 @@
  *
  * Applied by lib/trainers/classTrainerSetup.ts: right after a trainer is assigned
  * (assignTrainerToRun, trainer invitation accept) and by the hourly job
- * `setup_class_trainers`, which also covers the database trigger that assigns a course's
- * default trainer at the first learner. Pure module: no DB, no Google import.
+ * `setup_class_trainers`, which also covers a trainer put on a class by any other path
+ * (a course's default trainer is invited like every trainer since 2026-12-17). Pure module: no DB, no Google import.
  */
 import { meetCode } from '../calendar/meetLinkRule';
 

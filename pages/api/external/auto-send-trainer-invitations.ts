@@ -7,7 +7,9 @@ import {
   TrainerInvitationSendResult,
 } from '../../../lib/trainerInvitationSender';
 import { runHasLearnersSql } from '../../../lib/class/confirmedClassRule';
-import { invitationExpiredSql, pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import { ensureCourseDefaultTrainerSchema } from '../../../lib/trainers/courseDefaultTrainer';
+import { expireUnansweredInvitations } from '../../../lib/trainers/expireTrainerInvitations';
+import { pendingInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '../../../lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * External API — Auto Send Trainer Invitations
@@ -154,6 +156,8 @@ export async function runAutomation(): Promise<AutomationSummary> {
 
 async function _runAutomationInner(): Promise<AutomationSummary> {
   await ensureLogTable();
+  // The default trainer is invited first, never assigned without asking (user rule, 2026-12-17).
+  await ensureCourseDefaultTrainerSchema().catch((e) => console.warn('[auto-send-trainer-invitations] default-trainer schema:', e instanceof Error ? e.message : e));
 
   const runId = `trainer_invite_${Date.now()}`;
   const startedAt = new Date().toISOString();
@@ -175,39 +179,22 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
   // Ensure invitation_paused column exists (idempotent)
   await pool.query(`ALTER TABLE course_run ADD COLUMN IF NOT EXISTS invitation_paused BOOLEAN DEFAULT false`);
 
-  // ── No-response expiry: Thursday reminder, Monday next trainer ────────────
-  // A pending invitation the trainer has not answered gets the Thursday reminder; on the Monday
-  // after it (this Monday sweep) it EXPIRES: its accept /
-  // decline links stop working and the cascade below invites the next approved trainer
-  // (user rule, 2026-12-17; invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts).
-  // Runs that meanwhile got a trainer are left alone (nothing to escalate).
-  await pool.query(`ALTER TABLE trainer_invitation ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ`);
+  // ── No answer within a week: the invitation expires ───────────────────────
+  // The daily job expire_trainer_invitations does this every morning; the sweep applies the same
+  // rule first so it never waits on a week-old invitation (user rule, 2026-12-17;
+  // invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts). The cascade below then
+  // invites the next approved trainer.
   try {
-    const expired = await pool.query(
-      `UPDATE trainer_invitation ti
-          SET status = 'expired', updated_at = NOW()
-         FROM course_run cr
-        WHERE cr.id = ti.course_run_id
-          AND ti.status = 'pending'
-          AND ${invitationExpiredSql('ti')}
-          AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
-        RETURNING ti.trainer_name, ti.trainer_email, ti.course_run_id, cr.course_run_id AS external_run_id`
-    );
-    for (const row of expired.rows) {
-      console.log(
-        `⌛ [auto-send-trainer-invitations] expired no-response invitation: ${row.trainer_name} on run ${row.external_run_id}`
-      );
+    const expired = await expireUnansweredInvitations();
+    for (const row of expired) {
       await insertLogRow(runId, {
         status: 'invitation_expired',
         courseRunUuid: row.course_run_id,
         courseRunId: row.external_run_id,
         trainerName: row.trainer_name,
         trainerEmail: row.trainer_email,
-        message: 'No answer after the Thursday reminder: invitation expired on Monday, inviting the next approved trainer',
+        message: 'No answer within a week: invitation expired, inviting the next approved trainer',
       } as unknown as TrainerInvitationSendResult);
-    }
-    if (expired.rowCount) {
-      console.log(`⌛ [auto-send-trainer-invitations] ${expired.rowCount} pending invitation(s) expired (no answer after the Thursday reminder)`);
     }
   } catch (expErr) {
     console.error('❌ [auto-send-trainer-invitations] expiry pass failed:', expErr);

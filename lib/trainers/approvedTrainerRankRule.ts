@@ -10,10 +10,18 @@
  *   "the trainer ranking should be auto rank based on the no of classes conducted and the average
  *    scoring. But manually overwrite by admin with stars the trainer first."
  *
- * The admin's stars overwrite the automatic rank: starred trainers lead. Then the course's default
- * trainer (pre-agreed: assigned to a new class with no invitation), then the automatic rank: by
- * average score (highest first; a trainer with no score yet comes after every scored one), then by
- * classes conducted (more first), then the order they were added.
+ *   "Treat the default trainer as the star of the star, the system still needs to send the
+ *    invitation to the default trainer to accept or decline the invitation. The order of the
+ *    trainer is: Default Trainer (there is only one default trainer), Starred Trainers (can have
+ *    1 to 3 starred trainers), Ranked Trainers based on the score. But show the score and no of
+ *    classes conducted by all the trainers."
+ *
+ * The order: the course's one default trainer leads (the star of the stars; invited like every
+ * trainer, never assigned without asking: database/migrations/default_trainer_is_invited.sql), then
+ * the starred trainers (at most MAX_STARRED_TRAINERS), then the automatic rank. Inside the starred
+ * group and inside the rest: by average score (highest first; a trainer with no score yet comes
+ * after every scored one), then by classes conducted (more first), then the order they were added.
+ * Every trainer shows their score and classes conducted, whatever put them in their place.
  * The Trainer Assignment Subflow invites the first trainer in this order not yet invited for the
  * class. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
@@ -34,11 +42,30 @@ export interface ApprovedTrainerStats {
   listIndex: number;
 }
 
+/** A course has at most this many starred trainers (the default trainer is not one of them). */
+export const MAX_STARRED_TRAINERS = 3;
+
+/** Whether one more trainer may be starred, given the names already starred. */
+export function canStarAnother(starredNames: Iterable<string>): boolean {
+  return new Set([...starredNames].map(trainerKey).filter(Boolean)).size < MAX_STARRED_TRAINERS;
+}
+
+/** A saved star list cut to the limit: the first MAX_STARRED_TRAINERS names, each once. */
+export function capStarred(names: string[]): string[] {
+  const seen = new Set<string>();
+  return names.filter((n) => {
+    const k = trainerKey(n);
+    if (!k || seen.has(k) || seen.size >= MAX_STARRED_TRAINERS) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T[]): Array<T & { rank: number }> {
   return [...trainers]
     .sort((a, b) =>
-      Number(b.starred) - Number(a.starred)
-      || Number(!!b.isDefault) - Number(!!a.isDefault)
+      Number(!!b.isDefault) - Number(!!a.isDefault)
+      || Number(b.starred) - Number(a.starred)
       || (b.averageScore ?? -1) - (a.averageScore ?? -1)
       || b.classesConducted - a.classesConducted
       || a.listIndex - b.listIndex)

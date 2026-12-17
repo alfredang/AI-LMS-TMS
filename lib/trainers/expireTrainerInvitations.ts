@@ -1,0 +1,68 @@
+import pool from '../db';
+import { invitationExpiredSql, TRAINER_INVITATION_TASK_ID } from './trainerInvitationTriggerRule';
+import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
+
+/**
+ * No answer within a week: the invitation expires and the next approved trainer is invited at once
+ * (user rule, 2026-12-17; rule: invitationExpired in ./trainerInvitationTriggerRule.ts). Applies to
+ * every trainer, the default trainer included. Used by the daily job expire_trainer_invitations and
+ * first by the Monday sweep (pages/api/external/auto-send-trainer-invitations.ts).
+ *
+ * Classes that meanwhile got a trainer keep their invitation as it is.
+ */
+export interface ExpiredInvitation {
+  trainer_name: string | null;
+  trainer_email: string | null;
+  /** course_run UUID */
+  course_run_id: string;
+  /** SSG course run ID */
+  external_run_id: string | null;
+}
+
+export async function expireUnansweredInvitations(): Promise<ExpiredInvitation[]> {
+  const r = await pool.query(
+    `UPDATE trainer_invitation ti
+        SET status = 'expired', updated_at = NOW()
+       FROM course_run cr
+      WHERE cr.id = ti.course_run_id
+        AND ti.status = 'pending'
+        AND ${invitationExpiredSql('ti')}
+        AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
+      RETURNING ti.trainer_name, ti.trainer_email, ti.course_run_id::text AS course_run_id, cr.course_run_id AS external_run_id`
+  );
+  return r.rows;
+}
+
+/**
+ * The daily job: expire week-old invitations, then invite each class's next approved trainer
+ * through the event trigger's checks (job on, learners, no trainer, not paused; the Training team
+ * alert when nobody is left). `dryRun` only lists what would expire.
+ */
+export async function runInvitationExpiry(opts: { dryRun?: boolean } = {}) {
+  if (opts.dryRun) {
+    const due = (await pool.query(
+      `SELECT ti.trainer_name, ti.trainer_email, ti.course_run_id::text AS course_run_id, cr.course_run_id AS external_run_id,
+              ti.sent_at
+         FROM trainer_invitation ti JOIN course_run cr ON cr.id = ti.course_run_id
+        WHERE ti.status = 'pending' AND ${invitationExpiredSql('ti')}
+          AND NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = ti.course_run_id)
+        ORDER BY ti.sent_at`)).rows;
+    return { dryRun: true, wouldExpire: due.length, invitations: due };
+  }
+  // Automatic invitations switched off: leave every invitation as it is (staff run it by hand).
+  const on = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID])
+    .catch(() => ({ rows: [] as any[] }))).rows[0]?.enabled === true;
+  if (!on) return { dryRun: false, expired: 0, results: [], skipped: 'auto_send_trainer_invitations is off' };
+  const expired = await expireUnansweredInvitations();
+  const results: Array<ExpiredInvitation & { next: string }> = [];
+  for (const row of expired) {
+    console.log(`⌛ [expireTrainerInvitations] no answer in a week: ${row.trainer_name} on run ${row.external_run_id}; inviting the next trainer`);
+    try {
+      const r = await inviteTrainerForClassNow(row.course_run_id, 'invitation expired after a week');
+      results.push({ ...row, next: r.status || (r.decision.invite ? 'sent' : r.decision.reason) });
+    } catch (e) {
+      results.push({ ...row, next: `error: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+  return { dryRun: false, expired: expired.length, results };
+}

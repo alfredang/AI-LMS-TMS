@@ -4698,8 +4698,8 @@ export const AssignTrainerView: React.FC = () => {
     };
 
     // Star a trainer: make them the course's default trainer (course.default_trainer_id).
-    // Every new class of the course, and the upcoming classes that have no trainer yet, are
-    // assigned to them and confirmed; no invitation is sent. Starring the current default clears it.
+    // They are invited first to every class of the course, and to the upcoming classes with no
+    // trainer yet, to accept or decline. Starring the current default clears it.
     const handleToggleDefaultTrainer = async (run: any, trainerId: string, trainerName: string) => {
         if (!run?.courseId) return;
         const clearing = run.defaultTrainerId === trainerId;
@@ -4716,15 +4716,15 @@ export const AssignTrainerView: React.FC = () => {
                 setMessage({ type: 'error', text: json.error || 'Could not update the default trainer' });
                 return;
             }
-            const applied: any[] = json.applied || [];
+            const invitedCount: number = Number(json.invited) || 0;
             setCourseRuns(prev => prev.map(r => r.courseId === run.courseId ? { ...r, defaultTrainerId: clearing ? null : trainerId } : r));
             setMessage({
                 type: 'success',
                 text: clearing
                     ? `${trainerName} is no longer the default trainer for ${run.courseTitle}.`
-                    : `${trainerName} is now the default trainer for ${run.courseTitle}${applied.length ? ` and was assigned to ${applied.length} upcoming class${applied.length === 1 ? '' : 'es'}` : ''}.`,
+                    : `${trainerName} is now the default trainer for ${run.courseTitle}${invitedCount ? ` and was invited to ${invitedCount} upcoming class${invitedCount === 1 ? '' : 'es'}` : ''}.`,
             });
-            if (applied.length) fetchCourseRuns(search);
+            if (invitedCount) fetchCourseRuns(search);
         } catch {
             setMessage({ type: 'error', text: 'Request failed. Please try again.' });
         } finally {
@@ -5175,7 +5175,7 @@ export const AssignTrainerView: React.FC = () => {
                                                                                             disabled={saving}
                                                                                             title={run.defaultTrainerId === t.trainer_id
                                                                                                 ? `${t.trainer_name} is the default trainer for ${run.courseTitle}. Click to remove the default.`
-                                                                                                : `Make ${t.trainer_name} the default trainer for ${run.courseTitle}: every new class, and the upcoming classes without a trainer, are assigned to them and confirmed without an invitation.`}
+                                                                                                : `Make ${t.trainer_name} the default trainer for ${run.courseTitle}: invited first to every class, and to the upcoming classes without a trainer, to accept or decline.`}
                                                                                             aria-pressed={run.defaultTrainerId === t.trainer_id}
                                                                                             className={`text-sm px-2 py-1 rounded transition-colors ${run.defaultTrainerId === t.trainer_id ? 'text-warning' : 'text-muted hover:text-warning'}`}
                                                                                         >

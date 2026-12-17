@@ -25,7 +25,7 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'lesson-delivery': ['sync_ssg_attendance_live', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],
   // Trainer Assignment Agentic Flow (its two triggers and what follows) and its subflow (user rule, 2026-12-17).
   'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
-  'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations'],
+  'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'expire_trainer_invitations'],
   // Trainer Ranking Subflow: a rule the invitation uses, no job of its own (user rule, 2026-12-17).
   'trainer-ranking-subflow': [],
   certificate: ['auto_create_certificates'],

@@ -5,12 +5,16 @@ import { runHasLearnersSql } from '../class/confirmedClassRule';
 
 let ensured: Promise<void> | null = null;
 
+/** Start of the database comment default_trainer_is_invited.sql leaves on the function. */
+export const DEFAULT_TRAINER_INVITED_MARK = 'default-trainer-invited';
+
 /**
  * Lazily applies database/migrations/add_course_default_trainer.sql (column + trigger)
- * and then confirmed_class_needs_learners.sql, which replaces the trigger's body: the
- * default trainer is assigned when a class gets its first learner, and a class is
- * Confirmed only with learners (lib/class/confirmedClassRule.ts). Migrations are not
- * run on deploy, so the API self-heals the schema once per process.
+ * and then confirmed_class_needs_learners.sql (a class is Confirmed only with learners,
+ * lib/class/confirmedClassRule.ts), and last default_trainer_is_invited.sql: the default
+ * trainer is never put on a class without asking, they get the first invitation (user
+ * rule, 2026-12-17). Migrations are not run on deploy, so the API self-heals the schema
+ * once per process; the invitation flow calls this before it invites.
  */
 export function ensureCourseDefaultTrainerSchema(): Promise<void> {
   if (!ensured) {
@@ -24,14 +28,27 @@ export function ensureCourseDefaultTrainerSchema(): Promise<void> {
       const guard = await pool.query(
         `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_course_run_confirm_needs_learners' AND NOT tgisinternal`
       );
-      if (col.rowCount && trg.rowCount && guard.rowCount) return;
       const dir = path.join(process.cwd(), 'database', 'migrations');
+      const invited = async () => {
+        const fn = await pool.query(
+          `SELECT COALESCE(obj_description(p.oid, 'pg_proc'), '') AS note
+             FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = 'apply_course_default_trainer_to_run'`
+        );
+        // No such function: the tenant has no default-trainer trigger, so nothing assigns anyone.
+        if (!fn.rowCount || String(fn.rows[0].note).startsWith(DEFAULT_TRAINER_INVITED_MARK)) return;
+        await pool.query(fs.readFileSync(path.join(dir, 'default_trainer_is_invited.sql'), 'utf8'));
+        console.log('[courseDefaultTrainer] default trainer is now invited, not assigned (default_trainer_is_invited.sql)');
+      };
+      if (col.rowCount && trg.rowCount && guard.rowCount) return invited();
       if (!col.rowCount || !trg.rowCount) {
         await pool.query(fs.readFileSync(path.join(dir, 'add_course_default_trainer.sql'), 'utf8'));
       }
       // Always after the file above: it must never leave the old auto-confirm in place.
       await pool.query(fs.readFileSync(path.join(dir, 'confirmed_class_needs_learners.sql'), 'utf8'));
       console.log('[courseDefaultTrainer] schema ensured (default trainer + confirmed-needs-learners rule)');
+      // Always last: the files above define the function with the old assignment in it.
+      await invited();
     })().catch(err => { ensured = null; throw err; });
   }
   return ensured;

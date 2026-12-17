@@ -11,7 +11,11 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  *    no confirmed trainer, trigger the Trainer Assignment subflow."
  *   "when a new class is created, it will auto trigger the Trainer Assignment Subflow to invite the
  *    approved trainer, if the trainer reject, it will auto trigger to the next trainer, if the trainer
- *    did not respond, then send a reminder on Thursday, and invite the next approved trainer on Monday"
+ *    did not respond, then send a reminder on Thursday"
+ *   "if the default trainer did not accept within a week, then send the invitation to the next trainer"
+ *   "Treat the default trainer as the star of the star, the system still needs to send the invitation
+ *    to the default trainer to accept or decline. Order: Default Trainer, Starred Trainers (1 to 3),
+ *    Ranked Trainers based on the score"
  *   "The class is only confirmed if at least one enrolled learner and one confirmed trainer"
  *
  * variant 'main' (workflow trainer-invitation) draws the two triggers, the subflow card and what
@@ -21,7 +25,8 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  * (shared NodeBox, Connector and styles): the event trigger lib/trainers/trainerInvitationTrigger.ts,
  * the Monday sweep pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts
  * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
- * (Thursday), pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
+ * (Thursday), lib/trainers/expireTrainerInvitations.ts (no answer in a week, daily 9:30 AM),
+ * pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
  * lib/trainers/trainerInvitationTriggerRule.ts and database/migrations/confirmed_class_needs_trainer.sql.
  * Change the chart with the code.
  */
@@ -41,7 +46,7 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
     'Invited at once: no waiting for Monday',
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
-    'First, an invitation still unanswered after the Thursday reminder expires',
+    'First, an invitation unanswered for a week expires (the daily 9:30 AM job does this every day too)',
     'Then checks the classes starting in the next 3 weeks (the job\'s Days ahead, default 21)',
     'Every class with no confirmed trainer runs the subflow',
     'Thursday, 10 AM: a reminder to every trainer who has not answered',
@@ -56,7 +61,7 @@ const SUBFLOW: TaNode[] = [
     'An invitation is still out: one trainer at a time',
   ] } },
   { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', opens: TRAINER_RANKING_WORKFLOW, lines: [
-    'The course\'s approved trainers in ranked order (Trainer Ranking Subflow): starred trainers first, then the default trainer, then the highest average score and the most classes conducted',
+    'The course\'s approved trainers in ranked order (Trainer Ranking Subflow): the default trainer first, then up to 3 starred trainers, then the highest average score and the most classes conducted',
     'Skips a trainer already invited for this class, who declined, or who teaches another class at the same time',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
@@ -71,10 +76,10 @@ const SUBFLOW: TaNode[] = [
     'A WhatsApp message to the trainer as well',
     'Recorded as a pending invitation for the class',
   ] },
-  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Thursday reminder, Monday next trainer', lines: [
+  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered within a week?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Thursday reminder, next trainer after a week', lines: [
     'Thursday 10 AM: a reminder to the same trainer (email and WhatsApp), with the same Accept and Decline links; one sent that day waits for next Thursday',
-    'Monday 10 AM (the schedule trigger), still no answer: the invitation expires and its links stop working',
-    'The next approved trainer is invited the same Monday',
+    'No answer 7 days after it was sent (the default trainer too): the invitation expires at 9:30 AM and its links stop working',
+    'The next approved trainer is invited at once (job Expire Unanswered Trainer Invitations, daily 9:30 AM)',
   ] } },
   { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next trainer at once', lines: [
     'Template: Trainer Decline Email to the trainer',
@@ -119,17 +124,18 @@ const RANKING: TaNode[] = [
     'Highest average score first; a trainer with no score comes after every scored one',
     'Equal scores: more classes conducted first, then the order the trainers were added',
   ] },
-  { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers go first', lines: [
-    'The admin\'s star (★ in the Approved Trainers table) overwrites the automatic rank',
+  { id: 'default', kind: 'decision', system: 'Staff', title: 'The course\'s default trainer?', down: 'Then', side: { label: 'Yes', title: 'The default trainer goes first', lines: [
+    'One default trainer per course: the star of the stars, always rank 1',
+    'Invited like every trainer: they accept or decline, nobody is assigned without asking',
+    'No answer within a week: the invitation expires and the next trainer is invited',
+  ] } },
+  { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers come next', lines: [
+    'Up to 3 starred trainers (★ in the Approved Trainers table), after the default trainer',
     'Several starred trainers keep the automatic rank among themselves',
   ] } },
-  { id: 'default', kind: 'decision', system: 'TMS', title: 'The course\'s default trainer?', down: 'Then', side: { label: 'Yes', title: 'Next after the starred trainers', lines: [
-    'The default trainer is assigned to a new class with its first learner, with no invitation',
-    'Invited like the others only when that assignment could not be made (for example a class at the same time)',
-  ] } },
   { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
-    'Starred trainers, the default trainer, then the automatic rank',
-    'The Approved Trainers table shows Rank, ★, Classes conducted and Average score',
+    'The default trainer, the starred trainers, then the others by score',
+    'The Approved Trainers table shows Rank, ★, Classes conducted and Average score for every trainer',
     'The first trainer in this order not yet invited for the class gets the invitation',
   ] },
 ];
@@ -295,7 +301,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
                     <li>3. Declined: the next trainer at once</li>
-                    <li>4. No answer: Thursday reminder, the next trainer on Monday</li>
+                    <li>4. No answer: Thursday reminder; after a week, the next trainer</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
                   </ol>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">

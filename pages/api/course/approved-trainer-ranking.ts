@@ -8,7 +8,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * Course editor → Approved Trainers (user rule, 2026-12-17): each approved trainer with the number of
  * times they conducted the course and their average Course Feedback score, ranked: default trainer,
- * starred trainers, then by score (lib/trainers/approvedTrainerRankRule.ts). The Trainer Assignment
+ * starred trainers (at most 3), then by score (lib/trainers/approvedTrainerRankRule.ts). The Trainer Assignment
  * Subflow invites in this order. Staff only.
  *
  * GET  ?courseId=                          → { trainers: [{ rank, name, starred, isDefault, classesConducted, averageScore, responses }] }
@@ -29,7 +29,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(200).json({ success: true, trainers: await setTrainerStar(courseId, trainerName, req.body.starred) });
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Could not load the trainer ranking';
-    const known = /not an approved trainer|Course not found/.test(message);
+    const known = /not an approved trainer|Course not found|starred trainers/.test(message);
     if (!known) console.error('[approved-trainer-ranking] failed:', message);
     return res.status(known ? 400 : 500).json({ success: false, error: known ? message : 'Could not load the trainer ranking' });
   }

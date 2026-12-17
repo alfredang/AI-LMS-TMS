@@ -14,7 +14,7 @@ import QuizEditorModal, { QuizQuestion } from './QuizEditorModal';
 import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
-import { rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
+import { canStarAnother, MAX_STARRED_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
 
 // Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
 // storefront's lesson builder: outlined, primary-coloured icon and label.
@@ -618,8 +618,8 @@ const CourseEditor: React.FC = () => {
     // then average Course Feedback score. The numbers come from /api/course/approved-trainer-ranking.
     const [trainerRanking, setTrainerRanking] = useState<ApprovedTrainerStats[]>([]);
     const [starBusy, setStarBusy] = useState<string | null>(null);
-    // Default trainer of this course (course.default_trainer_id): auto-assigned to every new
-    // class and always first in the approved list. Saved immediately, not with "Save Course".
+    // Default trainer of this course (course.default_trainer_id): invited first to every class,
+    // to accept or decline, and always first in the approved list. Saved immediately, not with "Save Course".
     const [defaultTrainerName, setDefaultTrainerName] = useState<string>('');
     const [defaultTrainerBusy, setDefaultTrainerBusy] = useState(false);
     const [defaultTrainerNote, setDefaultTrainerNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -868,8 +868,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
         }
     });
 
-    // The approved list in its automatic order: default trainer, starred, average score (highest
-    // first), classes conducted. A trainer just added (not saved yet) has no numbers and ranks last.
+    // The approved list in its order: the default trainer, up to 3 starred trainers, then by average
+    // score (highest first) and classes conducted. A trainer just added (not saved yet) has no numbers and ranks last.
     const statsByKey = new Map(trainerRanking.map(t => [trainerKey(t.name), t]));
     const starredKeys = new Set((course.favoriteTrainers || []).map(trainerKey));
     const rankedApprovedTrainers = rankApprovedTrainers(selectedApprovedTrainers.map((name, listIndex) => {
@@ -889,6 +889,11 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
     const toggleTrainerStar = async (trainerName: string) => {
         const key = trainerKey(trainerName);
         const starring = !starredKeys.has(key);
+        if (starring && !canStarAnother(selectedApprovedTrainers.filter(n => starredKeys.has(trainerKey(n))))) {
+            setDefaultTrainerNote({ ok: false, text: `A course has at most ${MAX_STARRED_TRAINERS} starred trainers. Remove a star first.` });
+            return;
+        }
+        setDefaultTrainerNote(null);
         const next = starring
             ? [...(course.favoriteTrainers || []), trainerName]
             : (course.favoriteTrainers || []).filter(n => trainerKey(n) !== key);
@@ -908,8 +913,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
         }
     };
 
-    // Set (or clear) the course's default trainer. Every new class, and the upcoming classes
-    // that have no trainer yet, are assigned to them and confirmed; no invitation is sent.
+    // Set (or clear) the course's default trainer: the first trainer invited to every class, and
+    // to the upcoming classes with learners and no trainer yet. They accept or decline.
     const toggleDefaultTrainer = async (trainerName: string) => {
         if (!course.id || defaultTrainerBusy) return;
         const clearing = defaultTrainerName.toLowerCase() === trainerName.toLowerCase();
@@ -931,7 +936,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                 setDefaultTrainerNote({ ok: false, text: json.error || 'Could not update the default trainer' });
                 return;
             }
-            const applied: any[] = json.applied || [];
+            const invitedCount: number = Number(json.invited) || 0;
             setDefaultTrainerName(clearing ? '' : trainerName);
             if (!clearing) {
                 const reordered = [trainerName, ...selectedApprovedTrainers.filter(n => n !== trainerName)];
@@ -946,8 +951,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
             setDefaultTrainerNote({
                 ok: true,
                 text: clearing
-                    ? `${trainerName} is no longer the default trainer. New classes will be created without a trainer.`
-                    : `${trainerName} is the default trainer: new classes are assigned to them and confirmed, with no invitation.${applied.length ? ` Assigned to ${applied.length} upcoming class${applied.length === 1 ? '' : 'es'} that had no trainer.` : ''}`,
+                    ? `${trainerName} is no longer the default trainer. Invitations follow the starred trainers, then the score.`
+                    : `${trainerName} is the default trainer: the first trainer invited to every class, to accept or decline.${invitedCount ? ` Invited to ${invitedCount} upcoming class${invitedCount === 1 ? '' : 'es'} that had no trainer.` : ''}`,
             });
         } catch {
             setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
@@ -2819,7 +2824,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}, ranked automatically by average score (highest first). Star a trainer to put them at the top. Invitations follow this order.
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then up to {MAX_STARRED_TRAINERS} starred trainers, then by average score (highest first). Invitations follow this order, and every trainer accepts or declines.
                                     </div>
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
@@ -2827,13 +2832,13 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                 <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                                     <tr>
                                                         <th className="px-3 py-2 w-10">Rank</th>
-                                                        <th className="px-2 py-2 w-10" title="Star a preferred trainer: starred trainers lead the list">★</th>
+                                                        <th className="px-2 py-2 w-10" title="Star up to 3 preferred trainers: they come after the default trainer and before the others">★</th>
                                                         <th className="px-3 py-2">Trainer</th>
                                                         <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
                                                         <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                         <th className="px-3 py-2">Telephone</th>
                                                         <th className="px-3 py-2">Email</th>
-                                                        <th className="px-3 py-2" title="Assigned automatically to every new class of this course">Default</th>
+                                                        <th className="px-3 py-2" title="The one default trainer: invited first to every class of this course">Default</th>
                                                         <th className="px-2 py-2 w-10"></th>
                                                     </tr>
                                                 </thead>
@@ -2852,7 +2857,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                         disabled={starBusy === trainerName}
                                                                         aria-pressed={t.starred}
                                                                         aria-label={t.starred ? `Remove the star from ${trainerName}` : `Star ${trainerName} as a preferred trainer`}
-                                                                        title={t.starred ? 'Starred: preferred trainer, at the top of the list. Click to remove the star.' : 'Star as a preferred trainer: moves to the top of the list.'}
+                                                                        title={t.starred ? 'Starred: preferred trainer, after the default trainer. Click to remove the star.' : 'Star as a preferred trainer (up to 3): invited after the default trainer.'}
                                                                         className={`text-lg leading-none disabled:opacity-50 ${t.starred ? 'text-warning' : 'text-muted hover:text-warning'}`}
                                                                     >
                                                                         {t.starred ? '★' : '☆'}
@@ -2873,8 +2878,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                             disabled={defaultTrainerBusy}
                                                                             aria-pressed={isDefaultTrainer}
                                                                             title={isDefaultTrainer
-                                                                                ? 'Default trainer: every new class of this course is assigned to them and confirmed, with no invitation. Click to remove.'
-                                                                                : 'Make this the default trainer: every new class, and upcoming classes without a trainer, are assigned to them and confirmed, with no invitation.'}
+                                                                                ? 'Default trainer: invited first to every class of this course, to accept or decline. Click to remove.'
+                                                                                : 'Make this the default trainer: invited first to every class, and to upcoming classes without a trainer. They accept or decline.'}
                                                                             className={`rounded-full px-2.5 py-0.5 text-xs font-medium disabled:opacity-50 ${isDefaultTrainer ? 'bg-success-bg text-success' : 'border border-default text-muted hover:text-on-surface'}`}
                                                                         >
                                                                             {isDefaultTrainer ? 'Default' : 'Set default'}
