@@ -5,6 +5,7 @@ import os from 'node:os';
 import pool from '../../../lib/db';
 import { limited } from '../../../lib/android/auth';
 import { getEnrolmentRunContext } from '../../../lib/learner/enrolmentDetailRequest';
+import { validateIbfCompany } from '../../../lib/forms/ibfFormRule';
 import { loadIntake } from '../../../lib/orderIntake/orderIntake';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from '../../../lib/orderIntake/companySubmission';
 import {
@@ -58,6 +59,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         order: { orderNumber: intake.order_number, seats: intake.quantity, submittedBefore: previous > 0 },
+        // An IBF class: the page is the IBF Company Form, with the IBF-STS section.
+        ibf: run.ibf,
         course: { title: run.title, code: intake.course_code, courseRunId: run.course_run_id, startDate: run.start_date, endDate: run.end_date },
         prefill: {
           companyName: intake.company?.name || '', uen: intake.company?.uen || '',
@@ -118,7 +121,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let body: any;
     try { body = JSON.parse(one(parsed.fields.payload) || '{}'); } catch { body = {}; }
     const v = validateCompanySubmission(body);
-    const errors: Record<string, string> = v.ok ? {} : { ...v.errors };
+    // An IBF class also needs the IBF-STS answers (user rule, 2026-12-17: the IBF Company Form).
+    const ibf = found.run.ibf ? validateIbfCompany(body) : null;
+    const errors: Record<string, string> = { ...(v.ok ? {} : v.errors), ...(ibf && !ibf.ok ? ibf.errors : {}) };
     if (fileErrors.length) errors.documents = fileErrors.join('; ');
     else if (!docs.length) errors.documents = 'Upload at least one supporting document';
     if (!v.ok || Object.keys(errors).length) {
@@ -128,7 +133,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const nrics = new Set(v.data.learners.map((l) => l.nric));
     for (const doc of docs) if (doc.learnerNric && !nrics.has(doc.learnerNric)) doc.learnerNric = undefined;
 
-    const result = await submitCompanyForm(found.intake, v.data, docs);
+    const result = await submitCompanyForm(found.intake, v.data, docs, ibf && ibf.ok ? ibf.data : null);
     return res.status(200).json({ success: true, learners: result.learners, documents: result.documents, alreadyEnrolled: result.alreadyEnrolled });
   } catch (err: any) {
     if (err instanceof CompanyFormError) return res.status(409).json({ success: false, error: err.message });

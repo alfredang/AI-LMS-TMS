@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS order_intake_company_submission (
 CREATE INDEX IF NOT EXISTS order_intake_company_submission_intake_idx ON order_intake_company_submission (order_intake_id);
 -- The automatic supporting-document check (lib/orderIntake/supportingDocCheckRule.ts, user rule 2026-12-17).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS document_check JSONB;
+-- The IBF Company Form's IBF-STS answers (lib/forms/ibfFormRule.ts); NULL for a WSQ class.
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS ibf_info JSONB;
 
 CREATE TABLE IF NOT EXISTS order_intake_document (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

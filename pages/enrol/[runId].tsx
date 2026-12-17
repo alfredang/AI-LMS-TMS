@@ -3,8 +3,11 @@ import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { NATIONALITY_OPTIONS } from '../../lib/learner/nationality';
 import { validateEnrolmentDetails } from '../../lib/learner/enrolmentDetailRules';
+import { enrolmentFormName, IBF_DECLARATION, IBF_EMPLOYER_TYPES, IBF_STS_NOTE, validateIbfPersonal } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the class's SWDA Enrolment QR code (class page → SWDA Enrolment).
+// For an IBF class it is the IBF Personal Form: the same page plus an IBF-STS section
+// (lib/forms/ibfFormRule.ts, user rule 2026-12-17).
 // One page, in the same format as the class check-in page (white, ai-mms style): the learner fills
 // in every enrolment detail, and the class details the QR already knows are shown read-only.
 // On submit the server checks the class's SWDA enrolments by NRIC/FIN or exact name: a learner
@@ -31,6 +34,11 @@ interface FormState {
   employerContactName: string;
   employerContactEmail: string;
   employerContactNumber: string;
+  /** IBF class only: the IBF-STS section. */
+  ibfBasedInSingapore: '' | 'yes' | 'no';
+  ibfEmployerType: string;
+  ibfJobTitle: string;
+  ibfDeclaration: boolean;
 }
 
 /** How the learner signs in to the class after submitting. */
@@ -48,6 +56,7 @@ const EMPTY: FormState = {
   traineeName: '', nric: '', dateOfBirth: '', nationality: '', email: '', contactNumber: '', sponsorshipType: 'Individual',
   usesSfc: '', sfcAmount: '', sfcBalanceChecked: false,
   employerName: '', employerUen: '', employerContactName: '', employerContactEmail: '', employerContactNumber: '',
+  ibfBasedInSingapore: '', ibfEmployerType: '', ibfJobTitle: '', ibfDeclaration: false,
 };
 
 
@@ -96,6 +105,8 @@ export default function EnrolmentRequestPage() {
   const linkQuery = `${orderToken ? `&order=${encodeURIComponent(orderToken)}` : ''}${daToken ? `&da=${encodeURIComponent(daToken)}` : ''}`;
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [available, setAvailable] = useState(true);
+  // An IBF class: the IBF Personal Form.
+  const [ibf, setIbf] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [result, setResult] = useState<
@@ -115,6 +126,7 @@ export default function EnrolmentRequestPage() {
         if (!j.success) { setLoadError(j.error || 'This enrolment link is not valid.'); return; }
         setCourse(j.course);
         setAvailable(!!j.available);
+        setIbf(!!j.ibf);
         // Opened from a storefront order's email: start with the buyer's own name and email.
         if (j.prefill) {
           setForm(f => ({
@@ -133,7 +145,7 @@ export default function EnrolmentRequestPage() {
     setForm(f => ({ ...f, [k]: value }));
     if (fieldErrors[k]) setFieldErrors(fe => { const n = { ...fe }; delete n[k]; return n; });
   };
-  const inp = (k: Exclude<keyof FormState, 'sfcBalanceChecked'>) => ({
+  const inp = (k: Exclude<keyof FormState, 'sfcBalanceChecked' | 'ibfDeclaration'>) => ({
     id: `enr-${k}`,
     className: inputCls(fieldErrors[k]),
     value: form[k],
@@ -146,10 +158,12 @@ export default function EnrolmentRequestPage() {
     e.preventDefault();
     // Every entry is checked here first, with the same rules the server applies (user rule, 2026-12-17).
     const check = validateEnrolmentDetails(form);
-    if (!check.ok) {
-      setFieldErrors(check.errors);
+    const ibfCheck = ibf ? validateIbfPersonal(form) : null;
+    const errs = { ...(check.ok ? {} : check.errors), ...(ibfCheck && !ibfCheck.ok ? ibfCheck.errors : {}) };
+    if (Object.keys(errs).length) {
+      setFieldErrors(errs);
       setError('Please correct the fields marked in red.');
-      const first = Object.keys(check.errors)[0];
+      const first = Object.keys(errs)[0];
       if (first) document.getElementById(`enr-${first}`)?.focus();
       return;
     }
@@ -232,7 +246,7 @@ export default function EnrolmentRequestPage() {
   } else if (!course) {
     body = <p className="text-gray-500 text-sm">Loading…</p>;
   } else if (!available) {
-    body = <p className="text-gray-700 text-sm">This class is not open for SWDA enrolment. Please speak to your trainer.</p>;
+    body = <p className="text-gray-700 text-sm">This class is not open for {ibf ? 'IBF' : 'SWDA'} enrolment. Please speak to your trainer.</p>;
   } else if (result?.kind === 'enrolled') {
     body = (
       <div className="space-y-4">
@@ -380,6 +394,49 @@ export default function EnrolmentRequestPage() {
           </div>
         )}
 
+        {ibf && (
+          <fieldset className={sfcBoxCls}>
+            <legend className={labelCls}>IBF-STS funding</legend>
+            <p className={hintCls}>{IBF_STS_NOTE}</p>
+            <div>
+              <p className={labelCls}>Are you physically based in Singapore?</p>
+              <div className="grid grid-cols-2 gap-3">
+                {([['yes', 'Yes'], ['no', 'No']] as const).map(([value, label]) => (
+                  <label key={value} className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border cursor-pointer text-sm ${form.ibfBasedInSingapore === value ? choiceOnCls : choiceOffCls}`}>
+                    <input type="radio" name="ibfBasedInSingapore" value={value} checked={form.ibfBasedInSingapore === value}
+                      onChange={() => { setForm(f => ({ ...f, ibfBasedInSingapore: value })); setFieldErrors(fe => { const n = { ...fe }; delete n.ibfBasedInSingapore; return n; }); }} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              {fieldErrors.ibfBasedInSingapore && <p className={errCls}>{fieldErrors.ibfBasedInSingapore}</p>}
+            </div>
+            <Field id="enr-ibfEmployerType" label="Who do you work for?" error={fieldErrors.ibfEmployerType}>
+              <select
+                id="enr-ibfEmployerType"
+                value={form.ibfEmployerType}
+                onChange={e => { const v = e.target.value; setForm(f => ({ ...f, ibfEmployerType: v })); setFieldErrors(fe => { const n = { ...fe }; delete n.ibfEmployerType; delete n.ibfJobTitle; return n; }); }}
+                aria-invalid={!!fieldErrors.ibfEmployerType || undefined}
+                className={`${inputCls(fieldErrors.ibfEmployerType)} h-[2.875rem]`}
+              >
+                <option value="" disabled>Select…</option>
+                {IBF_EMPLOYER_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </Field>
+            {form.ibfEmployerType && form.ibfEmployerType !== 'Not employed' && (
+              <Field id="enr-ibfJobTitle" label="Job title" error={fieldErrors.ibfJobTitle}>
+                <input {...inp('ibfJobTitle')} maxLength={120} autoComplete="organization-title" />
+              </Field>
+            )}
+            <label className="flex items-start gap-2 text-sm">
+              <input id="enr-ibfDeclaration" type="checkbox" className="mt-1" checked={form.ibfDeclaration}
+                onChange={(e) => { const v = e.target.checked; setForm(f => ({ ...f, ibfDeclaration: v })); setFieldErrors(fe => { const n = { ...fe }; delete n.ibfDeclaration; return n; }); }} />
+              <span>{IBF_DECLARATION}</span>
+            </label>
+            {fieldErrors.ibfDeclaration && <p className={errCls}>{fieldErrors.ibfDeclaration}</p>}
+          </fieldset>
+        )}
+
         <div className="grid grid-cols-5 gap-3">
           <div className="col-span-3"><ReadOnly label="Course Code" value={course.code || ''} /></div>
           <div className="col-span-2"><ReadOnly label="Course Run ID" value={course.courseRunId} /></div>
@@ -401,13 +458,13 @@ export default function EnrolmentRequestPage() {
   return (
     <>
       <Head>
-        <title>Personal SWDA Form</title>
+        <title>{enrolmentFormName('personal', ibf)}</title>
         <meta name="robots" content="noindex" />
       </Head>
       <div className="min-h-screen bg-slate-50 py-6 px-4">
         <div className="max-w-md mx-auto bg-white rounded-xl shadow p-6 space-y-5">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Personal SWDA Form</h1>
+            <h1 className="text-2xl font-bold text-gray-900">{enrolmentFormName('personal', ibf)}</h1>
             {course && <p className="text-sm text-gray-500 mt-1">{course.title}</p>}
           </div>
           {body}

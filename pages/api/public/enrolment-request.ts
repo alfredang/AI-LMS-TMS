@@ -6,6 +6,7 @@ import {
   isEnrolledByName, resolveLocalEnrolment, REQUEST_COLUMNS,
 } from '../../../lib/learner/enrolmentDetailRequest';
 import { maskEmail } from '../../../lib/attendance/checkin';
+import { validateIbfPersonal } from '../../../lib/forms/ibfFormRule';
 import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
 import { daForSwdaForm, onDaIdentityFormSubmitted } from '../../../lib/directApplicationIdentityRequest';
 
@@ -67,6 +68,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         available: open && run.ssgEnrolable,
+        // An IBF class: the page is the IBF Personal Form, with the IBF-STS section.
+        ibf: run.ibf,
         ...(order ? { prefill: order.prefill } : da ? { prefill: da.prefill } : {}),
         course: { title: run.title, code: run.course_code, courseRunId: run.course_run_id, startDate: run.start_date, endDate: run.end_date },
       });
@@ -104,8 +107,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (action !== 'submit') return res.status(400).json({ success: false, error: 'Unknown action' });
 
     const v = validateEnrolmentDetails(req.body);
-    if (!v.ok) return res.status(400).json({ success: false, error: 'Please correct the highlighted fields.', fieldErrors: v.errors });
+    // An IBF class also needs the IBF-STS answers (user rule, 2026-12-17: the IBF Personal Form).
+    const ibf = run.ibf ? validateIbfPersonal(req.body) : null;
+    const fieldErrors = { ...(v.ok ? {} : v.errors), ...(ibf && !ibf.ok ? ibf.errors : {}) };
+    if (!v.ok || Object.keys(fieldErrors).length) {
+      return res.status(400).json({ success: false, error: 'Please correct the highlighted fields.', fieldErrors });
+    }
     const d = v.data;
+    const ibfInfo = ibf && ibf.ok ? ibf.data : null;
     if (await limited(`enrol-request:nric:${run.id}:${d.nric}`, 10, 60)) {
       res.setHeader('Retry-After', '3600');
       return res.status(429).json({ success: false, error: 'Too many attempts. Please ask your trainer.' });
@@ -158,13 +167,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `INSERT INTO enrolment_detail_request
          (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth,
           sponsorship_type, employer_name, employer_uen, employer_contact_name, employer_contact_email, employer_contact_number,
-          nationality, uses_sfc, sfc_amount, sfc_balance_checked)
-       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          nationality, uses_sfc, sfc_amount, sfc_balance_checked, ibf_info)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb)
        ON CONFLICT (course_run_uuid, nric) DO UPDATE SET
          trainee_name = EXCLUDED.trainee_name, contact_number = EXCLUDED.contact_number,
          email = EXCLUDED.email, date_of_birth = EXCLUDED.date_of_birth, sponsorship_type = EXCLUDED.sponsorship_type,
          nationality = EXCLUDED.nationality,
          uses_sfc = EXCLUDED.uses_sfc, sfc_amount = EXCLUDED.sfc_amount, sfc_balance_checked = EXCLUDED.sfc_balance_checked,
+         ibf_info = EXCLUDED.ibf_info,
          employer_name = EXCLUDED.employer_name, employer_uen = EXCLUDED.employer_uen,
          employer_contact_name = EXCLUDED.employer_contact_name, employer_contact_email = EXCLUDED.employer_contact_email,
          employer_contact_number = EXCLUDED.employer_contact_number,
@@ -178,6 +188,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         (employer && d.employerContactEmail) || null, (employer && d.employerContactNumber) || null,
         d.nationality,
         employer ? null : d.usesSfc ?? null, employer ? null : d.sfcAmount ?? null, employer ? null : d.sfcBalanceChecked ?? null,
+        ibfInfo ? JSON.stringify(ibfInfo) : null,
       ]
     );
 

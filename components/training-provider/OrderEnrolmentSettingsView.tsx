@@ -29,14 +29,14 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
   { id: 'all', title: 'Every workflow' },
 ];
 const TAB_LABEL: Record<OrderEmailKey, string> = {
-  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', staff_form_data: 'Form Data to Staff', order_enrolment_result: 'Enrolment Result to Finance', order_review_alert: 'Needs Attention Alert',
+  swda_form_request: 'Personal SWDA Form', company_form_request: 'Company SWDA Form', ibf_form_request: 'IBF Personal Form', ibf_company_form_request: 'IBF Company Form', staff_form_data: 'Form Data to Staff', order_enrolment_result: 'Enrolment Result to Finance', order_review_alert: 'Needs Attention Alert',
   order_invoice_learner: 'Invoice to Learner (order)', order_invoice_finance: 'Grant and SFC Invoices to Finance (order)',
   da_swda_form_request: 'Personal SWDA Form (no NRIC)', da_escalation_alert: 'Escalation Alert', da_flow_stopped: 'Flow Stopped Alert', da_cancellation_finance: 'Cancelled: Invoices to Finance',
   da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',

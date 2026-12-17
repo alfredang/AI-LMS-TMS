@@ -6,6 +6,7 @@ import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { AUTO_DOC_CHECK_VERIFIER, checkSupportingDocuments, docCheckHtml, documentsCoverEveryLearner, type DocCheckResult } from './supportingDocCheckRule';
 import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
+import { ibfCompanyRows, ibfFormName, type IbfCompanyInfo } from '../forms/ibfFormRule';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
@@ -70,7 +71,9 @@ async function supportingFolder(parentId: string, companyName: string): Promise<
   return { id, link: `https://drive.google.com/drive/folders/${id}` };
 }
 
-export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissionInput, docs: UploadedDoc[]): Promise<CompanySubmissionResult> {
+export async function submitCompanyForm(
+  intake: IntakeRow, data: CompanySubmissionInput, docs: UploadedDoc[], ibfInfo: IbfCompanyInfo | null = null,
+): Promise<CompanySubmissionResult> {
   await ensureOrderIntakeSchema();
   const settings = await loadOrderIntakeSettings();
   const run = intake.course_run_uuid ? await getEnrolmentRunContext(intake.course_run_uuid) : null;
@@ -110,10 +113,11 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
   const submission = (await pool.query<{ id: string }>(
     `INSERT INTO order_intake_company_submission
        (order_intake_id, company_name, uen, contact_name, contact_designation, contact_phone, contact_email,
-        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb) RETURNING id`,
+        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb) RETURNING id`,
     [intake.id, data.companyName, data.uen, data.contactName, data.contactDesignation, data.contactPhone, data.contactEmail,
-      data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck)],
+      data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck),
+      ibfInfo ? JSON.stringify(ibfInfo) : null],
   )).rows[0];
   for (const doc of stored) {
     await pool.query(
@@ -216,6 +220,7 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
       ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
       ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
       ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
+      ...(ibfInfo ? [['Form', ibfFormName('company')] as [string, string], ...ibfCompanyRows(ibfInfo)] : []),
     ]) +
     htmlRowTable(
       ['#', 'Full name', 'Identity', 'ID type', 'NRIC / FIN', 'Date of birth', 'Email', 'Mobile', 'Highest qualification', 'SSG funding before'],

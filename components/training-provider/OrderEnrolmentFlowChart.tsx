@@ -56,8 +56,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
         'A class with no confirmed trainer: the trainer invitation is triggered at once (Training → Trainer Assignment Agentic Flow)',
       ] },
-      { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Personal SWDA form emailed to the learner', lines: ['Template: Personal SWDA Form', 'Option 1: a QR code; Option 2: the website link', 'The form opens with the name and email filled in'] },
-      { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the SWDA form', lines: ['NRIC / FIN, date of birth, nationality, contact number, email, SkillsFuture Credit', 'Every entry is checked before it is sent: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth', 'Saved in the TMS'] },
+      { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Personal SWDA form emailed to the learner', lines: ['Template: Personal SWDA Form; an IBF course: IBF Personal Form', 'Option 1: a QR code; Option 2: the website link', 'The form opens with the name and email filled in'] },
+      { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the SWDA form', lines: ['NRIC / FIN, date of birth, nationality, contact number, email, SkillsFuture Credit', 'An IBF course also asks the IBF-STS questions: based in Singapore, employer type, job title', 'Every entry is checked before it is sent: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth', 'Saved in the TMS'] },
       { id: 's-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Enrolled on the class\'s course run at once', 'Enrolment reference saved on the learner'] },
       { id: 's-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 's-staff', kind: 'email', system: 'Email', title: 'Form data emailed to Finance and Operations', lines: ['Template: Form Data to Staff, with the enrolment result and the SkillsFuture Credit answer', 'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc'] },
@@ -78,7 +78,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
   company: {
     label: 'Company-sponsored', hint: 'The employer pays',
     nodes: [
-      { id: 'c-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Company SWDA form emailed to the client', lines: ['Template: Company SWDA Form', 'Option 1: a QR code; Option 2: the website link', 'It asks for the UEN and the supporting documents'] },
+      { id: 'c-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Company SWDA form emailed to the client', lines: ['Template: Company SWDA Form; an IBF course: IBF Company Form (adds the IBF-STS company type)', 'Option 1: a QR code; Option 2: the website link', 'It asks for the UEN and the supporting documents'] },
       { id: 'c-form', kind: 'human', system: 'Company', title: 'Company fills in the form', lines: [
         'Company name, UEN and contact person',
         'As many learners as it is sending: name, NRIC / FIN, date of birth, email, mobile, qualification',

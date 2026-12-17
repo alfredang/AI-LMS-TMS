@@ -380,14 +380,14 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
 
 // ── Emails ────────────────────────────────────────────────────────────────────────────────
 
-export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'staff_form_data' | 'order_enrolment_result' | 'order_review_alert'
+export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_form_request' | 'ibf_company_form_request' | 'staff_form_data' | 'order_enrolment_result' | 'order_review_alert'
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
-  swda_form_request: 'order', company_form_request: 'order', staff_form_data: 'order', order_enrolment_result: 'order', order_review_alert: 'order',
+  swda_form_request: 'order', company_form_request: 'order', ibf_form_request: 'order', ibf_company_form_request: 'order', staff_form_data: 'order', order_enrolment_result: 'order', order_review_alert: 'order',
   da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
@@ -401,6 +401,8 @@ export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'orde
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
   swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  ibf_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  ibf_company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   da_swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   order_enrolment_result: { name: 'ITEMS', why: 'or the email does not list the learners and their enrolment' },
   order_review_alert: { name: 'ITEMS', why: 'or the email does not list the orders that stopped' },
@@ -434,6 +436,16 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     title: 'Company SWDA form (corporate application: UEN and supporting documents)',
     sentTo: 'The person who placed the order for the company',
     when: 'When a company-sponsored order for a funded course arrives',
+  },
+  ibf_form_request: {
+    title: 'IBF Personal Form (self-sponsored website order for an IBF course)',
+    sentTo: 'The learner who placed the order',
+    when: 'When a self-sponsored order for an IBF course arrives: in place of the Personal SWDA form',
+  },
+  ibf_company_form_request: {
+    title: 'IBF Company Form (corporate application for an IBF course: UEN and supporting documents)',
+    sentTo: 'The person who placed the order for the company',
+    when: 'When a company-sponsored order for an IBF course arrives: in place of the Company SWDA form',
   },
   staff_form_data: {
     title: 'Enrolment form data to staff',
@@ -510,6 +522,8 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  ibf_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  ibf_company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'COMPANY_NAME'],
   order_enrolment_result: ['SUMMARY', 'SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'ITEMS', 'ORDERS_LINK', 'COMPANY_NAME'],
   order_review_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'ORDERS_LINK', 'SITE_LINK', 'COMPANY_NAME'],
@@ -607,6 +621,40 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<li>Supporting documents showing each learner is a direct employee of the sponsoring company (for example the latest CPF contribution statement or an employment letter)</li>',
       '</ul>',
       ...formQrOptionLines('Open the company enrolment form'),
+      '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
+      '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ibf_form_request: {
+    subject: 'Action needed: complete your IBF enrolment for {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you for registering for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}) on <strong>{COURSE_DATES}</strong>. Your order number is {ORDER_NUMBER}.</p>',
+      '<p>This is an IBF-accredited course, eligible for IBF Standards Training Scheme (IBF-STS) funding. To enrol you and apply for the funding, we need a few details as they appear on your NRIC/FIN (full name, NRIC/FIN number, date of birth, nationality and contact number) and a few questions on your employment for IBF-STS.</p>',
+      ...formQrOptionLines('Open the IBF enrolment form'),
+      '<p>It takes about two minutes. If more than one person is attending under this order, each learner fills in the form once.</p>',
+      '<p>If your company is paying for the course, choose <strong>Company sponsored</strong> on the form and give the company details.</p>',
+      '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ibf_company_form_request: {
+    subject: 'Action needed: company and learner details for the IBF course {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<p>Dear {CONTACT_NAME},</p>',
+      '<p>Thank you for registering your staff for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}) on <strong>{COURSE_DATES}</strong>. Your order number is {ORDER_NUMBER}.</p>',
+      '<p>This is an IBF-accredited course, eligible for IBF Standards Training Scheme (IBF-STS) funding. To enrol each learner and apply for the funding we need:</p>',
+      '<ul>',
+      '<li>Company name, UEN, the type of organisation (for IBF-STS) and an HR contact person</li>',
+      '<li>Each learner: full name as on the ID, NRIC/FIN, date of birth, company email, mobile number and highest qualification</li>',
+      '<li>Supporting documents showing each learner is a direct employee of the sponsoring company (for example the latest CPF contribution statement or an employment letter)</li>',
+      '</ul>',
+      ...formQrOptionLines('Open the IBF company enrolment form'),
       '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',

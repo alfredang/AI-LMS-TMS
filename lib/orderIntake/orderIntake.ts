@@ -28,6 +28,7 @@ import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 import { orderTracker, type OrderTracker } from './orderTrackerRule';
 import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
+import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
 
 /**
  * Storefront order → class → SWDA enrolment: the service (rule: ./orderIntakeRule.ts).
@@ -232,7 +233,7 @@ export interface IntakeStepReport {
   error?: string;
 }
 
-async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUuid: string | null }> {
+async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUuid: string | null; ibf: boolean }> {
   const run = row.course_run_uuid ? await getEnrolmentRunContext(row.course_run_uuid) : null;
   return {
     orderNumber: row.order_number || '',
@@ -242,6 +243,7 @@ async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUu
     endDate: run?.end_date || row.end_date,
     courseRunId: run?.course_run_id || '',
     runUuid: run?.id || null,
+    ibf: run?.ibf ?? false,
   };
 }
 
@@ -381,9 +383,11 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     const link = formKind === 'company'
       ? `${base}/company-enrol/${row.token}` : `${base}/enrol/${ctx.runUuid}?order=${encodeURIComponent(row.token)}`;
     const name = formKind === 'company' ? (row.company?.contactName || row.buyer_name || '') : (row.buyer_name || '');
-    const mail = await sendFormRequestEmail(formKind === 'company' ? 'company_form_request' : 'swda_form_request',
-      ctx, { name, email: row.buyer_email }, link, { dryRun }, orderFormQrUrl(base, row.token, formKind === 'company' ? 'company' : 'personal'));
-    report.steps.push(`${formKind === 'company' ? 'Company' : 'SWDA'} form email ${mail.status} → ${mail.to.join(', ')}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
+    const kind = formKind === 'company' ? 'company' : 'personal';
+    // An IBF class gets the IBF Personal / IBF Company Form email; the form pages ask for IBF themselves.
+    const mail = await sendFormRequestEmail(formRequestKey(kind, ctx.ibf),
+      ctx, { name, email: row.buyer_email }, link, { dryRun }, orderFormQrUrl(base, row.token, kind));
+    report.steps.push(`${enrolmentFormName(kind, ctx.ibf)} email ${mail.status} → ${mail.to.join(', ')}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
     if (mail.status === 'failed') return stop('review', `The form email could not be sent: ${mail.detail}`);
     if (dryRun) return report;
     return stop('form_sent', null, { form_kind: formKind, form_email_to: row.buyer_email, form_email_sent_at: new Date() });
@@ -700,7 +704,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       const outcome = await enrolDetailRequestOnTpg(request, null);
       request = { ...request, status: outcome.success ? 'enrolled' : 'failed', enrolment_ref: outcome.request?.enrolmentRef ?? request.enrolment_ref };
       result = outcome.success ? `Enrolled on TPGateway: ${outcome.message}` : `TPGateway did not accept the enrolment: ${outcome.message}`;
-      if (outcome.success) { triggerClassCalendarSync(request.course_run_uuid); inviteTrainerForClassSoon(request.course_run_uuid, 'website order SWDA form'); }
+      if (outcome.success) { triggerClassCalendarSync(request.course_run_uuid); inviteTrainerForClassSoon(request.course_run_uuid, 'website order SWDA / IBF form'); }
     }
 
     const ctx = await emailContext(row);
@@ -708,6 +712,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',
       enrolmentResult: result,
       formDataHtml: htmlFactTable([
+        ['Form', enrolmentFormName('personal', ctx.ibf || !!request.ibf_info)],
         ['Full name (as in NRIC)', request.trainee_name], ['NRIC / FIN', request.nric], ['Date of birth', request.date_of_birth],
         ['Nationality', request.nationality], ['Contact number', request.contact_number], ['Email', request.email],
         ['Sponsorship', self ? 'Self-sponsored' : 'Company-sponsored'],
@@ -718,6 +723,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
         ] as Array<[string, unknown]> : []),
         ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
         ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],
+        ...ibfPersonalRows(request.ibf_info),
       ]),
     }, { dryRun: false });
     // That email already gave Finance the result: the order flow does not send it a second time.

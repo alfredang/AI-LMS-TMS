@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
+import { enrolmentFormName, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
 // (lib/orderIntake). It replaces the Employer-Sponsored Excel template: the company fills in
@@ -15,8 +16,12 @@ interface Learner {
 interface Company {
   companyName: string; uen: string; contactName: string; contactDesignation: string; contactPhone: string; contactEmail: string;
   consentTerms: boolean; declarationTrue: boolean; declarationDocuments: boolean; consentMarketing: boolean;
+  /** IBF class only: the IBF-STS section of the IBF Company Form. */
+  ibfCompanyType: string; ibfDeclaration: boolean;
 }
 interface Info {
+  /** An IBF class: the page is the IBF Company Form. */
+  ibf?: boolean;
   order: { orderNumber: string | null; seats: number; submittedBefore: boolean };
   course: { title: string; code: string; courseRunId: string; startDate: string | null; endDate: string | null };
   prefill: Partial<Company>;
@@ -29,6 +34,7 @@ const newLearner = (): Learner => ({
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
   consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
+  ibfCompanyType: '', ibfDeclaration: false,
 };
 
 const fmtDay = (ymd: string | null) => {
@@ -104,6 +110,8 @@ export default function CompanyEnrolmentPage() {
     // Every entry is checked here first, with the same rules the server applies (user rule, 2026-12-17).
     const check = validateCompanySubmission({ ...company, learners });
     const found: Record<string, string> = check.ok ? {} : { ...check.errors };
+    const ibfCheck = info?.ibf ? validateIbfCompany(company) : null;
+    if (ibfCheck && !ibfCheck.ok) Object.assign(found, ibfCheck.errors);
     if (!companyDocs.length) found.documents = 'Upload at least one supporting document';
     if (Object.keys(found).length) {
       setErrors(found);
@@ -284,6 +292,27 @@ export default function CompanyEnrolmentPage() {
           <p className="text-xs text-on-surface-secondary">{totalFiles} file{totalFiles === 1 ? '' : 's'} chosen</p>
         </section>
 
+        {info?.ibf && (
+          <section className="space-y-3">
+            <h2 className="text-lg font-bold text-on-surface">IBF-STS funding</h2>
+            <p className="text-sm text-on-surface-secondary">{IBF_STS_NOTE}</p>
+            <Field id="ibf-company-type" label="Kind of company" error={errors.ibfCompanyType}>
+              <select id="ibf-company-type" className={inputCls('ibfCompanyType')} value={company.ibfCompanyType}
+                onChange={(e) => setC('ibfCompanyType', e.target.value)} aria-invalid={!!errors.ibfCompanyType || undefined}>
+                <option value="" disabled>Select…</option>
+                {IBF_COMPANY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </Field>
+            <div>
+              <label className="flex items-start gap-3 text-sm text-on-surface">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={company.ibfDeclaration} onChange={(e) => setC('ibfDeclaration', e.target.checked)} />
+                <span>{IBF_DECLARATION.replace(/^I confirm/, 'We confirm').replace('I understand', 'we understand')}</span>
+              </label>
+              {errors.ibfDeclaration && <p className="ml-7 mt-1 text-xs text-danger">{errors.ibfDeclaration}</p>}
+            </div>
+          </section>
+        )}
+
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-on-surface">4. Declaration</h2>
           {([
@@ -313,14 +342,17 @@ export default function CompanyEnrolmentPage() {
   return (
     <>
       <Head>
-        <title>Company SWDA Form</title>
+        <title>{enrolmentFormName('company', !!info?.ibf)}</title>
         <meta name="robots" content="noindex" />
       </Head>
       <div className="min-h-screen bg-background px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-5 rounded-xl border border-default bg-surface p-5 shadow-card sm:p-8">
           <div>
-            <h1 className="page-title">Company SWDA Form</h1>
-            <p className="mt-1 text-sm text-on-surface-secondary">For a company-sponsored (corporate) application: company details with UEN, the learners, and the supporting documents for the SkillsFuture (SWDA) class enrolment.</p>
+            <h1 className="page-title">{enrolmentFormName('company', !!info?.ibf)}</h1>
+            <p className="mt-1 text-sm text-on-surface-secondary">
+              For a company-sponsored (corporate) application: company details with UEN, the learners, and the supporting documents for the
+              {info?.ibf ? ' IBF-accredited class enrolment and IBF-STS funding.' : ' SkillsFuture (SWDA) class enrolment.'}
+            </p>
           </div>
           {body}
         </div>

@@ -1,5 +1,6 @@
 import pool from '../db';
 import { enrolLearner } from './selfEnrolment';
+import { isIbfCourseType } from '../forms/ibfFormRule';
 import {
   cleanEmployerDetails, employerDetailErrors, missingEmployerDetails, NRIC_PATTERN, SFC_MAX_CLAIM, validateEnrolmentDetails,
   type EmployerDetails, type EnrolmentDetailsInput, type SponsorshipChoice,
@@ -54,6 +55,8 @@ export function ensureEnrolmentDetailRequestTable(): Promise<void> {
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS uses_sfc BOOLEAN;
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_amount NUMERIC(10,2);
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_balance_checked BOOLEAN;
+      -- The IBF Personal Form's IBF-STS answers (lib/forms/ibfFormRule.ts); NULL for a WSQ class.
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS ibf_info JSONB;
     `).then(() => undefined).catch((err) => { ensured = null; throw err; });
   }
   return ensured;
@@ -69,6 +72,8 @@ export interface EnrolmentRunContext {
   course_code: string | null;
   /** False for Non-WSQ courses: they have no SSG enrolment, so no form. */
   ssgEnrolable: boolean;
+  /** An IBF course: the form is the IBF Personal / Company Form (lib/forms/ibfFormRule.ts). */
+  ibf: boolean;
   /** Class is live: not deleted or cancelled, from 14 days before it starts to 30 days after it ends. */
   open: boolean;
 }
@@ -91,6 +96,7 @@ export async function getEnrolmentRunContext(courseRunUuid: string): Promise<Enr
     id: row.id, course_id: row.course_id, course_run_id: row.course_run_id,
     start_date: row.start_date, end_date: row.end_date, title: row.title, course_code: row.course_code,
     ssgEnrolable: String(row.course_type || '').toLowerCase() !== 'non-wsq',
+    ibf: isIbfCourseType(row.course_type),
     open: !!row.open,
   };
 }
@@ -318,7 +324,7 @@ export async function resolveLocalEnrolment(
 export const REQUEST_COLUMNS = `id, enrollment_uuid, user_id, course_run_uuid, trainee_name, nric, contact_number, email,
   date_of_birth::text AS date_of_birth, nationality, sponsorship_type, employer_name, employer_uen, employer_contact_name,
   employer_contact_email, employer_contact_number, status, enrolment_ref, last_error, submitted_at, updated_at, processed_at,
-  uses_sfc, sfc_amount::float8 AS sfc_amount, sfc_balance_checked`;
+  uses_sfc, sfc_amount::float8 AS sfc_amount, sfc_balance_checked, ibf_info`;
 
 /** API shape of one request row (camelCase). */
 export function mapRequestRow(row: any) {

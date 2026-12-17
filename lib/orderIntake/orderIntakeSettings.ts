@@ -34,7 +34,7 @@ export interface OrderIntakeSettings {
   orderInvoiceFrom: string | null;
 }
 
-export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert',
+export const ORDER_EMAIL_KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert',
   'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'workflow_stopped',
   'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'order_invoice_learner', 'order_invoice_finance'];
 

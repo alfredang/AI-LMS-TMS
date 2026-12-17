@@ -3,6 +3,7 @@ import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { loadOrderEmailTemplates } from './orderIntakeSettings';
 import { loadStaffTeams, type StaffTeams } from '../staffTeams/staffTeams';
 import { formDataRecipients } from '../staffTeams/staffTeamRule';
+import type { FormRequestKey } from '../forms/ibfFormRule';
 import {
   courseDatesLabel, downloadAllLinkHtml, escapeHtml, formQrHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink, withFormQrFirst,
   STAFF_EMAIL_MAX_ATTACHMENT_BYTES,
@@ -52,7 +53,7 @@ export interface OrderEmailResult {
 
 /** The form link to the buyer: To the buyer, Cc the template's Cc. */
 export async function sendFormRequestEmail(
-  key: Extract<OrderEmailKey, 'swda_form_request' | 'company_form_request'>,
+  key: Extract<OrderEmailKey, FormRequestKey>,
   ctx: OrderEmailContext, recipient: { name: string; email: string }, formLink: string, options: { dryRun: boolean },
   qrUrl?: string | null,
 ): Promise<OrderEmailResult> {
