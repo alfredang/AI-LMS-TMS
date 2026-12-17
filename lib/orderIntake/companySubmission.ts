@@ -4,7 +4,8 @@ import { getDriveClient, findSubfolder, createSubfolder } from '../google-drive/
 import { getEnrolmentRunContext } from '../learner/enrolmentDetailRequest';
 import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
-import { checkSupportingDocuments, docCheckHtml, type DocCheckResult } from './supportingDocCheckRule';
+import { AUTO_DOC_CHECK_VERIFIER, checkSupportingDocuments, docCheckHtml, documentsCoverEveryLearner, type DocCheckResult } from './supportingDocCheckRule';
+import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
@@ -23,9 +24,12 @@ import {
  * public link), each learner becomes a company application row that WAITS
  * (auto_enrol_status = 'awaiting_verification') and staff, with the Finance and Operations teams,
  * get the completed form by email with the documents attached and a link that downloads all of
- * them as one ZIP (/supporting-documents/<submission>, staff sign-in). Nothing is sent to TPGateway here: staff verify the documents
- * (Check Supporting Document), and that verdict releases the row to the usual company
- * application enrolment (pages/api/admin/ca-verify-and-send.ts).
+ * them as one ZIP (/supporting-documents/<submission>, staff sign-in). When all the supporting
+ * documents are in (documentsCoverEveryLearner, user rule 2026-12-17) and the order flow's auto-enrol
+ * switch is on, the learners are released at once to the usual company application enrolment
+ * (TPGateway, grant, invoice) and the enrolment result goes to the Finance team to check, Cc the
+ * Operations team. Otherwise they wait: staff verify the documents (Check Supporting Document, or
+ * Enrol all learners on the review page), and that releases them the same way.
  */
 export const AWAITING_VERIFICATION = 'awaiting_verification';
 
@@ -48,6 +52,8 @@ export interface CompanySubmissionResult {
   documents: number;
   driveFolderLink: string | null;
   documentCheck: DocCheckResult;
+  /** Learners released to enrolment at once because every one is covered by the documents. */
+  autoEnrolled: number;
   email: OrderEmailResult;
 }
 
@@ -196,6 +202,12 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
       WHERE id = $1 AND state NOT IN ('cancelled', 'skipped')`,
     [intake.id, JSON.stringify({ name: data.companyName, uen: data.uen, contactName: data.contactName, contactEmail: data.contactEmail, contactPhone: data.contactPhone })]);
 
+  // All the supporting documents are in: enrol now, the result goes to Finance to check.
+  const coverAll = documentsCoverEveryLearner(docCheck);
+  const released = settings.autoEnrol && coverAll
+    ? await releaseCompanyLearners(applicationIds, AUTO_DOC_CHECK_VERIFIER) : [];
+  const waiting = data.learners.length - alreadyEnrolled - released.length;
+
   // 3. The form data to staff, documents attached.
   const attachments: GmailAttachment[] = stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) }));
   const formDataHtml =
@@ -217,8 +229,13 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
       {
         sponsorship: 'Company-sponsored', formDataHtml, driveFolderLink: folder?.link, attachments,
         downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
-        enrolmentResult: `Not enrolled yet: ${data.learners.length} learner(s) wait for document verification. `
-          + 'Open Company Applications → Check Supporting Document, verify each learner, and the TMS enrols them on TPGateway.'
+        enrolmentResult: (released.length
+          ? `Enrolling now: all the supporting documents are in, so ${released.length} learner(s) are being enrolled on TPGateway. `
+            + 'The enrolment result follows to the Finance team to check against the documents.'
+          : `Not enrolled yet: ${waiting} learner(s) wait for document verification`
+            + (!coverAll ? ' (the documents do not cover every learner, or a declaration is missing)'
+              : !settings.autoEnrol ? ' (auto-enrol is off in Order Enrolment Emails)' : '')
+            + '. Open the review page and press Enrol all learners, or Company Applications → Check Supporting Document; the TMS then enrols them on TPGateway.')
           + (alreadyEnrolled ? ` ${alreadyEnrolled} learner(s) were already enrolled.` : ''),
       }, { dryRun: false });
   } catch (e: any) {
@@ -230,19 +247,37 @@ export async function submitCompanyForm(intake: IntakeRow, data: CompanySubmissi
 
   return {
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,
-    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, email,
+    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, autoEnrolled: released.length, email,
   };
 }
 
 /**
- * Staff verified a learner's supporting document. A row that came from the company form and
- * still waits is released: 'pending', and the caller starts the usual enrolment for it.
+ * Releases waiting company applications to the usual enrolment (TPGateway, grant, invoice), in one
+ * claiming UPDATE, so a second caller (a double submit, two staff pressing Enrol all) starts nobody
+ * twice. The enrolment runs in the background; once it has finished, the website order's flow runs
+ * again, which emails the enrolment result To the Finance team, Cc the Operations team (template
+ * order_enrolment_result, sent once per result). Returns the released ids.
  */
-export async function releaseVerifiedApplication(companyApplicationId: string): Promise<boolean> {
-  const released = await pool.query(
-    `UPDATE public.company_application SET auto_enrol_status = 'pending', auto_enrol_error = NULL, updated_at = now()
-      WHERE id = $1 AND auto_enrol_status = '${AWAITING_VERIFICATION}' AND ca_cancelled_at IS NULL
+export async function releaseCompanyLearners(applicationIds: string[], verifiedBy: string | null): Promise<string[]> {
+  if (!applicationIds.length) return [];
+  const released = (await pool.query<{ id: string; order_intake_id: string | null }>(
+    `UPDATE public.company_application
+        SET supporting_doc_verification_status = 'verified', supporting_doc_verified_at = now(), supporting_doc_verified_by = $2,
+            auto_enrol_status = 'pending', auto_enrol_error = NULL, updated_at = now()
+      WHERE id = ANY($1::uuid[]) AND auto_enrol_status = '${AWAITING_VERIFICATION}' AND ca_cancelled_at IS NULL
         AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NULL
-      RETURNING id`, [companyApplicationId]);
-  return (released.rowCount ?? 0) > 0;
+      RETURNING id, order_intake_id::text`, [applicationIds, verifiedBy])).rows;
+  if (released.length) {
+    const ids = released.map((r) => r.id);
+    const intakes = Array.from(new Set(released.map((r) => r.order_intake_id).filter((v): v is string => !!v)));
+    setImmediate(() => {
+      bulkProcessCompanyApplications(ids)
+        .then(async () => {
+          const { processOrderIntake } = await import('./orderIntake');
+          for (const id of intakes) await processOrderIntake(id, { dryRun: false }).catch((e) => console.error('[company form] enrolment result:', e?.message));
+        })
+        .catch((e) => console.error('[company form] enrolment failed:', e?.message));
+    });
+  }
+  return released.map((r) => r.id);
 }

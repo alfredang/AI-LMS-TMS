@@ -96,15 +96,20 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
         'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in), for Finance to validate',
       ] },
-      { id: 'c-verify', kind: 'human', system: 'Staff', title: 'Finance and Operations review; the admin clicks Enrol all learners', lines: [
-        'The Finance and Operations teams can always open the review page and download the form and documents',
-        'An Admin or Training Provider clicks Enrol all learners on that page (or verifies each learner in Check Supporting Document)',
-        'Nobody is enrolled before this step',
+      { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
+        label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [
+          'A learner the documents do not name, or a declaration missing: the learners wait',
+          'An Admin or Training Provider clicks Enrol all learners on the review page (or verifies each learner in Check Supporting Document)',
+        ] } },
+      { id: 'c-auto', kind: 'process', system: 'TMS', title: 'Released to enrolment at once', lines: [
+        'The automatic document check finds every learner covered: named in a document, or with a scanned file of their own or the company\'s',
+        'Both declarations ticked; the Auto-enrol switch in Order Enrolment Emails is on',
+        'Finance checks the documents against the enrolment result',
       ] },
-      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Each verified learner is enrolled on the course run', 'Grant and invoice follow as for an uploaded company application'] },
+      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Each released learner is enrolled on the course run', 'Grant and invoice follow as for an uploaded company application'] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
-      { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment result emailed to Finance', lines: [
-        'Template: Enrolment Result to Finance: each learner, enrolment ID or the reason',
+      { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment result emailed to Finance to check', lines: [
+        'Template: Enrolment Result to Finance: each learner, enrolment ID or the reason, sent once TPGateway has answered for every learner',
         'To the Finance team, Cc the Operations team',
         'A refused learner puts the order at Needs attention: escalated to the Operations team',
       ] },
@@ -117,7 +122,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-invok', kind: 'decision', system: 'QuickBooks', title: 'Invoices made?', down: 'Yes', escalate: 'invoice_failed', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company', lines: [
         'QuickBooks emails the company invoice to the company contact on the form, with its Cc in QuickBooks',
-        'Only after the supporting documents are verified, and while Company Application → Auto-send invoice email is on',
+        'Only after the learners are released (documents in, or verified by staff), and while Company Application → Auto-send invoice email is on',
         'Grant invoices are not emailed: they are billed to SSG',
       ] },
     ],

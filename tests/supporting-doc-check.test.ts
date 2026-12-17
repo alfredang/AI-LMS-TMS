@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSupportingDocuments, docCheckHtml, documentNamesLearner } from '../lib/orderIntake/supportingDocCheckRule';
+import { checkSupportingDocuments, docCheckHtml, documentNamesLearner, documentsCoverEveryLearner } from '../lib/orderIntake/supportingDocCheckRule';
 
 // User rule, 2026-12-17: the system checks the company's supporting documents and declaration.
 
@@ -26,4 +26,22 @@ test('complete only when every learner is named and both declarations are ticked
   assert.equal(checkSupportingDocuments({ learners, docs, declarationTrue: true, declarationDocuments: false }).status, 'incomplete');
   assert.match(docCheckHtml(missing), /NOT found/);
   assert.doesNotMatch(docCheckHtml(missing), /S1234567D/);
+});
+
+test('the company is enrolled at once only when the documents cover every learner (user rule, 2026-12-17)', () => {
+  const check = (docs: Array<{ name: string; text: string | null; learnerNric?: string }>, declarations = true) =>
+    documentsCoverEveryLearner(checkSupportingDocuments({ learners, docs, declarationTrue: true, declarationDocuments: declarations }));
+  // Every learner named in a readable document.
+  assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING S1234567D\nLIM AH KOW TXXXX456G' }]), true);
+  // A scan received for the company covers everyone; Finance checks it against the result.
+  assert.equal(check([{ name: 'scan.jpg', text: null }]), true);
+  // One learner named, the other with their own scan.
+  assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING' }, { name: 'lim.jpg', text: null, learnerNric: 'T0123456G' }]), true);
+  // A readable document that never names a learner: that learner waits for staff.
+  assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING' }]), false);
+  // A scan attached to the other learner does not cover this one.
+  assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING' }, { name: 'tan.jpg', text: null, learnerNric: 'S1234567D' }]), false);
+  // No documents, or a declaration not ticked.
+  assert.equal(check([]), false);
+  assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING S1234567D LIM AH KOW' }], false), false);
 });

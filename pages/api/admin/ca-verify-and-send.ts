@@ -2,8 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureCompanyApplicationsTable } from '../../../lib/companyApplicationsTable';
-import { releaseVerifiedApplication } from '../../../lib/orderIntake/companySubmission';
-import { bulkProcessCompanyApplications } from '../../../lib/autoEnrolCompanyApplications';
+import { releaseCompanyLearners } from '../../../lib/orderIntake/companySubmission';
 
 type Verdict = 'verified' | 'mismatch';
 
@@ -76,14 +75,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       [companyApplicationId, verifiedBy]
     );
 
-    // From the company's online form: verified → enrol now (in the background, like an upload).
-    const released = await releaseVerifiedApplication(companyApplicationId);
-    if (released) {
-      setImmediate(() => {
-        bulkProcessCompanyApplications([companyApplicationId])
-          .catch((e) => console.error('[ca-verify-and-send] enrolment after verification failed:', e?.message));
-      });
-    }
+    // From the company's online form: verified → enrol now (in the background, like an upload);
+    // once the order's learners are enrolled, the result goes to the Finance team to check.
+    const released = (await releaseCompanyLearners([companyApplicationId], verifiedBy)).length > 0;
 
     return res.status(200).json({ success: true, status: 'verified', enrolmentStarted: released });
   } catch (err: any) {

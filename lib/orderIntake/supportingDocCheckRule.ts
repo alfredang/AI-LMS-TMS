@@ -9,8 +9,8 @@
  *
  * Advisory, after submit (this rule): each learner is looked for in the text of the documents (a CPF
  * contribution statement or payslip names the employee and shows part of the NRIC). The result goes
- * to the Finance team with the form, so Finance validates against it; it never enrols or refuses
- * anyone by itself. A scanned picture has no text to read, so a learner covered only by one is
+ * to the Finance team with the form, so Finance validates against it. When every learner is covered
+ * (documentsCoverEveryLearner) the learners are enrolled at once; otherwise they wait for staff. A scanned picture has no text to read, so a learner covered only by one is
  * "check by hand", never a pass. Pure: no database, no Drive.
  */
 
@@ -84,6 +84,23 @@ export function checkSupportingDocuments(input: {
   if (!declarations) parts.push('declaration not confirmed');
   return { status, documents: input.docs.length, unreadable, declarations, learners, summary: parts.join('; ') };
 }
+
+/**
+ * All the supporting documents are in, so the company's learners are enrolled at once (user rule,
+ * 2026-12-17: "company should be auto enrolled once all the supporting document is received and send
+ * the enrollment result to finance team to check"): at least one document, both declarations, and
+ * every learner covered by a document: named in a readable one, or with a scanned or picture file of
+ * their own or of the company's. A learner whose readable documents never name them waits for staff
+ * (Check Supporting Document or Enrol all learners). Finance checks the documents against the
+ * enrolment result it is sent afterwards.
+ */
+export function documentsCoverEveryLearner(result: DocCheckResult): boolean {
+  return result.documents > 0 && result.declarations && result.learners.length > 0
+    && result.learners.every((l) => l.status !== 'not_named');
+}
+
+/** Who released the learners, in company_application.supporting_doc_verified_by. */
+export const AUTO_DOC_CHECK_VERIFIER = 'Automatic document check';
 
 export const DOC_CHECK_LABEL: Record<DocCheckStatus, string> = {
   complete: 'Complete: every learner is named in the documents',

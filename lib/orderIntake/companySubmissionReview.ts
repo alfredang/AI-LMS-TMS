@@ -1,8 +1,7 @@
 import pool from '../db';
 import { ensureCompanyApplicationsTable } from '../companyApplicationsTable';
-import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
-import { AWAITING_VERIFICATION } from './companySubmission';
+import { releaseCompanyLearners } from './companySubmission';
 import { ensureStaffTeamTable } from '../staffTeams/staffTeams';
 import { escapeHtml, htmlFactTable, htmlRowTable, learnerEnrolState, type ReviewLearner } from './orderIntakeRule';
 
@@ -111,21 +110,10 @@ export async function enrolAllLearners(review: SubmissionReview, verifiedBy: str
     return state === 'waiting';
   }).map((l) => l.id);
   if (!waiting.length) return result;
-  // One statement claims the rows, so two admins pressing at once start each learner once.
-  const released = (await pool.query<{ id: string }>(
-    `UPDATE public.company_application
-        SET supporting_doc_verification_status = 'verified', supporting_doc_verified_at = now(), supporting_doc_verified_by = $2,
-            auto_enrol_status = 'pending', auto_enrol_error = NULL, updated_at = now()
-      WHERE id = ANY($1::uuid[]) AND auto_enrol_status = '${AWAITING_VERIFICATION}' AND ca_cancelled_at IS NULL
-        AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NULL
-      RETURNING id`, [waiting, verifiedBy])).rows.map((r) => r.id);
+  // One statement claims the rows, so two admins pressing at once start each learner once; the
+  // enrolment result then goes to the Finance team to check (releaseCompanyLearners).
+  const released = await releaseCompanyLearners(waiting, verifiedBy);
   result.started = released.length;
   result.inProgress += waiting.length - released.length;
-  if (released.length) {
-    setImmediate(() => {
-      bulkProcessCompanyApplications(released)
-        .catch((e) => console.error('[company form review] enrolment after Enrol all failed:', e?.message));
-    });
-  }
   return result;
 }

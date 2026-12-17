@@ -137,14 +137,21 @@ test('no scheduled job: the storefront posts each order; the flow is off until a
   assert.match(read('pages/api/external/mms-order.ts'), /withServiceAuth\(handler\)/);
 });
 
-test('a company learner is enrolled only after the documents are verified', () => {
+test('a company learner is enrolled when the documents cover every learner, else after staff verify them', () => {
   const submission = read('lib/orderIntake/companySubmission.ts');
   assert.match(submission, /AWAITING_VERIFICATION = 'awaiting_verification'/);
-  assert.doesNotMatch(submission, /bulkProcessCompanyApplications|processCompanyApplication|tpg\/enrolments/);
+  // Rows are created waiting; only documentsCoverEveryLearner (with the auto-enrol switch) releases them at submit.
+  assert.match(submission, /settings\.autoEnrol && coverAll/);
+  assert.ok(submission.indexOf('documentsCoverEveryLearner(docCheck)') < submission.indexOf('releaseCompanyLearners(applicationIds'));
+  assert.doesNotMatch(submission, /processCompanyApplication\(|tpg\/enrolments/);
+  // The release claims waiting rows only, then reports the result to Finance through the order flow.
+  assert.match(submission, /auto_enrol_status = '\$\{AWAITING_VERIFICATION\}'/);
+  assert.match(submission, /processOrderIntake\(id, \{ dryRun: false \}\)/);
   // The enrolment pipeline refuses a waiting row, whoever calls it.
   assert.match(read('lib/autoEnrolCompanyApplications.ts'), /row\.auto_enrol_status === 'awaiting_verification'/);
   const verify = read('pages/api/admin/ca-verify-and-send.ts');
-  assert.ok(verify.indexOf("supporting_doc_verification_status = 'verified'") < verify.indexOf('releaseVerifiedApplication(companyApplicationId)'));
+  assert.ok(verify.indexOf("supporting_doc_verification_status = 'verified'") < verify.indexOf('releaseCompanyLearners([companyApplicationId]'));
+  assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /releaseCompanyLearners\(waiting, verifiedBy\)/);
   // Supporting documents keep the folder's sharing: never a public link.
   assert.doesNotMatch(submission, /permissions\.create|anyone/);
 });
@@ -252,7 +259,8 @@ test('Finance and Operations can always review a company form; only an admin enr
   assert.equal(learnerEnrolState(l('awaiting_verification', 'ENR-1')), 'enrolled');
   assert.equal(learnerEnrolState(l('awaiting_verification', null, true)), 'cancelled');
   // The claim is one UPDATE guarded by the waiting status, so two clicks enrol nobody twice.
-  assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /auto_enrol_status = '\$\{AWAITING_VERIFICATION\}' AND ca_cancelled_at IS NULL/);
+  assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /releaseCompanyLearners\(waiting, verifiedBy\)/);
+  assert.match(read('lib/orderIntake/companySubmission.ts'), /auto_enrol_status = '\$\{AWAITING_VERIFICATION\}' AND ca_cancelled_at IS NULL/);
 });
 
 test('an order posted by the storefront at placement carries the learner, course, dates, sponsorship and company', () => {
