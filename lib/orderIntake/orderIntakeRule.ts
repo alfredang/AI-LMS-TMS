@@ -162,14 +162,20 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
 
 /**
  * When the order's class is settled in the TMS: the learner on the class (so it shows on the Admin
- * Calendar), its Google Calendar event and the trainer invitation (user rule, 2026-12-17: "The class in
- * TMS should be settled after the enrollment in case there is problem on the enrollment"). Only once a
- * learner of the order is enrolled on TPGateway; the course run itself is found or created first,
- * because TPGateway enrols on a course run. A historical calendar-only order has no enrolment step.
+ * Calendar), its Google Calendar event and the trainer invitation. Two things come first (user rules,
+ * 2026-12-17: "The class in TMS should be settled after the enrollment in case there is problem on the
+ * enrollment"; "add the learner to a class in TMS admin calendar only after the learner has enrolled to
+ * the TPG and the enrolment data is sent to the Finance and Operation teams"): a learner of the order
+ * is enrolled on TPGateway, and that enrolment result has been emailed to the Finance and Operations
+ * teams. The course run itself is found or created first, because TPGateway enrols on a course run.
+ * A historical calendar-only order has no enrolment step.
  */
-export function settleClassNow(order: { calendarOnly: boolean; enrolledLearners: number }): boolean {
-  return order.calendarOnly || order.enrolledLearners > 0;
+export function settleClassNow(order: { calendarOnly: boolean; enrolledLearners: number; resultReported: boolean }): boolean {
+  return order.calendarOnly || (order.enrolledLearners > 0 && order.resultReported);
 }
+
+/** The Needs attention reason of an order whose learners are enrolled but whose result email did not go. */
+export const RESULT_NOT_REPORTED_REASON = 'The learner is enrolled on TPGateway, but the enrolment result could not be emailed to the Finance and Operations teams, so the learner is not on the class yet. Check Company Setting → Teams and the Enrolment Result template, then Retry.';
 
 /**
  * A company invoice group QuickBooks could not make (generateInvoicesForApplications' errors) puts the
@@ -419,7 +425,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
-  | 'da_enrolment_result' | 'ca_sfec_apply_guide';
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'attendance_tally_followup';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -429,6 +435,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
   order_invoice_learner: 'order', order_invoice_finance: 'order',
   da_enrolment_result: 'da', ca_sfec_apply_guide: 'order',
+  attendance_tally_followup: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
@@ -455,6 +462,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   order_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   da_enrolment_result: { name: 'RESULT', why: 'or the email does not say whether TPGateway enrolled the learner' },
   ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
+  attendance_tally_followup: { name: 'ITEMS', why: 'or the email does not show the three attendance figures' },
 };
 
 export interface OrderEmailTemplate {
@@ -531,6 +539,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
   },
+  attendance_tally_followup: {
+    title: 'Attendance does not tally: follow-up to the trainer',
+    sentTo: 'The class trainer(s), Cc the Operations team of Company Setting → Teams and the Cc addresses below; a class with no trainer goes To the Operations team',
+    when: 'Daily at 11 AM, for a funded class whose sessions started today: when SSG enrolment, SSG e-attendance and manual attendance do not match. Once per class per day',
+  },
   workflow_stopped: {
     title: 'Workflow stopped alert (every agentic workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
@@ -583,6 +596,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
+  attendance_tally_followup: ['TRAINER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_invoice_company: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'INVOICE_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'GST_AMOUNT', 'NET_FEE', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
@@ -844,6 +858,23 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p><strong>Learner:</strong> {LEARNER_NAME}<br><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course run:</strong> {COURSE_RUN_ID} ({COURSE_DATES})<br><strong>Application ID:</strong> {APPLICATION_ID}<br><strong>SSG enrolment ID:</strong> {ENROLMENT_ID}<br><strong>Learner invoice:</strong> {LEARNER_INVOICE_NUMBER}, net fee {NET_FEE}, emailed to the learner<br><strong>Learner payment:</strong> {PAYMENT_NOTE}</p>',
       '{ITEMS}',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once per invoice, when a Direct Application has its SSG enrolment ID, grant ID and SkillsFuture Credit claim ID.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  attendance_tally_followup: {
+    subject: 'Please follow up: attendance does not tally for {COURSE_TITLE} ({COURSE_RUN_ID})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {TRAINER_NAME},</p>',
+      '<p>For <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}, the attendance of today\'s session does not tally yet:</p>',
+      '{ITEMS}',
+      '<p><strong>Please follow up before the session ends:</strong></p>',
+      '<ul><li>Ask every learner who has not taken the SSG e-attendance to sign in with Singpass on the SSG QR.</li>',
+      '<li>Ask every learner who has not checked in to scan the Manual Attendance QR and sign.</li>',
+      '<li>A learner who is not on the SSG enrolment, or SSG e-attendance that is not working: tell the Operations team (copied here).</li></ul>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS at 11 AM when SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day.</p>',
       '</div>',
     ].join('\n'),
     to: '',

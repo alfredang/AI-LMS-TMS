@@ -67,10 +67,10 @@ const PHASES: FlowPhase[] = [
       'Trainer Check In on the Manual Attendance QR, signed on the phone',
     ] },
     { id: 'd-match', kind: 'decision', who: 'Trainer', title: 'E-attendance = manual attendance = SSG enrolment?', lines: [], no: {
-      escalate: true, title: 'Follow up before the session ends', lines: [
-        'Every learner must take the SSG e-attendance; the trainer asks each learner who has not',
-        'The number on SSG e-attendance must match the manual attendance and the SSG enrolment figure',
-        'Still not matching (a learner not on the SSG enrolment, or SSG e-attendance not working): the trainer tells the Operations team',
+      escalate: true, title: 'Follow-up email to the trainer at 11 AM', lines: [
+        'Every day at 11 AM the TMS compares, for each session that has started: SSG enrolment, SSG e-attendance and manual attendance',
+        'When they do not tally, the class trainer is emailed the three figures, Cc the Operations team (Company Setting → Teams)',
+        'The trainer asks each learner who has not taken the SSG e-attendance or checked in; a learner not on the SSG enrolment goes to the Operations team',
       ] } },
     { id: 'd-sync', kind: 'decision', who: 'TMS', title: 'SSG e-attendance copied to the TMS?', lines: [
     ], no: { ...DELIVERY_JOB_FAILED, lines: [
@@ -102,12 +102,13 @@ const PHASES: FlowPhase[] = [
       'Learners submit the Written Assessment (WA) and the Practical Performance (PP) on the TMS',
       'The files are saved in the learner\'s folder of the class on Google Drive',
     ] },
+    { id: 'a-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are checked and merged', lines: [
+      'After the assessment is submitted: some learners sign in with a different account to do the assessment, not their first TMS account',
+      'The TMS merges the accounts of the same person in the class into one (Auto Merge on the grading roster; hourly job), so the submissions, Course Feedback and ASR show on one row',
+    ] },
     { id: 'a-asr', kind: 'step', who: 'Learner', title: 'Sign the Assessment Summary Record', lines: [
       'After submitting, the trainer asks each learner to sign the ASR',
       'The trainer countersigns as assessor',
-    ] },
-    { id: 'a-merge', kind: 'step', who: 'TMS', title: 'Duplicate accounts are merged for the assessment', lines: [
-      'Submissions, Course Feedback and the ASR of one learner end up on one account, so the ticks show on one row',
     ] },
   ] },
   { id: 'grading', title: 'Assessment grading', hint: 'Trainer, on Assessment Grading', nodes: [
@@ -124,7 +125,6 @@ const PHASES: FlowPhase[] = [
     { id: 'a-record', kind: 'store', who: 'Google Drive', title: 'Results and assessment records saved', lines: [
       'The grade is saved on the TMS; trainer and admin both see it',
       'Papers stay in the class folder under Assessment Records; signed ASRs in its Assessment Summary Records folder',
-      '7 PM on the last day: the signed ASRs are emailed to the trainer as one PDF',
     ] },
     { id: 'a-signature', kind: 'decision', who: 'TMS', title: 'Manual attendance signed by learner and trainer?', lines: [], no: {
       title: 'Signature taken from the ASR', lines: [
@@ -132,15 +132,20 @@ const PHASES: FlowPhase[] = [
         'A session the trainer forgot to sign: the trainer\'s ASR signature is used',
         'A check-in signature is never replaced',
       ] } },
-    { id: 'a-sheet', kind: 'store', who: 'Google Drive', title: 'Signed attendance sheet', lines: [
-      'The attendance sheet on Google Drive is updated every hour; the trainer can download it from E-Attendance',
+    { id: 'a-sheet', kind: 'store', who: 'Google Drive', title: 'Every ASR and attendance sheet saved in the class folder', lines: [
+      'Each learner\'s signed ASR, the combined ASR PDF and the signed attendance sheets (per session and whole class) are kept in the class\'s Assessment Summary Records folder on Google Drive',
+      'The attendance sheets are updated every hour; the trainer can also download them from E-Attendance',
+    ] },
+    { id: 'a-email', kind: 'step', who: 'Trainer', title: 'Signed ASR and attendance sheet emailed to the trainer', lines: [
+      '7 PM on the class\'s last day: the combined signed ASR and the signed attendance sheet, as two PDFs',
+      'To the class trainer, Cc the Finance team and the Operations team (Company Setting → Teams)',
     ] },
     { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets and ASR email done?', lines: [], no: DELIVERY_JOB_FAILED },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
     { id: 'c-subflow', kind: 'end', who: 'TMS', title: 'Call the Certificate Subflow', opens: { id: 'certificate', label: 'Open the Certificate Subflow' }, lines: [
-      'Every day at 6:30 PM: each learner graded Competent who met the attendance minimum gets the Certificate of Achievement',
+      'Every day at 6:30 PM: each learner of a class ending that day who attended at least 60% gets the Certificate of Achievement',
       'One email per learner, To that learner alone, Cc the Operations team',
       'If the certificate job fails: Workflow Stopped Alert to the admin, Cc the Operations team',
     ] },
@@ -150,69 +155,40 @@ const PHASES: FlowPhase[] = [
 /**
  * Agentic Workflows → Training → Certificate Subflow (user requests, 2026-12-17: "Make this a visual
  * animated subflow", "called by the Lesson Delivery main flow", "sent daily at 6:30PM", "send to
- * individual learner email and cc to the operation team"). It draws job auto_create_certificates:
+ * individual learner email and cc to the operation team"; simplified 2026-12-17: "send the certificate of
+ * achievement as long as the learner meets 60% of the attendance, ignore assessment, for all classes ended on
+ * the day", "remove all the unnecessary checks"). It draws job auto_create_certificates:
  * pages/api/external/auto-create-certificates.ts and lib/services/certificateDelivery.ts.
  * Change it with the process.
  */
 export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
   { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 6:30 PM', nodes: [
     { id: 's-start', kind: 'start', who: 'TMS', title: 'Called by Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
-      'After the class has ended and the trainer has graded the learners',
-      'Job Congratulations and Certificate Email runs every day at 6:30 PM (Scheduler); staff can also run it by hand',
+      'Job Congratulations and Certificate Email, every day at 6:30 PM (Scheduler); staff can also run it by hand',
     ] },
-    { id: 's-class', kind: 'decision', who: 'TMS', title: 'Funded class ended in the last 30 days, not Cancelled?', lines: [], no: {
-      title: 'The job leaves the class alone', lines: [
-        'Only TGS classes that have ended; a Cancelled class gets no certificates',
-        'A class that ended over 30 days ago: staff issue the certificate by hand (Certificate → Create Certificate)',
-      ] } },
-    { id: 's-attendance', kind: 'decision', who: 'TMS', title: 'Attendance taken for the class?', lines: [], no: {
-      title: 'No certificates yet', lines: [
-        'With no attendance on any session the class is skipped',
-        'It is checked again every day for 30 days',
+    { id: 's-class', kind: 'decision', who: 'TMS', title: 'Class ends today, not Cancelled?', lines: [], no: {
+      title: 'No certificates', lines: [
+        'Every funded (TGS) class whose last day is today; a Cancelled class gets none',
       ] } },
   ] },
-  { id: 'learner', title: 'Each learner of the class', hint: 'One learner at a time', nodes: [
-    { id: 's-competent', kind: 'decision', who: 'TMS', title: 'Graded Competent by the trainer?', lines: [], no: {
-      title: 'No certificate yet', lines: [
-        'Not Yet Competent, or not graded',
-        'A learner graded Competent later is picked up on a later daily run, within the 30 days',
-      ] } },
-    { id: 's-minimum', kind: 'decision', who: 'TMS', title: 'Attendance minimum met?', lines: [], no: {
+  { id: 'learner', title: 'Each learner of the class', hint: 'Assessment is not checked', nodes: [
+    { id: 's-minimum', kind: 'decision', who: 'TMS', title: 'Attended at least 60%?', lines: [], no: {
       title: 'No certificate', lines: [
-        'The minimum is in Admin settings (default 60%), counted on the sessions where attendance was taken',
-      ] } },
-    { id: 's-new', kind: 'decision', who: 'TMS', title: 'No certificate issued yet?', lines: [], no: {
-      title: 'Nothing is sent again', lines: [
-        'A learner who already has a certificate is left alone; nobody gets the email twice',
+        'Counted on the sessions where attendance was taken; the minimum (default 60%) is in Company Settings',
       ] } },
   ] },
   { id: 'issue', title: 'Certificate and email', hint: 'One certificate, one email per learner', nodes: [
     { id: 's-create', kind: 'step', who: 'TMS', title: 'Create the Certificate of Achievement', lines: [
-      'A PDF from the certificate template in Company Settings',
-      'Printed with the learner\'s registered name (SSG enrolment name, else the TMS name)',
+      'The standard template in Company Settings, signed by the Academic Director',
+      'Learner name, course title, course code, course start and end date',
+      'Saved to the Certificates folder on Google Drive; a learner with a certificate is never sent another',
     ] },
-    { id: 's-drive', kind: 'store', who: 'Google Drive', title: 'Save the certificate', lines: [
-      'The PDF goes to the Certificates folder on Google Drive (Company Settings → Google Integration)',
-      'Its link is saved on the learner\'s enrolment',
+    { id: 's-send', kind: 'step', who: 'Learner', title: 'Email the certificate to the learner', lines: [
+      'To the learner\'s own email, certificate attached; Cc the template\'s Cc list and the Operations team',
+      'Each result is in the Auto Create Certificates Log',
     ] },
-    { id: 's-email', kind: 'decision', who: 'TMS', title: 'Learner has an email address?', lines: [], no: {
-      title: 'Certificate saved, no email', lines: [
-        'The learner still sees the certificate in the TMS',
-      ] } },
-    { id: 's-send', kind: 'step', who: 'Learner', title: 'Send the Congratulations and Certificate email', lines: [
-      'One email per learner, To that learner\'s own registered email, with their own certificate attached; never Bcc',
-      'Cc the template\'s Cc list and the Operations team (Company Setting → Teams)',
-      'After your course: sign in to the TMS for the latest materials, consult the trainer for help, write in for a free refresher course',
-    ] },
-    { id: 's-sent', kind: 'decision', who: 'TMS', title: 'Email sent?', lines: [], no: {
-      escalate: true, title: 'Error in the Auto Create Certificates Log', lines: [
-        'One email that fails: the certificate is kept, the job does not send it again and no alert goes out',
-        'Staff resend it from Certificate → Send Certificate',
-        'A job that fails altogether shows the workflow as Stopped: Workflow Stopped Alert to the admin, Cc the Operations team',
-      ] } },
     { id: 's-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
-      'In the email, and to view and download in the TMS',
-      'Each certificate is recorded in the Auto Create Certificates Log',
+      'In the email, and to download in the TMS',
     ] },
   ] },
 ];

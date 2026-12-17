@@ -20,9 +20,11 @@
  * components/calendar/ClassCalendarKit (header, toolbar, grid theme, event chips).
  *
  * This view is rendered from a switch in TrainerLayout/LearnerLayout, so it
- * unmounts on every navigation away. Fetched ranges therefore go through
- * lib/calendar/myEventsCache, which outlives the mount: a range already seen
- * paints INSTANTLY from cache and only revalidates in the background.
+ * unmounts on every navigation away. Events therefore go through
+ * lib/calendar/myEventsCache, which outlives the mount and keeps them per calendar
+ * month: what was already seen paints INSTANTLY (in any view: Day, Week, Month,
+ * List) and is only checked again in the background, and the months either side
+ * are fetched ahead so Prev and Next paint from the cache too.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FullCalendar from '@fullcalendar/react';
@@ -38,10 +40,11 @@ import { trainerClashes } from '@lib/trainers/trainerClashOverlap';
 import type { Course } from '@app-types/index';
 import {
   type MyClassEvent,
-  cacheKey,
-  fetchRange as fetchCachedRange,
-  getCached,
-  isStale,
+  type RangeLoader,
+  fetchEvents,
+  loadMonths,
+  prefetchAround,
+  readRange,
 } from '@/lib/calendar/myEventsCache';
 import {
   CALENDAR_DEFAULTS,
@@ -278,29 +281,35 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
     setView(viewKeyOf(arg.view.type));
   }, []);
 
-  // Paint from cache first, then revalidate. The cache is module-level, so it
-  // survives this component unmounting when the user visits another page.
+  // Paint from cache first, then check again in the background. The cache is
+  // module-level, so it survives this component unmounting when the user visits
+  // another page, and it is kept per month, so every view shares it.
   useEffect(() => {
     if (!userId || !range) return;
     let alive = true;
 
-    const key = cacheKey(userId, role, range.start, range.end);
-    const cached = getCached(key);
+    const load: RangeLoader = (start, end) =>
+      fetchEvents(getApiUrl(`/api/calendar/my-events?${new URLSearchParams({ role, start, end })}`));
 
-    if (cached) {
-      setEvents(cached.events);
+    const snapshot = readRange(userId, role, range.start, range.end);
+    setEvents(snapshot.events);
+    // The spinner only while a month on screen has never been loaded: checking an
+    // already-painted month again must not blank the grid or flash it.
+    setLoading(!snapshot.complete);
+
+    const wanted = [...snapshot.missing, ...snapshot.stale];
+    const refreshed = wanted.length === 0
+      ? Promise.resolve()
+      : loadMonths(userId, role, wanted, load)
+          .then(() => { if (alive) setEvents(readRange(userId, role, range.start, range.end).events); })
+          .catch(() => undefined); // keep what the cache had; the next visit retries
+
+    void refreshed.then(() => {
+      if (!alive) return;
       setLoading(false);
-      if (!isStale(cached)) return; // fresh enough — no network call at all
-    } else {
-      setEvents([]);
-      setLoading(true);
-    }
-
-    const params = new URLSearchParams({ role, start: range.start, end: range.end });
-    fetchCachedRange(key, getApiUrl(`/api/calendar/my-events?${params}`))
-      .then((fetched) => { if (alive) setEvents(fetched); })
-      .catch(() => { if (alive && !cached) setEvents([]); })
-      .finally(() => { if (alive) setLoading(false); });
+      // After the months on screen, so the fetch ahead never delays them.
+      prefetchAround(userId, role, range.start, range.end, load);
+    });
 
     return () => { alive = false; };
   }, [userId, role, range]);

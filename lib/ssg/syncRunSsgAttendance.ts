@@ -2,10 +2,10 @@ import pool from '../db';
 import { createSSGCourseAPI, SSGCourseAPI } from './api/course-api';
 import { createSSGAttendanceAPI, SSGAttendanceAPI } from './api/attendance-api';
 import { getSSGCredentialsService, SSGCredentials } from './services/credentials-service';
-import { extractRecordsFromViewAttendance } from './utils/attendance-decrypt';
+import { extractRecordsFromViewAttendance, normalizeAttendanceRecord } from './utils/attendance-decrypt';
 import { upsertSsgAttendanceRecord } from './utils/upsertSsgAttendance';
 import { loadLiveAttendanceForRun, mergeLiveAttendance } from './liveAttendance';
-import { sessionHasStarted, sgtTodayYmd } from '../attendance/ssgTickRule';
+import { isTrainerAttendee, sessionHasStarted, sgtTodayYmd } from '../attendance/ssgTickRule';
 
 /**
  * Copies one class's SSG e-attendance into Manual Attendance (the automated SSG tick, rule in
@@ -28,6 +28,8 @@ export interface SsgRunSyncResult {
   sessionsSynced: number;
   attendanceFetched: number;
   attendanceUpserted: number;
+  /** Learners SSG has present, per local session id (NRICs; the trainer's own sign-in left out). */
+  ssgPresentBySession: Record<string, string[]>;
   errors: string[];
 }
 
@@ -58,7 +60,7 @@ export async function syncRunSsgAttendance(
   const pauseMs = opts.pauseMs ?? 1500;
   const today = opts.todayYmd ?? sgtTodayYmd();
   const { credentials, courseAPI, attendanceAPI } = clients;
-  const result: SsgRunSyncResult = { sessionsFetched: 0, sessionsSynced: 0, attendanceFetched: 0, attendanceUpserted: 0, errors: [] };
+  const result: SsgRunSyncResult = { sessionsFetched: 0, sessionsSynced: 0, attendanceFetched: 0, attendanceUpserted: 0, ssgPresentBySession: {}, errors: [] };
 
   const liveFeed = run.inProgress
     ? await loadLiveAttendanceForRun(pool, run.uuid, run.digitalAttendanceId).catch(() => null)
@@ -122,6 +124,12 @@ export async function syncRunSsgAttendance(
           records = mergeLiveAttendance(records, liveFeed.live, sessionId, liveFeed.roster).records;
         }
         result.attendanceFetched += records.length;
+        const present = new Set<string>();
+        for (const att of records) {
+          const n = isTrainerAttendee(att) ? null : normalizeAttendanceRecord(att);
+          if (n?.isPresent && n.nric) present.add(String(n.nric).trim().toUpperCase());
+        }
+        result.ssgPresentBySession[localSessionUuid] = [...present];
         for (const att of records) {
           if (await upsertSsgAttendanceRecord(run.uuid, localSessionUuid, att)) result.attendanceUpserted++;
         }

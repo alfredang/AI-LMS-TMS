@@ -193,9 +193,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     );
 
     // Register the learner on this class straight away. The SWDA enrolment itself is still done
-    // by staff on TPGateway.
+    // by staff on TPGateway. A website order's learner is the exception (user rule, 2026-12-17):
+    // they join the class only after TPGateway has enrolled them and the result has reached the
+    // Finance and Operations teams (lib/orderIntake/orderIntake.ts).
     const row = saved.rows[0];
-    const r = row ? await register(row) : { registered: false, signIn: {} };
+    const r = row && !order ? await register(row) : { registered: false, signIn: {} };
     // From a storefront order: enrol a self-sponsored learner on TPGateway and email staff, after
     // the learner has their answer.
     if (order && row) setImmediate(() => { void onOrderSwdaFormSubmitted(order.id, row.id); });

@@ -113,3 +113,53 @@ export async function queryWithTimeout<T extends Record<string, any> = any>(
     client.release();
   }
 }
+
+/** pg error code for "unrecognized configuration parameter" (a server with no `jit` setting). */
+const UNKNOWN_SETTING_CODE = '42704';
+let jitSettable = true;
+
+/**
+ * Run one read query with Postgres's JIT compiler off, for that query only.
+ *
+ * JIT compiles a query's expressions to machine code when the planner's cost ESTIMATE is high.
+ * It pays off on scans of millions of rows. The calendar queries are the opposite case: a few
+ * thousand rows and dozens of per-class sub-selects, so the estimate is high, the work is
+ * small, and the compile took longer than the query. Measured on live, 2026-12-17: the Admin
+ * Calendar's "ongoing classes" query ran 2.8 s with JIT off and 4.6 s with it on, and on a
+ * copy with the calendar indexes 14 ms against 1.3 s.
+ *
+ * SET LOCAL lasts for this transaction only, so the connection goes back to the pool
+ * unchanged and no other query is affected. A server that has no `jit` setting runs the query
+ * as it is. JIT never changes a result, only how long it takes.
+ */
+export async function queryWithoutJit<T extends Record<string, any> = any>(
+  db: Pool,
+  sql: string,
+  params: unknown[] = []
+): Promise<QueryResult<T>> {
+  if (!jitSettable) return db.query<T>(sql, params as any[]);
+  const client = await db.connect();
+  let inTransaction = false;
+  try {
+    await client.query('BEGIN');
+    inTransaction = true;
+    try {
+      await client.query('SET LOCAL jit = off');
+    } catch (e) {
+      if ((e as { code?: string })?.code !== UNKNOWN_SETTING_CODE) throw e;
+      jitSettable = false;
+      await client.query('ROLLBACK'); // the failed SET aborted the transaction
+      inTransaction = false;
+      return await client.query<T>(sql, params as any[]);
+    }
+    const result = await client.query<T>(sql, params as any[]);
+    await client.query('COMMIT');
+    inTransaction = false;
+    return result;
+  } catch (e) {
+    if (inTransaction) await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}

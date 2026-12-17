@@ -42,6 +42,9 @@ ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS calendar_result JSONB;
 -- The last enrolment result emailed to Finance (lib/orderIntake/orderEnrolmentResultRule.ts, user rule 2026-12-17).
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enrolment_result_key TEXT;
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS historical_calendar_only BOOLEAN NOT NULL DEFAULT FALSE;
+-- When the storefront was told the order is enrolled, and what it answered (storefrontEnrolled.ts, user rule 2026-12-17).
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS storefront_enrolled_at TIMESTAMPTZ;
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS storefront_enrolled_result TEXT;
 
 CREATE TABLE IF NOT EXISTS order_intake_company_submission (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

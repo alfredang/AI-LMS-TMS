@@ -7,11 +7,11 @@ import { resolveOrderClass } from './orderIntakeClass';
 import { alertOrdersInReview } from './orderReviewAlert';
 import { sendEnrolmentResultEmail, sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import {
-  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, personalLearnerOutcome,
-  type EnrolmentResultDecision, type OrderLearnerResult,
+  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, personalLearnerOutcome,
+  type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyInvoiceReviewReason, formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, STOREFRONT_ORDER_SOURCE,
+  companyInvoiceReviewReason, formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
@@ -29,6 +29,8 @@ import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 import { orderTracker, type OrderTracker } from './orderTrackerRule';
 import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
 import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
+import { refreshGrantsForEnrolments } from '../services/billingSync';
+import { reportEnrolledOrdersToStorefront } from './storefrontEnrolled';
 
 /**
  * Storefront order → class → SWDA enrolment: the service (rule: ./orderIntakeRule.ts).
@@ -308,7 +310,14 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
 export async function processOrderIntake(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings; calendarOnly?: boolean }): Promise<IntakeStepReport> {
   if (options.dryRun) return processOrderIntakeLocked(id, options);
   const result = await withDaLock(pool, `storefront-order:${id}`, () => processOrderIntakeLocked(id, options));
-  if (result) return result;
+  if (result) {
+    // Enrolled and on the Admin Calendar class: the storefront sets the order status to Enrolled (storefrontEnrolled.ts).
+    if (result.state === 'enrolled' && !options.calendarOnly) {
+      const told = await reportEnrolledOrdersToStorefront({ intakeIds: [id] }).catch(() => null);
+      if (told) result.steps.push(...told.steps);
+    }
+    return result;
+  }
   const row = await loadIntake({ id });
   return { id, orderNumber: row?.order_number ?? null, courseCode: row?.course_code || '', startDate: row?.start_date ?? null,
     sponsorship: row?.sponsorship || 'unknown', state: row?.state || 'review', steps: ['Another intake worker is processing this order'] };
@@ -365,8 +374,9 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
   }
   // The class in the TMS (learner on the class, Admin Calendar, Google event, trainer invitation) is
-  // settled only after a learner is enrolled on TPGateway (settleClassNow, user rule 2026-12-17): until
-  // then the order holds only the course run it will be enrolled on.
+  // settled only after a learner is enrolled on TPGateway AND the enrolment result has been emailed to
+  // the Finance and Operations teams (settleClassNow, user rules 2026-12-17): until then the order
+  // holds only the course run it will be enrolled on.
   if (calendarOnly) { await syncOrderCalendar(row, report, dryRun); return report; }
   if (row.state === 'enrolled') {
     await syncOrderCalendar(row, report, dryRun);
@@ -378,8 +388,8 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   const ctx = await emailContext(row);
   if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
 
-  // 2. The learner joins the class only after the TPGateway enrolment (step 4), so a refused
-  //    enrolment leaves nothing on the class, its Admin Calendar or its Google event.
+  // 2. The learner joins the class only after the TPGateway enrolment and its result email to Finance
+  //    and Operations (step 4), so a refused enrolment leaves nothing on the Admin Calendar or the Google event.
   const formKind = formKindFor(row.sponsorship);
 
   // 3. The form.
@@ -409,8 +419,13 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!learners.length) { report.steps.push('Waiting for the company form'); return report; }
     const decision = enrolmentResultDecision(learners);
     report.steps.push(`${decision.enrolled} of ${learners.length} learner(s) enrolled on TPGateway${decision.failed ? `, ${decision.failed} failed` : ''}`);
-    if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled })) await syncOrderCalendar(row, report, dryRun);
-    await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
+    // First the result to Finance and Operations, then the class.
+    const reported = await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
+    if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
+      await syncOrderCalendar(row, report, dryRun);
+      if (!dryRun) triggerClassCalendarSync(ctx.runUuid);
+    } else if (decision.enrolled > 0) report.steps.push(CLASS_WAITS_FOR_RESULT);
+    if (resultEmailOwed(decision, reported, dryRun)) return stopForBilling(RESULT_NOT_REPORTED_REASON, {});
     if (decision.enrolled === learners.length) return stop('enrolled', null, { enrolled_at: new Date() });
     if (decision.reviewReason) return stop('review', decision.reviewReason);
     if (row.state !== 'form_submitted') return stop('form_submitted', null);
@@ -424,17 +439,22 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     // A form the submit-time enrolment never reached (a restart in between) is enrolled here.
     if (request.status !== 'submitted' || request.sponsorship_type !== 'Individual' || !settings.autoEnrol) continue;
     if (dryRun) { report.steps.push(`Would enrol ${request.trainee_name} on TPGateway`); continue; }
-    const outcome = await enrolDetailRequestOnTpg(request, null);
+    const outcome = await enrolDetailRequestOnTpg(request, null, { deferClassSettle: true });
     request.status = outcome.success ? 'enrolled' : 'failed';
     report.steps.push(`${request.trainee_name}: ${outcome.message}`);
-    if (outcome.success) { triggerClassCalendarSync(ctx.runUuid); inviteTrainerForClassSoon(ctx.runUuid, 'website order SWDA form'); }
   }
-  const enrolled = requests.filter((r) => r.status === 'enrolled').length;
-  report.steps.push(`${enrolled} of ${Math.max(row.quantity, requests.length)} learner(s) enrolled on TPGateway`);
-  if (settleClassNow({ calendarOnly, enrolledLearners: enrolled })) await syncOrderCalendar(row, report, dryRun);
+  // Enrolled = TPGateway's enrolment ID is on record (personalLearnerOutcome).
+  const enrolled = requests.filter((r) => personalLearnerOutcome(r) === 'enrolled').length;
+  report.steps.push(`${enrolled} of ${Math.max(row.quantity, requests.length)} learner(s) enrolled on TPGateway with an enrolment ID`);
   const learners = requests.map(personalResultOf);
   const decision = enrolmentResultDecision(learners);
-  await reportEnrolmentResult(row, ctx, 'Self-sponsored', learners, decision, dryRun, report);
+  // First the result to Finance and Operations, then the class (Admin Calendar, Google event, trainer invitation).
+  const reported = await reportEnrolmentResult(row, ctx, 'Self-sponsored', learners, decision, dryRun, report);
+  if (settleClassNow({ calendarOnly, enrolledLearners: enrolled, resultReported: reported })) {
+    await syncOrderCalendar(row, report, dryRun);
+    if (!dryRun) triggerClassCalendarSync(ctx.runUuid);
+  } else if (enrolled > 0) report.steps.push(CLASS_WAITS_FOR_RESULT);
+  if (resultEmailOwed(decision, reported, dryRun)) return stopForBilling(RESULT_NOT_REPORTED_REASON, {});
   // 5. The enrolled learners' QuickBooks invoices and invoice emails, as a Direct Application's.
   const billingReason = enrolled > 0 ? await billEnrolledLearners(row, settings, dryRun, report) : null;
   if (enrolled >= row.quantity && enrolled === requests.length) {
@@ -492,20 +512,59 @@ export async function orderLearnerResults(row: IntakeRow): Promise<OrderLearnerR
  * and sends the Needs attention escalation now, without waiting for the next order.
  */
 async function reportEnrolmentResult(row: IntakeRow, ctx: OrderEmailContext, sponsorship: 'Self-sponsored' | 'Company-sponsored',
-  learners: OrderLearnerResult[], decision: EnrolmentResultDecision, dryRun: boolean, report: IntakeStepReport): Promise<void> {
-  if (!decision.done) return;
+  learners: OrderLearnerResult[], decision: EnrolmentResultDecision, dryRun: boolean, report: IntakeStepReport): Promise<boolean> {
+  if (!decision.done) return false;
+  let preview = false;
   if (decision.key !== row.enrolment_result_key) {
-    const mail = await sendEnrolmentResultEmail(ctx, { sponsorship, summary: decision.summary, itemsHtml: enrolmentResultItemsHtml(learners) }, { dryRun });
+    // The email carries each enrolled learner's enrolment ID and SSG grant (user rule, 2026-12-17).
+    const withGrants = await withLearnerGrants(learners, { refresh: !dryRun });
+    const mail = await sendEnrolmentResultEmail(ctx, { sponsorship, summary: decision.summary, itemsHtml: enrolmentResultItemsHtml(withGrants) }, { dryRun });
     report.steps.push(`Enrolment result email ${mail.status} → ${mail.to.join(', ') || 'nobody'}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
     if (mail.status === 'sent' && !dryRun) await markEnrolmentResultReported(row, decision.key);
+    preview = dryRun && mail.to.length > 0;
   }
-  if (dryRun) return;
-  if (decision.reviewReason && row.state !== 'review') {
+  if (!dryRun && decision.reviewReason && row.state !== 'review') {
     // Set the state first, so the alert lists this order.
     await setState(row.id, 'review', decision.reviewReason, {});
     const alert = await alertOrdersInReview({ dryRun: false }).catch(() => null);
     if (alert) report.steps.push(`Needs attention alert: ${alert.email}`);
   }
+  // Reported: this very result has reached Finance and Operations (a preview: it would).
+  return preview || decision.key === row.enrolment_result_key;
+}
+
+/**
+ * The SSG grants of each enrolled learner, for the result email. With `refresh` TPGateway is asked
+ * first (SSG issues a grant after the enrolment, so the TMS may not hold it yet); a failed read
+ * leaves what the TMS holds. Never throws: the email goes with "Not issued by SSG yet" at worst.
+ */
+export async function withLearnerGrants(learners: OrderLearnerResult[], options: { refresh: boolean }): Promise<OrderLearnerResult[]> {
+  const ids = Array.from(new Set(learners.filter((l) => l.outcome === 'enrolled' && l.enrolmentId).map((l) => String(l.enrolmentId).trim())));
+  if (!ids.length) return learners;
+  try {
+    if (options.refresh) await refreshGrantsForEnrolments(ids).catch((e: any) => console.warn('[order-intake] grant read failed (non-fatal):', e?.message));
+    const rows = (await pool.query(
+      `SELECT enrollment_id, grant_id, status, COALESCE(NULLIF(TRIM(funding_scheme_description), ''), funding_scheme_code) AS scheme,
+              (CASE WHEN COALESCE(approved_grant_amount, 0) > 0 THEN approved_grant_amount ELSE COALESCE(estimated_grant_amount, 0) END)::float8 AS amount
+         FROM ssg_grants WHERE LOWER(TRIM(enrollment_id)) = ANY($1::text[]) ORDER BY grant_id`, [ids.map((id) => id.toLowerCase())])).rows;
+    const byEnrolment = new Map<string, LearnerGrant[]>();
+    for (const r of rows) {
+      const key = String(r.enrollment_id || '').trim().toLowerCase();
+      byEnrolment.set(key, [...(byEnrolment.get(key) || []), { grantId: r.grant_id, scheme: r.scheme, amount: r.amount, status: r.status }]);
+    }
+    return learners.map((l) => l.outcome === 'enrolled' && l.enrolmentId
+      ? { ...l, grant: grantSummary(byEnrolment.get(String(l.enrolmentId).trim().toLowerCase()) || []) } : l);
+  } catch (e: any) {
+    console.warn('[order-intake] grant lookup failed (non-fatal):', e?.message);
+    return learners;
+  }
+}
+
+const CLASS_WAITS_FOR_RESULT = 'Class not settled yet: the learner joins the class once the enrolment result has reached Finance and Operations';
+
+/** A real run with an enrolled learner whose result email did not go: the order needs attention. */
+function resultEmailOwed(decision: EnrolmentResultDecision, reported: boolean, dryRun: boolean): boolean {
+  return !dryRun && decision.done && decision.enrolled > 0 && !reported && !decision.reviewReason;
 }
 
 export interface OrderIntakeRunReport {
@@ -678,6 +737,11 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
     report.orders.push(step);
     report.processed++;
   }
+  // Enrolled orders the storefront has not been told about yet (a failed call, or enrolled by staff).
+  if (!dryRun && !options.calendarOnly) {
+    const told = await reportEnrolledOrdersToStorefront().catch(() => null);
+    if (told?.steps.length) report.feed += ` · ${told.steps.length} storefront status update(s)`;
+  }
   // Orders that stopped at Needs attention: staff are told by email, each order at most once a day.
   if (!options.calendarOnly) {
     report.reviewAlert = await alertOrdersInReview({ dryRun })
@@ -745,12 +809,18 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
     else if (!self) result = 'Not enrolled automatically: the learner chose Company sponsored. Verify the employment documents, then enrol from E-Attendance → Enrolment Requests.';
     else if (!settings.autoEnrol) result = 'Not enrolled automatically (auto-enrol is off). Enrol from E-Attendance → Enrolment Requests.';
     else {
-      const outcome = await enrolDetailRequestOnTpg(request, null);
+      const outcome = await enrolDetailRequestOnTpg(request, null, { deferClassSettle: true });
       request = { ...request, status: outcome.success ? 'enrolled' : 'failed', enrolment_ref: outcome.request?.enrolmentRef ?? request.enrolment_ref };
       result = outcome.success ? `Enrolled on TPGateway: ${outcome.message}` : `TPGateway did not accept the enrolment: ${outcome.message}`;
-      if (outcome.success) { triggerClassCalendarSync(request.course_run_uuid); inviteTrainerForClassSoon(request.course_run_uuid, 'website order SWDA / IBF form'); }
+      // The class (Admin Calendar, Google event, trainer invitation) is settled by processOrderIntake
+      // below, after the email that follows has given Finance and Operations the result.
     }
 
+    // The email below is the one that gives Finance and Operations the result: it names the SSG grant too.
+    if (request.status === 'enrolled' && request.enrolment_ref) {
+      const [withGrant] = await withLearnerGrants([personalResultOf(request)], { refresh: true });
+      result += ` SSG grant: ${withGrant?.grant || 'Not issued by SSG yet'}.`;
+    }
     const ctx = await emailContext(row);
     const email = await sendStaffFormEmail(ctx, {
       sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',

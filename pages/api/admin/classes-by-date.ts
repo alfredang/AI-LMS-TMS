@@ -8,6 +8,9 @@ import { mergeTaggedTrainers, type TaggedTrainer } from '@/lib/trainers/taggedTr
 import { collectRunTaggedTrainers } from '@/lib/trainers/collectRunTrainers';
 import { adminCalendarClassShownSql, calendarLearnerCountSql, classEndedSql } from '@/lib/calendar/myCalendarRule';
 import { ensureClassMembershipTables } from '@/lib/enrolment/classMembershipTables';
+import { ensureCalendarIndexesSoon } from '@/lib/calendar/calendarIndexes';
+import { ensureColumns, queryWithoutJit } from '@/lib/dbSchemaGuard';
+import { createTtlCache } from '@/lib/cache/ttlCache';
 import { bookingClassKey } from '@/lib/calendar/mmsCalendarResolution';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -85,48 +88,82 @@ function stripCalendarTitle(title: string): string {
     .toLowerCase();
 }
 
-// Fetch Google Calendar event titles for a date range, return a Set of stripped course titles
+// The Google Calendar titles of a window are kept for a minute (2026-12-17): the lookup is a
+// call to Google on every Admin Calendar load, it only tags the "ongoing" rows, and Google
+// Calendar is written by the TMS (one way), so a minute-old list is still right.
+const calendarTitlesCache = createTtlCache<Set<string>>({ ttlMs: 60 * 1000, maxEntries: 50 });
+
+// course_run columns this route reads, added once. A plain ALTER ... ADD COLUMN IF NOT EXISTS
+// on every request took an ACCESS EXCLUSIVE lock on course_run each time the Admin Calendar
+// loaded; ensureColumns looks in the catalog first (lib/dbSchemaGuard.ts).
+let runColumnsEnsured: Promise<void> | null = null;
+function ensureRunColumns(): Promise<void> {
+  if (!runColumnsEnsured) {
+    runColumnsEnsured = ensureColumns(pool, 'course_run', {
+      invitation_paused: 'BOOLEAN DEFAULT false',
+      invitation_replies_blocked: 'BOOLEAN DEFAULT false',
+    }).catch((err) => { runColumnsEnsured = null; throw err; });
+  }
+  return runColumnsEnsured;
+}
+
+// trainer_invitation may be missing in an older database; once seen it stays.
+let invitationTableSeen = false;
+async function hasTrainerInvitationTable(): Promise<boolean> {
+  if (invitationTableSeen) return true;
+  const found = (await pool.query(`SELECT to_regclass('public.trainer_invitation') AS t`)).rows[0]?.t;
+  invitationTableSeen = !!found;
+  return invitationTableSeen;
+}
+
+// Google Calendar event titles for a date range, as a Set of stripped course titles.
+// Never rejects: when Google cannot be read the set is empty (all treated as unknown), and
+// that failure is not cached.
 async function getCalendarTitlesForMonth(monthStart: string, monthEnd: string): Promise<Set<string>> {
   try {
-    const credentials = await getGoogleCredentials(pool);
-    const tpRes = await pool.query('SELECT google_calendar_url FROM training_provider LIMIT 1');
-    const calUrl = tpRes.rows[0]?.google_calendar_url || '';
-    let calendarId = 'primary';
-    if (calUrl) {
-      const cidMatch = calUrl.match(/[?&]cid=([^&]+)/);
-      if (cidMatch) {
-        try { calendarId = Buffer.from(cidMatch[1], 'base64').toString('utf-8'); }
-        catch { calendarId = cidMatch[1]; }
-      } else if (calUrl.includes('@')) {
-        calendarId = calUrl;
-      }
-    }
-    const oauth2Client = new google.auth.OAuth2(
-      credentials.clientId, credentials.clientSecret,
-      'https://developers.google.com/oauthplayground'
-    );
-    oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-    const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
-
-    const eventsRes = await calendar.events.list({
-      calendarId,
-      timeMin: new Date(monthStart + 'T00:00:00+08:00').toISOString(),
-      timeMax: new Date(monthEnd + 'T23:59:59+08:00').toISOString(),
-      singleEvents: true,
-      maxResults: 500,
-      fields: 'items(summary)',
-    });
-
-    const titles = new Set<string>();
-    for (const evt of eventsRes.data.items || []) {
-      if (!/WSQ|IBF/i.test(evt.summary || '')) continue;
-      titles.add(stripCalendarTitle(evt.summary || ''));
-    }
-    return titles;
+    return (await calendarTitlesCache.get(`${monthStart}|${monthEnd}`, () => fetchCalendarTitles(monthStart, monthEnd))).value;
   } catch (err) {
     console.error('[classes-by-date] Google Calendar fetch failed (non-fatal):', err);
-    return new Set(); // graceful fallback — treat all as unknown
+    return new Set(); // graceful fallback: treat all as unknown
   }
+}
+
+async function fetchCalendarTitles(monthStart: string, monthEnd: string): Promise<Set<string>> {
+  const credentials = await getGoogleCredentials(pool);
+  const tpRes = await pool.query('SELECT google_calendar_url FROM training_provider LIMIT 1');
+  const calUrl = tpRes.rows[0]?.google_calendar_url || '';
+  let calendarId = 'primary';
+  if (calUrl) {
+    const cidMatch = calUrl.match(/[?&]cid=([^&]+)/);
+    if (cidMatch) {
+      try { calendarId = Buffer.from(cidMatch[1], 'base64').toString('utf-8'); }
+      catch { calendarId = cidMatch[1]; }
+    } else if (calUrl.includes('@')) {
+      calendarId = calUrl;
+    }
+  }
+  const oauth2Client = new google.auth.OAuth2(
+    credentials.clientId, credentials.clientSecret,
+    'https://developers.google.com/oauthplayground'
+  );
+  oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
+  const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
+
+  const eventsRes = await calendar.events.list({
+    calendarId,
+    timeMin: new Date(monthStart + 'T00:00:00+08:00').toISOString(),
+    timeMax: new Date(monthEnd + 'T23:59:59+08:00').toISOString(),
+    singleEvents: true,
+    maxResults: 500,
+    fields: 'items(summary)',
+  });
+
+  const titles = new Set<string>();
+  for (const evt of eventsRes.data.items || []) {
+    if (!/WSQ|IBF/i.test(evt.summary || '')) continue;
+    titles.add(stripCalendarTitle(evt.summary || ''));
+  }
+  return titles;
 }
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -145,9 +182,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     await ensureClassMembershipTables(); // calendarLearnerCountSql reads classMemberSql's tables
-    // Ensure invitation_paused column exists
-    await pool.query('ALTER TABLE course_run ADD COLUMN IF NOT EXISTS invitation_paused BOOLEAN DEFAULT false');
-    await pool.query('ALTER TABLE course_run ADD COLUMN IF NOT EXISTS invitation_replies_blocked BOOLEAN DEFAULT false');
+    await ensureRunColumns(); // invitation_paused, invitation_replies_blocked
+    ensureCalendarIndexesSoon(); // the per-class learner tests need them (lib/calendar/calendarIndexes.ts)
 
     const { monthStart, monthEnd } = req.query;
 
@@ -161,15 +197,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const compactStart = isoToCompact(monthStart);
     const compactEnd = isoToCompact(monthEnd);
 
+    // Asked now, awaited after the database work, so the call to Google runs alongside the
+    // queries instead of after them.
+    const calendarTitlesPromise = getCalendarTitlesForMonth(monthStart, monthEnd);
+
     // Detect if trainer_invitation table exists (it may not in older DBs)
-    const hasInvitationTable = (
-      await pool.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'trainer_invitation' LIMIT 1`)
-    ).rows.length > 0;
+    const hasInvitationTable = await hasTrainerInvitationTable();
 
     // Main query — dedupe by (course_run_id, session_date), compute Day N via
     // DENSE_RANK over ALL unique session dates of each run (not just the
     // filtered window), then filter rows to the window.
-    const mainResult = await pool.query(
+    // JIT off for the two large queries (queryWithoutJit): dozens of per-class sub-selects,
+    // where compiling took longer than running.
+    const mainResult = await queryWithoutJit(pool,
       `
       WITH all_unique_dates AS (
         SELECT
@@ -540,7 +580,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // #64: Find course runs that are ongoing (start_date <= date <= end_date)
     // but have NO session on any date in this month window.
     // These are "ongoing but not running today" — shown in a separate section.
-    const ongoingResult = await pool.query(
+    const ongoingResult = await queryWithoutJit(pool,
       `
       SELECT
         cr.id AS course_run_uuid,
@@ -583,7 +623,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     // Fetch Google Calendar titles for the month to tag ongoing events
-    const calendarTitles = await getCalendarTitlesForMonth(monthStart, monthEnd);
+    const calendarTitles = await calendarTitlesPromise;
     const hasCalendarData = calendarTitles.size > 0;
 
     const ongoingEvents = ongoingResult.rows.map((row: any) => {

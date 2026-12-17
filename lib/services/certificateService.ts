@@ -42,7 +42,8 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
             e.assessment_status,
             u.full_name,
             c.title as course_name,
-            c.course_code,
+            -- The current code of a renewed course (user rule, 2026-12-05), printed as [Course Code].
+            COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code,
             cr.start_date,
             cr.end_date
         FROM enrollment e
@@ -120,6 +121,9 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
                     { replaceAllText: { containsText: { text: '[Student Name]', matchCase: true }, replaceText: learnerName } },
                     { replaceAllText: { containsText: { text: '[Course Name]', matchCase: true }, replaceText: data.course_name } },
                     { replaceAllText: { containsText: { text: '[Course Dates]', matchCase: true }, replaceText: dateString } },
+                    // The standard Certificate of Achievement template prints the course code (2026-12-17);
+                    // a template without the placeholder is unaffected.
+                    { replaceAllText: { containsText: { text: '[Course Code]', matchCase: true }, replaceText: data.course_code || '' } },
                 ],
             },
         });

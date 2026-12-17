@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
+import { companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_NOT_ISSUED, personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
 import { formDataRecipients } from '../lib/staffTeams/staffTeamRule';
 import { DEFAULT_ORDER_EMAIL_TEMPLATES, withFormQrFirst } from '../lib/orderIntake/orderIntakeRule';
 import { ORDER_REVIEW_TEAMS, orderReviewRecipients } from '../lib/staffTeams/staffTeamRule';
@@ -52,4 +52,42 @@ test('a failed enrolment escalates to the Operations team (user rule, 2026-12-17
   // Only Operations, never Finance.
   assert.ok(!orderReviewRecipients(['lead@example.com'], teams).includes('fin@example.com'));
   assert.deepEqual(ORDER_REVIEW_TEAMS, ['operations']);
+});
+
+// User rule, 2026-12-17: "add the learner to a class in TMS admin calendar only after the learner has
+// enrolled to the TPG successfully with the enrollment ID, and the enrolment and grant info is sent
+// to the Finance and Operation teams".
+test('a learner is enrolled only with TPGateway\'s enrolment ID on record', () => {
+  assert.equal(personalLearnerOutcome({ status: 'enrolled', enrolment_ref: 'ENR-2612-000001' }), 'enrolled');
+  assert.equal(personalLearnerOutcome({ status: 'enrolled', enrolment_ref: '' }), 'waiting');
+  assert.equal(personalLearnerOutcome({ status: 'submitted' }), 'waiting');
+  assert.equal(companyLearnerOutcome({ enrolment_id: ' ', auto_enrol_status: 'enroled' }), 'waiting');
+});
+
+test('the result email lists each enrolled learner\'s enrolment ID and SSG grant', () => {
+  assert.equal(grantSummary([]), GRANT_NOT_ISSUED);
+  assert.equal(grantSummary([{ grantId: 'GRT-1', scheme: 'Baseline', amount: 350, status: 'Cancelled' }]), GRANT_NOT_ISSUED);
+  assert.equal(grantSummary([
+    { grantId: 'GRT-1', scheme: 'Baseline', amount: 350, status: 'Grant Estimated' },
+    { grantId: 'GRT-2', scheme: 'MCES', amount: 140.5, status: null },
+  ]), 'GRT-1 (Baseline) S$350.00; GRT-2 (MCES) S$140.50');
+  const enrolled = { name: 'Tan', nric: 'S1234567D', outcome: 'enrolled' as const, enrolmentId: 'ENR-1', error: null };
+  const html = enrolmentResultItemsHtml([{ ...enrolled, grant: 'GRT-1 (Baseline) S$350.00' }]);
+  assert.match(html, /SSG grant/);
+  assert.match(html, /ENR-1/);
+  assert.match(html, /GRT-1 \(Baseline\) S\$350\.00/);
+  // No grant from SSG yet: the email says so, it does not leave the cell empty.
+  assert.match(enrolmentResultItemsHtml([enrolled]), new RegExp(GRANT_NOT_ISSUED));
+  // The grant never changes the once-per-result key: a grant that arrives later sends no second email.
+  assert.equal(enrolmentResultDecision([enrolled]).key, enrolmentResultDecision([{ ...enrolled, grant: 'GRT-1' }]).key);
+});
+
+test('a website order\'s learner is on the class only after the enrolment', () => {
+  const fs = require('node:fs') as typeof import('node:fs');
+  // The public form does not register an order's learner at submit.
+  assert.match(fs.readFileSync('pages/api/public/enrolment-request.ts', 'utf8'), /row && !order \? await register\(row\)/);
+  // A refused enrolment takes back the class place the enrolment step made.
+  const enrol = fs.readFileSync('lib/learner/enrolDetailRequestOnTpg.ts', 'utf8');
+  assert.match(enrol, /if \(!ok && local\.created\) await removeUnenrolledOrderPlace/);
+  assert.match(enrol, /order_intake_id IS NOT NULL/);
 });

@@ -216,6 +216,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'attendance_tally_followup',
+            name: 'Attendance Tally Follow-up (trainer, 11 AM)',
+            description: 'Daily at 11 AM SGT: for every funded (TGS) class with a session that started today, compares the SSG enrolment, the SSG e-attendance (read from SSG now) and the manual attendance of each started session. When they do not match, emails the class trainer(s) the three figures to follow up, Cc the Operations team (Company Setting → Teams) and the template\'s Cc; a class with no trainer goes To the Operations team. Once per class per day. Template: Order Enrolment Emails → Attendance does not tally. Off by default; enable per tenant.',
+            cron_expression: '0 11 * * *',
+            api_endpoint: '/api/external/attendance-tally-followup',
+            // Tenant opt-in: it emails trainers (user rule for Tertiary, 2026-12-17).
+            default_enabled: false,
+        },
+        {
             id: 'da_flow_status_check',
             name: 'Direct Application Flow Status Check',
             description: 'Every hour: checks whether the Direct Application flow (Fetch & Enrol Direct Applications) is Active, Inactive or Stopped. Stopped = the last run failed, TPGateway could not be read, a run has hung for over an hour, or no run has finished for 26 hours. When it is Stopped, one alert email goes to the To and Cc lists of Training Provider → Templates → Order Enrolment Emails → Flow stopped alert (while that To list is empty: the Escalation Recipients of Fetch & Enrol Direct Applications), once a day for the same cause. The same status shows on Agentic Workflows → Admin → Direct Application Workflow. Reports only; it changes nothing. Off by default; enable per tenant.',
@@ -272,8 +281,8 @@ async function seedDefaults() {
         },
         {
             id: 'auto_create_certificates',
-            name: 'Congratulations and Certificate Email (competent learners)',
-            description: 'Daily at 6:30 PM SGT, for TGS classes that ended in the last 30 days: every learner the trainer assessed as Competent who meets the attendance minimum gets the Certificate of Achievement generated and the Congratulations and Certificate email with the certificate attached. One message per learner (their own certificate attached): To the learner\'s registered email(s), greeted by their registered name, Cc the template\'s CC list. Template: Certificate Email.',
+            name: 'Congratulations and Certificate Email',
+            description: 'Daily at 6:30 PM SGT, for every TGS class whose last day is today (not Cancelled): every learner who attended at least the minimum (Company Settings, default 60%) of the sessions where attendance was taken gets the Certificate of Achievement (the Company Settings template) and the Congratulations and Certificate email with it attached. Assessment is not checked. One message per learner: To the learner\'s registered email(s), Cc the template\'s CC list and the Operations team. Template: Certificate Email.',
             cron_expression: '30 18 * * *',
             api_endpoint: '/api/external/auto-create-certificates',
         },
@@ -443,7 +452,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_asr_to_assessor',
             name: 'Email Assessment Summary Records to Assessor',
-            description: 'Daily at 7 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: rebuilds every learner\'s signed record (COMPETENT ticked) and merges them into one PDF, saves it in the class\'s Assessment Records folder on Google Drive (each learner\'s own copy stays in their learner folder) and emails it to the assessor (the class trainers and whoever signed the Assessor block) with the course title, course code, course run ID and assessment date. CC Recipients below; blank = the company mailbox (Gmail sender). Each class is emailed once.',
+            description: 'Daily at 7 PM SGT, for every class whose LAST DAY is today with at least one signed Assessment Summary Record: rebuilds every learner\'s signed record (COMPETENT ticked), merges them into one PDF and saves it in the class\'s Assessment Summary Records folder on Google Drive, refreshes the signed attendance sheets there, then emails the combined ASR and the signed attendance sheet (two PDFs) to the assessor (the class trainers and whoever signed the Assessor block), Cc the CC Recipients below (blank = the company mailbox) and the Finance and Operations teams (Company Setting → Teams). Once per class.',
             cron_expression: '0 19 * * *', // 7 PM SGT daily (user rule, 2026-12-02)
             api_endpoint: '/api/external/auto-send-asr-to-assessor',
         },
@@ -617,6 +626,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('daily_trainer_gap_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/trainer-gap-reminder');
+            return runAutomation();
+        });
+        directHandlers.set('attendance_tally_followup', async () => {
+            const { runAutomation } = await import('../../pages/api/external/attendance-tally-followup');
             return runAutomation();
         });
         directHandlers.set('da_flow_status_check', async () => {

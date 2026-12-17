@@ -7,16 +7,41 @@
  */
 
 export type LearnerEnrolOutcome = 'enrolled' | 'failed' | 'waiting';
-export interface OrderLearnerResult { name: string; nric: string; outcome: LearnerEnrolOutcome; enrolmentId: string | null; error: string | null }
+export interface OrderLearnerResult {
+  name: string; nric: string; outcome: LearnerEnrolOutcome; enrolmentId: string | null; error: string | null;
+  /** The learner's SSG grants, as text for the email (grantSummary). Unset: not looked up. */
+  grant?: string | null;
+}
+
+/** One SSG grant of an enrolment, as ssg_grants holds it. */
+export interface LearnerGrant { grantId: string | null; scheme: string | null; amount: number | null; status: string | null }
+
+export const GRANT_NOT_ISSUED = 'Not issued by SSG yet';
+
+/**
+ * The grant details of one enrolled learner for the enrolment result email (user rule, 2026-12-17:
+ * "the enrolment and grant info is sent to the Finance and Operation teams"): each grant's ID, scheme
+ * and amount. SSG issues a grant some time after the enrolment, so an enrolment with none says so.
+ */
+export function grantSummary(grants: LearnerGrant[]): string {
+  const live = grants.filter((g) => String(g.status || '').trim().toLowerCase() !== 'cancelled' && (g.grantId || Number(g.amount) > 0));
+  if (!live.length) return GRANT_NOT_ISSUED;
+  return live.map((g) => [g.grantId || 'Grant', g.scheme ? `(${g.scheme})` : '', Number(g.amount) > 0 ? `S$${Number(g.amount).toFixed(2)}` : '']
+    .filter(Boolean).join(' ')).join('; ');
+}
 
 /** A company application row → its outcome. Waiting covers documents not yet verified and enrolment in progress. */
 export function companyLearnerOutcome(row: { enrolment_id?: string | null; auto_enrol_status?: string | null }): LearnerEnrolOutcome {
   if (String(row.enrolment_id || '').trim()) return 'enrolled';
   return row.auto_enrol_status === 'failed' ? 'failed' : 'waiting';
 }
-/** A Personal SWDA form request → its outcome. */
+/**
+ * A Personal SWDA form request → its outcome. Enrolled means TPGateway's enrolment ID is on record
+ * (user rule, 2026-12-17: "enrolled to the TPG successfully with the enrollment ID"), as for a
+ * company learner: a request marked enrolled with no ID is still waiting for it.
+ */
 export function personalLearnerOutcome(row: { status?: string | null; enrolment_ref?: string | null }): LearnerEnrolOutcome {
-  if (row.status === 'enrolled' || String(row.enrolment_ref || '').trim()) return 'enrolled';
+  if (String(row.enrolment_ref || '').trim()) return 'enrolled';
   return row.status === 'failed' ? 'failed' : 'waiting';
 }
 
@@ -56,9 +81,10 @@ export function enrolmentResultItemsHtml(learners: OrderLearnerResult[]): string
     const label = l.outcome === 'enrolled' ? 'Enrolled' : l.outcome === 'failed' ? 'NOT enrolled' : 'Waiting';
     return `<tr><td style="${cell}">${i + 1}</td><td style="${cell}">${esc(l.name)}</td><td style="${cell}">${esc(l.nric.slice(-4).padStart(l.nric.length, '•'))}</td>`
       + `<td style="${cell}color:${colour};font-weight:bold;">${label}</td><td style="${cell}">${esc(l.enrolmentId || '-')}</td>`
+      + `<td style="${cell}">${esc(l.outcome === 'enrolled' ? (l.grant || GRANT_NOT_ISSUED) : '-')}</td>`
       + `<td style="${cell}">${esc(l.error || '-')}</td></tr>`;
   }).join('');
   return `<table style="border-collapse:collapse;font-size:13px;"><tr>`
-    + ['#', 'Learner', 'NRIC / FIN', 'Result', 'Enrolment ID', 'Reason'].map((h) => `<th style="${cell}background:#f3f4f6;text-align:left;">${h}</th>`).join('')
+    + ['#', 'Learner', 'NRIC / FIN', 'Result', 'Enrolment ID', 'SSG grant', 'Reason'].map((h) => `<th style="${cell}background:#f3f4f6;text-align:left;">${h}</th>`).join('')
     + `</tr>${rows}</table>`;
 }

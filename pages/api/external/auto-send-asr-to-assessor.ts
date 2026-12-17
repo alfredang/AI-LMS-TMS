@@ -19,6 +19,10 @@ import {
   splitEmails,
 } from '../../../lib/assessment/summaryRecordEmailRule';
 import { UUID_RE } from '../../../lib/assessment/signOnPhoneRule';
+import { buildSignedSheetPdf, loadSheetData, pdfFileName } from '../../../lib/attendance/attendanceSheet';
+import { saveAttendanceSheetsToDrive } from '../../../lib/attendance/attendanceSheetDrive';
+import { ccWithTeams } from '../../../lib/staffTeams/staffTeamRule';
+import { loadStaffTeams } from '../../../lib/staffTeams/staffTeams';
 
 // Fail closed: accept server-side secrets only (same as the other scheduler routes).
 const SCHEDULER_SECRET =
@@ -51,7 +55,10 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  *      already viewable by link), so each link in the email opens for them;
  *   4. emails it to the assessor: the class trainer(s) plus whoever signed the
  *      Assessor block, Cc the task's CC list (Task Scheduler) or, when blank,
- *      the company mailbox (training_provider.email_user). The email names the
+ *      the company mailbox (training_provider.email_user), plus the Finance and
+ *      Operations teams of Company Setting → Teams (user rule, 2026-12-17). The
+ *      signed attendance sheet of the whole class is attached beside the combined
+ *      ASR PDF, and the class's attendance sheets on Drive are refreshed first. The email names the
  *      course title, course code, course run ID and assessment date and lists
  *      every learner's signing state.
  * Each class is emailed once (assessment_summary_record_bundle.emailed_at).
@@ -125,6 +132,9 @@ async function runInner(options: RunOptions) {
       .then(r => splitEmails(r.rows[0]?.alert_recipients))
       .catch(() => [] as string[]);
 
+    // The combined ASR and the signed attendance sheet also go to the Finance and Operations teams (user rule, 2026-12-17).
+    const teams = await loadStaffTeams().catch(() => ({}));
+
     const one = options.courseRunId && UUID_RE.test(options.courseRunId) ? options.courseRunId : null;
     const runs = await pool.query(
       `SELECT cr.id
@@ -152,7 +162,8 @@ async function runInner(options: RunOptions) {
       const label = `${details?.runCode || courseRunId} (${details?.courseTitle || 'class'})`;
       try {
         const trainers = await classTrainers(courseRunId);
-        const recipients = resolveAssessorRecipients(trainers.map(t => t.email), taskCc, tp.email_user);
+        const resolved = resolveAssessorRecipients(trainers.map(t => t.email), taskCc, tp.email_user);
+        const recipients = resolved && { ...resolved, cc: ccWithTeams('asr_assessor', resolved.cc, teams, resolved.to) };
         if (!recipients) {
           console.warn(`[auto-send-asr-to-assessor] ${label}: no trainer email and no CC — skipping`);
           skipped++;
@@ -189,7 +200,20 @@ async function runInner(options: RunOptions) {
           sharingErrors = await shareFolderWithRecipients(await getDriveClient(), saved.classFolderId, asrFolderViewers(recipients));
         }
 
+        // The signed attendance sheet: refresh the class's copies on Drive (Assessment Summary Records
+        // folder), then attach the whole-class sheet. Neither step holds back the ASR email.
+        await saveAttendanceSheetsToDrive(courseRunId).catch((e) =>
+          console.warn(`[auto-send-asr-to-assessor] ${label}: attendance sheets not saved to Drive:`, (e as Error).message));
+        let sheet: { fileName: string; buffer: Buffer } | null = null;
+        try {
+          const d = await loadSheetData(courseRunId);
+          if (d && d.sessions.length) sheet = { fileName: pdfFileName(d), buffer: await buildSignedSheetPdf(d) };
+        } catch (e) {
+          console.warn(`[auto-send-asr-to-assessor] ${label}: attendance sheet not built:`, (e as Error).message);
+        }
+
         const input = {
+          attendanceSheetAttached: false,
           trainerNames: trainers.map(t => t.name),
           courseTitle: details?.courseTitle || '',
           courseCode: details?.courseCode || '',
@@ -211,13 +235,19 @@ async function runInner(options: RunOptions) {
           noTrainer: recipients.noTrainer,
         };
         const attach = pdf.buffer.length <= MAX_ATTACHMENT_BYTES;
+        const attachSheet = !!sheet && (attach ? pdf.buffer.length : 0) + sheet.buffer.length <= MAX_ATTACHMENT_BYTES;
+        input.attendanceSheetAttached = attachSheet;
+        const attachments = [
+          ...(attach ? [{ filename: pdf.fileName, contentType: 'application/pdf', content: pdf.buffer }] : []),
+          ...(attachSheet && sheet ? [{ filename: sheet.fileName, contentType: 'application/pdf', content: sheet.buffer }] : []),
+        ];
         const send = await sendViaGmailOAuth({
           to: recipients.to.join(', '),
           cc: recipients.cc.length > 0 ? recipients.cc : undefined,
           subject: assessorEmailSubject(subjectTag, input),
           text: assessorEmailText(input) + (attach ? '' : `\n\nThe combined PDF is too large to attach: ${saved?.fileUrl || 'see the class folder in Google Drive'}`),
           html: assessorEmailHtml(input),
-          attachments: attach ? [{ filename: pdf.fileName, contentType: 'application/pdf', content: pdf.buffer }] : undefined,
+          attachments: attachments.length ? attachments : undefined,
           avoidDuplicateRetry: true,
         });
 

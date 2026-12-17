@@ -133,7 +133,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Assessment Summary Records (trainer)', kind: 'email', when: 'Daily at 7 PM, for classes whose last day is today with a signed record',
       to: { text: 'The assessor: the class trainer(s) and whoever signed the Assessor block' },
       cc: { scheduler: 'auto_send_asr_to_assessor', part: 'all', orColumn: 'email_user' },
-      note: 'One PDF of every learner\'s signed record, also saved in the class\'s Assessment Summary Records folder on Google Drive',
+      note: 'Two PDFs: every learner\'s signed record combined, and the signed attendance sheet; both are also saved in the class\'s Assessment Summary Records folder on Google Drive. The Finance and Operations teams (Company Setting → Teams) are always added to the Cc',
       configure: 'Scheduler → Email Assessment Summary Records to Assessor → CC Recipients (blank = the company mailbox)' },
   ],
   'support-ticketing': [
@@ -148,6 +148,10 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically',
       to: { env: ['MEET_RECORDING_RECIPIENTS', 'FUNDING_REMINDER_RECIPIENTS'] }, configure: 'Server setting MEET_RECORDING_RECIPIENTS' },
     TRAINER_REMINDER,
+    { name: 'Attendance does not tally (trainer follow-up)', kind: 'alert',
+      when: 'Daily at 11 AM, for a funded class whose sessions started today: SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day',
+      to: { text: 'The class trainer(s); a class with no trainer goes to the Operations team' }, cc: { template: 'attendance_tally_followup', field: 'cc' },
+      note: 'The Operations team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES },
   ],
   'trainer-invitation': [
     { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 3 weeks; Thursday reminder to the same trainer; no answer within a week: the next trainer',

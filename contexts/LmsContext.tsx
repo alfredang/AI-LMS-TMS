@@ -7,6 +7,7 @@ import { authService, User } from '@lib/services/authService';
 import { resetTutorChat } from '@lib/services/geminiService';
 import { initializeColorScheme } from '@utils/colorUtils';
 import { clearMyEventsCache } from '@lib/calendar/myEventsCache';
+import { clearAdminRangeCache } from '@lib/calendar/adminRangeCache';
 import { isLabsUnit } from '@lib/courseLessonUnits';
 
 // Function to fetch training provider info for all users
@@ -1050,6 +1051,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCertificate(null);
     setCalendarEvents([]);
     clearMyEventsCache(); // My Calendar's cross-mount event cache (incl. sessionStorage)
+    clearAdminRangeCache(); // the Admin Calendar's last-seen ranges
 
     // Clear URL parameters — but only if we're not already at "/" with no
     // query string. Next.js 16 throws "Invariant: attempted to hard

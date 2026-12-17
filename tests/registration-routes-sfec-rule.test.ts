@@ -1,7 +1,7 @@
 /**
  * The workflow changes of 2026-12-17, as the code must run them:
  *   - SWDA and IBF forms on their own routes; documents to WSQ or IBF Supporting Document;
- *   - the class is settled in the TMS only after an enrolment;
+ *   - the class is settled in the TMS only after an enrolment and its result email to Finance and Operations;
  *   - every Direct Application enrolment result goes to Finance, once per result;
  *   - Enhanced SFEC: the company's answer, the how-to-claim steps, the invoice email held for the claim.
  */
@@ -33,10 +33,12 @@ test('supporting documents go to WSQ or IBF Supporting Document', () => {
   assert.equal(supportingDocsFolderNameFor(true), 'IBF Supporting Document');
 });
 
-test('the class is settled in the TMS only after an enrolment', () => {
-  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 0 }), false);
-  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 1 }), true);
-  assert.equal(settleClassNow({ calendarOnly: true, enrolledLearners: 0 }), true);
+test('the class is settled in the TMS only after the enrolment and its result email to Finance and Operations', () => {
+  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 0, resultReported: false }), false);
+  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 0, resultReported: true }), false);
+  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 1, resultReported: false }), false);
+  assert.equal(settleClassNow({ calendarOnly: false, enrolledLearners: 1, resultReported: true }), true);
+  assert.equal(settleClassNow({ calendarOnly: true, enrolledLearners: 0, resultReported: false }), true);
 });
 
 test('a Direct Application enrolment result is reported once per result', () => {

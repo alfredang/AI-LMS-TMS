@@ -173,18 +173,18 @@ const WORKFLOWS: Workflow[] = [
     title: 'Certificate Subflow',
     icon: '🎓',
     color: 'border-green-500 bg-success-bg',
-    description: 'Called by Delivery and Assessment Agentic Flow after the class: every day at 6:30 PM each learner graded Competent who met the attendance minimum gets the Certificate of Achievement, saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
+    description: 'Called by Delivery and Assessment Agentic Flow: every day at 6:30 PM, each learner of a class that ends that day who attended at least 60% gets the Certificate of Achievement (assessment is not checked), saved in Google Drive and emailed To that learner alone, Cc the Operations team.',
     flowChart: 'certificate-subflow',
     updated: '17 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CERTIFICATE_SUBFLOW_PHASES, which is the source of truth.
     steps: [
-      { title: 'Every day at 6:30 PM: funded classes ended in the last 30 days, not Cancelled, with attendance taken', detail: '', type: 'logic' },
-      { title: 'Each learner graded Competent who met the attendance minimum and has no certificate yet', detail: '', type: 'logic' },
+      { title: 'Every day at 6:30 PM: funded classes whose last day is today, not Cancelled', detail: '', type: 'logic' },
+      { title: 'Each learner who attended at least 60% (Company Settings) and has no certificate yet', detail: '', type: 'logic' },
       { title: 'Create the Certificate of Achievement and save it in Google Drive', detail: '', type: 'storage' },
       { title: 'One email per learner, To that learner alone, Cc the Operations team', detail: '', type: 'email' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-create-certificates', description: 'The daily 6:30 PM job (x-api-key): certificates and emails for classes ended in the last 30 days; date in the body runs one class end date' },
+      { method: 'POST', url: '/api/external/auto-create-certificates', description: 'The daily 6:30 PM job (x-api-key): certificates and emails for classes ending today; date in the body runs one class end date' },
       { method: 'POST', url: '/api/external/certificates/issue', description: 'Issue one learner\'s certificate (x-api-key), with a preview mode' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Congratulations and Certificate email, one per learner' },
     ],
@@ -192,7 +192,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'Certificate Email', email: 'Congratulations and Certificate of Achievement', path: 'Training Provider → Templates → Certificate Email', description: 'One email per learner with their own certificate attached; Cc the template\'s Cc list and the Operations team' },
     ],
     dbTables: [
-      { name: 'enrollment', description: 'The learner\'s grade (assessment_status) and the certificate link (certificate)' },
+      { name: 'enrollment', description: 'The class member and the certificate link (certificate)' },
       { name: 'course_attendance', description: 'Present marks per session, for the attendance minimum' },
       { name: 'certificate_delivery_log', description: 'Each certificate email: sent, failed or uncertain, so nobody gets it twice' },
       { name: 'auto_create_certificates_log', description: 'What each daily run did, learner by learner: created, skipped or error' },
@@ -412,7 +412,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Website Course Registration Agentic Flow',
     icon: '🛒',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → Admin Calendar updates Google Calendar → form data emailed to staff.',
+    description: 'A new website order for a funded course → class found, imported or created on TPGateway → SWDA form (self-sponsored) or company form with supporting documents (company-sponsored, replaces the Excel) → auto-enrol on TPGateway → enrolment result emailed to the Finance and Operations teams → learner on the class: Admin Calendar updates Google Calendar.',
     flowChart: 'storefront-order',
     updated: '15 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart, which is the source of truth.
@@ -422,8 +422,8 @@ const WORKFLOWS: Workflow[] = [
       { title: 'SWDA form or company form emailed', detail: '', type: 'email' },
       { title: 'Supporting documents saved to Google Drive and checked', detail: '', type: 'storage' },
       { title: 'Learners enrolled on TPGateway', detail: '', type: 'action' },
-      { title: 'Admin Calendar updates Google Calendar', detail: '', type: 'success' },
-      { title: 'Form data emailed to staff', detail: '', type: 'email' },
+      { title: 'Enrolment result emailed to the Finance and Operations teams', detail: '', type: 'email' },
+      { title: 'Learner on the class: Admin Calendar updates Google Calendar', detail: '', type: 'success' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/mms-order', description: 'The trigger (x-api-key): the storefront posts each new or cancelled order with its details (learner, course, dates, sponsorship, company) the moment it happens, and the TMS also reads the storefront feed for any order an earlier call missed. No scheduled job. dryRun is on by default. The answer lists savedItemIds, the order items the TMS holds.' },

@@ -94,12 +94,13 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       ] },
       { id: 's-staff', kind: 'email', system: 'Email', title: 'Form and enrolment result emailed to Finance to check', lines: [
         'Always, enrolled or refused: sent as soon as TPGateway has answered',
-        'Template: Form Data to Staff: the form, the SkillsFuture Credit answer and the enrolment result',
+        'Template: Form Data to Staff: the form, the SkillsFuture Credit answer, the enrolment ID and the SSG grant',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
       ] },
       { id: 's-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
-        'Only now, after TPGateway has enrolled the learner: a refused enrolment leaves nothing on the class',
+        'Only now, after TPGateway has enrolled the learner with an enrolment ID, and the enrolment ID and SSG grant have been emailed to the Finance and Operations teams',
+        'A refused enrolment, or a result email that could not be sent, leaves the learner off the Admin Calendar (the order goes to Needs attention)',
         'The learner is added to the class, so it shows on the Admin Calendar',
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
         'A class with no confirmed trainer: the trainer invitation is triggered (Training → Trainer Assignment Agentic Flow)',
@@ -183,7 +184,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       ] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
-        'Only now, after TPGateway has enrolled the learners: a refused enrolment leaves nothing on the class',
+        'Only now, after TPGateway has enrolled the learners with their enrolment IDs, and the enrolment IDs and SSG grants have been emailed to the Finance and Operations teams',
+        'A result email that could not be sent: the class waits and the order goes to Needs attention',
         'The enrolled learners show on the class on the Admin Calendar and are added to its Google Calendar event (one way, no Google email)',
         'A class with no confirmed trainer: the trainer invitation is triggered (Training → Trainer Assignment Agentic Flow)',
       ] },
@@ -273,7 +275,7 @@ const SUBS: Record<SubView, { label: string; hint: string; nodes: FlowNode[] }> 
 
 const TAIL: FlowNode[] = [
   { id: 'calendar', kind: 'process', system: 'Google Calendar', title: 'Admin Calendar updates Google Calendar', lines: [
-    'After the enrolment: the class shows on the Admin Calendar with its enrolled learners',
+    'After the enrolment and its result email to the Finance and Operations teams: the class shows on the Admin Calendar with its enrolled learners',
     'One Google event for the class, its later days as repeat dates, with one Google Meet for every day',
     'The Meet link is saved as the class\'s Virtual Class Link',
     'One way: the Admin Calendar writes the Google event and its guests; nothing is read back',
@@ -383,7 +385,8 @@ export const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, lab
   );
 };
 
-export const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'active'; dim?: boolean; onClick: () => void }> = ({ node, state, dim, onClick }) => {
+/** `wide`: a box with long lines (the two that end the main chart) is drawn wider, so it is shorter (user request, 2026-12-17). */
+export const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'active'; dim?: boolean; wide?: boolean; onClick: () => void }> = ({ node, state, dim, wide, onClick }) => {
   const lit = state !== 'idle';
   const active = state === 'active';
   return (
@@ -407,7 +410,7 @@ export const NodeBox: React.FC<{ node: FlowNode; state: 'idle' | 'done' | 'activ
           <span className="oe-flow-diamond-inner"><span className="oe-flow-diamond-text text-sm font-bold text-warning">{lit && !active && <span className="oe-flow-tick mr-0.5 text-success" aria-label="Done">✓</span>}{node.title}</span></span>
         </div>
       ) : (
-        <div className={`w-full max-w-md border-2 px-4 py-3 text-left transition-all duration-500 ${
+        <div className={`w-full ${wide ? 'max-w-3xl' : 'max-w-md'} border-2 px-4 py-3 text-left transition-all duration-500 ${
           node.kind === 'human' || node.kind === 'trigger' ? 'rounded-2xl border-dashed' : 'rounded-xl'
         } ${node.kind === 'end' ? 'bg-success-bg' : node.kind === 'email' ? 'bg-danger-bg' : 'bg-surface'} ${
           active ? 'oe-flow-active border-primary' : lit ? 'border-success' : 'border-default'
@@ -735,7 +738,7 @@ const OrderEnrolmentFlowChart: React.FC<{
             {TAIL.map((node, i) => (
               <React.Fragment key={node.id}>
                 {i > 0 && <Connector lit={stateOf(node.id) !== 'idle'} />}
-                <div className="mx-auto max-w-md" {...(i === 0 ? { 'data-oe-tail': '' } : {})}><NodeBox node={node} state={stateOf(node.id)} onClick={() => jump(node.id)} /></div>
+                <div className="mx-auto max-w-3xl" {...(i === 0 ? { 'data-oe-tail': '' } : {})}><NodeBox node={node} wide state={stateOf(node.id)} onClick={() => jump(node.id)} /></div>
               </React.Fragment>
             ))}
           </>

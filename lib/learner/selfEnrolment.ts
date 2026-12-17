@@ -70,7 +70,11 @@ export function generateStrongPassword(length = 14): string {
 // must_change_password, so a password login forces the learner to set their own.
 // Existing accounts keep their password — a public form must never reset one.
 export async function enrolLearner(
-  { fullName, email, run, source }: { fullName: string; email: string; run: EnrolRun; source: string }
+  { fullName, email, run, source, deferClassSettle = false }: {
+    fullName: string; email: string; run: EnrolRun; source: string;
+    /** The caller writes the class's Google event and invites its trainer itself, later (a website order: after the enrolment result email). */
+    deferClassSettle?: boolean;
+  }
 ): Promise<{ outcome: EnrolOutcome; accountAction: 'created' | 'existed'; userId: string | null; tempPassword?: string }> {
   await ensureSigninRequestTable();
   const client = await pool.connect();
@@ -161,9 +165,11 @@ export async function enrolLearner(
     await client.query('COMMIT');
     // The class has a learner now: its Google event and Meet (one event, one Meet for every day) and
     // the Virtual Class Link, as for a Direct Application (user rule, 2026-12-17). Never blocks.
-    triggerClassCalendarSync(run.id);
-    // Trainer Assignment Agentic Flow, event trigger: a class with no confirmed trainer gets its invitation now.
-    inviteTrainerForClassSoon(run.id, `learner enrolled (${source})`);
+    if (!deferClassSettle) {
+      triggerClassCalendarSync(run.id);
+      // Trainer Assignment Agentic Flow, event trigger: a class with no confirmed trainer gets its invitation now.
+      inviteTrainerForClassSoon(run.id, `learner enrolled (${source})`);
+    }
     return { outcome: 'enrolled', accountAction, userId, tempPassword };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

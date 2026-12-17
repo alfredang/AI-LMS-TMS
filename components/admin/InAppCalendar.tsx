@@ -30,6 +30,7 @@ import MoveClassModal from './MoveClassModal';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
 import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
+import { adminRangeKey, getAdminRange, setAdminRange } from '@/lib/calendar/adminRangeCache';
 import {
   CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, withPublicHolidays, type CalendarViewKey,
   classClashNote, classDayLabel, classEventClassNames, classEventSubtitle, classEventTitle, classStatusClass, to24h, viewKeyOf,
@@ -153,6 +154,8 @@ const InAppCalendar: React.FC = () => {
   const [onlyUnmatched, setOnlyUnmatched] = useState(false);
   const [bulkSyncing, setBulkSyncing] = useState(false);
   const gcalReqSeq = useRef(0);
+  const eventsReqSeq = useRef(0); // the latest classes-by-date request: an older answer is dropped
+  const shownRangeKey = useRef(''); // the range rawEvents belongs to
 
   // Click-the-title month/year quick-jump.
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -242,13 +245,27 @@ const InAppCalendar: React.FC = () => {
   }, [feedUrl]);
 
   const fetchRange = useCallback(async (startIso: string, endIso: string) => {
+    // Always asks the server (staff change classes here). While it answers, a range seen
+    // before shows its last copy (lib/calendar/adminRangeCache) instead of an empty grid; a
+    // slower answer for a range the user has already left is dropped (req).
+    const req = ++eventsReqSeq.current;
+    const key = adminRangeKey(startIso, endIso);
+    const lastCopy = getAdminRange<ClassDayEvent>(key);
+    if (lastCopy && shownRangeKey.current !== key) setRawEvents(lastCopy);
+    shownRangeKey.current = key;
     setLoading(true);
     try {
       const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso, includeProvisional: '1' });
       const res = await fetch(getApiUrl(`/api/admin/classes-by-date?${params}`));
       const data = await res.json();
-      setRawEvents(data?.success ? (data.data?.events || []) : []);
-    } catch { setRawEvents([]); } finally { setLoading(false); }
+      const fresh: ClassDayEvent[] | null = data?.success ? (data.data?.events || []) : null;
+      if (fresh) setAdminRange(key, fresh);
+      if (req === eventsReqSeq.current) setRawEvents(fresh || lastCopy || []);
+    } catch {
+      if (req === eventsReqSeq.current) setRawEvents(lastCopy || []);
+    } finally {
+      if (req === eventsReqSeq.current) setLoading(false);
+    }
     // Google-Calendar match for the same range — fire-and-forget so the grid never
     // waits on Google; a stale response (fast month-hopping) is dropped via seq.
     const seq = ++gcalReqSeq.current;

@@ -234,7 +234,8 @@ async function moveRegistrationToEmail(hit: LocalHit, courseRunUuid: string, ema
 }
 
 export type LocalEnrolmentResult =
-  | { ok: true; enrollmentUuid: string; userId: string; /** The email that signs in to this class registration. */ signInEmail: string }
+  | { ok: true; enrollmentUuid: string; userId: string; /** The email that signs in to this class registration. */ signInEmail: string;
+      /** This call put the learner on the class (no place existed before it). */ created: boolean }
   | { ok: false; error: string };
 
 /**
@@ -249,7 +250,7 @@ export type LocalEnrolmentResult =
  * the account answers to it, otherwise the account's own email.
  */
 export async function resolveLocalEnrolment(
-  reqRow: any, { create, matchName = false }: { create: boolean; matchName?: boolean }
+  reqRow: any, { create, matchName = false, deferClassSettle = false }: { create: boolean; matchName?: boolean; deferClassSettle?: boolean }
 ): Promise<LocalEnrolmentResult> {
   const email = String(reqRow.email || '').toLowerCase();
   const find = async () => (await pool.query<LocalHit>(
@@ -276,6 +277,7 @@ export async function resolveLocalEnrolment(
     `SELECT email, secondary_email FROM app_user WHERE id = $1`, [userId]
   )).rows[0];
 
+  let created = false;
   let hit = (await find()) || (matchName ? await findByName() : undefined);
   if (hit && create && email && !answersTo(await account(hit.user_id), email)) {
     hit = await moveRegistrationToEmail(hit, reqRow.course_run_uuid, email);
@@ -293,7 +295,7 @@ export async function resolveLocalEnrolment(
     }
     const run = await getEnrolmentRunContext(reqRow.course_run_uuid);
     if (!run) return { ok: false, error: 'Class not found' };
-    const result = await enrolLearner({ fullName: reqRow.trainee_name, email, run, source: 'enrolment-request' });
+    const result = await enrolLearner({ fullName: reqRow.trainee_name, email, run, source: 'enrolment-request', deferClassSettle });
     if (result.outcome === 'account_inactive') return { ok: false, error: "The learner's account is inactive. Reactivate it first." };
     if (result.outcome === 'enrolment_withdrawn') return { ok: false, error: "The learner's enrolment on this class was withdrawn or removed. Restore it first." };
     const e = (await pool.query<LocalHit>(
@@ -302,6 +304,7 @@ export async function resolveLocalEnrolment(
     )).rows[0];
     if (!e) return { ok: false, error: 'Could not create the local enrolment' };
     hit = e;
+    created = result.outcome === 'enrolled';
   }
 
   if (reqRow.id) {
@@ -317,7 +320,7 @@ export async function resolveLocalEnrolment(
     [hit.user_id, reqRow.contact_number, reqRow.nric, reqRow.date_of_birth]
   ).catch((e) => console.warn('[enrolment-request] profile backfill failed:', e?.message));
   const acct = await account(hit.user_id);
-  return { ok: true, enrollmentUuid: hit.id, userId: hit.user_id, signInEmail: answersTo(acct, email) ? email : String(acct?.email || '') };
+  return { ok: true, enrollmentUuid: hit.id, userId: hit.user_id, signInEmail: answersTo(acct, email) ? email : String(acct?.email || ''), created };
 }
 
 /** Column list for request reads — DOB as text so it never shifts through a JS Date. */

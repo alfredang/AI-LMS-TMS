@@ -62,6 +62,11 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   trainer_welcome: ['operations'],
   // The Congratulations and Certificate email goes To the learner alone and is copied to the Operations team (user rule, 2026-12-17).
   certificate: ['operations'],
+  // The 11 AM follow-up to the trainer when the attendance does not tally is copied to the Operations team (user rule, 2026-12-17).
+  attendance_tally_followup: ['operations'],
+  // The 7 PM email of the combined signed ASR and the signed attendance sheet to the trainer is copied to
+  // the Finance and the Operations teams (user rule, 2026-12-17).
+  asr_assessor: ['finance', 'operations'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */

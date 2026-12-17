@@ -92,6 +92,8 @@ export interface AssessorEmailInput {
   combinedFileUrl: string | null;
   companyName: string;
   noTrainer: boolean;
+  /** The class's signed attendance sheet is attached too (user rule, 2026-12-17). */
+  attendanceSheetAttached?: boolean;
 }
 
 export function assessorEmailSubject(tag: string, input: Pick<AssessorEmailInput, 'courseTitle' | 'runCode' | 'noTrainer'>): string {
@@ -118,6 +120,8 @@ function greeting(input: AssessorEmailInput): string {
 }
 
 const INTRO = 'Thank you for conducting and assessing this class. The signed Assessment Summary Records (ASR) of your learners are attached as one PDF.';
+const SHEET_LINE = 'The signed attendance sheet of the class is attached too. Every ASR and attendance sheet is also saved in the class\'s Assessment Summary Records folder on Google Drive.';
+const intro = (input: AssessorEmailInput) => (input.attendanceSheetAttached ? `${INTRO} ${SHEET_LINE}` : INTRO);
 
 export function assessorEmailText(input: AssessorEmailInput): string {
   const c = counts(input.learners);
@@ -128,7 +132,7 @@ export function assessorEmailText(input: AssessorEmailInput): string {
   }
   lines.push(greeting(input));
   lines.push('');
-  lines.push(INTRO);
+  lines.push(intro(input));
   lines.push('');
   lines.push(`Course Title: ${input.courseTitle}`);
   lines.push(`Course Code: ${input.courseCode}`);
@@ -178,7 +182,7 @@ export function assessorEmailHtml(input: AssessorEmailInput): string {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111">
 ${input.noTrainer ? '<p style="color:#b45309"><b>No trainer is recorded for this class in the LMS, so these records were not sent to a trainer. Assign the trainer on the class and forward this email to them.</b></p>' : ''}
 <p>${escapeHtml(greeting(input))}</p>
-<p>${escapeHtml(INTRO)}</p>
+<p>${escapeHtml(intro(input))}</p>
 <table style="border-collapse:collapse;margin:8px 0 16px">
 ${row('Course Title', input.courseTitle)}
 ${row('Course Code', input.courseCode)}

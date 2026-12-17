@@ -452,7 +452,7 @@ export default function EnrolmentRequestPage() {
         </button>
         <p className="text-xs text-gray-500">
           Enter your name and date of birth exactly as on your NRIC/FIN card. If you are already enrolled in this class, we tell you
-          and nothing more is submitted. Either way you are registered for the class and can sign in with an email code.
+          and nothing more is submitted. {orderToken ? 'You join the class once your enrolment is confirmed.' : 'Either way you are registered for the class and can sign in with an email code.'}
         </p>
       </form>
     );
