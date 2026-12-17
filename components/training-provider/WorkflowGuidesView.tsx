@@ -41,7 +41,7 @@ interface Workflow {
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
   /** Draw an animated flow chart in place of the step list. */
-  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes' | 'certificate-subflow';
+  flowChart?: 'trainer-assignment' | 'trainer-assignment-subflow' | 'trainer-ranking-subflow' | 'direct-application' | 'storefront-order' | 'storefront-order-personal' | 'storefront-order-company' | 'training-delivery' | 'class-processes' | 'certificate-subflow';
   /** Date the workflow was last updated to match the system, e.g. '15 Dec 2026'. */
   updated?: string;
 }
@@ -51,7 +51,7 @@ const SOP_CARD_ORDER = [
   // Admin
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'class-processes', 'support-ticketing', 'ssg-process-steps',
   // Training
-  'lesson-delivery', 'trainer-invitation', 'trainer-assignment-subflow', 'certificate',
+  'lesson-delivery', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'certificate',
 ];
 const sopCardRank = (id: string) => { const i = SOP_CARD_ORDER.indexOf(id); return i === -1 ? SOP_CARD_ORDER.length : i; };
 
@@ -113,7 +113,7 @@ const WORKFLOWS: Workflow[] = [
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
     steps: [
       { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
-      { title: 'Invite the next approved trainer in ranked order: default, starred, then highest average score', detail: '', type: 'email' },
+      { title: 'Invite the next approved trainer in ranked order (Trainer Ranking Subflow): starred, default, then highest average score', detail: '', type: 'email' },
       { title: 'Declined: next trainer at once; no answer: Thursday reminder, next trainer on Monday', detail: '', type: 'logic' },
       { title: 'Accepted: trainer on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice)', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
@@ -137,6 +137,33 @@ const WORKFLOWS: Workflow[] = [
       { name: 'course_run_trainer', description: 'The trainers on a class; an accepted invitation adds one' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each Monday sweep and reminder run did, class by class' },
       { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
+    ],
+  },
+  {
+    id: 'trainer-ranking-subflow',
+    category: 'training',
+    title: 'Trainer Ranking Subflow',
+    icon: '⭐',
+    color: 'border-blue-500 bg-info-bg',
+    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The course\'s approved trainers are ranked automatically by average Course Feedback score and classes conducted; the admin\'s stars overwrite that rank, so starred trainers go first.',
+    flowChart: 'trainer-ranking-subflow',
+    updated: '17 Dec 2026',
+    // Summary only: the detail page draws TrainerAssignmentFlowChart variant="ranking", which is the source of truth.
+    steps: [
+      { title: 'Count the classes each approved trainer conducted for the course', detail: '', type: 'logic' },
+      { title: 'Average the 1 to 5 Course Feedback ratings of those classes', detail: '', type: 'logic' },
+      { title: 'Automatic rank: highest average score, then most classes conducted', detail: '', type: 'logic' },
+      { title: 'Starred by the admin: first, above the automatic rank', detail: '', type: 'success' },
+      { title: 'The first trainer in the ranked list not yet invited for the class is invited', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'GET', url: '/api/course/approved-trainer-ranking?courseId={ID}', description: 'The course\'s approved trainers in ranked order, with classes conducted, average score and stars (staff only)' },
+      { method: 'POST', url: '/api/course/approved-trainer-ranking', description: 'Star or unstar a trainer: { courseId, trainerName, starred } (Admin, Training Provider, Developer)' },
+    ],
+    dbTables: [
+      { name: 'course', description: 'trainers_list (approved trainers), favorite_trainers (starred), default_trainer_id' },
+      { name: 'course_run / course_run_trainer', description: 'The classes each trainer conducted for the course' },
+      { name: 'feedback_form_response', description: 'The Course Feedback ratings the average score is taken from' },
     ],
   },
   {
@@ -1090,9 +1117,9 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
             ...(workflow.emailTemplates?.length ? [{ id: 'templates', label: `Templates (${workflow.emailTemplates.length})`, panel: <EmailTemplatesPanel templates={workflow.emailTemplates} facts={sopFacts} /> }] : []),
           ]} />
         </div>
-      ) : workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow' ? (
+      ) : workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow' || workflow.flowChart === 'trainer-ranking-subflow' ? (
         <TrainerAssignmentFlowChart
-          variant={workflow.flowChart === 'trainer-assignment-subflow' ? 'subflow' : 'main'}
+          variant={workflow.flowChart === 'trainer-assignment-subflow' ? 'subflow' : workflow.flowChart === 'trainer-ranking-subflow' ? 'ranking' : 'main'}
           onOpenWorkflow={(id) => setSelectedWorkflow(id)}
           lead={sopTabs} trail={sopTrail} />
       ) : workflow.flowChart === 'class-processes' ? (

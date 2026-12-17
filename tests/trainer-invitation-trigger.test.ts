@@ -110,6 +110,8 @@ test('the agentic flow and its subflow are both SOP workflows', async () => {
   const view = fs.readFileSync('components/training-provider/WorkflowGuidesView.tsx', 'utf8');
   assert.match(view, /title: 'Trainer Assignment Agentic Flow'/);
   assert.match(view, /id: 'trainer-assignment-subflow'/);
+  assert.match(view, /id: 'trainer-ranking-subflow'/);
+  assert.deepEqual(SOP_FLOW_JOBS['trainer-ranking-subflow'], []);
 });
 
 // 2026-12-17: the Monday sweep failed on live with `invalid input value for enum class_status: ""`,

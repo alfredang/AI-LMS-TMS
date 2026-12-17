@@ -7,9 +7,13 @@
  *    starred trainers to the top of the list."
  *   "For the trainer assignment subflow, always send the trainer from the order listed."
  *
- * The course's default trainer leads (pre-agreed: assigned to a new class with no invitation), then
- * the starred trainers, then by average score (highest first; a trainer with no score yet comes
- * after every scored one), then by classes conducted (more first), then the order they were added.
+ *   "the trainer ranking should be auto rank based on the no of classes conducted and the average
+ *    scoring. But manually overwrite by admin with stars the trainer first."
+ *
+ * The admin's stars overwrite the automatic rank: starred trainers lead. Then the course's default
+ * trainer (pre-agreed: assigned to a new class with no invitation), then the automatic rank: by
+ * average score (highest first; a trainer with no score yet comes after every scored one), then by
+ * classes conducted (more first), then the order they were added.
  * The Trainer Assignment Subflow invites the first trainer in this order not yet invited for the
  * class. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
@@ -33,8 +37,8 @@ export interface ApprovedTrainerStats {
 export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T[]): Array<T & { rank: number }> {
   return [...trainers]
     .sort((a, b) =>
-      Number(!!b.isDefault) - Number(!!a.isDefault)
-      || Number(b.starred) - Number(a.starred)
+      Number(b.starred) - Number(a.starred)
+      || Number(!!b.isDefault) - Number(!!a.isDefault)
       || (b.averageScore ?? -1) - (a.averageScore ?? -1)
       || b.classesConducted - a.classesConducted
       || a.listIndex - b.listIndex)

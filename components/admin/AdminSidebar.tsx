@@ -436,6 +436,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
                         { id: 'lesson-delivery', label: 'Lesson Delivery and Assessment', icon: '📚' },
                         { id: 'trainer-invitation', label: 'Trainer Assignment Agentic Flow', icon: '📨' },
                         { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow', icon: '🔁' },
+                        { id: 'trainer-ranking-subflow', label: 'Trainer Ranking Subflow', icon: '⭐' },
                         { id: 'certificate', label: 'Certificate Subflow', icon: '🎓' },
                     ].map(item => (
                         <a key={item.id} href="#" onClick={(e) => { e.preventDefault(); setAdminPage(AdminPage.WorkflowGuides); onSelectWorkflow?.(item.id); if (onNavigate) onNavigate(); }} className="flex items-center gap-2 rounded-md px-3 py-2 ml-4 text-sm text-on-surface-secondary hover:bg-surface-hover hover:text-on-surface transition-colors">

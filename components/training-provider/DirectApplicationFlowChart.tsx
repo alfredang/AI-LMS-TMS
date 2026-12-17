@@ -109,6 +109,11 @@ const FLOW: FlowNode[] = [
     'A class that already exists gets the new learner: never a second class for the same run',
     'The class shows on the Admin Calendar: green with a trainer, orange without (daily trainer reminder)',
   ] },
+  { kind: 'process', system: 'TMS', title: 'Trainer invitation triggered', lines: [
+    'A new class, or an existing class that has no confirmed trainer: the Trainer Assignment Subflow starts at once and invites the course\'s next approved trainer (email and WhatsApp)',
+    'A class with a confirmed trainer, or an invitation already out: nothing is sent',
+    'Also every Monday 10 AM for classes in the next 3 weeks, with a reminder on Thursday (Training → Trainer Assignment Agentic Flow)',
+  ] },
   { kind: 'process', system: 'Google Calendar', title: 'Google event from the class', lines: [
     'The class\'s own event is looked up first (by its course run ID); one that exists is used, never a duplicate',
     'None yet, class of two days or more: ONE recurring event is created from the Admin Calendar class, with every session day in it and the course title, course code, course run ID, mode and venue',

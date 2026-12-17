@@ -54,6 +54,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Learner joins the class', lines: [
         'The registered learner is added to the class, so it shows on the Admin Calendar',
         'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
+        'A class with no confirmed trainer: the trainer invitation is triggered at once (Training → Trainer Assignment Agentic Flow)',
       ] },
       { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Personal SWDA form emailed to the learner', lines: ['Template: Personal SWDA Form', 'Option 1: a QR code; Option 2: the website link', 'The form opens with the name and email filled in'] },
       { id: 's-form', kind: 'human', system: 'Buyer', title: 'Learner fills in the SWDA form', lines: ['NRIC / FIN, date of birth, nationality, contact number, email, SkillsFuture Credit', 'Every entry is checked before it is sent: NRIC check letter, NRIC fits the nationality, Singapore mobile, real date of birth', 'Saved in the TMS'] },

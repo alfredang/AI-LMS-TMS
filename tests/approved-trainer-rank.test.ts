@@ -21,9 +21,9 @@ test('starred trainers lead the list, among themselves by score', () => {
   assert.deepEqual(ranked.map((r) => r.name), ['C', 'B', 'A']);
 });
 
-test('the default trainer leads; equal scores fall back to classes conducted, then the order added', () => {
+test('starred trainers lead, then the default trainer; equal scores fall back to classes conducted, then the order added', () => {
   const ranked = rankApprovedTrainers([t('A', 4.5, 2, {}, 0), t('B', 4.5, 6, {}, 1), t('C', 4.5, 2, {}, 2), t('D', 1.0, 0, { isDefault: true }, 3), t('E', 5, 1, { starred: true }, 4)]);
-  assert.deepEqual(ranked.map((r) => r.name), ['D', 'E', 'B', 'A', 'C']);
+  assert.deepEqual(ranked.map((r) => r.name), ['E', 'D', 'B', 'A', 'C']);
 });
 
 test('a score is the mean of the 1 to 5 ratings of the form; other answers are ignored', () => {

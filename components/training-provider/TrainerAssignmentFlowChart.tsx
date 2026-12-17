@@ -16,7 +16,8 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  *
  * variant 'main' (workflow trainer-invitation) draws the two triggers, the subflow card and what
  * follows an accepted invitation; variant 'subflow' (workflow trainer-assignment-subflow) draws the
- * invitation steps. Drawn from the code, in the same animated format as Website Course Registration
+ * invitation steps; variant 'ranking' (workflow trainer-ranking-subflow) draws how the approved
+ * trainers are ordered (lib/trainers/approvedTrainerRankRule.ts). Drawn from the code, in the same animated format as Website Course Registration
  * (shared NodeBox, Connector and styles): the event trigger lib/trainers/trainerInvitationTrigger.ts,
  * the Monday sweep pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts
  * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
@@ -26,22 +27,24 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  */
 
 /** A branch that leads back to an earlier box instead of carrying on down. */
-type TaNode = FlowNode & { loop?: string; escalation?: { no: string; title: string; action: string; mail: string } };
+type TaNode = FlowNode & { loop?: string; opens?: { id: string; title: string }; escalation?: { no: string; title: string; action: string; mail: string } };
 
 export const TRAINER_FLOW_WORKFLOW = { id: 'trainer-invitation', title: 'Trainer Assignment Agentic Flow' };
 export const TRAINER_SUBFLOW_WORKFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
+export const TRAINER_RANKING_WORKFLOW = { id: 'trainer-ranking-subflow', title: 'Trainer Ranking Subflow' };
 
 /** The two ways in. Both run only while Scheduler → Auto Send Trainer Invitations is on. */
 const TRIGGERS: Array<TaNode & { badge: string }> = [
   { id: 'event', kind: 'trigger', system: 'TMS', badge: 'Event trigger', title: 'A learner joins a class with no confirmed trainer', lines: [
-    'A new class is created: invited with its first learner (Direct Application, website order), as a class with no learner gets no trainer',
-    'A new learner is added to an existing class: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
+    'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer',
+    'A learner is added to an existing class on the Admin Calendar that has no confirmed trainer: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
     'Invited at once: no waiting for Monday',
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
     'First, an invitation still unanswered after the Thursday reminder expires',
     'Then checks the classes starting in the next 3 weeks (the job\'s Days ahead, default 21)',
     'Every class with no confirmed trainer runs the subflow',
+    'Thursday, 10 AM: a reminder to every trainer who has not answered',
   ] },
 ];
 
@@ -52,8 +55,8 @@ const SUBFLOW: TaNode[] = [
     'Cancelled, ended, invitations paused, or a trainer already assigned',
     'An invitation is still out: one trainer at a time',
   ] } },
-  { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', lines: [
-    'The course\'s approved trainers in ranked order: the default trainer, then starred (preferred) trainers, then the highest average Course Feedback score',
+  { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', opens: TRAINER_RANKING_WORKFLOW, lines: [
+    'The course\'s approved trainers in ranked order (Trainer Ranking Subflow): starred trainers first, then the default trainer, then the highest average score and the most classes conducted',
     'Skips a trainer already invited for this class, who declined, or who teaches another class at the same time',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
@@ -99,6 +102,38 @@ const TAIL: TaNode[] = [
   ] },
 ];
 
+/** Trainer Ranking Subflow: the order the approved trainers are invited in (lib/trainers/approvedTrainerRankRule.ts). */
+const RANKING: TaNode[] = [
+  { id: 'list', kind: 'process', system: 'TMS', title: 'The course\'s approved trainers', lines: [
+    'The Approved Trainers of the course (course editor → Approved Trainers)',
+    'Ranked again every time a trainer is to be invited, so a new class or a new score counts at once',
+  ] },
+  { id: 'count', kind: 'process', system: 'TMS', title: 'Count the classes conducted', lines: [
+    'This course\'s classes the trainer really taught: ended, not cancelled, with learners and attendance',
+  ] },
+  { id: 'score', kind: 'process', system: 'TMS', title: 'Average the scoring', lines: [
+    'The mean of the 1 to 5 ratings learners gave in the Course Feedback of those classes',
+    'A trainer with no rating yet has no score',
+  ] },
+  { id: 'auto', kind: 'process', system: 'TMS', title: 'Automatic rank', lines: [
+    'Highest average score first; a trainer with no score comes after every scored one',
+    'Equal scores: more classes conducted first, then the order the trainers were added',
+  ] },
+  { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers go first', lines: [
+    'The admin\'s star (★ in the Approved Trainers table) overwrites the automatic rank',
+    'Several starred trainers keep the automatic rank among themselves',
+  ] } },
+  { id: 'default', kind: 'decision', system: 'TMS', title: 'The course\'s default trainer?', down: 'Then', side: { label: 'Yes', title: 'Next after the starred trainers', lines: [
+    'The default trainer is assigned to a new class with its first learner, with no invitation',
+    'Invited like the others only when that assignment could not be made (for example a class at the same time)',
+  ] } },
+  { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
+    'Starred trainers, the default trainer, then the automatic rank',
+    'The Approved Trainers table shows Rank, ★, Classes conducted and Average score',
+    'The first trainer in this order not yet invited for the class gets the invitation',
+  ] },
+];
+
 const TITLE_OF: Record<string, string> = Object.fromEntries(SUBFLOW.map((n) => [n.id, n.title]));
 const ESCALATIONS = SUBFLOW.filter((n) => n.escalation).map((n) => ({ decision: n.title, ...n.escalation! }));
 
@@ -106,7 +141,7 @@ const TrainerAssignmentFlowChart: React.FC<{
   lead?: React.ReactNode;
   trail?: React.ReactNode;
   /** main = the two triggers → the subflow → Confirmed; subflow = the invitation steps. */
-  variant?: 'main' | 'subflow';
+  variant?: 'main' | 'subflow' | 'ranking';
   /** Opens another workflow (the subflow card, the pills); without it the boxes only stop the animation. */
   onOpenWorkflow?: (id: string) => void;
 }> = ({ lead, trail, variant = 'main', onOpenWorkflow }) => {
@@ -117,7 +152,7 @@ const TrainerAssignmentFlowChart: React.FC<{
   // One step per box, in order. On the main flow the two triggers light one after the other.
   const seq: string[] = useMemo(() => (variant === 'main'
     ? ['event', 'schedule', 'sub', ...TAIL.map((n) => n.id)]
-    : ['from', ...SUBFLOW.map((n) => n.id), 'to']), [variant]);
+    : ['from', ...(variant === 'ranking' ? RANKING : SUBFLOW).map((n) => n.id), 'to']), [variant]);
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState(!reduceMotion);
   useEffect(() => { setActive(0); }, [variant]);
@@ -139,13 +174,13 @@ const TrainerAssignmentFlowChart: React.FC<{
   const mergeLit = variant === 'main' && active >= indexOf('schedule');
 
   /** One subflow step with its No branch, escalation or loop card on the right. */
-  const row = (node: TaNode, i: number) => {
+  const row = (node: TaNode, i: number, nodes: TaNode[] = SUBFLOW) => {
     const state = stateOf(node.id);
     const live = state === 'active';
     const hasSide = !!node.side && node.side.lines.length > 0;
     return (
       <React.Fragment key={node.id}>
-        {i > 0 && <div className={grid}><Connector lit={state !== 'idle'} label={SUBFLOW[i - 1].down} /></div>}
+        {i > 0 && <div className={grid}><Connector lit={state !== 'idle'} label={nodes[i - 1].down} /></div>}
         <div className={grid}>
           <NodeBox node={node} state={state} onClick={() => jump(node.id)} />
           {node.side ? (
@@ -172,6 +207,11 @@ const TrainerAssignmentFlowChart: React.FC<{
                   className="mt-1 text-[11px] font-semibold text-primary hover:underline">↩ Back to: {TITLE_OF[node.loop]}</button>
               )}
             </div>
+          ) : node.opens && onOpenWorkflow ? (
+            <button type="button" onClick={() => open(node.opens!.id)}
+              className="hidden justify-self-start rounded-xl border border-default bg-surface-elevated px-3 py-2 text-left text-xs font-semibold text-primary hover:bg-surface-hover md:block">
+              ⧉ {node.opens.title}: how the order is set →
+            </button>
           ) : <span className="hidden md:block" />}
         </div>
       </React.Fragment>
@@ -179,16 +219,16 @@ const TrainerAssignmentFlowChart: React.FC<{
   };
 
   /** A start or end pill of the subflow, linking back to the agentic flow. */
-  const pill = (id: 'from' | 'to', title: string, line: string) => {
+  const pill = (id: 'from' | 'to', title: string, line: string, back = TRAINER_FLOW_WORKFLOW) => {
     const state = stateOf(id);
     return (
       <div className={grid}>
-        <button type="button" onClick={() => (onOpenWorkflow ? open(TRAINER_FLOW_WORKFLOW.id) : jump(id))}
+        <button type="button" onClick={() => (onOpenWorkflow ? open(back.id) : jump(id))}
           className={`w-full max-w-md justify-self-center rounded-full border-2 px-4 py-2 text-left transition-all duration-500 ${
             id === 'to' ? 'bg-success-bg' : 'bg-surface'} ${state === 'active' ? 'oe-flow-active border-primary' : state === 'done' ? 'border-success' : 'border-default'}`}>
           <span className="block text-sm font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : id === 'from' ? '▶ ' : '✓ '}{title}</span>
           <span className="block text-xs text-on-surface-secondary">{line}</span>
-          {onOpenWorkflow && <span className="mt-0.5 block text-[11px] font-semibold text-primary">Open {TRAINER_FLOW_WORKFLOW.title} →</span>}
+          {onOpenWorkflow && <span className="mt-0.5 block text-[11px] font-semibold text-primary">Open {back.title} →</span>}
         </button>
         <span className="hidden md:block" /><span className="hidden md:block" />
       </div>
@@ -207,7 +247,9 @@ const TrainerAssignmentFlowChart: React.FC<{
         <span className="text-xs text-muted">
           {variant === 'main'
             ? 'Two triggers start the same subflow: click the subflow card to open it. Click any box to stop the animation there.'
-            : `Part of ${TRAINER_FLOW_WORKFLOW.title}, started by its event or schedule trigger. Click any box to stop the animation there.`}
+            : variant === 'ranking'
+              ? `Part of ${TRAINER_SUBFLOW_WORKFLOW.title}: the order the approved trainers are invited in. Click any box to stop the animation there.`
+              : `Part of ${TRAINER_FLOW_WORKFLOW.title}, started by its event or schedule trigger. Click any box to stop the animation there.`}
         </span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           <span className="rounded-full bg-info-bg px-2 py-0.5 text-info">⚡ Trigger</span>
@@ -272,6 +314,19 @@ const TrainerAssignmentFlowChart: React.FC<{
                 <div className="mx-auto max-w-md"><NodeBox node={node} state={stateOf(node.id)} onClick={() => jump(node.id)} /></div>
               </React.Fragment>
             ))}
+          </>
+        ) : variant === 'ranking' ? (
+          <>
+            <div className="mb-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
+              <p className="text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Trainer ranking subflow</p>
+              <span />
+              <p className="hidden text-xs font-bold uppercase tracking-wider text-on-surface-secondary md:block">The admin&apos;s overwrite</p>
+            </div>
+            {pill('from', `From ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'Pick the next approved trainer: who is invited first?', TRAINER_SUBFLOW_WORKFLOW)}
+            <div className={grid}><Connector lit={stateOf(RANKING[0].id) !== 'idle'} /></div>
+            {RANKING.map((node, i) => row(node, i, RANKING))}
+            <div className={grid}><Connector lit={stateOf('to') !== 'idle'} /></div>
+            {pill('to', `Back to ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'The first trainer in the ranked list not yet invited for the class is invited', TRAINER_SUBFLOW_WORKFLOW)}
           </>
         ) : (
           <>
