@@ -309,7 +309,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Delivery and Assessment Agentic Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; it then calls the Certificate Subflow, every day at 6:30 PM.',
+    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the Class Evaluation (6:30 PM) and the signed ASR and attendance sheet (7 PM) go to the trainer, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
     flowChart: 'training-delivery',
     updated: '17 Dec 2026',
     steps: [
@@ -388,16 +388,15 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'class-processes',
     category: 'admin',
-    title: 'Class Info Agentic Flow',
+    title: 'Pre Class Info Agentic Flow',
     icon: '📅',
     color: 'border-sky-500 bg-info-bg',
-    description: 'The scheduled emails of a Confirmed class: Class Confirmation 7 days ahead, Welcome to TMS 3 days ahead, Congratulations and Certificate of Achievement at 6:30 PM after the class.',
+    description: 'The scheduled emails before a Confirmed class: Class Confirmation 7 days ahead and Welcome to TMS 3 days ahead. The class itself, the after-class emails and the certificate are the Delivery and Assessment Agentic Flow.',
     flowChart: 'class-processes',
     updated: '17 Dec 2026',
     steps: [
       { title: '1. Class Confirmation, 7 days in advance', detail: 'Daily at 10 AM. One email per Confirmed funded class, learners in Bcc; the assigned trainers get the Trainer Class Confirmation.', type: 'email' },
       { title: '2. Welcome to TMS, 3 days in advance', detail: 'Daily at 10 AM. One email per class, learners in Bcc; the assigned trainers get the Trainer Welcome.', type: 'email' },
-      { title: '3. Congratulations and Certificate of Achievement, 6:30 PM after the class', detail: 'One email per learner marked Competent who met the attendance minimum, with their certificate.', type: 'email' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/funded-class-emails', description: 'Preview or send the confirmation and welcome emails (kind, dryRun default true, courseRunId, previewTo)' },
@@ -1160,8 +1159,8 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
           lead={sopTabs} trail={sopTrail} />
       ) : workflow.flowChart === 'class-processes' ? (
         <div>
-          <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} lead={sopTabs} trail={sopTrail} />
-          <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists of the class emails are the email templates in Training Provider → Templates; the Class Evaluation and Assessment Summary Records Cc lists are each job&apos;s CC Recipients in Scheduler. Red boxes are escalations: staff are told.</p>
+          <TrainingDeliveryFlowChart phases={CLASS_PROCESS_PHASES} lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
+          <p className="mt-3 text-xs text-muted">The days before class are each job&apos;s Days before class in Scheduler; the wording and the To and Cc lists of the class emails are the email templates in Training Provider → Templates. Red boxes are escalations: staff are told.</p>
         </div>
       ) : workflow.flowChart === 'training-delivery' ? (
         <div>

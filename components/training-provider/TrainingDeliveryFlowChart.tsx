@@ -32,6 +32,19 @@ export const DELIVERY_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fai
   'The job runs again on its next slot',
 ] };
 
+const STOPPED_ALERT = 'While the workflow status check (sop_flow_status_check) is on: Workflow Stopped Alert to the admin, Cc the Operations team, once a day';
+/** Delivery and Assessment, last day: the class evaluation and ASR emails. The jobs pick up only classes whose last day is today, so a failed class is not emailed again. */
+const EVALUATION_NOT_SENT: FlowBranch = { escalate: true, title: 'Class Evaluation not sent: the workflow shows Stopped', lines: [
+  'The job\'s run fails with the class and the error in its log (Scheduler)',
+  'Only classes that ended today are emailed, so it is not sent again on a later day',
+  STOPPED_ALERT,
+] };
+const ASR_EMAIL_NOT_SENT: FlowBranch = { escalate: true, title: 'ASR email not sent: the workflow shows Stopped', lines: [
+  'The error is saved on the class\'s Assessment Summary Records and the job\'s run fails',
+  'Only classes whose last day is today are emailed, so it is not sent again on a later day; the combined ASR PDF can still be downloaded from the TMS',
+  STOPPED_ALERT,
+] };
+
 const PHASES: FlowPhase[] = [
   { id: 'prepare', title: 'Before the class', hint: 'Class preparation', nodes: [
     { id: 'd-assign', kind: 'start', who: 'Trainer', title: 'Trainer receives the class', lines: [
@@ -136,11 +149,26 @@ const PHASES: FlowPhase[] = [
       'Each learner\'s signed ASR, the combined ASR PDF and the signed attendance sheets (per session and whole class) are kept in the class\'s Assessment Summary Records folder on Google Drive',
       'The attendance sheets are updated every hour; the trainer can also download them from E-Attendance',
     ] },
-    { id: 'a-email', kind: 'step', who: 'Trainer', title: 'Signed ASR and attendance sheet emailed to the trainer', lines: [
-      '7 PM on the class\'s last day: the combined signed ASR and the signed attendance sheet, as two PDFs',
-      'To the class trainer, Cc the Finance team and the Operations team (Company Setting → Teams)',
+    { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets saved?', lines: [], no: DELIVERY_JOB_FAILED },
+  ] },
+  // Moved here from the Class Info flow (user request, 2026-12-17): the last-day emails to the trainer.
+  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 6:30 PM and 7 PM', nodes: [
+    { id: 'e-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
+      title: 'No class evaluation email', lines: ['Only classes that ended today are emailed: feedback that arrives after the 6:30 PM run is not sent'] } },
+    { id: 'e-eval', kind: 'step', who: 'Trainer', title: 'Send the Class Evaluation', lines: [
+      '6:30 PM, classes that ended today: the learners\' Course Feedback, anonymised as Learner 1, Learner 2 …',
+      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (blank = the Feedback Email CC)',
+      'A class with no trainer goes To the Cc list, flagged in the subject; each response is also posted to the storefront as a review',
     ] },
-    { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets and ASR email done?', lines: [], no: DELIVERY_JOB_FAILED },
+    { id: 'e-eval-sent', kind: 'decision', who: 'TMS', title: 'Class Evaluation sent?', lines: [], no: EVALUATION_NOT_SENT },
+    { id: 'e-asr', kind: 'decision', who: 'TMS', title: 'Signed Assessment Summary Record?', lines: [], no: {
+      title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
+    { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the signed ASR and the signed attendance sheet', lines: [
+      '7 PM, classes whose last day is today: two PDFs, every learner\'s signed ASR combined (COMPETENT ticked) and the whole-class signed attendance sheet',
+      'The attendance sheets in the class\'s Assessment Summary Records folder on Google Drive are refreshed first',
+      'To the assessor (the class trainers and whoever signed the Assessor block), Cc the Finance team and the Operations team (Company Setting → Teams) and the CC Recipients of the job in Scheduler',
+    ] },
+    { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
@@ -263,29 +291,17 @@ const BranchCard: React.FC<{ branch: FlowBranch; code?: string }> = ({ branch, c
 );
 
 /**
- * Agentic Workflows → Admin → Class Info Agentic Flow (formerly Class Processes; user requests 2026-12-16/17):
- * the scheduled emails of a Confirmed funded class, with a diamond for every check the code makes and an
- * escalation where staff are alerted. Rules: lib/email/fundedClassEmailRule.ts, lib/email/fundedClassEmails.ts,
- * lib/trainers/trainerGapReminderRule.ts, lib/class/emptyClassRule.ts, lib/services/certificateDelivery.ts,
- * pages/api/external/auto-send-class-evaluation.ts and auto-send-asr-to-assessor.ts. Change it with the process.
+ * Agentic Workflows → Admin → Pre Class Info Agentic Flow (formerly Class Info / Class Processes; user requests
+ * 2026-12-16/17): the scheduled emails of a Confirmed funded class before it starts, with a diamond for every
+ * check the code makes and an escalation where staff are alerted. Since 2026-12-17 it stops at the class: its
+ * last box opens the Delivery and Assessment Agentic Flow, which holds the class evaluation, the ASR email and
+ * the certificate. Rules: lib/email/fundedClassEmailRule.ts, lib/email/fundedClassEmails.ts,
+ * lib/trainers/trainerGapReminderRule.ts, lib/class/emptyClassRule.ts. Change it with the process.
  */
 const JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fails: the workflow shows Stopped', lines: [
   'The failed email is retried on the next daily run; nobody gets it twice',
   'While the workflow status check (sop_flow_status_check) is on, the admin is emailed once a day (Workflow Stopped Alert)',
 ] };
-const STOPPED_ALERT = 'While the workflow status check (sop_flow_status_check) is on, the admin is emailed once a day (Workflow Stopped Alert)';
-/** Class evaluation and ASR emails: the jobs pick up only classes whose last day is today, so a failed class is not emailed again. */
-const EVALUATION_NOT_SENT: FlowBranch = { escalate: true, title: 'Class Evaluation not sent: the workflow shows Stopped', lines: [
-  'The job\'s run fails with the class and the error in its log (Scheduler)',
-  'Only classes that ended today are emailed, so it is not sent again on a later day',
-  STOPPED_ALERT,
-] };
-const ASR_EMAIL_NOT_SENT: FlowBranch = { escalate: true, title: 'ASR email not sent: the workflow shows Stopped', lines: [
-  'The error is saved on the class\'s Assessment Summary Records and the job\'s run fails',
-  'Only classes whose last day is today are emailed, so it is not sent again on a later day; the combined ASR PDF can still be downloaded from the TMS',
-  STOPPED_ALERT,
-] };
-
 export const CLASS_PROCESS_PHASES: FlowPhase[] = [
   { id: 'confirm', title: '7 days before the class', hint: 'Daily job, 10 AM', nodes: [
     { id: 'c-ready', kind: 'start', who: 'TMS', title: 'Funded class starts in 7 days', lines: [
@@ -343,41 +359,10 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     ] },
     { id: 'w-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
   ] },
+  // The class itself, and everything after it, is the Delivery and Assessment Agentic Flow (user request, 2026-12-17).
   { id: 'class', title: 'During the class', hint: 'Every session', nodes: [
-    { id: 'w-class', kind: 'check', who: 'Trainer', title: 'Class runs', lines: [
-      'E-attendance every session; the trainer grades each learner Competent or Not Yet Competent',
-    ] },
-  ] },
-  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 6:30 PM and 7 PM', nodes: [
-    { id: 'e-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
-      title: 'No class evaluation email', lines: ['Only classes that ended today are emailed: feedback that arrives after the 6:30 PM run is not sent'] } },
-    { id: 'e-eval', kind: 'step', who: 'Trainer', title: 'Send the Class Evaluation', lines: [
-      '6:30 PM, classes that ended today: the learners\' Course Feedback, anonymised as Learner 1, Learner 2 …',
-      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (blank = the Feedback Email CC)',
-      'A class with no trainer goes To the Cc list, flagged in the subject; each response is also posted to the storefront as a review',
-    ] },
-    { id: 'e-eval-sent', kind: 'decision', who: 'TMS', title: 'Class Evaluation sent?', lines: [], no: EVALUATION_NOT_SENT },
-    { id: 'e-asr', kind: 'decision', who: 'TMS', title: 'Signed Assessment Summary Record?', lines: [], no: {
-      title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
-    { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the Assessment Summary Records', lines: [
-      '7 PM, classes whose last day is today: one PDF of every learner\'s signed record (COMPETENT ticked)',
-      'Saved in the class\'s Assessment Summary Records folder on Google Drive',
-      'To the assessor (the class trainers and whoever signed the Assessor block), Cc the CC Recipients of the job in Scheduler (blank = the company mailbox)',
-    ] },
-    { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
-  ] },
-  { id: 'certificate', title: 'After the class: to the learner', hint: 'Daily job, 6:30 PM', nodes: [
-    { id: 'z-check', kind: 'decision', who: 'TMS', title: 'Competent and attendance minimum met?', lines: [], no: {
-      title: 'No certificate yet', lines: [
-        'Only learners the trainer marked Competent who also met the attendance minimum (Admin settings, default 60%)',
-        'Classes ended in the last 30 days are checked, so a learner graded Competent later is still covered',
-      ] } },
-    { id: 'z-cert', kind: 'store', who: 'TMS', title: 'Create the Certificate of Achievement', lines: [
-      'Printed with the learner\'s registered name (SSG enrolment name, else the TMS name)',
-    ] },
-    { id: 'z-mail', kind: 'end', who: 'Learner', title: 'Send the Congratulations and Certificate email', lines: [
-      'At 6:30 PM, one email per learner with their own certificate: To the learner\'s registered email, Cc the template\'s Cc list and the Operations team',
-      'After your course: sign in to the TMS for the latest materials, consult the trainer for help, write in for a free refresher course',
+    { id: 'w-class', kind: 'end', who: 'Trainer', title: 'Class runs: Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
+      'Attendance every session, the assessment, grading, the Class Evaluation and ASR emails to the trainer and the Certificate of Achievement',
     ] },
   ] },
 ];

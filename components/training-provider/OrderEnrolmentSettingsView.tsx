@@ -80,7 +80,7 @@ const SAMPLE: Record<string, string> = {
   DRIVE_FOLDER_LINK: '<em>[link to the Google Drive folder]</em>',
   SUMMARY: '1 no nric / id; 2 ssg refused the enrolment', OPEN_COUNT: '3', SITE_LINK: '#', FLOW_LINK: '#',
   ITEMS: '<p><em>[One section per decision point: what happened, what to do, and a table of the applications]</em></p>',
-  WORKFLOW: 'Class Info Agentic Flow', REASON: 'TPGateway could not be read on the last run: certificate expired', LAST_RUN: '16 Dec 2026, 12:00 (Singapore time)',
+  WORKFLOW: 'Pre Class Info Agentic Flow', REASON: 'TPGateway could not be read on the last run: certificate expired', LAST_RUN: '16 Dec 2026, 12:00 (Singapore time)',
 };
 const fmtDate = (v: string | null) => (v ? new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 

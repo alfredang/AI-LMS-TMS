@@ -19,10 +19,11 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'storefront-order-company': [],
   // Enhanced SFEC Subflow: the company form and Finance's claim start it, no job (user request, 2026-12-17).
   'enhanced-sfec': [],
+  // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
-    'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome', 'auto_create_certificates',
-    'auto_send_class_evaluation', 'auto_send_asr_to_assessor'],
-  'lesson-delivery': ['sync_ssg_attendance_live', 'attendance_tally_followup', 'auto_sync_attendance', 'sync_attendance_sheets', 'auto_send_asr_to_assessor'],
+    'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],
+  'lesson-delivery': ['sync_ssg_attendance_live', 'attendance_tally_followup', 'auto_sync_attendance', 'sync_attendance_sheets',
+    'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'auto_create_certificates'],
   // Trainer Assignment Agentic Flow (its two triggers and what follows) and its subflow (user rule, 2026-12-17).
   'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder'],
   'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'expire_trainer_invitations'],

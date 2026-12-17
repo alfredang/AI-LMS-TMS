@@ -25,7 +25,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'storefront-order-personal', label: 'Web Reg - Personal', title: 'Website Registration - Personal Subflow', icon: '👤' },
     { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
-    { id: 'class-processes', label: 'Class Info', title: 'Class Info Agentic Flow', icon: '📅' },
+    { id: 'class-processes', label: 'Pre Class Info', title: 'Pre Class Info Agentic Flow', icon: '📅' },
     { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Agentic Flow', icon: '🎫' },
     { id: 'ssg-process-steps', label: 'SSG Process Steps', title: 'SSG Process Steps Agentic Flow', icon: '🏛️' },
   ],

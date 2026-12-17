@@ -54,7 +54,7 @@ test('a failed last run is Stopped and names the job; a switched-off failed job 
   assert.equal(s.state, 'stopped'); assert.match(s.detail, /HTTP 500/);
   assert.equal(sopFlowAlertKey('certificate', s), 'sop_flow_stopped:certificate:auto_create_certificates:job_failed');
   const mixed = sopFlowStatus({ workflowId: 'class-processes', runtimeEnabled: true, now, jobs: [
-    job('auto_create_certificates'), job('auto_send_funded_class_welcome', { enabled: false, last_status: 'error: old' })] });
+    job('auto_send_funded_class_confirmation'), job('auto_send_funded_class_welcome', { enabled: false, last_status: 'error: old' })] });
   assert.equal(mixed.state, 'active');
 });
 
@@ -65,11 +65,11 @@ test('a run started over 60 minutes ago and not finished is Stopped; a fresh one
   assert.equal(sopFlowStatus({ workflowId: 'proforma-invoice', jobs: [fresh], runtimeEnabled: true, now }).state, 'active');
 });
 
-test('Class Info Agentic Workflow: the trainer emails take the whole Scheduler CC list, else the company column (2026-12-17)', async () => {
+test('Delivery and Assessment: the last-day trainer emails take the whole Scheduler CC list, else the company column (2026-12-17)', async () => {
   const { sopEmailRows } = await import('../lib/sop/sopEmailRule');
   const facts = { provider: { feedback_email_cc: 'fb@example.com', email_user: 'box@example.com' }, templates: {}, env: {},
     scheduler: { auto_send_class_evaluation: 'a@example.com, t@example.com' } };
-  const rows = sopEmailRows('class-processes', facts);
+  const rows = sopEmailRows('lesson-delivery', facts);
   assert.deepEqual(rows.find((r) => r.name === 'Class Evaluation (trainer)')?.cc.addresses, ['a@example.com', 't@example.com']);
   assert.deepEqual(rows.find((r) => r.name === 'Assessment Summary Records (trainer)')?.cc.addresses, ['box@example.com']);
 });
@@ -106,4 +106,21 @@ test('a Stopped alert of Lesson Delivery and the Certificate Subflow copies the 
   const chart = fs.readFileSync('components/training-provider/TrainingDeliveryFlowChart.tsx', 'utf8');
   assert.match(chart, /no: DELIVERY_JOB_FAILED/);
   assert.match(chart, /Cc the Operations team \(Company Setting → Teams\), once a day/);
+});
+
+// User request, 2026-12-17: Pre Class Info keeps the emails before the class; the class, its last-day trainer
+// emails and the certificate are the Delivery and Assessment Agentic Flow, which the class box opens.
+test('Pre Class Info stops at the class; Delivery and Assessment holds the after-class jobs and emails', () => {
+  const fs = require('node:fs');
+  assert.deepEqual(SOP_FLOW_JOBS['class-processes'].filter((j: string) => /evaluation|asr|certificate/.test(j)), []);
+  for (const j of ['auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'auto_create_certificates']) {
+    assert.ok(SOP_FLOW_JOBS['lesson-delivery'].includes(j), j);
+  }
+  const preClass = SOP_EMAILS['class-processes'].map((e) => e.name).join('|');
+  assert.doesNotMatch(preClass, /Evaluation|Summary Records|Certificate/i);
+  const chart = fs.readFileSync('components/training-provider/TrainingDeliveryFlowChart.tsx', 'utf8');
+  const pre = chart.slice(chart.indexOf('export const CLASS_PROCESS_PHASES'));
+  assert.doesNotMatch(pre.slice(0, pre.indexOf('const TrainingDeliveryFlowChart')), /e-asr|z-cert|e-eval/);
+  assert.match(pre, /id: 'w-class'[^\n]*opens: \{ id: 'lesson-delivery'/);
+  assert.match(chart.slice(0, chart.indexOf('export const CERTIFICATE_SUBFLOW_PHASES')), /id: 'e-asr-mail'/);
 });
