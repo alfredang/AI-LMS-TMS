@@ -15,8 +15,9 @@
  *   (course_run_trainer / assigned_trainer_id), To that trainer, Cc the template's
  *   CC list; a trainer only on TPGateway is reported, not emailed (user rule, 2026-12-13).
  * The days ahead are each job's scheduler_config.days_in_advance (Scheduler).
- * Each goes only to a CONFIRMED class: status Confirmed, at least one learner
- * (public.course_run_has_learners) and a trainer assigned. It is one message per
+ * The trainer emails go only to a CONFIRMED class: status Confirmed, at least one learner
+ * (public.course_run_has_learners) and a trainer assigned. The learner emails go to every
+ * class with a learner that is not Cancelled, trainer or not (learnerEmailClassSql, 2026-12-18). It is one message per
  * class, From the tenant's sending account (training_provider.email_user), To the
  * template's To address (else the tenant's support email), Cc the template's CC
  * list, with every learner in Bcc. A learner who joins after the class email went
@@ -92,9 +93,57 @@ export function isTrainerEmailKind(kind: FundedClassEmailKind): boolean {
   return kind === 'trainer_confirmation' || kind === 'trainer_welcome';
 }
 
-/** Emails that are useful only before the class day (the window starts tomorrow). */
-export function classEmailFromOffset(kind: FundedClassEmailKind): number {
-  return kind === 'confirmation' || kind === 'trainer_confirmation' ? 1 : 0;
+/**
+ * The latest a Welcome to TIA TMS email (learner or trainer) may go: 9 AM SGT on the class's
+ * first day (user rule, 2026-12-18: "latest to send the Welcome to TMS is on the actual course
+ * day morning 9 AM"). After that the class is under way and the email is no use.
+ */
+export const WELCOME_LATEST_SGT_HOUR = 9;
+
+/** The current time in Singapore as { date: 'YYYY-MM-DD', minutes: minutes since midnight }. */
+export function sgtClock(now: Date = new Date()): { date: string; minutes: number } {
+  const sgt = new Date(now.getTime() + 8 * 3600 * 1000);
+  return { date: sgt.toISOString().slice(0, 10), minutes: sgt.getUTCHours() * 60 + sgt.getUTCMinutes() };
+}
+
+/** A Welcome to TIA TMS email for a class starting on `startDate` (YYYY-MM-DD, SGT) may still go now. */
+export function welcomeStillUseful(startDate: string, now: Date = new Date()): boolean {
+  const { date, minutes } = sgtClock(now);
+  const start = String(startDate || '').slice(0, 10);
+  if (!start) return false;
+  if (start > date) return true;
+  return start === date && minutes < WELCOME_LATEST_SGT_HOUR * 60;
+}
+
+/** Log id of the late trainer catch-up resend of a welcome job (one resend per class). */
+export function lateCatchUpTaskId(taskId: string): string {
+  return `${taskId}_late`;
+}
+
+/**
+ * Late trainer catch-up (user rule, 2026-12-18): when a trainer joins a class whose Welcome to
+ * TIA TMS window (`daysAhead` days before the start) is already open, the trainer gets the
+ * Trainer Welcome and the learners get the Welcome again at once, up to 9 AM SGT on the first
+ * class day. 'not_late': the window has not opened (the daily jobs will send it);
+ * 'too_late': the class is under way.
+ */
+export function lateTrainerCatchUpDue(startDate: string, daysAhead: number, now: Date = new Date()): 'due' | 'not_late' | 'too_late' {
+  const start = String(startDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return 'too_late';
+  if (!welcomeStillUseful(start, now)) return 'too_late';
+  const today = Date.parse(`${sgtClock(now).date}T00:00:00Z`);
+  const days = Math.round((Date.parse(`${start}T00:00:00Z`) - today) / 86400000);
+  return days > daysAhead ? 'not_late' : 'due';
+}
+
+/**
+ * First day of the send window, in days from today (SGT). The confirmations are useful only
+ * before the class day (tomorrow on). The welcome emails may go on the class day itself, but
+ * only before 9 AM SGT (WELCOME_LATEST_SGT_HOUR); the 10 AM job therefore starts at tomorrow.
+ */
+export function classEmailFromOffset(kind: FundedClassEmailKind, now: Date = new Date()): number {
+  if (kind === 'confirmation' || kind === 'trainer_confirmation') return 1;
+  return sgtClock(now).minutes < WELCOME_LATEST_SGT_HOUR * 60 ? 0 : 1;
 }
 
 /**
@@ -142,6 +191,26 @@ export function confirmedForClassEmailSql(alias = 'cr'): string {
     AND COALESCE(${alias}.is_deleted, false) = false
     AND ${runHasLearnersSql(alias)}
     AND ${classHasTrainerSql(alias)})`;
+}
+
+/**
+ * SQL: the class's LEARNERS get the Final Class Confirmation and the Welcome to TIA TMS email:
+ * at least one learner, not Cancelled, not deleted. A trainer is not needed (user rule,
+ * 2026-12-18: "Learners don't wait"): since 2026-12-17 a class without a confirmed trainer is
+ * Pending, and its learners still need their class details and sign-in. The trainer emails
+ * keep confirmedForClassEmailSql. 2026-12-18: run 1414898 (19 Dec) and five other classes the
+ * next day had SSG-enrolled learners but no trainer, so no learner got the welcome.
+ */
+export function learnerEmailClassSql(alias = 'cr'): string {
+  checkAlias(alias);
+  return `(${alias}.class_status IS DISTINCT FROM 'Cancelled'
+    AND COALESCE(${alias}.is_deleted, false) = false
+    AND ${runHasLearnersSql(alias)})`;
+}
+
+/** The SQL that decides whether a class gets this email now. */
+export function classGetsEmailSql(kind: FundedClassEmailKind, alias = 'cr'): string {
+  return isTrainerEmailKind(kind) ? confirmedForClassEmailSql(alias) : learnerEmailClassSql(alias);
 }
 
 /**

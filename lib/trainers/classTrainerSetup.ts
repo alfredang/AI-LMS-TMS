@@ -31,6 +31,8 @@ export interface ClassTrainerSetupClass {
   title: string;
   startDate: string;
   status: 'done' | 'not_due' | 'no_trainer' | 'error';
+  /** Late trainer catch-up emails (lateTrainerCatchUpEmails) after a trainer's first set-up on the class. */
+  lateCatchUp?: string;
   trainers: TrainerSetupOutcome[];
   error?: string;
 }
@@ -258,6 +260,23 @@ export async function setUpClassTrainers(runUuid: string, opts: SetUpClassTraine
       out.status = 'error';
     }
     out.trainers.push(o);
+  }
+  // Late trainer catch-up (user rule, 2026-12-18): a trainer set up on this class for the first
+  // time inside the Welcome to TIA TMS window gets the Trainer Welcome, and the learners get the
+  // Welcome again, up to 9 AM SGT on the first class day (lateTrainerCatchUpEmails).
+  const newTrainer = trainers.some(t => !states.has(t.email));
+  if (!dryRun && newTrainer && out.status !== 'error') {
+    try {
+      const { lateTrainerCatchUpEmails } = await import('../email/fundedClassEmails');
+      const late = await lateTrainerCatchUpEmails(run.id);
+      out.lateCatchUp = late.status;
+      if (late.status === 'sent' || late.status === 'error') {
+        console.log(`[classTrainerSetup] late catch-up run=${run.course_run_id} ${late.status}: trainer=${late.trainerWelcome?.sent ?? 0} learners=${late.learnerWelcome?.sent ?? 0}${late.reason ? ` (${late.reason})` : ''}`);
+      }
+    } catch (e) {
+      out.lateCatchUp = 'error';
+      console.warn('[classTrainerSetup] late catch-up failed:', e instanceof Error ? e.message : e);
+    }
   }
   return out;
 }

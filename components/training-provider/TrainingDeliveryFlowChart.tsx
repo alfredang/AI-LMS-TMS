@@ -323,11 +323,10 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     { id: 'c-ready', kind: 'start', who: 'TMS', title: 'Funded class starts in 7 days', lines: [
       'A TGS class; the days before class are the job\'s Days before class in Scheduler',
     ] },
-    { id: 'c-confirmed', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (learner and trainer)', lines: [], no: {
-      escalate: true, title: 'No email yet: the class is not Confirmed', lines: [
-        'Learners but no trainer: in the daily trainer reminder to staff, Monday to Friday 9:30 AM (with trainer clashes)',
+    { id: 'c-confirmed', kind: 'decision', who: 'TMS', title: 'Class has a learner and is not Cancelled?', lines: [], no: {
+      escalate: true, title: 'No email: the class is Cancelled or has no learner', lines: [
         'No learners: the class is Cancelled on its start date (auto_cancel_empty_classes)',
-        'It gets its emails on the first daily run after it is Confirmed',
+        'Learners do not wait for a trainer (user rule, 2026-12-18); a class with learners and no trainer is in the daily trainer reminder to staff, Monday to Friday 9:30 AM',
       ] } },
     { id: 'c-learner', kind: 'step', who: 'Learner', title: 'Send the Class Confirmation', lines: [
       'One email per class, 7 days in advance: To the template\'s To address, Cc the template\'s Cc list, every learner in Bcc',
@@ -335,6 +334,10 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'It tells learners their TIA TMS sign-in details follow in the Welcome to TIA TMS email, 3 days before the class starts',
       'Cc the Operations team (Company Setting → Teams)',
     ] },
+    { id: 'c-has-trainer', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (a trainer too)', lines: [], no: {
+      title: 'No trainer email yet', lines: [
+        'The Trainer Assignment Subflow invites trainers; the trainer emails go once one accepts',
+      ] } },
     { id: 'c-tpg', kind: 'decision', who: 'TMS', title: 'Trainer on TPGateway?', lines: [], no: {
       title: 'Push the TMS-assigned trainer to TPGateway', lines: [
         'A trainer missing from the TP Profile is submitted as New',
@@ -346,10 +349,11 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     ] },
     { id: 'c-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
   ] },
-  { id: 'welcome', title: '3 days before the class', hint: 'Daily job, 10 AM', nodes: [
-    { id: 'w-confirmed', kind: 'decision', who: 'TMS', title: 'Class still Confirmed?', lines: [], no: {
-      escalate: true, title: 'No email: the class is not Confirmed', lines: [
-        'Learners but no trainer: in the daily trainer reminder to staff',
+  { id: 'welcome', title: '3 days before the class', hint: 'Daily jobs, 7 AM and 10 AM; latest 9 AM on the class day', nodes: [
+    { id: 'w-confirmed', kind: 'decision', who: 'TMS', title: 'Class has a learner and is not Cancelled?', lines: [], no: {
+      escalate: true, title: 'No email: the class is Cancelled or has no learner', lines: [
+        'Learners do not wait for a trainer: they get the welcome with or without one (user rule, 2026-12-18)',
+        'Never after 9 AM on the first class day: the class is under way',
       ] } },
     { id: 'w-online', kind: 'decision', who: 'TMS', title: 'Virtual or Hybrid class?', lines: [], routes: [
       { label: 'Yes', node: { id: 'w-virtual', kind: 'step', who: 'Learner', title: 'Virtual or Hybrid: the Google Meet link', lines: [
@@ -366,6 +370,10 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       'Encourages learners to install the TIA TMS app (App Store and Google Play)',
       'Cc the Operations team (Company Setting → Teams)',
     ] },
+    { id: 'w-has-trainer', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (a trainer too)', lines: [], no: {
+      title: 'Trainer Welcome when a trainer joins', lines: [
+        'Late trainer catch-up: the moment a trainer is set up on the class, the trainer gets the Trainer Welcome and the learners get the Welcome again ("Updated: ..."), up to 9 AM on the class day',
+      ] } },
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
       'One email per assigned trainer, with the class routine drawn as a step-by-step flow:',
       'Every session: take your own SWDA e-attendance as Trainer, check in as Trainer on the TMS, learners check in and sign on their phones, check every learner has both attendances',
@@ -377,12 +385,12 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     { id: 'w-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },
   ] },
   // Late learners (user request, 2026-12-18): the same daily jobs pick them up; funded_class_email_log + bccBatches.
-  { id: 'late', title: 'Every day until the class', hint: 'Same daily jobs, 10 AM', nodes: [
+  { id: 'late', title: 'Every day until the class', hint: 'Daily jobs; a late trainer at once', nodes: [
     { id: 'l-late', kind: 'step', who: 'TMS', title: 'Late learners caught up', lines: [
       'Each learner gets each email once per class; each trainer gets their own trainer emails once',
       'A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email, Bcc\'d only to the learners who have not had it',
-      'Class Confirmation: up to the day before the class; Welcome to TIA TMS: up to the class day',
-      'A trainer assigned later gets the Trainer Class Confirmation and the Trainer Welcome the same way',
+      'Class Confirmation: up to the day before the class (10 AM); Welcome to TIA TMS: up to 9 AM on the class day (the 7 AM run catches a class confirmed after the day before\'s 10 AM run)',
+      'A trainer who joins within 3 days of the class gets the Trainer Welcome at once, and the learners the Welcome again, until 9 AM on the class day (lateTrainerCatchUpEmails, from the trainer set-up)',
     ] },
   ] },
   // The class itself, and everything after it, is the Delivery and Assessment Agentic Flow (user request, 2026-12-17).

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classEmailFromOffset, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
+  FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classEmailFromOffset, classGetsEmailSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
+  lateCatchUpTaskId, lateTrainerCatchUpDue, learnerEmailClassSql, welcomeStillUseful,
   isFundedCourseCode, isPlaceholderName, isStaffAddress, isTrainerEmailKind, nameFromEmail, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from '../lib/email/fundedClassEmailRule';
 
@@ -119,10 +120,16 @@ test('the trainer Class Confirmation: 7 days ahead, before the class day, its ow
   assert.equal(isTrainerEmailKind('trainer_confirmation'), true);
   assert.equal(isTrainerEmailKind('trainer_welcome'), true);
   assert.equal(isTrainerEmailKind('confirmation'), false);
-  assert.equal(classEmailFromOffset('trainer_confirmation'), 1);
-  assert.equal(classEmailFromOffset('confirmation'), 1);
-  assert.equal(classEmailFromOffset('welcome'), 0);
-  assert.equal(classEmailFromOffset('trainer_welcome'), 0);
+  // 08:00 and 10:00 SGT on 18 Dec 2026 (UTC+8).
+  const early = new Date('2026-12-18T00:00:00Z');
+  const tenAm = new Date('2026-12-18T02:00:00Z');
+  assert.equal(classEmailFromOffset('trainer_confirmation', early), 1);
+  assert.equal(classEmailFromOffset('confirmation', early), 1);
+  assert.equal(classEmailFromOffset('welcome', early), 0);
+  assert.equal(classEmailFromOffset('trainer_welcome', early), 0);
+  // The 10 AM job no longer emails a class that started today: the welcome's latest is 9 AM.
+  assert.equal(classEmailFromOffset('welcome', tenAm), 1);
+  assert.equal(classEmailFromOffset('trainer_welcome', tenAm), 1);
   assert.equal(fundedClassEmailJob('toString'), null);
 });
 
@@ -160,4 +167,36 @@ test('trainer emails print the trainer\'s own sign-in email; trainer set-up neve
   const setup = readFileSync('lib/trainers/classTrainerSetup.ts', 'utf8');
   assert.doesNotMatch(setup, /INSERT\s+INTO\s+enrollment/i, 'a trainer joins the class on course_run_trainer, never as an enrolled learner');
   assert.match(setup, /INSERT INTO user_role_map \(user_id, role\) VALUES \(\$1, 'Trainer'\)/);
+});
+
+test('learner emails do not wait for a trainer; trainer emails need a Confirmed class (2026-12-18)', () => {
+  const sql = learnerEmailClassSql('cr');
+  assert.match(sql, /cr\.class_status IS DISTINCT FROM 'Cancelled'/);
+  assert.match(sql, /public\.course_run_has_learners\(cr\.id, cr\.course_run_id\)/);
+  assert.doesNotMatch(sql, /course_run_trainer|assigned_trainer/);
+  assert.equal(classGetsEmailSql('welcome'), learnerEmailClassSql('cr'));
+  assert.equal(classGetsEmailSql('confirmation'), learnerEmailClassSql('cr'));
+  assert.equal(classGetsEmailSql('trainer_welcome'), confirmedForClassEmailSql('cr'));
+  assert.equal(classGetsEmailSql('trainer_confirmation'), confirmedForClassEmailSql('cr'));
+  assert.throws(() => learnerEmailClassSql('cr; DROP'));
+});
+
+test('the Welcome to TIA TMS goes at the latest at 9 AM SGT on the first class day', () => {
+  assert.equal(welcomeStillUseful('2026-12-19', new Date('2026-12-18T14:00:00Z')), true);  // 18 Dec 10 PM SGT
+  assert.equal(welcomeStillUseful('2026-12-19', new Date('2026-12-19T00:59:00Z')), true);  // 19 Dec 08:59 SGT
+  assert.equal(welcomeStillUseful('2026-12-19', new Date('2026-12-19T01:00:00Z')), false); // 19 Dec 09:00 SGT
+  assert.equal(welcomeStillUseful('2026-12-18', new Date('2026-12-19T00:00:00Z')), false);
+  assert.equal(welcomeStillUseful('', new Date()), false);
+});
+
+test('a trainer who joins inside the welcome window triggers the late catch-up, until 9 AM on day one', () => {
+  const now = new Date('2026-12-18T07:00:00Z'); // 18 Dec 3 PM SGT
+  assert.equal(lateTrainerCatchUpDue('2026-12-19', 3, now), 'due');
+  assert.equal(lateTrainerCatchUpDue('2026-12-21', 3, now), 'due');
+  assert.equal(lateTrainerCatchUpDue('2026-12-22', 3, now), 'not_late');
+  assert.equal(lateTrainerCatchUpDue('2026-12-18', 3, now), 'too_late');
+  assert.equal(lateTrainerCatchUpDue('2026-12-19', 3, new Date('2026-12-19T00:30:00Z')), 'due');      // 08:30 SGT on the day
+  assert.equal(lateTrainerCatchUpDue('2026-12-19', 3, new Date('2026-12-19T01:30:00Z')), 'too_late'); // 09:30 SGT on the day
+  assert.equal(lateTrainerCatchUpDue('nope', 3, now), 'too_late');
+  assert.equal(lateCatchUpTaskId('auto_send_funded_class_welcome'), 'auto_send_funded_class_welcome_late');
 });

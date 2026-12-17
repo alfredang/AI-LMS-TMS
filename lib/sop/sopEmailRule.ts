@@ -119,9 +119,9 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc. It says the TIA TMS sign-in details follow in the Welcome to TIA TMS email. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
     { name: 'Trainer Class Confirmation', kind: 'email', when: '7 days before the class, daily at 10 AM',
       to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_confirmation_email_cc' }, note: 'The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
-    { name: 'Welcome to TMS (learners)', kind: 'email', when: '3 days before the class, daily at 10 AM',
+    { name: 'Welcome to TMS (learners)', kind: 'email', when: '3 days before the class, daily at 7 AM and 10 AM, at the latest 9 AM on the class day; with or without a trainer',
       ...classEmail('courseware_attendance'), note: 'One email per class, every learner in Bcc. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
-    { name: 'Trainer Welcome to TMS', kind: 'email', when: '3 days before the class, daily at 10 AM',
+    { name: 'Trainer Welcome to TMS', kind: 'email', when: '3 days before the class, daily at 7 AM and 10 AM, at the latest 9 AM on the class day; a trainer who joins later gets it at once',
       to: { text: 'Each trainer assigned on the TMS' }, cc: { column: 'trainer_welcome_email_cc' }, note: 'The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
   ],
   'support-ticketing': [
@@ -164,6 +164,11 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { column: 'trainer_exhausted_alert_recipients' },
       note: 'The Training team is always added To, and the Operations team Cc (Company Setting → Teams)', configure: CLASS_TEMPLATES },
     TRAINER_REMINDER,
+    { name: 'Late trainer catch-up (Welcome to TIA TMS)', kind: 'email',
+      when: 'A trainer joins a class that starts within 3 days (the welcome job\'s Days before class): at once, up to 9 AM on the first class day',
+      ...classEmail('courseware_attendance'),
+      note: 'The new trainer gets the Trainer Welcome to TIA TMS (To the trainer, Cc trainer_welcome_email_cc); the learners get the Welcome to TIA TMS again with "Updated: " before the subject, once per class, in Bcc. The Operations team is always added to the Cc.',
+      configure: CLASS_TEMPLATES },
   ],
   // The subflow's own emails, from the Trainer Assignment Agentic Flow list (user rule, 2026-12-17).
   get 'trainer-assignment-subflow'() {

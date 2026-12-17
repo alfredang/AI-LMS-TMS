@@ -103,8 +103,17 @@ const TAIL: TaNode[] = [
     'The trainer\'s TMS account on the class: My Classes and the Trainer Calendar',
     'The trainer\'s email is added to every class day on Google Calendar with no Google notice, and they co-host the class\'s Google Meet',
   ] },
+  { id: 'late', kind: 'decision', system: 'TMS', title: 'Joined within 3 days of the class?', down: 'Yes', side: { label: 'No', title: 'The daily 10 AM jobs send the emails', lines: [
+    '7 days before: Trainer Class Confirmation; 3 days before: Trainer Welcome to TIA TMS',
+    'Learners get the Welcome to TIA TMS 3 days before, trainer or not',
+  ] } },
+  { id: 'catchup', kind: 'email', system: 'Email', title: 'Late catch-up: Welcome to TIA TMS at once', lines: [
+    'Up to 9 AM on the first class day; after that the class is under way and nothing is sent',
+    'Trainer Welcome to TIA TMS to the new trainer, Cc the template\'s CC',
+    'Welcome to TIA TMS again to every learner ("Updated: ..."), once per class, learners in Bcc',
+  ] },
   { id: 'done', kind: 'end', system: 'TMS', title: 'Trainer confirmed', lines: [
-    '7 days before: Trainer Class Confirmation email; 3 days before: Trainer Welcome to TIA TMS',
+    'The class, its trainer and its learners are ready for the first session',
   ] },
 ];
 
@@ -304,6 +313,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <li>3. Declined: the next trainer at once</li>
                     <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
+                    <li>6. Joined within 3 days of the class: Welcome to TIA TMS to the trainer and again to the learners at once, until 9 AM on day one</li>
                   </ol>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {ESCALATIONS.map((e) => (
@@ -315,12 +325,8 @@ const TrainerAssignmentFlowChart: React.FC<{
               );
             })()}
 
-            {TAIL.map((node) => (
-              <React.Fragment key={node.id}>
-                <Connector lit={stateOf(node.id) !== 'idle'} label={node.id === 'confirm' ? 'Accepted' : undefined} />
-                <div className="mx-auto max-w-md"><NodeBox node={node} state={stateOf(node.id)} onClick={() => jump(node.id)} /></div>
-              </React.Fragment>
-            ))}
+            <div className={grid}><Connector lit={stateOf(TAIL[0].id) !== 'idle'} label="Accepted" /></div>
+            {TAIL.map((node, i) => row(node, i, TAIL))}
           </>
         ) : variant === 'ranking' ? (
           <>

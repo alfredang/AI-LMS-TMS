@@ -308,8 +308,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_funded_class_welcome',
             name: 'Funded Class Welcome to TIA TMS Email (TGS, 3 days ahead)',
-            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days, sends the Welcome to TIA TMS email (sign in, self-register, e-attendance, assessment, mobile apps) once per class: To the template\'s To address, Cc the template\'s CC list, every learner in Bcc. While on, the start-day courseware email skips funded classes (their learner materials are still shared). Template: Courseware and Attendance. Off by default; enable per tenant.',
-            cron_expression: '0 10 * * *',
+            description: 'Daily at 7 AM and 10 AM SGT: for every funded (TGS) class with a learner that is not Cancelled (a trainer is not needed), starting in the next 3 days and at the latest by 9 AM on the class day (the 7 AM run catches a class confirmed the day before), sends the Welcome to TIA TMS email (sign in, self-register, e-attendance, assessment, mobile apps) once per class: To the template\'s To address, Cc the template\'s CC list, every learner in Bcc. While on, the start-day courseware email skips funded classes (their learner materials are still shared). Template: Courseware and Attendance. Off by default; enable per tenant.',
+            cron_expression: '0 7,10 * * *', // 7 AM catches a class confirmed after yesterday's run; latest send 9 AM on the class day
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'courseware_attendance',
             days_in_advance: 3,
@@ -328,8 +328,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_funded_class_trainer_welcome',
             name: 'Trainer Welcome to TIA TMS Email (TGS, 3 days ahead)',
-            description: 'Daily at 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer added later gets it on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
-            cron_expression: '0 10 * * *',
+            description: 'Daily at 7 AM and 10 AM SGT: for every CONFIRMED funded (TGS) class starting in the next 3 days (adjust Days before class), at the latest by 9 AM on the class day, sends each of the class\'s trainers the Welcome to TIA TMS - <course> email: the class details and what to do on the TMS (attendance QR, roster, assessment and signing, Assessment Summary Records, Course Feedback). One message per trainer, To the trainer, Cc the template\'s CC list; a trainer added later gets it on the next run. Template: Trainer Welcome Email. Off by default; enable per tenant.',
+            cron_expression: '0 7,10 * * *', // 7 AM catches a class confirmed after yesterday's run; latest send 9 AM on the class day
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'trainer_welcome',
             days_in_advance: 3,

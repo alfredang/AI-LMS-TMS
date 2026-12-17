@@ -31,8 +31,8 @@ import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { loadStaffTeams } from '../staffTeams/staffTeams';
 import {
   FUNDED_CLASS_EMAIL_JOBS, type FundedClassEmailJob, type FundedClassEmailKind,
-  bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql,
-  fundedCourseSql, isEmailAddress, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
+  bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, classGetsEmailSql,
+  fundedCourseSql, isEmailAddress, lateCatchUpTaskId, lateTrainerCatchUpDue, welcomeStillUseful, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from './fundedClassEmailRule';
 
 export interface FundedClassEmailClass {
@@ -109,13 +109,14 @@ export async function fundedClassEmailTakeover(replacedTaskId: string): Promise<
 }
 
 /** Learner emails this class has already been sent this email at (this job, or the per-learner job before it). */
-async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: string): Promise<Set<string>> {
+async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: string, logTaskId = job.taskId): Promise<Set<string>> {
   const rows = (await pool.query(
     `SELECT LOWER(learner_email) AS e FROM funded_class_email_log
       WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' AND learner_email IS NOT NULL`,
-    [job.taskId, runUuid],
+    [logTaskId, runUuid],
   )).rows;
-  if (isTrainerEmailKind(job.kind)) return new Set(rows.map((r: { e: string }) => r.e));
+  // A late catch-up resend is counted on its own log id only: the first welcome does not stop it.
+  if (isTrainerEmailKind(job.kind) || logTaskId !== job.taskId) return new Set(rows.map((r: { e: string }) => r.e));
   const legacy = job.kind === 'confirmation'
     ? `SELECT LOWER(learner_email) AS e FROM auto_send_confirmation_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`
     : `SELECT LOWER(learner_email) AS e FROM auto_send_courseware_attendance_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`;
@@ -142,9 +143,18 @@ async function firstSession(runUuid: string) {
 
 export async function runFundedClassEmails(
   kind: FundedClassEmailKind,
-  opts: { dryRun?: boolean; courseRunId?: string; previewTo?: string } = {},
+  opts: {
+    dryRun?: boolean; courseRunId?: string; previewTo?: string;
+    /**
+     * Late trainer catch-up (lateTrainerCatchUpEmails): the learner welcome goes again, once per
+     * class, logged under `<taskId>_late`, with "Updated: " before the subject.
+     */
+    catchUp?: boolean;
+  } = {},
 ): Promise<FundedClassEmailSummary> {
   const job = FUNDED_CLASS_EMAIL_JOBS[kind];
+  const catchUp = !!opts.catchUp && !isTrainerEmailKind(kind) && !!opts.courseRunId;
+  const logTaskId = catchUp ? lateCatchUpTaskId(job.taskId) : job.taskId;
   await ensureFundedClassEmailLog();
   await ensureClassMembershipTables();
   await ensureEnrolmentDetailRequestTable();
@@ -224,12 +234,13 @@ export async function runFundedClassEmails(
           cls.calendar = { status: imp.status, reason: imp.reason, enrolled: imp.enrolled, linked: imp.linked };
         }
       }
-      cls.confirmed = (await pool.query(`SELECT ${confirmedForClassEmailSql('cr')} AS ok FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0]?.ok === true;
+      // Learner emails need a learner only; trainer emails need a Confirmed class (fundedClassEmailRule.ts).
+      cls.confirmed = (await pool.query(`SELECT ${classGetsEmailSql(kind, 'cr')} AS ok FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0]?.ok === true;
       if (!cls.confirmed && !preview) { summary.classes.push(cls); continue; }
 
       const learners = (await pool.query(classLearnerEmailsSql(), [run.id, run.course_run_id])).rows.map(r => r.email as string);
       cls.learners = learners.length;
-      const sent = preview ? new Set<string>() : await alreadySent(job, run.id, run.course_run_id);
+      const sent = preview ? new Set<string>() : await alreadySent(job, run.id, run.course_run_id, logTaskId);
       const trainers = forTrainers
         ? (await pool.query(classTrainerEmailsSql(), [run.id])).rows as Array<{ email: string; name: string | null }>
         : [];
@@ -287,7 +298,7 @@ export async function runFundedClassEmails(
             classType: run.class_type, meetLink: run.virtual_meeting_link, learnerArrival: true, venueIsTenant,
             attendanceId: run.course_run_id, attendanceVerified: true, siteUrl: tp.siteUrl, ...company,
           });
-      cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : rendered.subject;
+      cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : catchUp ? `Updated: ${rendered.subject}` : rendered.subject;
 
       if (preview) {
         if (sending && gmail) {
@@ -310,13 +321,13 @@ export async function runFundedClassEmails(
           const msg = trainer ? renderFor(trainer.name, trainer.email) : rendered;
           const res = await gmail!.users.messages.send({ userId: 'me', requestBody: { raw: toGmailRaw(buildClassEmail(trainer
             ? { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to: [trainer.email], cc: cc.filter(c => c !== trainer.email), subject: msg.subject, html: msg.html }
-            : { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to, cc, bcc, subject: msg.subject, html: msg.html },
+            : { fromName: tpRow.contact_person_name, fromEmail: tpRow.email_user, to, cc, bcc, subject: cls.subject || msg.subject, html: msg.html },
           )) } });
           for (const e of bcc) {
             await pool.query(
               `INSERT INTO funded_class_email_log (run_id, task_id, course_run_uuid, course_run_id, learner_email, status, message_id)
                VALUES ($1, $2, $3, $4, $5, 'sent', $6)`,
-              [runId, job.taskId, run.id, run.course_run_id, e, res.data.id || null],
+              [runId, logTaskId, run.id, run.course_run_id, e, res.data.id || null],
             );
           }
           cls.sent += bcc.length;
@@ -326,7 +337,7 @@ export async function runFundedClassEmails(
           await pool.query(
             `INSERT INTO funded_class_email_log (run_id, task_id, course_run_uuid, course_run_id, status, error_message)
              VALUES ($1, $2, $3, $4, 'error', $5)`,
-            [runId, job.taskId, run.id, run.course_run_id, msg],
+            [runId, logTaskId, run.id, run.course_run_id, msg],
           );
           cls.error = msg;
           summary.errors++;
@@ -349,8 +360,57 @@ export async function runFundedClassEmails(
       + (forTrainers ? `, TPG-only trainer (not emailed): ${summary.classes.filter(c => c.tpgOnlyTrainer).map(c => c.courseRunId).join(' ') || 'none'}` : '');
     await pool.query(
       `INSERT INTO funded_class_email_log (run_id, task_id, status, error_message) VALUES ($1, $2, 'summary', $3)`,
-      [runId, job.taskId, line],
+      [runId, logTaskId, line],
     ).catch(() => {});
   }
   return summary;
+}
+
+export interface LateTrainerCatchUpResult {
+  courseRunId: string;
+  status: 'sent' | 'dry_run' | 'not_late' | 'too_late' | 'not_confirmed' | 'not_funded' | 'not_found' | 'error';
+  reason?: string;
+  trainerWelcome?: FundedClassEmailClass;
+  learnerWelcome?: FundedClassEmailClass;
+}
+
+/**
+ * Late trainer catch-up (user rule, 2026-12-18): a trainer who joins a funded class after its
+ * Welcome to TIA TMS window has opened (3 days ahead, the welcome job's Days before class) gets
+ * the Trainer Welcome at once, and the class's learners get the Welcome to TIA TMS again
+ * ("Updated: ..."), once per class, as long as it is before 9 AM SGT on the first class day
+ * (WELCOME_LATEST_SGT_HOUR). The class is confirmed by the database trigger when the trainer
+ * arrives, and setUpClassTrainers (which calls this) has already put the trainer on the class,
+ * its Google Calendar events and its Meet as co-host. Rule: lateTrainerCatchUpDue.
+ */
+export async function lateTrainerCatchUpEmails(runUuid: string, opts: { dryRun?: boolean; now?: Date } = {}): Promise<LateTrainerCatchUpResult> {
+  const run = (await pool.query(
+    `SELECT cr.id, cr.course_run_id, TO_CHAR(cr.start_date, 'YYYY-MM-DD') AS start_ymd,
+            ${fundedCourseSql('c')} AS funded, ${classGetsEmailSql('trainer_welcome', 'cr')} AS confirmed
+       FROM course_run cr JOIN course c ON c.id = cr.course_id
+      WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
+    [runUuid],
+  )).rows[0];
+  if (!run) return { courseRunId: runUuid, status: 'not_found' };
+  const out: LateTrainerCatchUpResult = { courseRunId: run.course_run_id, status: 'sent' };
+  if (!run.funded) return { ...out, status: 'not_funded' };
+  if (!run.confirmed) return { ...out, status: 'not_confirmed' };
+  const cfg = (await pool.query(`SELECT days_in_advance FROM scheduler_config WHERE id = $1`, [FUNDED_CLASS_EMAIL_JOBS.welcome.taskId]).catch(() => ({ rows: [] }))).rows[0];
+  const daysAhead = Number.isInteger(cfg?.days_in_advance) && cfg.days_in_advance > 0 ? cfg.days_in_advance : FUNDED_CLASS_EMAIL_JOBS.welcome.daysAhead;
+  const due = lateTrainerCatchUpDue(run.start_ymd, daysAhead, opts.now);
+  if (due !== 'due') return { ...out, status: due, reason: due === 'too_late' ? 'after 9 AM SGT on the first class day' : `class starts more than ${daysAhead} day(s) ahead: the daily jobs send it` };
+  const dryRun = !!opts.dryRun;
+  const t = await runFundedClassEmails('trainer_welcome', { dryRun, courseRunId: run.id });
+  out.trainerWelcome = t.classes[0];
+  // Learners who already had the welcome get it again ("Updated: ..."); a class whose welcome has not
+  // gone yet gets the normal one now (the 10 AM job then finds nothing new).
+  const firstSent = (await pool.query(
+    `SELECT 1 FROM funded_class_email_log WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' LIMIT 1`,
+    [FUNDED_CLASS_EMAIL_JOBS.welcome.taskId, run.id],
+  )).rowCount;
+  const l = await runFundedClassEmails('welcome', { dryRun, courseRunId: run.id, catchUp: !!firstSent });
+  out.learnerWelcome = l.classes[0];
+  if (dryRun) out.status = 'dry_run';
+  if (t.errors || l.errors) { out.status = 'error'; out.reason = [out.trainerWelcome?.error, out.learnerWelcome?.error].filter(Boolean).join(' | '); }
+  return out;
 }
