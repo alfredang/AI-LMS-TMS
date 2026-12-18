@@ -43,7 +43,7 @@ export const TRAINER_RANKING_WORKFLOW = { id: 'trainer-ranking-subflow', title: 
 /** The two ways in. Both run only while Scheduler → Auto Send Trainer Invitations is on. */
 const TRIGGERS: Array<TaNode & { badge: string }> = [
   { id: 'event', kind: 'trigger', system: 'TMS', badge: 'Event trigger', title: 'A learner joins a class with no confirmed trainer', lines: [
-    'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer',
+    'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer; the first invitation goes to the course\'s default trainer',
     'A learner is added to an existing class on the Admin Calendar that has no confirmed trainer: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
     'Invited at once, while Auto Send Trainer Invitations is switched on: no waiting for Monday',
     'No confirmed trainer means no trainer on the TMS and none on TPGateway (the database\'s course_run_has_trainer, as on the Admin Calendar)',
@@ -61,9 +61,14 @@ const SUBFLOW: TaNode[] = [
     'No learner yet: no learners, no trainer',
     'Cancelled, ended, invitations paused, or a trainer already assigned',
     'An invitation is still out: one trainer at a time',
+    'A default trainer the old trigger put on a class without asking (before 17 Dec 2026) is taken off and invited instead (Release Default Trainers), so the class is ready to invite',
   ] } },
   { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', opens: TRAINER_RANKING_WORKFLOW, lines: [
-    'The course\'s approved trainers in ranked order (Trainer Ranking Subflow): the default trainer first, then up to 3 starred trainers, then the highest average score and the most classes conducted',
+    'Invited in this order (Trainer Ranking Subflow), one at a time:',
+    '1. The course\'s default trainer: always the first invitation for a new class, even when left off the approved list',
+    '2. The starred trainers (up to 3, ★ in the Approved Trainers table)',
+    '3. The other approved trainers, ranked: highest average Course Feedback score, then most classes conducted',
+    'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
     'Skips a trainer already invited for this class, who declined, or who teaches another class at the same time',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
@@ -90,6 +95,7 @@ const SUBFLOW: TaNode[] = [
     'Either way the next approved trainer is invited at once, not waiting for Monday, while Auto Send Trainer Invitations is switched on (the same checks as Ready to invite?)',
   ] } },
   { id: 'assign', kind: 'process', system: 'TMS', title: 'Trainer assigned to the class', lines: [
+    'Only a trainer who accepted is put on the class, the default trainer included',
     'Template: Trainer Accept Email to the trainer',
     'The trainer is on the class on the TMS and on the Admin Calendar',
     'Pushed to TPGateway as the class\'s trainer (added to the TP Profile when missing)',
@@ -140,7 +146,8 @@ const RANKING: TaNode[] = [
   ] },
   { id: 'default', kind: 'decision', system: 'Staff', title: 'The course\'s default trainer?', down: 'Then', side: { label: 'Yes', title: 'The default trainer goes first', lines: [
     'One default trainer per course: the star of the stars, always rank 1',
-    'Invited like every trainer: they accept or decline, nobody is assigned without asking',
+    'Invited like every trainer: the default trainer too must accept, nobody is assigned without accepting',
+    'Leads even when left off the approved list',
     'No answer within a week: the invitation expires and the next trainer is invited',
   ] } },
   { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers come next', lines: [

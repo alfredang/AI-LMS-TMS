@@ -72,6 +72,18 @@ export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T
     .map((t, i) => ({ ...t, rank: i + 1 }));
 }
 
+/**
+ * The names to rank: the course's approved list, with its default trainer added at the front when
+ * the list leaves them out (user rule, 2026-12-18: "always send the trainer invitation for a new
+ * class to the default trainer first, then starred trainers and ranked trainers"). The default
+ * trainer is invited and must accept like every trainer; nothing puts them on a class unasked.
+ */
+export function namesWithDefaultTrainer(approved: string[], defaultName: string | null | undefined): string[] {
+  const key = trainerKey(defaultName);
+  if (!key || approved.some((n) => trainerKey(n) === key)) return approved;
+  return [String(defaultName).trim(), ...approved];
+}
+
 /** The 1–5 answers of one Course Feedback response, for the rating questions of its form. */
 export function responseRatings(answers: Record<string, unknown> | null | undefined, ratingFieldIds: string[]): number[] {
   return ratingFieldIds

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { averageScore, canStarAnother, capStarred, MAX_STARRED_TRAINERS, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
+import { averageScore, canStarAnother, capStarred, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
 
 // User rule, 2026-12-17: the approved trainers of a course show how many times each conducted the
 // course and their average score, ranked by score (highest first), starred trainers at the top;
@@ -76,4 +76,26 @@ test('the subflow invites in the ranked order, the first trainer not yet invited
   assert.match(sender, /status <> 'reset'/);
   assert.match(sender, /invitedSet\.has\(normalized\)/);
   assert.doesNotMatch(sender, /startIndex = idx \+ 1/);
+});
+
+test('a new class is offered to the default trainer first, then starred, then ranked (user rule, 2026-12-18)', () => {
+  // The default trainer leads even when the approved list leaves them out, and is listed once.
+  assert.deepEqual(namesWithDefaultTrainer(['Tan Ah Kow', 'Lim Bee'], 'Dr. Alfred Ang'), ['Dr. Alfred Ang', 'Tan Ah Kow', 'Lim Bee']);
+  assert.deepEqual(namesWithDefaultTrainer(['Tan Ah Kow', 'dr.  alfred ang'], 'Dr. Alfred Ang'), ['Tan Ah Kow', 'dr.  alfred ang']);
+  assert.deepEqual(namesWithDefaultTrainer(['Tan Ah Kow'], null), ['Tan Ah Kow']);
+  assert.deepEqual(namesWithDefaultTrainer([], 'Dr. Alfred Ang'), ['Dr. Alfred Ang']);
+  const ranked = rankApprovedTrainers([
+    { name: 'Best Score', starred: false, classesConducted: 30, averageScore: 4.9, responses: 90, listIndex: 0 },
+    { name: 'Starred', starred: true, classesConducted: 1, averageScore: 3.1, responses: 3, listIndex: 1 },
+    { name: 'Default', isDefault: true, starred: false, classesConducted: 0, averageScore: null, responses: 0, listIndex: 2 },
+  ]).map((t) => t.name);
+  assert.deepEqual(ranked, ['Default', 'Starred', 'Best Score']);
+  const stats = fs.readFileSync('lib/trainers/approvedTrainerStats.ts', 'utf8');
+  assert.match(stats, /namesWithDefaultTrainer\(splitTrainerList\(course\.trainers_list\), defaultName\)/);
+  // The chart draws the same order and says the default trainer must accept.
+  const chart = fs.readFileSync('components/training-provider/TrainerAssignmentFlowChart.tsx', 'utf8');
+  assert.match(chart, /1\. The course\\?'s default trainer/);
+  assert.match(chart, /2\. The starred trainers/);
+  assert.match(chart, /3\. The other approved trainers/);
+  assert.match(chart, /default trainer too must accept/i);
 });

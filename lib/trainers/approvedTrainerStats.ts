@@ -3,7 +3,7 @@ import { trainingHoursClassSql } from '../trainer/trainingHoursRule';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
 import { splitTrainerList } from '../trainerInvitations';
 import {
-  averageScore, canStarAnother, MAX_STARRED_TRAINERS, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
+  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
 } from './approvedTrainerRankRule';
 
 /**
@@ -17,10 +17,12 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
     `SELECT trainers_list, favorite_trainers FROM course WHERE id::text = $1`, [courseId])).rows[0];
   if (!course) return [];
   // The default trainer's name, when the course has one (the column is optional per tenant).
-  const defaultKey = trainerKey((await pool.query(
+  const defaultName: string | undefined = (await pool.query(
     `SELECT u.full_name FROM course c JOIN app_user u ON u.id = c.default_trainer_id WHERE c.id::text = $1`, [courseId])
-    .catch(() => ({ rows: [] as any[] }))).rows[0]?.full_name);
-  const names = splitTrainerList(course.trainers_list);
+    .catch(() => ({ rows: [] as any[] }))).rows[0]?.full_name;
+  const defaultKey = trainerKey(defaultName);
+  // The default trainer always leads, even when the approved list leaves them out.
+  const names = namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName);
   if (!names.length) return [];
   const stars = starredSet(course.favorite_trainers);
 
