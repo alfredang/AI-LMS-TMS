@@ -17,8 +17,7 @@ build/
 
 # Local settings (sensitive config, not uploaded to GitHub)
 config/local-settings.json
-config/google-automations.private.json
-config/google-automations-review.private.json
+# Keep retired Google Apps Script credentials and audit artifacts private.
 config/google-automations*.private.json
 config/mms-calendar*.private.json
 service-account.json

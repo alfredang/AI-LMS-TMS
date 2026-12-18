@@ -4,7 +4,7 @@ ALTER TABLE public.training_provider
   ADD COLUMN IF NOT EXISTS auto_import_da_from_email boolean DEFAULT false NOT NULL;
 
 COMMENT ON COLUMN public.training_provider.auto_import_da_from_email IS
-  'Master toggle for importing Direct Application confirmation emails from MySkillsFuture via Google Apps Script. Defaults to false for safe rollout.';
+  'Enables the MySkillsFuture Direct Application email-ingest endpoint. Defaults to false.';
 
 COMMENT ON COLUMN public.da_application.auto_enrol_status IS
   'Auto-enrol pipeline status: pending | pending_identity | enroled | grant_found | invoiced | failed';

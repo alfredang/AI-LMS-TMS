@@ -5,8 +5,6 @@ node_modules
 .next
 *.log
 README.md
-config/google-automations.private.json
-config/google-automations-review.private.json
 config/google-automations*.private.json
 config/mms-calendar*.private.json
 .codex-tmp/google-automation-browser/

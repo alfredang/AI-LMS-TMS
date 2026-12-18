@@ -256,7 +256,6 @@ const DeveloperSidebar: React.FC<DeveloperSidebarProps> = ({ onNavigate, collaps
                         </div>
                     )}
 
-                    {renderTopNav(DeveloperPage.GoogleAutomations, 'Google Automations', IconName.Settings)}
 
                     {/* Skills Frameworks — external links */}
                     <button

@@ -1,9 +1,5 @@
 # AI-LMS-TMS
 
-Google Apps Script is an existing external automation tool. See the
-[Google Automations registry and source-editor guide](docs/google-automations.md)
-before developing overlapping Calendar, intake or communication processes.
-
 <p align="center">
   <strong>A comprehensive Learning Management System (LMS) and Training Management System (TMS) with AI capabilities, designed for Singapore's SkillsFuture training ecosystem.</strong>
 </p>
@@ -220,7 +216,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   8. Record in company contact's billing history
 
 ### Developer Features
-- **Sidebar order** — Course Management, Course Image Generator, Course Funding Validity, Expired Course List, Course Change Control, Courseware Tools, **Google Automations**, Skills Frameworks (`components/developer/DeveloperSidebar.tsx`)
+- **Sidebar order** — Course Management, Course Image Generator, Course Funding Validity, Expired Course List, Course Change Control, Courseware Tools, Skills Frameworks (`components/developer/DeveloperSidebar.tsx`)
 - Course content creation and editing
 - **Course Image Generator** — AI course banner generation (shared with Admin, backed by Cloudflare R2)
 - **Course Funding Validity** — WSQ/CASL/IBF course validity dates with funding-type totals (WSQ, CASL and IBF each tiled separately), cumulative expiry-window dashboards (3 months / 2 months / 1 month / 1 week), renewal tracking and whitelist management (shared with Admin). Per course the list shows the Earliest Renewal Date (computed: 3 months before the validity end date, red once reachable) plus stored Actual Renew Date and Renewal Application No, editable inline via the row's Edit button. Excel round-trip: full-list export, a pre-filled upload template, and bulk update by uploading the edited file (matched by course ref code; blank cells leave values unchanged) — the renewal date and application number round-trip too. Two pending-renewal watchlists: Expiring Within 1 Month (the set the daily reminder email sends) and Expiring Within 3 Months (every course already inside its renewal window)

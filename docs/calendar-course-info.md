@@ -329,7 +329,7 @@ uses synthetic events only; it never connects to Google or an operational DB.
 
 Before implementation, the dated registry snapshot in
 `scratch/courseware-email-20261117/automation-review.json` was inspected alongside
-`docs/google-automations.md`, the native scheduler and TMS/MMS routing. The registry
+the native scheduler and TMS/MMS routing. The registry
 describes Add Orders to Calendar as an order-email/event/guest/sheet process, and
 Courseware Delivery Automation as a Calendar-guest/course-mapping mail process.
 The registry does not establish their current trigger coverage or country scope.

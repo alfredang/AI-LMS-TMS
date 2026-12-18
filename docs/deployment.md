@@ -8,6 +8,19 @@ nav_order: 5
 
 Deploy AI-LMS-TMS to production environments.
 
+## Google Apps Script retirement
+
+After deploying the release that removes Google Automations and retiring older
+TMS instances, back up the database and apply
+[`remove_google_automations.sql`](../database/migrations/remove_google_automations.sql)
+to existing TMS databases. The migration permanently deletes the TMS registry,
+stored source and revisions, drafts, trigger records, agent grants and encrypted
+connection. It also removes the source refresh task.
+
+Remove the dedicated `GOOGLE_AUTOMATIONS_*` settings and private configuration
+mounts from the TMS deployment. Retain any required historical backups securely.
+Google-hosted projects and triggers are administered in Google.
+
 ---
 
 ## Vercel Deployment (Recommended)
