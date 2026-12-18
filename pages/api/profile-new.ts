@@ -663,6 +663,11 @@ async function getTrainingProviderProfile(userId: string) {
     const r = await pool.query(`SELECT mailerlite_api_key, mailerlite_group_id FROM training_provider WHERE id = $1`, [profileData.provider_id]);
     if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
   } catch (e) { /* columns don't exist */ }
+  // Hostinger Reach (lead subscriber API on the storefront)
+  try {
+    const r = await pool.query(`SELECT reach_subscriber_url, reach_subscriber_api_key FROM training_provider WHERE id = $1`, [profileData.provider_id]);
+    if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
+  } catch (e) { /* columns don't exist */ }
   // AI Exam (Tertiary Exams practice-exam registration)
   try {
     const r = await pool.query(`SELECT exams_api_url, exams_api_token FROM training_provider WHERE id = $1`, [profileData.provider_id]);
@@ -826,6 +831,8 @@ async function getTrainingProviderProfile(userId: string) {
       tertiaryCoursesSgApiKey: refLinks.tertiary_courses_sg_api_key || '',
       mailerliteApiKey: refLinks.mailerlite_api_key || '',
       mailerliteGroupId: refLinks.mailerlite_group_id || '',
+      reachSubscriberUrl: refLinks.reach_subscriber_url || '',
+      reachSubscriberApiKey: refLinks.reach_subscriber_api_key || '',
       examsApiUrl: refLinks.exams_api_url || '',
       examsApiToken: refLinks.exams_api_token || '',
       whatsappChatUrl: refLinks.whatsapp_chat_url || '',

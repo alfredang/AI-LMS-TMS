@@ -300,6 +300,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
     const [isTertiaryCoursesSgIntegrationOpen, setIsTertiaryCoursesSgIntegrationOpen] = useState(false);
     const [isN8nIntegrationOpen, setIsN8nIntegrationOpen] = useState(false);
     const [isMailerliteIntegrationOpen, setIsMailerliteIntegrationOpen] = useState(false);
+    const [isReachIntegrationOpen, setIsReachIntegrationOpen] = useState(false);
     const [isAiExamIntegrationOpen, setIsAiExamIntegrationOpen] = useState(false);
     const [isR2IntegrationOpen, setIsR2IntegrationOpen] = useState(false);
     const [isSmtpIntegrationOpen, setIsSmtpIntegrationOpen] = useState(false);
@@ -2926,6 +2927,51 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                         {[
                                             { key: 'mailerliteApiKey' as const, label: 'API Key', placeholder: 'MailerLite API token', secret: true, helpText: 'Used by the daily "Sync Learner Emails to MailerLite" scheduled task. Replaces MAILERLITE_API_KEY env var.' },
                                             { key: 'mailerliteGroupId' as const, label: 'Subscriber Group ID', placeholder: 'e.g. 97171109342873057', secret: false, helpText: 'The MailerLite group new learner emails are subscribed to (e.g. the Singapore group). Replaces MAILERLITE_GROUP_ID env var.' },
+                                        ].map(({ key, label, placeholder, secret, helpText }) => (
+                                            <div key={key}>
+                                                <label className="block text-sm font-medium text-on-surface-secondary mb-1">{label}</label>
+                                                {isEditing ? (
+                                                    <input
+                                                        type="text"
+                                                        value={(formData.integrations as any)[key] || ''}
+                                                        onChange={(e) =>
+                                                            setFormData((prev) => ({
+                                                                ...prev,
+                                                                integrations: {
+                                                                    ...prev.integrations,
+                                                                    [key]: e.target.value,
+                                                                },
+                                                            }))
+                                                        }
+                                                        className={inputClasses}
+                                                        placeholder={placeholder}
+                                                    />
+                                                ) : (
+                                                    <p className="text-sm text-on-surface truncate">
+                                                        {(formData.integrations as any)[key]
+                                                            ? (secret ? '••••••••' + String((formData.integrations as any)[key]).slice(-4) : (formData.integrations as any)[key])
+                                                            : 'Not Set'}
+                                                    </p>
+                                                )}
+                                                {helpText && <p className="text-[10px] text-on-surface-secondary mt-1">{helpText}</p>}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                    )}
+                    </div>
+
+                            {/* Hostinger Reach (newsletter list) */}
+                    <div>
+                    {renderIntegrationPanelHeader('Hostinger Reach', isReachIntegrationOpen, () => setIsReachIntegrationOpen(prev => !prev))}
+                    {isReachIntegrationOpen && (
+                            <div className="p-4 bg-surface-elevated rounded-b-md border border-t-0 border-default">
+                                <div className="p-3 bg-surface rounded-md border border-default">
+                                    <div className="space-y-3">
+                                        {[
+                                            { key: 'reachSubscriberUrl' as const, label: 'Subscriber API URL', placeholder: 'https://<storefront>/courses/api_subscriber', secret: false, helpText: 'Optional. Leave empty to use the Tertiary Courses SG URL + /courses/api_subscriber. The storefront adds each contact to its Hostinger Reach list (the Hostinger token stays on the storefront). Used by the hourly "Add Direct Application and Enrolment Leads to Reach" task.' },
+                                            { key: 'reachSubscriberApiKey' as const, label: 'Subscriber API Key', placeholder: 'X-API-Key of the subscriber API', secret: true, helpText: 'The storefront\'s subscriber API key (mmd_marketing/reach/subscriber_api_key). Replaces the REACH_SUBSCRIBER_API_KEY env var.' },
                                         ].map(({ key, label, placeholder, secret, helpText }) => (
                                             <div key={key}>
                                                 <label className="block text-sm font-medium text-on-surface-secondary mb-1">{label}</label>

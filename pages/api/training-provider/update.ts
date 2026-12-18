@@ -738,6 +738,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         { name: 'mailerlite_api_key', value: profileData.integrations?.mailerliteApiKey || null },
         { name: 'mailerlite_group_id', value: profileData.integrations?.mailerliteGroupId || null },
       ]);
+      // Hostinger Reach (Direct Application / enrolment leads → storefront subscriber API).
+      // Only when the form carries the fields, so a tab opened before this panel existed keeps the key.
+      if (profileData.integrations?.reachSubscriberUrl !== undefined || profileData.integrations?.reachSubscriberApiKey !== undefined) {
+        await autoCreateAndUpdate([
+          { name: 'reach_subscriber_url', value: String(profileData.integrations?.reachSubscriberUrl ?? '').trim() || null },
+          { name: 'reach_subscriber_api_key', value: String(profileData.integrations?.reachSubscriberApiKey ?? '').trim() || null },
+        ]);
+      }
       // AI Exam (Tertiary Exams) — practice-exam registration from the class page
       // Only when the form carries the fields — a tab opened before this panel existed must not wipe the token.
       if (profileData.integrations?.examsApiToken !== undefined || profileData.integrations?.examsApiUrl !== undefined) {

@@ -830,6 +830,18 @@ const sections: EndpointSection[] = [
         exampleResponse: `{ "success": true, "runId": "mailerlite_...", "enabled": true, "totalCandidates": 18, "submitted": 18, "failed": 0, "status": "success", "message": null }`,
       },
       {
+        method: 'POST',
+        path: '/api/external/sync-leads-to-reach',
+        title: 'Sync: Direct Application and Enrolment Leads to Hostinger Reach',
+        description: 'Scheduler job sync_leads_to_reach (hourly :35). Sends each new Direct Application learner, enrolment form learner, company contact and new active learner account to the storefront subscriber API (POST <storefront>/courses/api_subscriber, X-API-Key), which adds it to the site\'s Hostinger Reach list with the source tag src-da / src-enrolment / src-company / src-lms. Leads from 2026-12-18 14:50 UTC on (earlier ones are already on Reach; backfill:true looks back further). gov.sg, role and no-reply addresses are never added. Paced 1.5 s a contact, at most 200 a run, stops after 3 failed calls in a row (Reach rate limit). Each address is sent once (reach_synced_email). dryRun defaults to true. Rule: lib/marketing/reachLeadRule.ts.',
+        headers: [
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
+        ],
+        exampleRequest: `curl -X POST "__BASE_URL__/api/external/sync-leads-to-reach" \\
+  -H "x-api-key: YOUR_API_KEY" -H "Content-Type: application/json" -d '{"dryRun": true}'`,
+        exampleResponse: `{ "success": true, "enabled": true, "dryRun": true, "days": 30, "since": "2026-12-18T14:50:00.000Z", "candidates": 3, "bySource": { "da": 2, "enrolment": 1 }, "added": 0, "skipped": 0, "rejected": 0, "retryLater": 0, "stoppedReason": null, "preview": [ { "email": "learner@example.com", "source": "da", "skip": null } ], "message": null }`,
+      },
+      {
         method: 'GET',
         path: '/api/external/sync-run-trainers-from-tpg',
         title: 'Sync: Trainers from TPGateway (Nightly Pull)',

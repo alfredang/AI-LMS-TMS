@@ -535,6 +535,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-learners-to-mailerlite',
         },
         {
+            id: 'sync_leads_to_reach',
+            name: 'Add Direct Application and Enrolment Leads to Reach',
+            description: 'Hourly: sends every new Direct Application learner, enrolment form learner (SWDA / IBF Personal Form, Company Form learners), company contact and new active learner account to the newsletter list on Hostinger Reach (tag src-da / src-enrolment / src-company / src-lms), paced for the Reach rate limit (1.5 s a contact, 200 a run), through the storefront subscriber API (its key under Company Settings → Integrations → Hostinger Reach; the LMS never holds the Hostinger token). gov.sg, role and no-reply addresses are never added, and Reach never re-subscribes someone who unsubscribed. Each address is sent once (reach_synced_email). Tenants without the subscriber API set do nothing. Rule: lib/marketing/reachLeadRule.ts.',
+            cron_expression: '35 * * * *', // :35 every hour
+            api_endpoint: '/api/external/sync-leads-to-reach',
+        },
+        {
             id: 'sync_course_availability',
             name: 'Sync SSG Course Availability to Website',
             description: 'Daily SSG authority check: refreshes each TGS course support period and future published runs, stores the resulting availability in TMS and sends it to Tertiary Courses SG (information only: the website never hides a course or closes its registration). For each enabled website course SSG has no future run for, the website asks for course runs and its website schedule is published to TPGateway through the WSQ schedule sync; staff are emailed what was published and what needs a person (COURSE_RUNS_NEEDED_RECIPIENTS, else FUNDING_REMINDER_RECIPIENTS). Runs daily at 6:30 AM SGT before customer emails.',
@@ -776,6 +783,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('sync_learners_to_mailerlite', async () => {
             const { runAutomation } = await import('../../pages/api/external/sync-learners-to-mailerlite');
             return runAutomation();
+        });
+        directHandlers.set('sync_leads_to_reach', async () => {
+            const { syncLeadsToReach } = await import('../marketing/reachLeadSync');
+            return syncLeadsToReach({ dryRun: false });
         });
         directHandlers.set('funding_renewal_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/funding-renewal-reminder');
