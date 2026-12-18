@@ -25,6 +25,10 @@ test('a saved template without the placeholder gets the routine before its conta
   assert.equal(withTrainerClassRoutine('<p>Hi</p><p>Tel: 1</p>'), '<p>Hi</p>{TRAINER_CLASS_ROUTINE}\n<p>Tel: 1</p>');
   assert.equal(withTrainerClassRoutine('<p>Hi</p>'), '<p>Hi</p>\n{TRAINER_CLASS_ROUTINE}');
   assert.equal(withTrainerClassRoutine('<p>{TRAINER_CLASS_ROUTINE}</p>'), '<p>{TRAINER_CLASS_ROUTINE}</p>');
+  // 2026-12-18: a branded template's Tel sits in a <span> inside the sign-off: the routine goes before the help box, inside the card.
+  assert.equal(withTrainerClassRoutine('<p>Hi</p><table><tr><td><p>Need help?</p></td></tr></table><p>Best regards,<br><span>Tel: 1</span></p>'),
+    '<p>Hi</p>{TRAINER_CLASS_ROUTINE}\n<table><tr><td><p>Need help?</p></td></tr></table><p>Best regards,<br><span>Tel: 1</span></p>');
+  assert.equal(withTrainerClassRoutine('<p>Hi</p><p>Best regards,<br><span>Tel: 1</span></p>'), '<p>Hi</p>{TRAINER_CLASS_ROUTINE}\n<p>Best regards,<br><span>Tel: 1</span></p>');
 });
 
 test('the routine is inserted as HTML in both plain and sectioned templates', () => {

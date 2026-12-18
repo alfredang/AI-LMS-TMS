@@ -75,12 +75,20 @@ ${body}
 
 /**
  * A Trainer Welcome body with the routine placeholder: the body as it is when it already has
- * {TRAINER_CLASS_ROUTINE}, else the placeholder goes before the contact line ("Tel: …"), else at the end.
+ * {TRAINER_CLASS_ROUTINE}, else the placeholder goes before the help box ("Need help?" /
+ * "Questions about this class"), else before the contact line ("Tel: …") or the sign-off
+ * ("Best regards"), else at the end. 2026-12-18: a branded template carries Tel inside the
+ * sign-off's <span>, so the routine landed after the closing card, outside the email body.
  */
 export function withTrainerClassRoutine(body: string): string {
   const token = `{${TRAINER_CLASS_ROUTINE_VARIABLE}}`;
   if (!body || body.includes(token)) return body;
-  const contact = body.search(/<p[^>]*>\s*Tel\s*:/i);
+  const help = body.search(/Need help\?|Questions about this class/i);
+  if (help >= 0) {
+    const box = body.lastIndexOf('<table', help);
+    if (box >= 0) return `${body.slice(0, box)}${token}\n${body.slice(box)}`;
+  }
+  const contact = body.search(/<p[^>]*>\s*(Tel\s*:|Best regards)/i);
   if (contact >= 0) return `${body.slice(0, contact)}${token}\n${body.slice(contact)}`;
   return `${body}\n${token}`;
 }
