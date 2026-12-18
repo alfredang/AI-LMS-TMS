@@ -5,6 +5,8 @@ import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { CONFIRMATION_CONDITION_HELP, confirmationSample, renderConfirmationEmail } from '@lib/email/confirmationEmailTemplate';
 import { withTrainerClassRoutine } from '@lib/email/trainerClassRoutine';
+import { withTrainerConfirmationDuties } from '@lib/email/trainerConfirmationDuties';
+import { useLms } from '@contexts/LmsContext';
 
 /**
  * Trainer class email templates (lib/email/fundedClassEmails.ts), one view for both:
@@ -33,6 +35,7 @@ const CONFIRMATION_BODY = `<p>Dear {TRAINER_NAME},</p>
 <!-- cw:if IN_PERSON --><p>Venue: {COURSE_VENUE}</p><!-- cw:end -->
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
 <p>Please reply to this email if you cannot take the class, so we can arrange a replacement.</p>
+{TRAINER_DUTIES}
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;
 
@@ -68,6 +71,7 @@ const inputClass = 'input block w-full font-mono';
 
 const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = ({ kind = 'welcome' }) => {
   const cfg = CONFIG[kind];
+  const { trainingProviderProfile } = useLms();
   const DEFAULT_SUBJECT = cfg.defaultSubject;
   const DEFAULT_BODY = cfg.defaultBody;
   const [subject, setSubject] = useState('');
@@ -162,6 +166,7 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
     { name: '{MEET_LINK}', desc: "The class's Google Meet link" },
     { name: '{LEARNER_COUNT}', desc: 'Learners on the class when the email is sent' },
     { name: '{SITE_URL}', desc: 'The TMS address' },
+    ...(kind === 'confirmation' ? [{ name: '{TRAINER_DUTIES}', desc: "The trainer's responsibilities (prepare and study the courseware; every learner's e-attendance every session, assessment submissions, signed ASR, Course Feedback and TRAQOM), the payout hold at a rating of 2 or below out of 5, and the mobile app badges. Added before the Questions box or the Tel line when the template leaves it out" }] : []),
     ...(kind === 'welcome' ? [{ name: '{TRAINER_CLASS_ROUTINE}', desc: 'The class routine as a step-by-step flow (attendance, Course Feedback and TRAQOM, assessment, grading). Added before the Tel line when the template leaves it out' }] : []),
     { name: '{COMPANY_SHORT_NAME}', desc: 'Your short company name' },
     { name: '{COMPANY_PHONE}', desc: 'Your company phone' },
@@ -171,10 +176,12 @@ const TrainerWelcomeEmailTemplateView: React.FC<{ kind?: TrainerEmailKind }> = (
   let preview: { subject: string; html: string } | null = null;
   let previewError = '';
   try {
-    preview = renderConfirmationEmail(subject, kind === 'welcome' ? withTrainerClassRoutine(body) : body, {
+    preview = renderConfirmationEmail(subject, kind === 'welcome' ? withTrainerClassRoutine(body) : withTrainerConfirmationDuties(body), {
       ...confirmationSample(previewKind),
       trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12, learnerArrival: false,
       siteUrl: typeof window !== 'undefined' ? window.location.origin : '',
+      mobileAppIosUrl: trainingProviderProfile?.mobileAppIosUrl, mobileAppAndroidUrl: trainingProviderProfile?.mobileAppAndroidUrl,
+      mobileAppName: trainingProviderProfile?.mobileAppName,
     });
   } catch (e) {
     previewError = e instanceof Error ? e.message : 'Invalid template';

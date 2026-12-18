@@ -140,6 +140,8 @@ test('test-email endpoint uses the same renderer for all scenarios and rejects i
     '@lib/learner/selfEnrolment': { loginUrlFrom: () => 'https://example.test' },
     '@lib/email/confirmationEmailTemplate': confirmationRenderer,
     '@lib/email/trainerClassRoutine': { withTrainerClassRoutine: (body: string) => body },
+    '@lib/email/trainerConfirmationDuties': { withTrainerConfirmationDuties: (body: string) => body },
+    '@lib/mobileAppLinks': { refreshMobileAppLinks: async () => {}, mobileAppLinks: () => ({ mobileAppIosUrl: null, mobileAppAndroidUrl: null }) },
     '@lib/learner/coursewareEmailTemplate': renderer,
     '@lib/mmsSync/accessEmailTemplate': {},
   }).default;

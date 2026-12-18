@@ -20,6 +20,8 @@ import pool from '../db';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { renderConfirmationEmail } from './confirmationEmailTemplate';
 import { withTrainerClassRoutine } from './trainerClassRoutine';
+import { withTrainerConfirmationDuties } from './trainerConfirmationDuties';
+import { mobileAppLinks, refreshMobileAppLinks } from '../mobileAppLinks';
 import { coursewareDates, renderCoursewareEmail } from '../learner/coursewareEmailTemplate';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
@@ -283,9 +285,15 @@ export async function runFundedClassEmails(
         classType: run.class_type, meetLink: run.virtual_meeting_link, venueIsTenant, ...company,
       };
       // The Trainer Welcome always carries the trainer's class routine (user request, 2026-12-17).
-      const trainerBody = kind === 'trainer_welcome' ? withTrainerClassRoutine(tpRow.body || '') : (tpRow.body || '');
+      // The Trainer Class Confirmation always carries the trainer's responsibilities, the payout note and
+      // the tenant's app badges (user request, 2026-12-18; trainerConfirmationDuties.ts).
+      const trainerBody = kind === 'trainer_welcome' ? withTrainerClassRoutine(tpRow.body || '')
+        : kind === 'trainer_confirmation' ? withTrainerConfirmationDuties(tpRow.body || '')
+        : (tpRow.body || '');
+      if (kind === 'trainer_confirmation') await refreshMobileAppLinks();
       const renderFor = (trainerName?: string | null, trainerEmail?: string | null) => renderConfirmationEmail(tpRow.subject || '', trainerBody, {
         ...classValues, trainerName: trainerName || 'Trainer', trainerEmail: trainerEmail || '', learnerCount: learners.length, siteUrl: tp.siteUrl,
+        ...mobileAppLinks(),
       });
       const rendered = forTrainers
         ? renderFor(newTrainers[0]?.name || trainers[0]?.name || 'Trainer', newTrainers[0]?.email || trainers[0]?.email)

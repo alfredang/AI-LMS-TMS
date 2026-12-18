@@ -11,7 +11,7 @@ import { clearAdminRangeCache } from '@lib/calendar/adminRangeCache';
 import { isLabsUnit } from '@lib/courseLessonUnits';
 
 // Function to fetch training provider info for all users
-const fetchTrainingProviderInfo = async (userId?: string): Promise<{ uen?: string; companyLogoUrl: string; companyName: string; companyShortname?: string; companyWebsite?: string; companyEmail?: string; supportEmail?: string; contactTel?: string; companyAddress?: string; showLessonPlanLearnerView?: boolean; showCertificateDelivery?: boolean; certificateDeliveryLabel?: string; certificateDeliveryLink?: string; feedbackFormEnabled?: boolean; feedbackFormExternalLink?: string; briefingOnAssessment?: string; referenceLinks?: any; virtualMeetingProvider?: 'google_meet' | 'zoom' | 'teams'; mobileAppIosUrl?: string | null; mobileAppAndroidUrl?: string | null }> => {
+const fetchTrainingProviderInfo = async (userId?: string): Promise<{ uen?: string; companyLogoUrl: string; companyName: string; companyShortname?: string; companyWebsite?: string; companyEmail?: string; supportEmail?: string; contactTel?: string; companyAddress?: string; showLessonPlanLearnerView?: boolean; showCertificateDelivery?: boolean; certificateDeliveryLabel?: string; certificateDeliveryLink?: string; feedbackFormEnabled?: boolean; feedbackFormExternalLink?: string; briefingOnAssessment?: string; referenceLinks?: any; virtualMeetingProvider?: 'google_meet' | 'zoom' | 'teams'; mobileAppIosUrl?: string | null; mobileAppAndroidUrl?: string | null; mobileAppName?: string | null }> => {
   try {
     // If userId is provided, fetch specific organization info
     const url = userId 
@@ -57,6 +57,7 @@ const fetchTrainingProviderInfo = async (userId?: string): Promise<{ uen?: strin
       virtualMeetingProvider: result.data.virtualMeetingProvider || 'google_meet',
       mobileAppIosUrl: result.data.mobileAppIosUrl || null,
       mobileAppAndroidUrl: result.data.mobileAppAndroidUrl || null,
+      mobileAppName: result.data.mobileAppName || null,
     };
   } catch (error) {
     console.error('Error fetching training provider info:', error);
@@ -505,6 +506,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               briefingOnAssessment: providerInfo.briefingOnAssessment,
               mobileAppIosUrl: providerInfo.mobileAppIosUrl ?? null,
               mobileAppAndroidUrl: providerInfo.mobileAppAndroidUrl ?? null,
+              mobileAppName: providerInfo.mobileAppName ?? null,
               integrations: { ...(providerInfo.referenceLinks || {}), virtualMeetingProvider: providerInfo.virtualMeetingProvider || 'google_meet' },
             } as TrainingProviderProfile);
           } catch (error) {
@@ -942,6 +944,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             briefingOnAssessment: providerInfo.briefingOnAssessment,
             mobileAppIosUrl: providerInfo.mobileAppIosUrl ?? null,
             mobileAppAndroidUrl: providerInfo.mobileAppAndroidUrl ?? null,
+            mobileAppName: providerInfo.mobileAppName ?? null,
             integrations: { ...(providerInfo.referenceLinks || {}), virtualMeetingProvider: providerInfo.virtualMeetingProvider || 'google_meet' },
           } as TrainingProviderProfile);
           console.log('✅ LmsContext: Training provider info loaded after login');
@@ -998,6 +1001,7 @@ export const LmsProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               briefingOnAssessment: providerInfo.briefingOnAssessment,
               mobileAppIosUrl: providerInfo.mobileAppIosUrl ?? null,
               mobileAppAndroidUrl: providerInfo.mobileAppAndroidUrl ?? null,
+              mobileAppName: providerInfo.mobileAppName ?? null,
               integrations: { ...(providerInfo.referenceLinks || {}), virtualMeetingProvider: providerInfo.virtualMeetingProvider || 'google_meet' },
             } as TrainingProviderProfile);
             console.log('✅ LmsContext: Training provider info loaded after login');

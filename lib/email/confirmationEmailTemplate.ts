@@ -1,5 +1,6 @@
 import { arrivalNote, classTimeRange, formatClassTime, withArrivalNote } from './classEmailHoursRule';
 import { renderTrainerClassRoutineHtml, TRAINER_CLASS_ROUTINE_VARIABLE } from './trainerClassRoutine';
+import { renderTrainerDutiesHtml, TRAINER_DUTIES_VARIABLE } from './trainerConfirmationDuties';
 
 export { formatClassTime };
 
@@ -23,7 +24,7 @@ export const CONFIRMATION_VARIABLES = [
   'STUDENT_NAME', 'COURSE_NAME', 'COURSE_CODE', 'COURSE_RUN_CODE', 'COURSE_DATES', 'COURSE_START_DATE',
   'COURSE_START_TIME', 'COURSE_TIME', 'COURSE_VENUE', 'CLASS_TYPE', 'MEET_LINK',
   'COMPANY_NAME', 'COMPANY_SHORT_NAME', 'COMPANY_WEBSITE', 'COMPANY_EMAIL', 'COMPANY_PHONE',
-  'TRAINER_NAME', 'TRAINER_EMAIL', 'LEARNER_COUNT', 'SITE_URL', 'TRAINER_CLASS_ROUTINE', 'ARRIVAL_NOTE',
+  'TRAINER_NAME', 'TRAINER_EMAIL', 'LEARNER_COUNT', 'SITE_URL', 'TRAINER_CLASS_ROUTINE', 'TRAINER_DUTIES', 'ARRIVAL_NOTE',
 ] as const;
 export const CONFIRMATION_CONDITION_HELP: Record<Condition, string> = {
   FUNDED: 'WSQ course (code starts with TGS-)', NOT_FUNDED: 'any other course code',
@@ -60,6 +61,11 @@ export interface ConfirmationValues {
   trainerEmail?: string;
   learnerCount?: number | string;
   siteUrl?: string;
+  /** The tenant's store links (lib/mobileAppLinks.ts) for the app badges in {TRAINER_DUTIES}; none = no badge. */
+  mobileAppIosUrl?: string | null;
+  mobileAppAndroidUrl?: string | null;
+  /** The tenant's app name for the badges line (e.g. "TIA TMS"). */
+  mobileAppName?: string | null;
   /**
    * Learner emails of a funded class: an "Arrival" line asks the learner to come in the half hour before
    * the class starts for their e-attendance and manual attendance (classEmailHoursRule.ts, user rule
@@ -144,15 +150,20 @@ export function renderConfirmationEmail(subject: string, rawBody: string, v: Con
   };
   // The trainer's class routine (lib/email/trainerClassRoutine.ts) is HTML built by the code, never data,
   // so it is inserted as it is; every other value is escaped in an HTML template.
+  // So are the Trainer Class Confirmation's responsibilities and app badges (trainerConfirmationDuties.ts).
   const routine = renderTrainerClassRoutineHtml();
+  const duties = body.includes(`{${TRAINER_DUTIES_VARIABLE}}`)
+    ? renderTrainerDutiesHtml({ mobileAppIosUrl: v.mobileAppIosUrl, mobileAppAndroidUrl: v.mobileAppAndroidUrl, mobileAppName: v.mobileAppName, siteUrl: v.siteUrl })
+    : '';
   const fill = (source: string, html: boolean) => source.replace(/\{([A-Z][A-Z0-9_]*)\}/g,
     (all, key) => key === TRAINER_CLASS_ROUTINE_VARIABLE ? routine
+      : key === TRAINER_DUTIES_VARIABLE ? duties
       : Object.hasOwn(values, key) ? (html ? escapeHtml(values[key]) : values[key]) : all);
 
   if (!isConditionalConfirmationTemplate(subject, body)) {
     // Unchanged behaviour for every template saved before sections existed.
     const text = fill(body, false);
-    const isHtml = /<[a-z][\s\S]*>/i.test(fill(body.split(`{${TRAINER_CLASS_ROUTINE_VARIABLE}}`).join(''), false));
+    const isHtml = /<[a-z][\s\S]*>/i.test(fill(body.split(`{${TRAINER_CLASS_ROUTINE_VARIABLE}}`).join('').split(`{${TRAINER_DUTIES_VARIABLE}}`).join(''), false));
     return {
       conditional: false,
       subject: fill(subject, false).replace(/[\r\n]+/g, ' ').trim(),

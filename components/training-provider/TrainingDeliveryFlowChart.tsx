@@ -417,6 +417,8 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       ] } },
     { id: 'c-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Class Confirmation', lines: [
       'One email per trainer assigned on the TMS, with the course and class details',
+      'The trainer\'s responsibilities: study the courseware in advance; every learner\'s e-attendance every session, assessment submissions, ASR signed on the TMS, Course Feedback and TRAQOM',
+      'Payout held when the class rating is 2 or below out of 5; the TMS mobile app badges',
       'Cc the Operations team (Company Setting → Teams)',
     ] },
     { id: 'c-sent', kind: 'decision', who: 'TMS', title: 'Every email sent?', lines: [], no: JOB_FAILED },

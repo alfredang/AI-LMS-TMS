@@ -235,6 +235,7 @@ export interface TrainingProviderProfile extends BaseProfile {
   /** Store links for this tenant's mobile app (lib/mobileAppLinks.ts); null when it has none. */
   mobileAppIosUrl?: string | null;
   mobileAppAndroidUrl?: string | null;
+  mobileAppName?: string | null;
   companyName: string;
   companyShortname: string;
   uen: string;

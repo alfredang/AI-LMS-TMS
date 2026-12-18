@@ -8,6 +8,8 @@ import { passwordSectionHtml } from '@lib/learner/welcomeSigninEmailTemplate';
 import { loginUrlFrom } from '@lib/learner/selfEnrolment';
 import { confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail, ConfirmationTemplateError } from '@lib/email/confirmationEmailTemplate';
 import { withTrainerClassRoutine } from '@lib/email/trainerClassRoutine';
+import { withTrainerConfirmationDuties } from '@lib/email/trainerConfirmationDuties';
+import { mobileAppLinks, refreshMobileAppLinks } from '@lib/mobileAppLinks';
 import { COURSEWARE_SCENARIOS, CoursewareTemplateError, coursewareSample, renderCoursewareEmail, type CoursewareScenario } from '@lib/learner/coursewareEmailTemplate';
 import {
   DEFAULT_MMS_ACCESS_EMAIL_BODY,
@@ -207,12 +209,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } else if (templateType === 'trainer-welcome' || templateType === 'trainer-confirmation') {
       // Trainer Class Confirmation / Welcome to TIA TMS: the sender's own renderer, with a sample class and trainer.
       const kind = confirmationScenario === 'virtual' ? 'virtual' : 'physical';
-      const trainerBody = templateType === 'trainer-welcome' ? withTrainerClassRoutine(emailBody || '') : (emailBody || '');
+      const trainerBody = templateType === 'trainer-welcome' ? withTrainerClassRoutine(emailBody || '') : withTrainerConfirmationDuties(emailBody || '');
+      await refreshMobileAppLinks();
       const rendered = renderConfirmationEmail(subject || '', trainerBody, {
         ...confirmationSample(kind, {
           companyName, companyShortName, companyWebsite, companyEmail: tp.supportEmail || tp.companyEmail, companyPhone: tp.contactTel,
         }),
         trainerName: 'Example Trainer', trainerEmail: 'trainer@example.com', learnerCount: 12, siteUrl: tp.siteUrl, learnerArrival: false,
+        ...mobileAppLinks(),
       });
       sampleSubject = `[TEST: ${kind}] ${rendered.subject}`;
       htmlBody = `${rendered.html}<p style="font:12px Arial;color:#999;">--- This is a test email sent from the Email Template editor. Class details are sample data. ---</p>`;
