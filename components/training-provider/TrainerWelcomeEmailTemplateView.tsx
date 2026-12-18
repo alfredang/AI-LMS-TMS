@@ -22,7 +22,7 @@ const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Thank you for training {COURSE_NAME} with {COMPANY_SHORT_NAME}. Your class starts on {COURSE_START_DATE}.</p>
 <p><strong>Your class</strong><br/>Course: {COURSE_NAME}<br/>Course Code: {COURSE_CODE}<br/>Course Run ID: {COURSE_RUN_CODE}<br/>Dates: {COURSE_DATES}<br/>Time: {COURSE_TIME}<br/>Class type: {CLASS_TYPE}<br/>Learners: {LEARNER_COUNT}</p>
 <!-- cw:if HAS_MEET_LINK --><p>Online class link: <a href="{MEET_LINK}">{MEET_LINK}</a></p><!-- cw:end -->
-<p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records. The class is on your Trainer Calendar in the TMS, and you will receive a Google Calendar invitation for it.</p>
+<p>Sign in to the TMS at <a href="{SITE_URL}">{SITE_URL}</a> with a one-time password sent to your email, then open My Classes to see the course materials, take attendance, assess your learners and sign the Assessment Summary Records. The class is on your Trainer Calendar in the TMS. You will not receive a Google Calendar invitation for it: all emails about this class come from TIA TMS.</p>
 {TRAINER_CLASS_ROUTINE}
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;

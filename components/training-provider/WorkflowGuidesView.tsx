@@ -114,7 +114,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'default_trainer_release', description: 'Each default trainer taken off a class they never accepted, and the invitation sent instead' },
       { name: 'course_run', description: 'The class: status (Confirmed only with a learner and a trainer, held by database triggers), invitations paused, when the no-trainer alert was sent' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each sweep and reminder run did, class by class' },
-      { name: 'class_trainer_setup', description: 'Per trainer and class: account, calendar invitation and Meet co-host done' },
+      { name: 'class_trainer_setup', description: 'Per trainer and class: account, silent calendar guest (no Google email) and Meet co-host done' },
       { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
     ],
   },

@@ -44,7 +44,7 @@ Training Mode: {TRAINING_MODE}{MEET_LINK_LINE}
 Start Date: {START_DATE}
 End Date: {END_DATE}
 
-A Google Calendar invite with the confirmed training details has been sent to this email address. Please kindly accept the Google Calendar invite (RSVP "Yes") to officially confirm your participation.
+The class is now on your Trainer Calendar in TIA TMS. You will not receive a Google Calendar invitation for it, so there is nothing to accept on Google Calendar: all emails about this class come from Tertiary Infotech Academy through TIA TMS.
 
 A reminder will be sent closer to the course date to keep you updated.
 

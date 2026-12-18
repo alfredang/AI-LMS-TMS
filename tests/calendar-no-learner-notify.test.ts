@@ -32,3 +32,47 @@ test('the trainer is added to the class events as a guest, silently', () => {
   assert.match(source, /attendees: \[\.\.\.attendees, \{ email: trainerEmail/);
   assert.doesNotMatch(source, /sendUpdates: 'all'/);
 });
+
+// Rule 2026-12-18: no Google email reaches a learner or a trainer. Every class email comes from the
+// TMS itself; Google Calendar is the one central Admin Calendar, so its guests are added silently
+// and no email or template tells anyone to expect or accept a Google Calendar invitation.
+const callWindow = (lines: string[], i: number) => lines.slice(i, i + 15).join('\n');
+
+test('every calendar write states sendUpdates (Google never chooses to notify)', () => {
+  const offenders: string[] = [];
+  for (const file of [...files('lib'), ...files('pages')]) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line)) return;
+      if (/\.events\.(insert|patch|update|delete|move|import)\(/.test(line) && !/sendUpdates/.test(callWindow(lines, i))) {
+        offenders.push(`${file}:${i + 1}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('a Drive share to a person or group sends no Google email', () => {
+  const offenders: string[] = [];
+  for (const file of [...files('lib'), ...files('pages')]) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line) || !/\.permissions\.create\(/.test(line)) return;
+      const call = callWindow(lines, i);
+      if (/type:\s*['"](user|group)['"]/.test(call) && !/sendNotificationEmail:\s*false/.test(call)) offenders.push(`${file}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('no email text tells a learner or trainer to expect or accept a Google Calendar invitation', () => {
+  const offenders: string[] = [];
+  for (const file of [...files('lib'), ...files('pages'), ...files('components')]) {
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (/(has been sent|you will receive) a Google Calendar invit|accept the Google Calendar invite|invitation for it: please accept/i.test(line)) {
+        offenders.push(`${file}:${i + 1}`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, []);
+});

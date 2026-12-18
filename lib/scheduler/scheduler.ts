@@ -202,7 +202,7 @@ async function seedDefaults() {
             description: 'Hourly, 7 AM to 10 PM SGT, and right after a trainer is assigned: for every Confirmed class that has not ended, each trainer assigned on the TMS gets their TMS account on the class (created when the email has none, with the Trainer role), so the class shows in My Classes and on the Trainer Calendar; a place on every Google Calendar event of the class, added without a Google notice; and co-host of the class\'s Google Meet, so they can admit learners, manage the meeting and record. Each step is done once per trainer and class; the co-host is redone when the class gets a new Meet room. Co-host needs the Google Meet permission on the Google sign-in (Company Settings → Integration → Google). Off by default; enable per tenant.',
             cron_expression: '25 7-22 * * *', // hourly at :25, 7 AM – 10 PM SGT
             api_endpoint: '/api/external/class-trainer-setup',
-            // Tenant opt-in: it creates accounts and sends Google Calendar invitations (user rule for Tertiary, 2026-12-14).
+            // Tenant opt-in: it creates accounts and adds trainers to the class's Google Calendar events with no Google email (user rule for Tertiary, 2026-12-14; no Google emails to trainers or learners, 2026-12-18).
             default_enabled: false,
         },
         {
