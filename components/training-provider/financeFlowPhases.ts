@@ -47,8 +47,8 @@ export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Invoice Creation Subflow (Finance; user request, 2026-12-18: "for the Direct Application and Web Registration, link
- * to the Invoice Creation Subflow", three invoices, with how they are made, the API used and the invoice number
+ * Invoice Generation Subflow (Finance; user request, 2026-12-18: "for the Direct Application and Web Registration, link
+ * to the Invoice Generation Subflow", three invoices, with how they are made, the API used and the invoice number
  * convention, as practised today). Formerly the Personal Invoice Agentic Flow; the id stays personal-invoice.
  * Called by Direct Applications (lib/autoEnrolDirectApplications.ts processDirectApplication) and self-sponsored
  * website orders (lib/orderIntake/orderInvoice.ts). The invoices: lib/quickbooks/createDirectApplicationInvoice.ts
@@ -66,7 +66,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
       ] } },
       { label: 'Web Registration', node: { id: 'i-from-web', kind: 'start', who: 'SSG TPGateway', title: 'Self-sponsored website order enrolled', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
         'After the SWDA or IBF Personal Form enrolment, when the order invoice switch is on (Order Enrolment Emails)',
-        'A company-sponsored order uses the Company Invoice Agentic Flow instead',
+        'A company-sponsored order uses the Company Invoice Subflow instead',
       ] } },
     ] },
     { id: 'i-auto', kind: 'decision', who: 'TMS', title: 'Invoice switch on?', lines: [], no: {
@@ -143,7 +143,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Company Invoice Agentic Flow: lib/autoEnrolCompanyApplications.ts (bulkProcessCompanyApplications),
+ * Company Invoice Subflow: lib/autoEnrolCompanyApplications.ts (bulkProcessCompanyApplications),
  * lib/quickbooks/createCompanyApplicationInvoice.ts (generateInvoicesForApplications, grant invoices),
  * lib/quickbooks/createCompanyApplicationSfecInvoice.ts, lib/finance/sfecInvoiceEmail.ts,
  * escalateCompanyInvoiceFailures in lib/orderIntake/orderIntake.ts.
@@ -246,7 +246,7 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
     ] },
     { id: 'b-recorded', kind: 'decision', who: 'TMS', title: 'Invoice recorded?', lines: [], no: {
       title: 'Not on the page', lines: [
-        'The same escalation as Invoice Creation: a Direct Application\'s failed invoice step is emailed to the admin (escalation point, once a day); a website order goes to Needs attention with its alert to staff',
+        'The same escalation as Invoice Generation: a Direct Application\'s failed invoice step is emailed to the admin (escalation point, once a day); a website order goes to Needs attention with its alert to staff',
       ] } },
   ] },
   { id: 'view', title: 'Learner opens Billing History', hint: 'Profile menu → Billing History', nodes: [

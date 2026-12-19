@@ -40,8 +40,12 @@ export const SFEC_WORKFLOW = { id: 'enhanced-sfec', title: 'Enhanced SFEC Subflo
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
 /** The Proforma Invoice Subflow, opened from the SWDA / IBF Personal Form's SkillsFuture Credit step (user rule, 2026-12-18). */
 const PROFORMA_SUBFLOW = { id: 'proforma-invoice', title: 'Proforma Invoice Subflow' };
-/** The Invoice Creation Subflow (Finance), called once a self-sponsored learner is enrolled (user request, 2026-12-18). */
-const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Creation Subflow' };
+/** The Invoice Generation Subflow (Finance), called once a self-sponsored learner is enrolled (user request, 2026-12-18). */
+const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Generation Subflow' };
+/** The reusable subflows both lanes call (sharedSubflowPhases.ts; user request, 2026-12-19). */
+const TPG_SUBFLOW = { id: 'tpg-enrolment', title: 'TPG Enrollment Subflow' };
+const CLASS_SUBFLOW = { id: 'class-creation', title: 'Class Creation Subflow' };
+const COMPANY_INVOICE_SUBFLOW = { id: 'company-invoice', title: 'Company Invoice Subflow' };
 /** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
 const trainerSteps = (p: string): FlowNode[] => [
   { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
@@ -132,25 +136,20 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Every answer on one page, the Claim ID among them; Back to change one',
         'Submit shows "Submit Successful"',
       ] },
-      { id: 's-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: [
-        'The form is saved in the TMS', 'Enrolled on the course run at once; TPGateway works out the WSQ or IBF-STS funding', 'Enrolment reference saved on the learner',
-      ] },
-      { id: 's-staff', kind: 'email', system: 'Email', title: 'Form and enrolment result emailed to Finance to check', lines: [
-        'Always, enrolled or refused: sent as soon as TPGateway has answered',
-        'Template: Form Data to Staff: the form, the SkillsFuture Credit answer, the enrolment ID and the SSG grant',
-        'The body opens with a summary (learners, enrolled on TPGateway, pending); the form data is attached as an Excel file',
-        'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
-        'Could not be sent: the order stops at Needs attention (no E-number) and the learner stays off the class until staff fix it and press Retry',
+      { id: 's-enrol', kind: 'process', system: 'TPGateway', title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW, lines: [
+        'The form is saved and the learner is enrolled on the course run at once; TPGateway works out the WSQ or IBF-STS funding',
+        'The enrolment ID and SSG grant are saved',
+        'Result to Finance (To) and Operations (Cc), enrolled or refused: the Form Data to Staff email, with the form as an Excel file',
+        'Could not be sent: the order stops at Needs attention and the learner stays off the class until staff press Retry',
       ] },
       { id: 's-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
-      { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
-        'Only now, after TPGateway has enrolled the learner with an enrolment ID, and the enrolment ID and SSG grant have been emailed to the Finance and Operations teams',
-        'A refused enrolment, or a result email that could not be sent, leaves the learner off the Admin Calendar (the order goes to Needs attention)',
-        'The learner is added to the class, so it shows on the Admin Calendar',
-        'The Admin Calendar adds the learner to the class\'s Google Calendar event (one way, no Google email)',
+      { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
+        'Only now, after the enrolment and its result email: a refused enrolment leaves nothing on the class',
+        'Existing class: the learner is added. New class: created in the TMS with the course run ID',
+        'Admin Calendar, one Google Calendar event and one Google Meet; the learner is a guest with no Google email',
       ] },
       ...trainerSteps('s'),
-      { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Creation Subflow', opens: INVOICE_SUBFLOW, lines: [
+      { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Generation Subflow', opens: INVOICE_SUBFLOW, lines: [
         'Up to three QuickBooks invoices, as for a Direct Application:',
         'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID',
         'The SkillsFuture Credit claim amount, if any: billed to WSG, numbered by its SkillsFuture Credit claim ID',
@@ -213,36 +212,23 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
           'A learner the documents do not name, a declaration missing, or the Auto-enrol switch off: the learners wait',
           'An Admin or Training Provider clicks Enrol all learners on the review page (or verifies each learner in Check Supporting Document)',
         ] } },
-      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Company staff auto-enrolled on TPGateway', lines: [
+      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW, lines: [
         'Each released learner is enrolled on the course run, in the background: the company sees Submit Successful at once',
         'With or without the Enhanced SFEC: it never holds back the enrolment',
-        'The SSG grant of each learner is then read from TPGateway (up to 15 minutes)',
+        'Each enrolment ID and SSG grant ID is saved on the learner\'s company application',
+        'Enrolment data to Finance (To) and Operations (Cc) once the grants are in: Enrolment Result to Finance, also as an Excel file',
       ] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
-      { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment data emailed to Finance and Operations', lines: [
-        'Template: Enrolment Result to Finance: each learner with the enrolment ID and SSG grant ID, or the reason; the same as an Excel file',
-        'The enrolment ID and grant ID are saved on each learner\'s company application in the TMS',
-        'To the Finance team, Cc the Operations team; once per result',
-        'Could not be sent: the order stops at Needs attention until staff fix it and press Retry',
-      ] },
       { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Enhanced SFEC option ticked?', down: 'No', opens: SFEC_WORKFLOW, side: {
         label: 'Yes', title: 'Enhanced SFEC Subflow', rejoin: true, lines: [
           'Ticked at checkout on the website (sent with the order), or switched on in the company form',
           'The how-to-claim guide with a QR code to the Enhanced SFEC Claim form; the company sends the claim ID (photo optional)',
           'The claim goes to Finance and Operations; the company invoice waits for it',
         ] } },
-      { id: 'c-qbo', kind: 'decision', system: 'QuickBooks', title: 'Company in QuickBooks?', down: 'Yes', side: {
-        label: 'No', title: 'New company created in QuickBooks', rejoin: true, lines: [
-          'Looked for by its UEN first, then by its name',
-          'Not there: a customer is made from the form: company name, contact person, email and phone',
-          'Billing address from ACRA by the UEN; the UEN is remembered, so the next order finds the company',
-          'Two possible matches: never guessed; the invoice stops at Invoices made? → No (E5)',
-        ] } },
-      { id: 'c-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice generation: net fee', opens: INVOICE_SUBFLOW, lines: [
-        'Once every enrolled learner has their SSG grant: the company\'s tax invoice at the net fee, one invoice for all its learners of the class',
-        'One SWDA grant invoice per learner, billed to SSG',
+      { id: 'c-inv', kind: 'process', system: 'QuickBooks', title: 'Company Invoice Subflow', opens: COMPANY_INVOICE_SUBFLOW, lines: [
+        'The company is found in QuickBooks by its UEN, then its name, or created from the form',
+        'Once every enrolled learner has their SSG grant: one tax invoice at the net fee for all the company\'s learners of the class, and one SWDA grant invoice per learner, billed to SSG',
         'An Enhanced SFEC claim that is in: its own SFEC invoice, and the claim amount deducted on the company invoice, like a personal learner\'s SkillsFuture Credit (SFEC never pays the GST)',
-        'Never a second invoice for the same group; an invoice with a payment is never changed',
       ] },
       { id: 'c-invok', kind: 'decision', system: 'QuickBooks', title: 'Invoices made?', down: 'Yes', escalate: 'invoice_failed', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
       { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company, Cc Finance and Operations', lines: [
@@ -251,12 +237,11 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Enhanced SFEC ticked: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
         'Grant invoices are not emailed: they are billed to SSG',
       ], opens: SFEC_WORKFLOW },
-      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Company staff enrolled to the class', lines: [
-        'Only now: after the enrolment data has gone to Finance and Operations and the invoice is made',
+      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
+        'Only now: after the enrolment data has gone to Finance and Operations and the invoice step is done',
         'Enhanced SFEC ticked: also after the claim is in, or 3 days before the class at the latest, so the learners still get their class emails',
-        'Existing class: the learners are added to it',
-        'New class: the course run was found or created on TPGateway when the order came in (with its sessions); the class is made in the TMS with that course run ID and shows on the Admin Calendar',
-        'The Admin Calendar writes the Google Calendar event and its one Google Meet, saved as the class\'s Virtual Class Link; the learners are added as guests with no Google email',
+        'Existing class: the learners are added. New class: created in the TMS with the course run ID',
+        'Admin Calendar, one Google Calendar event and one Google Meet; the learners are guests with no Google email',
       ] },
       ...trainerSteps('c'),
     ],
@@ -331,17 +316,15 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
 const SUBS: Record<SubView, { label: string; hint: string; nodes: FlowNode[] }> = { ...LANES, sfec: SFEC_LANE };
 
 const TAIL: FlowNode[] = [
-  { id: 'calendar', kind: 'process', system: 'Google Calendar', title: 'Admin Calendar updates Google Calendar', lines: [
-    'After the enrolment and its result email to the Finance and Operations teams: the class shows on the Admin Calendar with its enrolled learners',
-    'One Google event for the class, its later days as repeat dates, with one Google Meet for every day',
-    'The Meet link is saved as the class\'s Virtual Class Link',
-    'One way: the Admin Calendar writes the Google event and its guests; nothing is read back',
+  { id: 'calendar', kind: 'process', system: 'Storefront', title: 'Website order set to Enrolled', lines: [
+    'Once the learners are on the class (Class Creation Subflow) and it shows on the Admin Calendar with them',
+    'The TMS tells the storefront, which sets the order to Enrolled when every funded item of the order is reported',
+    'Each order is reported once; a call that fails is tried again with the next run',
   ] },
   { id: 'done', kind: 'end', system: 'TMS', title: 'Order enrolled and invoiced', opens: INVOICE_SUBFLOW, lines: [
     'Every learner on the order is enrolled on the class\'s TPGateway course run, has an enrolment ID, and the invoices are sent',
-    'Self-sponsored: the Invoice Creation Subflow\'s invoices (grant, SkillsFuture Credit if any, net fee); company-sponsored: the company invoice',
+    'Self-sponsored: the Invoice Generation Subflow\'s invoices (grant, SkillsFuture Credit if any, net fee); company-sponsored: the company invoice',
     'The order\'s status changes to Enrolled in the TMS list of website orders',
-    'The website is told at once: the order\'s status changes to Enrolled on the storefront (ai-mms) too',
     'Where to see it: Training Provider sidebar → Templates → Order Enrolment Emails. That page runs this flow: its on/off switches, its email templates with their To and Cc lists and, at the bottom, the Recent orders table',
     'Recent orders shows one row per website order: order number and date, course, class date and course run ID, who pays, buyer, and status',
     'Statuses on the way: Received → Course run being created → Form emailed → Form received → Enrolled. Needs attention shows the reason and a Retry button; Order cancelled when the buyer cancels',

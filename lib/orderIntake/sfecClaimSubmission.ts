@@ -24,7 +24,7 @@ import { validateSfecClaimForm, type SfecFormLearner } from '../finance/sfecClai
  *      status Processing), which fills each learner's company application SFC fields;
  *   3. the claim goes To the Finance team, Cc the Operations team (template ca_sfec_claim_staff), the
  *      picture attached;
- *   4. in the background: the Invoice Creation step. When the company's invoice is in QuickBooks, the
+ *   4. in the background: the invoice step. When the company's invoice is in QuickBooks, the
  *      Enhanced SFEC invoice is made and the same amount comes off the company's invoice, which is then
  *      emailed to the company contact, Cc Finance and Operations (createSfecClaimInvoice); otherwise the
  *      company invoice pipeline does it when it makes the invoice (processSfecInvoicesForGroup). Then the

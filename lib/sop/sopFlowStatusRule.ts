@@ -19,6 +19,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'storefront-order-company': [],
   // Enhanced SFEC Subflow: the company form and Finance's claim start it, no job (user request, 2026-12-17).
   'enhanced-sfec': [],
+  // Reusable subflows with no job of their own: they run inside the flow that calls them.
+  'tpg-enrolment': [], 'class-creation': [],
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],
@@ -38,7 +40,7 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Active with no job (user rule, 2026-12-18: "make it active").
   'proforma-invoice': [],
   'support-ticketing': [], 'ssg-process-steps': [],
-  // Invoice Creation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
+  // Invoice Generation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
   // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
   'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
   // Trainer Payroll: payouts are made when Payroll opens the Payout List, no job.

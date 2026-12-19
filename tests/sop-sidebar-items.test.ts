@@ -50,8 +50,8 @@ test('all three sidebars loop over the shared categories and list, never their o
 test('the categories, their names, their order and their flows', () => {
   assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'General']);
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
-  assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'Enhanced SFEC']);
-  assert.deepEqual(labels('training'), ['Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);
+  assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC']);
+  assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);
   assert.deepEqual(labels('finance'), ['Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
 });
@@ -69,7 +69,7 @@ test('each workflow on the page sits in the same category as in the sidebar, and
 
 test('every box that opens another workflow names one that exists', () => {
   const ids = new Set(items.map((i) => i.id));
-  const opens = [...read('components/training-provider/financeFlowPhases.ts').matchAll(/opens: \{ id: '([^']+)'/g)].map((m) => m[1]);
+  const opens = ['financeFlowPhases.ts', 'sharedSubflowPhases.ts'].flatMap((f) => [...read(`components/training-provider/${f}`).matchAll(/opens: \{ id: '([^']+)'/g)].map((m) => m[1]));
   assert.ok(opens.length > 0);
   for (const id of opens) assert.ok(ids.has(id), `${id} is not a workflow`);
 });
