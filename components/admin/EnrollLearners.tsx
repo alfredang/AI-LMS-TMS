@@ -983,6 +983,15 @@ const EnrollLearners: React.FC = () => {
     'Employer Contact Email Address*': formData.employerEmailAddress || '',
   });
 
+  // The run the admin picked on this form (Course Run ID). Sent as the upload's
+  // courseRunOverride so two runs of one course on the same day do not block
+  // the row: the server accepts the pick only for this title and start date.
+  const buildCaOverrides = (courseTitle: string, startDate: string) => {
+    const courseRunId = (formData.courseRunId || '').trim();
+    if (!courseRunId || !courseTitle || !startDate) return [];
+    return [{ courseTitle, courseStartDate: startDate, courseRunId }];
+  };
+
   // Clear only the trainee-specific fields; keep course/run/employer locked so
   // the next staged learner consolidates onto the same invoice.
   const clearTraineeFields = () => {
@@ -1063,7 +1072,7 @@ const EnrollLearners: React.FC = () => {
       const response = await fetch('/api/admin/upload-company-applications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: [row], billing: buildBillingPayload(billingMode) }),
+        body: JSON.stringify({ rows: [row], billing: buildBillingPayload(billingMode), courseRunOverrides: buildCaOverrides(courseTitle, startDate) }),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -1128,6 +1137,7 @@ const EnrollLearners: React.FC = () => {
   // (employer_uen, course_run_id) into a single consolidated invoice.
   const submitCaBatch = async (billingMode: CaBillingMode = 'auto') => {
     if (caBatch.length === 0) return;
+    const { courseTitle: batchTitle, startDate: batchStart } = resolveCaContext();
     if (!(await confirmCourseFees(caBatch.map(b => ({
       courseRunId: String((b.row as any)['Course Run ID'] ?? formData.courseRunId ?? '').trim(),
       courseReferenceNumber: String((b.row as any)['Course Reference Number'] ?? formData.courseReferenceNumber ?? '').trim(),
@@ -1140,7 +1150,7 @@ const EnrollLearners: React.FC = () => {
       const response = await fetch('/api/admin/upload-company-applications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: caBatch.map(b => b.row), billing: buildBillingPayload(billingMode) }),
+        body: JSON.stringify({ rows: caBatch.map(b => b.row), billing: buildBillingPayload(billingMode), courseRunOverrides: buildCaOverrides(batchTitle, batchStart) }),
       });
       const data = await response.json().catch(() => ({}));
 
