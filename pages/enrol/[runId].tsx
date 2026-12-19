@@ -152,13 +152,17 @@ export default function EnrolmentRequestPage() {
         // Each form has its own address: an IBF class's form lives at /ibf-enrol, a WSQ class's at /enrol.
         const moveTo = formRouteRedirect(window.location.pathname, 'personal', !!j.ibf);
         if (moveTo) router.replace(`${moveTo}${window.location.search}`);
-        // Opened from a storefront order's email: start with the buyer's own name and email.
+        // Opened from a storefront order's email: start with the buyer's own name and email, and the
+        // NRIC/FIN, date of birth and nationality the storefront checkout collected (orderLearnerPrefill).
         if (j.prefill) {
           setForm(f => ({
             ...f,
             traineeName: f.traineeName || j.prefill.traineeName || '',
             email: f.email || j.prefill.email || '',
             contactNumber: f.contactNumber || j.prefill.contactNumber || '',
+            nric: f.nric || j.prefill.nric || '',
+            dateOfBirth: f.dateOfBirth || j.prefill.dateOfBirth || '',
+            nationality: f.nationality || j.prefill.nationality || '',
           }));
         }
       })

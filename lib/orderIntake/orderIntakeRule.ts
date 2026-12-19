@@ -28,9 +28,10 @@
  * ./orderIntake.ts, the company form in ./companySubmission.ts.
  */
 import {
-  cleanSgPhone, companyNameValid, emailValid, learnerDobValid, nricFinValid, nricFitsIdentityType, personNameValid,
+  cleanSgPhone, companyNameValid, emailValid, learnerDobValid, nricFinValid, nricFitsIdentityType, nricFitsNationality, personNameValid,
   sgMobileValid, sgPhoneValid, uenValid,
 } from '../forms/swdaFieldRules';
+import { NATIONALITY_OPTIONS } from '../learner/nationality';
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
 import { orderEscalationLabel } from './orderEscalationRule';
 import { formRoute } from '../forms/ibfFormRule';
@@ -1164,4 +1165,26 @@ export function orderReviewItemsHtml(items: OrderReviewItem[]): string {
     i.reason || 'No reason recorded',
   ].map((v) => `<td style="${cell}">${escapeHtml(v)}</td>`).join('')}</tr>`).join('');
   return `<table style="border-collapse:collapse;font-size:13px;"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** The SWDA/IBF Personal Form fields a storefront order can start with (beyond name, email, phone). */
+export interface OrderLearnerPrefill { nric?: string; dateOfBirth?: string; nationality?: string }
+
+/**
+ * A self-sponsored learner's TPG details from the storefront checkout (ai-mms SG checkout step 2,
+ * user request 2026-12-19), kept in the order's receipt as `learner` {nric, dateOfBirth, nationality,
+ * educationLevel}. Only values that pass the Personal Form's own checks are returned, and the NRIC
+ * only when it fits the nationality, so the form never starts with something it would refuse.
+ */
+export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
+  const learner = payload && typeof payload === 'object' ? (payload as any).learner : null;
+  if (!learner || typeof learner !== 'object') return {};
+  const out: OrderLearnerPrefill = {};
+  const nationality = String(learner.nationality ?? '').trim();
+  if ((NATIONALITY_OPTIONS as readonly string[]).includes(nationality)) out.nationality = nationality;
+  const nric = String(learner.nric ?? '').trim().toUpperCase();
+  if (nricFinValid(nric) && (!out.nationality || nricFitsNationality(nric, out.nationality))) out.nric = nric;
+  const dob = String(learner.dateOfBirth ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dob) && learnerDobValid(dob)) out.dateOfBirth = dob;
+  return out;
 }

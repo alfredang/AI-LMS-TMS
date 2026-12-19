@@ -12,8 +12,8 @@ import {
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyClassWait, companyInvoiceReviewReason, courseDatesLabel, daysBetween, formKindFor, SFEC_PIPELINE_STALE_MINUTES, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
-  type IncomingOrder, type OrderIntakeState, type Sponsorship,
+  companyClassWait, companyInvoiceReviewReason, courseDatesLabel, daysBetween, formKindFor, SFEC_PIPELINE_STALE_MINUTES, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  type IncomingOrder, type OrderIntakeState, type OrderLearnerPrefill, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
 import { formProformaFor, proformaLink, readProformaPdf } from '../proforma/proformaStore';
@@ -1079,7 +1079,8 @@ export interface OrderFormAccess {
   id: string;
   /** The class is live (not deleted, not Cancelled, not ended over 30 days ago): the order's link opens the form before the 14-day QR window. */
   open: boolean;
-  prefill: { traineeName: string; email: string; contactNumber: string };
+  /** Name, email and phone from the order; NRIC/FIN, date of birth and nationality when the storefront checkout collected them. */
+  prefill: { traineeName: string; email: string; contactNumber: string } & OrderLearnerPrefill;
 }
 
 /** The order behind `?order=<token>` on /enrol/<class>, when the token belongs to that class. */
@@ -1092,9 +1093,14 @@ export async function orderForSwdaForm(token: string, runUuid: string): Promise<
       `SELECT (COALESCE(is_deleted, false) = false AND class_status IS DISTINCT FROM 'Cancelled'
                AND (end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= end_date + 30)) AS live
          FROM course_run WHERE id = $1`, [runUuid])).rows[0];
+    const payload = (await pool.query<{ source_payload: unknown }>(
+      `SELECT source_payload FROM order_intake WHERE id = $1`, [row.id])).rows[0]?.source_payload;
     return {
       id: row.id, open: !!live?.live,
-      prefill: { traineeName: row.buyer_name || '', email: row.buyer_email || '', contactNumber: (row.buyer_phone || '').replace(/\D/g, '') },
+      prefill: {
+        traineeName: row.buyer_name || '', email: row.buyer_email || '', contactNumber: (row.buyer_phone || '').replace(/\D/g, ''),
+        ...orderLearnerPrefill(payload),
+      },
     };
   } catch (e: any) {
     console.error('[order-intake] order link lookup failed:', e?.message);
