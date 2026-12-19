@@ -12,10 +12,10 @@ import {
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyClassWait, companyInvoiceReviewReason, courseDatesLabel, daysBetween, formKindFor, SFEC_PIPELINE_STALE_MINUTES, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  companyInvoiceReviewReason, courseDatesLabel, formKindFor, htmlFactTable, orderDirectEnrol, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type OrderLearnerPrefill, type Sponsorship,
 } from './orderIntakeRule';
-import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
+import { ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
 import { formProformaFor, proformaLink, readProformaPdf } from '../proforma/proformaStore';
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
 import { enrolLearner } from '../learner/selfEnrolment';
@@ -388,15 +388,12 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   if (calendarOnly) { await syncOrderCalendar(row, report, dryRun); return report; }
   if (row.state === 'enrolled') {
     // A company order's learners whose class set-up did not finish (safe to repeat): only with the result
-    // reported, the Enhanced SFEC guide sent, and the invoice step done (companyClassWait).
-    let classWait: string | null = null;
+    // reported. The class first, then the Enhanced SFEC guide (user rule, 2026-12-19).
     if (row.form_kind === 'company' && await companyResultReported(row)) {
+      await setUpCompanyLearners(row, report, dryRun);
+      await syncOrderCalendar(row, report, dryRun);
       await sendCompanySfecGuide(row, await emailContext(row), report, dryRun);
-      classWait = await companyClassWaitFor(row);
-      if (classWait) report.steps.push(classWait);
-      else await setUpCompanyLearners(row, report, dryRun);
-    }
-    if (!classWait) await syncOrderCalendar(row, report, dryRun);
+    } else await syncOrderCalendar(row, report, dryRun);
     // Everyone is enrolled: only the QuickBooks invoices and their emails may still be owed.
     const billingReason = await billEnrolledLearners(row, settings, dryRun, report);
     if (billingReason) return stopForBilling(billingReason, {});
@@ -409,8 +406,14 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   //    and Operations (step 4), so a refused enrolment leaves nothing on the Admin Calendar or the Google event.
   const formKind = formKindFor(row.sponsorship);
 
-  // 3. The form.
-  if (!row.form_email_sent_at) {
+  // 3. The form. A self-sponsored order that came with every detail the Personal Form asks for skips it:
+  //    the learner's request is saved from the order and step 4 enrols it (user rule, 2026-12-19).
+  if (!row.form_email_sent_at && formKind !== 'company' && !row.form_submitted_at) {
+    const skipped = await skipFormWhenComplete(row, ctx, report, dryRun);
+    if (skipped === 'dry_run') return report;
+    if (skipped === 'saved') row = { ...row, form_kind: 'personal', form_submitted_at: new Date().toISOString(), state: 'form_submitted' };
+  }
+  if (!row.form_email_sent_at && !row.form_submitted_at) {
     if (!row.buyer_email) return stop('review', 'The order has no email address to send the enrolment form to.');
     const base = siteUrl();
     if (!base) return stop('review', 'The site address (NEXT_PUBLIC_BASE_URL) is not set, so the form link cannot be built.');
@@ -436,22 +439,18 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!learners.length) { report.steps.push('Waiting for the company form'); return report; }
     const decision = enrolmentResultDecision(learners);
     report.steps.push(`${decision.enrolled} of ${learners.length} learner(s) enrolled on TPGateway${decision.failed ? `, ${decision.failed} failed` : ''}`);
-    // First the result to Finance and Operations, then the Enhanced SFEC guide, the invoice, and only
-    // then the class (user rule, 2026-12-19: companyClassWait).
+    // First the result to Finance and Operations, then the learners onto the class (with the trainer
+    // subflow), then the Enhanced SFEC guide; the invoice follows in the company pipeline
+    // (user rule, 2026-12-19: COMPANY_ORDER_STEPS).
     const reported = await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
-    let classWait: string | null = null;
-    if (reported && decision.enrolled > 0) {
-      await sendCompanySfecGuide(row, ctx, report, dryRun);
-      classWait = await companyClassWaitFor(row);
-    }
-    if (classWait) report.steps.push(classWait);
-    else if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
+    if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
       // The company's enrolled learners join the class now (TMS enrolment, Google guest, trainer invitation):
       // processCompanyApplication left it to this step for a website order.
       await setUpCompanyLearners(row, report, dryRun);
       await syncOrderCalendar(row, report, dryRun);
       if (!dryRun) triggerClassCalendarSync(ctx.runUuid);
     } else if (decision.enrolled > 0) report.steps.push(CLASS_WAITS_FOR_RESULT);
+    if (reported && decision.enrolled > 0) await sendCompanySfecGuide(row, ctx, report, dryRun);
     if (resultEmailOwed(decision, reported, dryRun)) return stopForBilling(RESULT_NOT_REPORTED_REASON, {});
     if (decision.enrolled === learners.length) return stop('enrolled', null, { enrolled_at: new Date() });
     if (decision.reviewReason) return stop('review', decision.reviewReason);
@@ -562,7 +561,7 @@ export async function companyOrderLink(orderIntakeId: string): Promise<CompanyOr
   const live = !row.cancelled_at && !['cancelled', 'skipped'].includes(row.state)
     && !row.historical_calendar_only && orderHandledHere(row.course_code);
   const companyForm = row.form_kind === 'company';
-  const classReady = live && companyForm ? await companyResultReported(row) && !(await companyClassWaitFor(row)) : false;
+  const classReady = live && companyForm ? await companyResultReported(row) : false;
   return { live, companyForm, flowEnabled: settings.enabled, classReady };
 }
 
@@ -579,25 +578,6 @@ async function companySubmissionOf(row: IntakeRow): Promise<{
 /** Will the company claim the Enhanced SFEC: its form's switch, else the order's checkout tick. */
 function companyPlansSfec(row: IntakeRow, sub: { plans_sfec: boolean | null } | null): boolean {
   return (sub?.plans_sfec ?? row.enhanced_sfec) === true;
-}
-
-/**
- * Why a company order's class is not settled yet (companyClassWait in orderIntakeRule.ts), or null:
- * the grants and QuickBooks invoice still being made, or the company's Enhanced SFEC claim ID not in.
- */
-export async function companyClassWaitFor(row: IntakeRow): Promise<string | null> {
-  const sub = await companySubmissionOf(row);
-  const running = (await pool.query(
-    `SELECT 1 FROM public.company_application
-      WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL
-        AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NOT NULL
-        AND auto_enrol_status IN ('pending', 'processing')
-        AND updated_at > NOW() - make_interval(mins => $2::int) LIMIT 1`, [row.id, SFEC_PIPELINE_STALE_MINUTES])).rowCount;
-  const plansSfec = companyPlansSfec(row, sub);
-  const claimIn = !!sub?.sfec_claim_id || (plansSfec && !!(await pool.query(
-    `SELECT 1 FROM public.company_application
-      WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL AND skillsfuture_credit_claim_id ILIKE 'SFEC-%' LIMIT 1`, [row.id])).rowCount);
-  return companyClassWait({ invoiceStepRunning: !!running, plansSfec, sfecClaimIn: claimIn, daysToClass: daysBetween(sgtToday(), row.start_date) });
 }
 
 /**
@@ -1106,6 +1086,48 @@ export async function orderForSwdaForm(token: string, runUuid: string): Promise<
     console.error('[order-intake] order link lookup failed:', e?.message);
     return null;
   }
+}
+
+/**
+ * Skips the SWDA / IBF Personal Form for an order whose own details are complete (orderDirectEnrol):
+ * saves the learner's enrolment request from the order, exactly as a submitted form would be saved, and
+ * marks the order Form received, so step 4 of the flow enrols the learner on TPGateway, emails the result
+ * to Finance and Operations, settles the class and bills. 'form': the form is still needed.
+ */
+async function skipFormWhenComplete(
+  row: IntakeRow, ctx: { runUuid: string | null; ibf: boolean }, report: IntakeStepReport, dryRun: boolean,
+): Promise<'saved' | 'dry_run' | 'form'> {
+  if (!ctx.runUuid) return 'form';
+  const payload = (await pool.query<{ source_payload: unknown }>(
+    `SELECT source_payload FROM order_intake WHERE id = $1`, [row.id])).rows[0]?.source_payload;
+  const plan = orderDirectEnrol(
+    { sponsorship: row.sponsorship, quantity: row.quantity, buyerName: row.buyer_name, buyerEmail: row.buyer_email, buyerPhone: row.buyer_phone },
+    payload, { ibf: ctx.ibf });
+  const form = enrolmentFormName('personal', ctx.ibf);
+  if (!plan.direct) { report.steps.push(`${form} needed: ${plan.reason}`); return 'form'; }
+  if (dryRun) { report.steps.push(`Would skip the ${form}: the website sent every detail; the learner is enrolled directly`); return 'dry_run'; }
+  const d = plan.details;
+  await ensureEnrolmentDetailRequestTable();
+  const saved = await pool.query<{ id: string }>(
+    `INSERT INTO enrolment_detail_request
+       (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth, sponsorship_type, nationality, uses_sfc, ibf_info, order_intake_id)
+     VALUES ($1, $2, $3, $4, $5, $6::date, 'Individual', $7, false, $8::jsonb, $9)
+     ON CONFLICT (course_run_uuid, nric) DO UPDATE SET
+       trainee_name = EXCLUDED.trainee_name, contact_number = EXCLUDED.contact_number, email = EXCLUDED.email,
+       date_of_birth = EXCLUDED.date_of_birth, nationality = EXCLUDED.nationality,
+       ibf_info = COALESCE(EXCLUDED.ibf_info, enrolment_detail_request.ibf_info),
+       order_intake_id = EXCLUDED.order_intake_id,
+       status = CASE WHEN enrolment_detail_request.status = 'enrolled' THEN 'enrolled' ELSE 'submitted' END,
+       last_error = NULL, updated_at = NOW()
+     RETURNING id::text`,
+    [ctx.runUuid, d.traineeName, d.nric, d.contactNumber, d.email, d.dateOfBirth, d.nationality,
+      plan.ibfInfo ? JSON.stringify(plan.ibfInfo) : null, row.id]);
+  if (!saved.rows[0]) return 'form';
+  await pool.query(
+    `UPDATE order_intake SET state = 'form_submitted', form_kind = 'personal', form_submitted_at = COALESCE(form_submitted_at, NOW()),
+            last_error = NULL, updated_at = NOW() WHERE id = $1`, [row.id]);
+  report.steps.push(`${form} skipped: the website sent every detail; ${d.traineeName} goes straight to TPGateway enrolment`);
+  return 'saved';
 }
 
 /** The learner of a one-seat order was already on the class's SWDA enrolments: the order is done. */

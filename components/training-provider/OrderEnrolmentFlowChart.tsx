@@ -91,6 +91,12 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
   self: {
     label: 'Self-sponsored', hint: 'The learner pays; an order with no sponsorship choice comes here too',
     nodes: [
+      { id: 's-complete', kind: 'decision', system: 'TMS', title: 'All learner details sent by the website?', down: 'No', side: {
+        label: 'Yes', title: 'Personal Form skipped: straight to the TPG Enrollment Subflow', rejoin: true, lines: [
+          'The checkout already gave the name, NRIC / FIN, date of birth, nationality, mobile and email, and each passes the form\'s own check (an IBF course: its IBF-STS answers too)',
+          'No form email: the learner\'s enrolment request is saved from the order and enrolled on TPGateway at once',
+          'Still the form when: who pays is not known, the order is for more than one learner, or the learner will use SkillsFuture Credit (the claim step is on the form)',
+        ] } },
       { id: 's-route', kind: 'decision', system: 'TMS', title: 'IBF course?', routes: [
         { label: 'No: WSQ course', nodes: [
           { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'SWDA Personal Form emailed to the learner', lines: [
@@ -219,13 +225,21 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Enrolment data to Finance (To) and Operations (Cc) once the grants are in: Enrolment Result to Finance, also as an Excel file',
       ] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
+      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
+        'Right after the enrolment data has gone to Finance and Operations: the class never waits for the Enhanced SFEC or the invoice',
+        'Existing class: the enrolled learners are added. New class: created in the TMS with the course run ID',
+        'Admin Calendar, one Google Calendar event and one Google Meet; the learners are guests with no Google email',
+        'Class and trainer onboarding follow: the Trainer Assignment Subflow below, then the Pre Class Info emails',
+      ] },
+      ...trainerSteps('c'),
       { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Enhanced SFEC option ticked?', down: 'No', opens: SFEC_WORKFLOW, side: {
         label: 'Yes', title: 'Enhanced SFEC Subflow', rejoin: true, lines: [
           'Ticked at checkout on the website (sent with the order), or switched on in the company form',
           'The how-to-claim guide with a QR code to the Enhanced SFEC Claim form; the company sends the claim ID (photo optional)',
-          'The claim goes to Finance and Operations; the company invoice waits for it',
+          'The claim goes to Finance and Operations; the company invoice email waits for it. The learners are on the class already',
         ] } },
       { id: 'c-inv', kind: 'process', system: 'QuickBooks', title: 'Company Invoice Subflow', opens: COMPANY_INVOICE_SUBFLOW, lines: [
+        'Always, Enhanced SFEC or not',
         'The company is found in QuickBooks by its UEN, then its name, or created from the form',
         'Once every enrolled learner has their SSG grant: one tax invoice at the net fee for all the company\'s learners of the class, and one SWDA grant invoice per learner, billed to SSG',
         'An Enhanced SFEC claim that is in: its own SFEC invoice, and the claim amount deducted on the company invoice, like a personal learner\'s SkillsFuture Credit (SFEC never pays the GST)',
@@ -237,13 +251,6 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Enhanced SFEC ticked: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
         'Grant invoices are not emailed: they are billed to SSG',
       ], opens: SFEC_WORKFLOW },
-      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
-        'Only now: after the enrolment data has gone to Finance and Operations and the invoice step is done',
-        'Enhanced SFEC ticked: also after the claim is in, or 3 days before the class at the latest, so the learners still get their class emails',
-        'Existing class: the learners are added. New class: created in the TMS with the course run ID',
-        'Admin Calendar, one Google Calendar event and one Google Meet; the learners are guests with no Google email',
-      ] },
-      ...trainerSteps('c'),
     ],
   },
 };
@@ -261,7 +268,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
   label: 'Enhanced SFEC', hint: 'The company pays part of the fee with its Enhanced SFEC',
   nodes: [
     { id: 'f-guide', kind: 'email', system: 'Email', title: 'Enhanced SFEC procedure emailed to the company, with a QR code', lines: [
-      'Sent when the Enhanced SFEC option is ticked (at checkout on the website, or on the company form), right after the enrolment data has gone to Finance and Operations',
+      'Sent when the Enhanced SFEC option is ticked (at checkout on the website, or on the company form), after the learners are enrolled, the enrolment data has gone to Finance and Operations and the learners are on the class',
       'Template: SFEC: How to Claim (Company); To the company contact, Cc the template\'s Cc and the Finance team',
       'The four steps below as numbered cards; the last one carries the QR code and the link to the Enhanced SFEC Claim form',
     ] },
@@ -309,7 +316,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
     { id: 'f-co', kind: 'email', system: 'Email', title: 'Net-fee invoice emailed to the company, Cc Finance and Operations', lines: [
       'Template: SFEC: Net Fee Invoice to Company: the updated invoice (PDF), saying SFEC cannot pay the GST',
       'Only when the company invoice carries the SFEC deduction; once per claim, while Company Application → Auto-send invoice email is on',
-      'It counts as the company invoice email: the held email is never sent after it; then the learners join the class',
+      'It counts as the company invoice email: the held email is never sent after it',
     ] },
   ],
 };

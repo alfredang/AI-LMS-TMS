@@ -69,11 +69,11 @@ test('the order flow sets the company class up only after the result email', () 
   const setUp = company.indexOf('await setUpCompanyLearners(row, report, dryRun)');
   assert.ok(reported > 0 && settle > reported && setUp > settle, 'result email → settleClassNow → company learners on the class');
   assert.match(company, /resultEmailOwed\(decision, reported, dryRun\)\) return stopForBilling\(RESULT_NOT_REPORTED_REASON/);
-  // An enrolled company order catches up only with its result reported and no class wait (invoice, SFEC claim).
-  assert.match(src, /row\.form_kind === 'company' && await companyResultReported\(row\)\) \{[\s\S]{0,200}classWait = await companyClassWaitFor\(row\);[\s\S]{0,120}else await setUpCompanyLearners/);
-  // The result email, then the Enhanced SFEC guide, then the class wait, then the class.
+  // An enrolled company order catches up only with its result reported: the class, then the SFEC guide.
+  assert.match(src, /row\.form_kind === 'company' && await companyResultReported\(row\)\) \{\s*await setUpCompanyLearners\(row, report, dryRun\);[\s\S]{0,120}await sendCompanySfecGuide/);
+  // The result email, then the class, then the Enhanced SFEC guide (user rule, 2026-12-19).
   const guide = company.indexOf('await sendCompanySfecGuide(');
-  const wait = company.indexOf('classWait = await companyClassWaitFor(row)');
-  assert.ok(reported < guide && guide < wait && wait < settle, 'result → SFEC guide → class wait → class');
+  assert.ok(reported < setUp && setUp < guide, 'result → class → SFEC guide');
+  assert.doesNotMatch(src, /companyClassWaitFor/);
   assert.match(src, /decision\.done && decision\.enrolled > 0 && !!row\.enrolment_result_key && decision\.key === row\.enrolment_result_key/);
 });

@@ -27,8 +27,8 @@ import { validateSfecClaimForm, type SfecFormLearner } from '../finance/sfecClai
  *   4. in the background: the invoice step. When the company's invoice is in QuickBooks, the
  *      Enhanced SFEC invoice is made and the same amount comes off the company's invoice, which is then
  *      emailed to the company contact, Cc Finance and Operations (createSfecClaimInvoice); otherwise the
- *      company invoice pipeline does it when it makes the invoice (processSfecInvoicesForGroup). Then the
- *      order flow settles the class (companyClassWait).
+ *      company invoice pipeline does it when it makes the invoice (processSfecInvoicesForGroup). The learners
+ *      are on the class already: the class never waits for the claim (user rule, 2026-12-19).
  */
 export class SfecClaimFormError extends Error {}
 
