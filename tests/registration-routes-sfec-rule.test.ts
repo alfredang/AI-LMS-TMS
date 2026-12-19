@@ -77,7 +77,7 @@ test('Enhanced SFEC: the company answers, gets four steps, and its invoice email
   assert.equal(yes.ok && yes.data.plansSfec, true);
 
   const steps = sfecApplySteps('Acme Training');
-  assert.deepEqual(steps.map((s) => s.title), ['Unlock your Enhanced SFEC', 'Submit the claim', 'We request the payment', 'Get the claim ID']);
+  assert.deepEqual(steps.map((s) => s.title), ['Unlock your Enhanced SFEC', 'Submit the claim', 'We request the payment', 'Send us the claim ID']);
   assert.match(steps[2].text, /Acme Training requests the payment/);
   const html = sfecApplyStepsHtml('A & B <Training>');
   for (const s of steps) assert.ok(html.includes(s.title));

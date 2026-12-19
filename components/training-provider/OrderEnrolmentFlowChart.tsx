@@ -63,7 +63,7 @@ const flatNodes = (nodes: FlowNode[]): FlowNode[] => nodes.flatMap((n) => [n, ..
 const TRUNK: FlowNode[] = [
   { id: 'order', kind: 'start', system: 'Storefront', title: 'New order on the website', lines: ['A buyer registers for a course and picks Self-Sponsored or Employer-Sponsored'] },
   { id: 'trigger', kind: 'trigger', system: 'TMS', title: 'Order reaches the TMS', escalate: 'not_received', lines: [
-    'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship and company',
+    'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship, company and the Enhanced SFEC tick',
     'The TMS confirms which orders it saved; an order it does not confirm is emailed to staff by the storefront as an escalation',
     'No schedule: each new order also brings in any order an earlier call missed, and any cancellation or change',
     'E6 Did the order keep its class? An order the buyer moved to another class after its form was emailed stops at Needs attention; staff move the learner to the new class, then press Retry',
@@ -202,47 +202,35 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Complete, Check needed, or a scanned file to check by hand',
         'Then one company application per learner is saved, waiting for verification: nobody is enrolled yet',
       ] },
+      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form and supporting documents emailed to Finance and Operations', lines: [
+        'Template: Form Data to Staff, sent at once when the company submits, before anyone is enrolled',
+        'The body summarises the company, the number of learners and how many will be enrolled now or wait for staff; every learner\'s details are in the attached Excel file (Summary and Learners sheets), with the supporting documents attached',
+        'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
+        'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in)',
+      ] },
       { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
         label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [
           'A learner the documents do not name, a declaration missing, or the Auto-enrol switch off: the learners wait',
-          'The staff email below goes at once with these learners pending (it links to the review page); an Admin or Training Provider clicks Enrol all learners there (or verifies each learner in Check Supporting Document)',
+          'An Admin or Training Provider clicks Enrol all learners on the review page (or verifies each learner in Check Supporting Document)',
         ] } },
-      { id: 'c-auto', kind: 'process', system: 'TMS', title: 'Released to enrolment at once', lines: [
-        'The automatic document check finds every learner covered: named in a document, or with a scanned file of their own or the company\'s',
-        'Both declarations ticked; the Auto-enrol switch in Order Enrolment Emails is on',
-        'With or without the Enhanced SFEC: the switch on the form never holds back the enrolment',
-      ] },
-      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: [
+      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Company staff auto-enrolled on TPGateway', lines: [
         'Each released learner is enrolled on the course run, in the background: the company sees Submit Successful at once',
-        'As soon as TPGateway has answered for every learner, the staff email below goes; grant and invoice follow as for an uploaded company application',
-      ] },
-      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form and enrolment result emailed to Finance and Operations', lines: [
-        'Template: Form Data to Staff, with the documents attached; sent after the enrolment, so it carries each learner\'s result',
-        'The body summarises the company, the number of learners, how many are enrolled on TPGateway and how many are pending (and refused); every learner\'s details, enrolment ID, SSG grant or reason are in the attached Excel file (Summary and Learners sheets)',
-        'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
-        'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in), for Finance to validate',
-        'Learners not released: sent at once, with them as pending',
-      ] },
-      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Will the company use the $10K Enhanced SFEC?', down: 'No', opens: SFEC_WORKFLOW, side: {
-        label: 'Yes', title: 'How to claim Enhanced SFEC emailed to the company', rejoin: true, lines: [
-          'A switch on the SWDA and IBF Company Forms, Off by default',
-          'Sent right after the staff email: four steps as cards (unlock, submit the claim, we request the payment, the claim ID)',
-          'Template: SFEC: How to Claim (Company); To the company contact, Cc the Finance team',
-          'The company invoice email waits for the claim ID (Enhanced SFEC Subflow)',
-        ] } },
-      { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment result emailed to Finance to check', lines: [
-        'Only when the result was not in the staff email above: learners staff enrolled later (Enrol all learners), or a result that changed',
-        'Template: Enrolment Result to Finance: each learner, with the enrolment ID or the reason',
-        'To the Finance team, Cc the Operations team',
-        'Could not be sent: the order stops at Needs attention (no E-number) until staff fix it and press Retry',
+        'With or without the Enhanced SFEC: it never holds back the enrolment',
+        'The SSG grant of each learner is then read from TPGateway (up to 15 minutes)',
       ] },
       { id: 'c-ok', kind: 'decision', system: 'TPGateway', title: 'Enrolled on TPGateway?', down: 'Yes', escalate: 'enrolment_refused', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
-      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class settled in the TMS', lines: [
-        'Only now, after TPGateway has enrolled the learners with their enrolment IDs, and the enrolment IDs and SSG grants have been emailed to the Finance and Operations teams',
-        'A result email that could not be sent: the class waits and the order goes to Needs attention',
-        'The enrolled learners show on the class on the Admin Calendar and are added to its Google Calendar event (one way, no Google email)',
+      { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment data emailed to Finance and Operations', lines: [
+        'Template: Enrolment Result to Finance: each learner with the enrolment ID and SSG grant ID, or the reason; the same as an Excel file',
+        'The enrolment ID and grant ID are saved on each learner\'s company application in the TMS',
+        'To the Finance team, Cc the Operations team; once per result',
+        'Could not be sent: the order stops at Needs attention until staff fix it and press Retry',
       ] },
-      ...trainerSteps('c'),
+      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Enhanced SFEC option ticked?', down: 'No', opens: SFEC_WORKFLOW, side: {
+        label: 'Yes', title: 'Enhanced SFEC Subflow', rejoin: true, lines: [
+          'Ticked at checkout on the website (sent with the order), or switched on in the company form',
+          'The how-to-claim guide with a QR code to the Enhanced SFEC Claim form; the company sends the claim ID (photo optional)',
+          'The claim goes to Finance and Operations; the company invoice waits for it',
+        ] } },
       { id: 'c-qbo', kind: 'decision', system: 'QuickBooks', title: 'Company in QuickBooks?', down: 'Yes', side: {
         label: 'No', title: 'New company created in QuickBooks', rejoin: true, lines: [
           'Looked for by its UEN first, then by its name',
@@ -250,27 +238,36 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
           'Billing address from ACRA by the UEN; the UEN is remembered, so the next order finds the company',
           'Two possible matches: never guessed; the invoice stops at Invoices made? → No (E5)',
         ] } },
-      { id: 'c-inv', kind: 'process', system: 'QuickBooks', title: 'QuickBooks invoices', lines: [
+      { id: 'c-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice generation: net fee', opens: INVOICE_SUBFLOW, lines: [
         'Once every enrolled learner has their SSG grant: the company\'s tax invoice at the net fee, one invoice for all its learners of the class',
         'One SWDA grant invoice per learner, billed to SSG',
-        'An Enhanced SFEC claim recorded by Finance: its own SFEC invoice, deducted on the company invoice (SFEC never pays the GST)',
+        'An Enhanced SFEC claim that is in: its own SFEC invoice, and the claim amount deducted on the company invoice, like a personal learner\'s SkillsFuture Credit (SFEC never pays the GST)',
         'Never a second invoice for the same group; an invoice with a payment is never changed',
       ] },
       { id: 'c-invok', kind: 'decision', system: 'QuickBooks', title: 'Invoices made?', down: 'Yes', escalate: 'invoice_failed', side: { label: 'No', title: 'Escalated to Operations', lines: [] } },
-      { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company', lines: [
-        'QuickBooks emails the company invoice to the company contact on the form, with its Cc in QuickBooks',
-        'Only after the learners are released (documents in, or verified by staff), and while Company Application → Auto-send invoice email is on',
-        'Enhanced SFEC: Yes on the form: held until Finance records the claim; once the SFEC invoice is made (Finance presses Invoice on the claim), the Enhanced SFEC Subflow emails the invoice at the net fee, once',
+      { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company, Cc Finance and Operations', lines: [
+        'The company invoice (PDF) to the company contact on the form; Cc QuickBooks\' default invoice Cc, the Finance team and the Operations team',
+        'While Company Application → Auto-send invoice email is on',
+        'Enhanced SFEC ticked: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
         'Grant invoices are not emailed: they are billed to SSG',
-        'A company invoice email that fails is logged on the company enrolment pipeline, not escalated (not E5)',
       ], opens: SFEC_WORKFLOW },
+      { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Company staff enrolled to the class', lines: [
+        'Only now: after the enrolment data has gone to Finance and Operations and the invoice is made',
+        'Enhanced SFEC ticked: also after the claim is in, or 3 days before the class at the latest, so the learners still get their class emails',
+        'Existing class: the learners are added to it',
+        'New class: the course run was found or created on TPGateway when the order came in (with its sessions); the class is made in the TMS with that course run ID and shows on the Admin Calendar',
+        'The Admin Calendar writes the Google Calendar event and its one Google Meet, saved as the class\'s Virtual Class Link; the learners are added as guests with no Google email',
+      ] },
+      ...trainerSteps('c'),
     ],
   },
 };
 
 /**
- * The Enhanced SFEC Subflow (user request, 2026-12-17), as the code runs it: the company form's answer
- * (lib/orderIntake/companySubmission.ts → sendSfecApplyGuideEmail, steps in lib/finance/sfecApplyGuideRule.ts),
+ * The Enhanced SFEC Subflow (user requests, 2026-12-17 and 2026-12-19), as the code runs it: the order's
+ * Enhanced SFEC tick or the company form's switch (lib/orderIntake/orderIntake.ts → sendCompanySfecGuide,
+ * steps in lib/finance/sfecApplyGuideRule.ts), the Enhanced SFEC Claim form (pages/sfec-claim/[token].tsx,
+ * lib/orderIntake/sfecClaimSubmission.ts, rule lib/finance/sfecClaimFormRule.ts),
  * the held company invoice email (holdInvoiceForSfec in sendCompanyApplicationInvoiceEmails.ts), the claim
  * Finance records (lib/finance/sfecClaims.ts), the SFEC invoice and the deduction (createSfecClaimInvoice,
  * lib/finance/sfecInvoiceRule.ts) and the two emails (lib/finance/sfecInvoiceEmail.ts).
@@ -278,12 +275,12 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
 const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
   label: 'Enhanced SFEC', hint: 'The company pays part of the fee with its Enhanced SFEC',
   nodes: [
-    { id: 'f-guide', kind: 'email', system: 'Email', title: 'How to claim Enhanced SFEC emailed to the company', lines: [
-      'Sent when the Company SWDA Form or IBF Company Form is submitted with the Enhanced SFEC switch on (Off by default), right after the staff email with the enrolment result; the learners are enrolled either way',
+    { id: 'f-guide', kind: 'email', system: 'Email', title: 'Enhanced SFEC procedure emailed to the company, with a QR code', lines: [
+      'Sent when the Enhanced SFEC option is ticked (at checkout on the website, or on the company form), right after the enrolment data has gone to Finance and Operations',
       'Template: SFEC: How to Claim (Company); To the company contact, Cc the template\'s Cc and the Finance team',
-      'The four steps below, drawn as numbered cards',
+      'The four steps below as numbered cards; the last one carries the QR code and the link to the Enhanced SFEC Claim form',
     ] },
-    { id: 'f-unlock', kind: 'human', system: 'Company', title: '1. Company unlocks its Enhanced SFEC', lines: [
+    { id: 'f-unlock', kind: 'human', system: 'Company', title: '1. Company unlocks its $10K Enhanced SFEC', lines: [
       'On the SkillsFuture Enterprise Credit portal, with Corppass', 'Checks that the balance covers this course',
     ] },
     { id: 'f-claim', kind: 'human', system: 'Company', title: '2. Company submits the claim', lines: [
@@ -292,23 +289,24 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
     { id: 'f-pay', kind: 'human', system: 'Staff', title: '3. Training provider requests the payment', lines: [
       'Finance requests the payment on the company\'s claim', 'Nothing for the company to do here',
     ] },
-    { id: 'f-id', kind: 'human', system: 'Company', title: '4. Company sends the claim ID', lines: [
-      'The claim ID (SFEC-YYYY-NNNNNNN) comes back to the company', 'The company replies to the email with it',
+    { id: 'f-id', kind: 'human', system: 'Company', title: '4. Company sends the claim ID on the Enhanced SFEC Claim form', lines: [
+      'Opened from the QR code or the link in the email (/sfec-claim/<token>)',
+      'The claim ID (SFEC-YYYY-NNNNNNN) and the amount claimed for each enrolled learner',
+      'Optional: a photo of the claim screen, taken with the phone camera, or a screenshot file',
     ] },
-    { id: 'f-hold', kind: 'process', system: 'TMS', title: 'Company invoice email waits', lines: [
-      'The company invoice and the grant invoices are made after the enrolment, as for every company',
-      'The automatic invoice email holds a company that answered Yes until its claim is recorded',
-      'So the company gets one invoice, at the net fee (the staff Send button still sends at once)',
+    { id: 'f-record', kind: 'process', system: 'TMS', title: 'Claim recorded in the TMS', lines: [
+      'Saved on Finance → Claim Management → Enhanced SFEC Claim, and on each learner\'s company application (SFC / SFEC Claims on All Course Runs)',
+      'The photo is saved with the company\'s supporting documents on Google Drive',
+      'Finance can still enter or correct a claim there by hand',
     ] },
-    { id: 'f-enter', kind: 'human', system: 'Staff', title: 'Finance enters the claim ID in the TMS', lines: [
-      'Finance → Claim Management → Enhanced SFEC Claim: the claim ID, the company, each learner\'s enrolment ID and amount',
-      'Saving writes at once: the claim, and the company application\'s claim ID and amount (SFC / SFEC Claims on All Course Runs)',
-      'The SFEC invoice is made when Finance presses Invoice on the claim (Preview first, then make it); the company invoice pipeline makes it by itself only for a claim already recorded when the company invoices are made',
-      'A claim entered after that: nothing happens until Finance presses Invoice',
+    { id: 'f-staff', kind: 'email', system: 'Email', title: 'Enhanced SFEC data emailed to Finance and Operations', lines: [
+      'Template: Enhanced SFEC: claim from the company, to Finance; the claim ID, each learner and amount, the photo attached',
+      'To the Finance team, Cc the Operations team, plus the template\'s own To and Cc',
     ] },
     { id: 'f-inv', kind: 'process', system: 'QuickBooks', title: 'Enhanced SFEC invoice made', lines: [
       'Billed to SWDA, numbered by the claim ID, PO# = the company invoice, term 25 Days SFC',
-      'Made first, whatever the company invoice allows; never made twice for one claim',
+      'Made at once when the company invoice exists; otherwise with the company invoices, after the grants',
+      'Never made twice for one claim',
     ] },
     { id: 'f-ok', kind: 'decision', system: 'QuickBooks', title: 'Company invoice can take the SFEC?', down: 'Yes', side: {
       label: 'No', title: 'Company invoice not changed; company not emailed', rejoin: true, lines: [
@@ -317,16 +315,16 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
         'SFEC cannot pay the GST; Finance decides and corrects the claim',
       ] } },
     { id: 'f-deduct', kind: 'process', system: 'QuickBooks', title: 'SFEC deducted on the company invoice', lines: [
-      'The same amount as one negative Out of Scope line on the company invoice, citing the claim ID',
+      'The claim amount as one negative Out of Scope line on the company invoice, citing the claim ID, like a personal learner\'s SkillsFuture Credit',
       'The company invoice is now at the net fee: course fee, less the grant, less the SFEC; the GST stays',
     ] },
     { id: 'f-fin', kind: 'email', system: 'Email', title: 'SFEC invoice emailed to Finance', lines: [
       'Template: SFEC Invoice to Finance; while its To is empty, To the Finance team', 'Once per claim, whether or not the company invoice took the SFEC',
     ] },
-    { id: 'f-co', kind: 'email', system: 'Email', title: 'Net-fee invoice emailed to the company', lines: [
+    { id: 'f-co', kind: 'email', system: 'Email', title: 'Net-fee invoice emailed to the company, Cc Finance and Operations', lines: [
       'Template: SFEC: Net Fee Invoice to Company: the updated invoice (PDF), saying SFEC cannot pay the GST',
-      'Only when the company invoice carries the SFEC deduction; to the company contact, Cc the Finance team; once per claim, while Company Application → Auto-send invoice email is on',
-      'It counts as the company invoice email: the held email is never sent after it',
+      'Only when the company invoice carries the SFEC deduction; once per claim, while Company Application → Auto-send invoice email is on',
+      'It counts as the company invoice email: the held email is never sent after it; then the learners join the class',
     ] },
   ],
 };
@@ -343,6 +341,7 @@ const TAIL: FlowNode[] = [
     'Every learner on the order is enrolled on the class\'s TPGateway course run, has an enrolment ID, and the invoices are sent',
     'Self-sponsored: the Invoice Creation Subflow\'s invoices (grant, SkillsFuture Credit if any, net fee); company-sponsored: the company invoice',
     'The order\'s status changes to Enrolled in the TMS list of website orders',
+    'The website is told at once: the order\'s status changes to Enrolled on the storefront (ai-mms) too',
     'Where to see it: Training Provider sidebar → Templates → Order Enrolment Emails. That page runs this flow: its on/off switches, its email templates with their To and Cc lists and, at the bottom, the Recent orders table',
     'Recent orders shows one row per website order: order number and date, course, class date and course run ID, who pays, buyer, and status',
     'Statuses on the way: Received → Course run being created → Form emailed → Form received → Enrolled. Needs attention shows the reason and a Retry button; Order cancelled when the buyer cancels',
@@ -805,7 +804,7 @@ const OrderEnrolmentFlowChart: React.FC<{
         ) : (
           <>
             {variant === 'sfec'
-              ? pill('from', `From ${parent.title}`, 'Will the company use Enhanced SFEC? → Yes')
+              ? pill('from', `From ${parent.title}`, 'Enhanced SFEC option ticked? → Yes')
               : pill('from', `From ${MAIN_WORKFLOW.title}`, `Who pays? → ${sub!.label} (${sub!.hint.toLowerCase()})`)}
             <div className={grid}><Connector lit={stateOf(sub!.nodes[0].id) !== 'idle'} /></div>
             {sub!.nodes.map((node, i) => row(node, i, sub!.nodes))}

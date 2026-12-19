@@ -61,6 +61,7 @@ export default function CompanyEnrolmentPage() {
   const [info, setInfo] = useState<Info | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [company, setCompany] = useState<Company>(EMPTY);
+  const [sfecFromOrder, setSfecFromOrder] = useState(false);
   const [learners, setLearners] = useState<Learner[]>([newLearner()]);
   const [companyDocs, setCompanyDocs] = useState<File[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -79,6 +80,8 @@ export default function CompanyEnrolmentPage() {
         const moveTo = formRouteRedirect(window.location.pathname, 'company', !!j.ibf);
         if (moveTo) router.replace(`${moveTo}${window.location.search}`);
         setCompany((c) => ({ ...c, ...Object.fromEntries(Object.entries(j.prefill || {}).filter(([, v]) => v)) }));
+        // The Enhanced SFEC tick from checkout sets the switch (user rule, 2026-12-19).
+        setSfecFromOrder(j.prefill?.plansSfec === true);
         setLearners((rows) => (rows.length === 1 && !rows[0].fullName && j.order.seats > 1
           ? Array.from({ length: Math.min(j.order.seats, j.options.maxLearners) }, newLearner) : rows));
       })
@@ -322,7 +325,8 @@ export default function CompanyEnrolmentPage() {
           <h2 className="text-lg font-bold text-on-surface">Enhanced SkillsFuture Enterprise Credit (SFEC)</h2>
           <p className="text-sm text-on-surface-secondary">
             An eligible employer can pay part of the fee left after the SkillsFuture grant with its Enhanced SFEC (not the GST).
-            Switch it on and we email you how to claim it in four steps; your invoice then comes at the net fee once the claim ID is in.
+            Switch it on and, once your learners are enrolled, we email you how to claim it in four steps, with a form to send us
+            the claim ID. Your invoice then comes at the net fee, less the Enhanced SFEC.
           </p>
           <div className="space-y-2 rounded-lg border border-strong p-4">
             <div className="flex items-center justify-between gap-3">
@@ -342,9 +346,12 @@ export default function CompanyEnrolmentPage() {
               </button>
             </div>
             <p className="text-sm font-medium text-on-surface">{company.plansSfec ? 'Yes, we will claim the Enhanced SFEC' : 'No'}</p>
+            {sfecFromOrder && (
+              <p className="text-xs text-on-surface-secondary">Set from your order: you ticked Enhanced SFEC at checkout.</p>
+            )}
             {company.plansSfec && (
               <p className="text-xs text-on-surface-secondary">
-                We enrol your learners as usual, then email you how to submit the Enhanced SFEC claim in four steps.
+                We enrol your learners as usual, then email you how to submit the Enhanced SFEC claim in four steps and send us the claim ID on our Enhanced SFEC Claim form.
               </p>
             )}
           </div>

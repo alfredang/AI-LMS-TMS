@@ -5,13 +5,14 @@ import { withOrderIntakeLock } from './orderIntakeLock';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
 import { alertOrdersInReview } from './orderReviewAlert';
-import { sendEnrolmentResultEmail, sendFormRequestEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
+import { sendEnrolmentResultEmail, sendFormRequestEmail, sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
+import { sfecClaimFormLink, sfecClaimQrUrl } from '../finance/sfecClaimFormRule';
 import {
   companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, personalLearnerOutcome,
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyInvoiceReviewReason, courseDatesLabel, formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  companyClassWait, companyInvoiceReviewReason, courseDatesLabel, daysBetween, formKindFor, SFEC_PIPELINE_STALE_MINUTES, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
@@ -65,6 +66,8 @@ export interface IntakeRow {
   buyer_phone: string | null;
   quantity: number;
   company: any;
+  /** The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec); null when not given. */
+  enhanced_sfec: boolean | null;
   course_run_uuid: string | null;
   calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
   historical_calendar_only: boolean;
@@ -85,7 +88,7 @@ export interface IntakeRow {
 
 export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
   start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
-  buyer_email, buyer_phone, quantity, company, course_run_uuid, calendar_result, historical_calendar_only, enrolment_result_key, token, state, last_error, run_request, form_kind,
+  buyer_email, buyer_phone, quantity, company, enhanced_sfec, course_run_uuid, calendar_result, historical_calendar_only, enrolment_result_key, token, state, last_error, run_request, form_kind,
   form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
 
 export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
@@ -125,13 +128,14 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
       const state: OrderIntakeState = !orderHandledHere(order.courseCode) ? 'skipped' : order.cancelled ? 'cancelled' : 'received';
       const inserted = await pool.query<{ id: string }>(
         `INSERT INTO order_intake (source, order_item_id, order_number, course_code, course_title, start_date, end_date, date_label,
-           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload, historical_calendar_only)
+           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload, historical_calendar_only, enhanced_sfec)
          VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17,
-                 CASE WHEN $18 THEN NOW() END, $19::jsonb, $20)
+                 CASE WHEN $18 THEN NOW() END, $19::jsonb, $20, $21)
          ON CONFLICT (source, order_item_id) DO NOTHING RETURNING id`,
         [SOURCE, order.orderItemId, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate,
           order.dateLabel, order.externalRunId, order.sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone,
-          order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload, historicalCalendarOnly],
+          order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload, historicalCalendarOnly,
+          order.enhancedSfec],
       );
       if (inserted.rows[0]) { result.created++; result.ids.push(inserted.rows[0].id); }
       continue;
@@ -157,12 +161,13 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
               buyer_name = COALESCE($10, buyer_name), buyer_email = COALESCE($11, buyer_email),
               buyer_phone = COALESCE($12, buyer_phone), quantity = $13, company = COALESCE($14::jsonb, company),
               source_payload = COALESCE($15::jsonb, source_payload),
-              calendar_result = CASE WHEN $16 THEN NULL ELSE calendar_result END, updated_at = NOW()
+              calendar_result = CASE WHEN $16 THEN NULL ELSE calendar_result END,
+              enhanced_sfec = COALESCE($17, enhanced_sfec), updated_at = NOW()
         WHERE id = $1`,
       [prior.id, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate, order.dateLabel,
         order.externalRunId, sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone, order.quantity,
         order.company ? JSON.stringify(order.company) : null, payload === 'null' ? null : payload,
-        moved || !!order.buyerEmail && order.buyerEmail !== prior.buyer_email],
+        moved || !!order.buyerEmail && order.buyerEmail !== prior.buyer_email, order.enhancedSfec],
     );
     if (moved) {
       result.changed++;
@@ -382,9 +387,16 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   // holds only the course run it will be enrolled on.
   if (calendarOnly) { await syncOrderCalendar(row, report, dryRun); return report; }
   if (row.state === 'enrolled') {
-    // A company order's learners whose class set-up did not finish (safe to repeat): only with the result reported.
-    if (row.form_kind === 'company' && await companyResultReported(row)) await setUpCompanyLearners(row, report, dryRun);
-    await syncOrderCalendar(row, report, dryRun);
+    // A company order's learners whose class set-up did not finish (safe to repeat): only with the result
+    // reported, the Enhanced SFEC guide sent, and the invoice step done (companyClassWait).
+    let classWait: string | null = null;
+    if (row.form_kind === 'company' && await companyResultReported(row)) {
+      await sendCompanySfecGuide(row, await emailContext(row), report, dryRun);
+      classWait = await companyClassWaitFor(row);
+      if (classWait) report.steps.push(classWait);
+      else await setUpCompanyLearners(row, report, dryRun);
+    }
+    if (!classWait) await syncOrderCalendar(row, report, dryRun);
     // Everyone is enrolled: only the QuickBooks invoices and their emails may still be owed.
     const billingReason = await billEnrolledLearners(row, settings, dryRun, report);
     if (billingReason) return stopForBilling(billingReason, {});
@@ -424,9 +436,16 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (!learners.length) { report.steps.push('Waiting for the company form'); return report; }
     const decision = enrolmentResultDecision(learners);
     report.steps.push(`${decision.enrolled} of ${learners.length} learner(s) enrolled on TPGateway${decision.failed ? `, ${decision.failed} failed` : ''}`);
-    // First the result to Finance and Operations, then the class.
+    // First the result to Finance and Operations, then the Enhanced SFEC guide, the invoice, and only
+    // then the class (user rule, 2026-12-19: companyClassWait).
     const reported = await reportEnrolmentResult(row, ctx, 'Company-sponsored', learners, decision, dryRun, report);
-    if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
+    let classWait: string | null = null;
+    if (reported && decision.enrolled > 0) {
+      await sendCompanySfecGuide(row, ctx, report, dryRun);
+      classWait = await companyClassWaitFor(row);
+    }
+    if (classWait) report.steps.push(classWait);
+    else if (settleClassNow({ calendarOnly, enrolledLearners: decision.enrolled, resultReported: reported })) {
       // The company's enrolled learners join the class now (TMS enrolment, Google guest, trainer invitation):
       // processCompanyApplication left it to this step for a website order.
       await setUpCompanyLearners(row, report, dryRun);
@@ -543,8 +562,70 @@ export async function companyOrderLink(orderIntakeId: string): Promise<CompanyOr
   const live = !row.cancelled_at && !['cancelled', 'skipped'].includes(row.state)
     && !row.historical_calendar_only && orderHandledHere(row.course_code);
   const companyForm = row.form_kind === 'company';
-  const resultReported = live && companyForm ? await companyResultReported(row) : false;
-  return { live, companyForm, flowEnabled: settings.enabled, resultReported };
+  const classReady = live && companyForm ? await companyResultReported(row) && !(await companyClassWaitFor(row)) : false;
+  return { live, companyForm, flowEnabled: settings.enabled, classReady };
+}
+
+/** The order's company form (the latest submission): its Enhanced SFEC answer and claim. */
+async function companySubmissionOf(row: IntakeRow): Promise<{
+  id: string; plans_sfec: boolean | null; sfec_guide_sent_at: string | null; sfec_claim_id: string | null;
+  company_name: string; contact_name: string | null; contact_email: string | null;
+} | null> {
+  return (await pool.query(
+    `SELECT id::text, plans_sfec, sfec_guide_sent_at, sfec_claim_id, company_name, contact_name, contact_email
+       FROM order_intake_company_submission WHERE order_intake_id = $1 ORDER BY submitted_at DESC LIMIT 1`, [row.id])).rows[0] ?? null;
+}
+
+/** Will the company claim the Enhanced SFEC: its form's switch, else the order's checkout tick. */
+function companyPlansSfec(row: IntakeRow, sub: { plans_sfec: boolean | null } | null): boolean {
+  return (sub?.plans_sfec ?? row.enhanced_sfec) === true;
+}
+
+/**
+ * Why a company order's class is not settled yet (companyClassWait in orderIntakeRule.ts), or null:
+ * the grants and QuickBooks invoice still being made, or the company's Enhanced SFEC claim ID not in.
+ */
+export async function companyClassWaitFor(row: IntakeRow): Promise<string | null> {
+  const sub = await companySubmissionOf(row);
+  const running = (await pool.query(
+    `SELECT 1 FROM public.company_application
+      WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL
+        AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NOT NULL
+        AND auto_enrol_status IN ('pending', 'processing')
+        AND updated_at > NOW() - make_interval(mins => $2::int) LIMIT 1`, [row.id, SFEC_PIPELINE_STALE_MINUTES])).rowCount;
+  const plansSfec = companyPlansSfec(row, sub);
+  const claimIn = !!sub?.sfec_claim_id || (plansSfec && !!(await pool.query(
+    `SELECT 1 FROM public.company_application
+      WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL AND skillsfuture_credit_claim_id ILIKE 'SFEC-%' LIMIT 1`, [row.id])).rowCount);
+  return companyClassWait({ invoiceStepRunning: !!running, plansSfec, sfecClaimIn: claimIn, daysToClass: daysBetween(sgtToday(), row.start_date) });
+}
+
+/**
+ * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide), once per company form, after the
+ * enrolment result has reached Finance and Operations (user rule, 2026-12-19): only when the company will
+ * use the SFEC (checkout tick or the form's switch) and has not sent its claim yet. Its last step carries
+ * the QR code and link of the Enhanced SFEC Claim form. Never throws.
+ */
+async function sendCompanySfecGuide(row: IntakeRow, ctx: OrderEmailContext, report: IntakeStepReport, dryRun: boolean): Promise<void> {
+  try {
+    const sub = await companySubmissionOf(row);
+    if (!sub || !companyPlansSfec(row, sub) || sub.sfec_guide_sent_at || sub.sfec_claim_id) return;
+    const names = (await pool.query<{ name: string }>(
+      `SELECT trainee_full_name AS name FROM public.company_application
+        WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NOT NULL
+        ORDER BY created_at`, [row.id])).rows.map((r) => r.name).filter(Boolean);
+    const site = siteUrl();
+    const form = site ? { link: sfecClaimFormLink(site, row.token), qrUrl: sfecClaimQrUrl(site, row.token) } : null;
+    const guide = await sendSfecApplyGuideEmail(ctx,
+      { contactName: sub.contact_name || '', contactEmail: sub.contact_email || '', employerName: sub.company_name, learnerNames: names, form },
+      { dryRun });
+    report.steps.push(`Enhanced SFEC how-to-claim email ${guide.status} → ${guide.to.join(', ') || 'nobody'}${guide.cc.length ? ` (cc ${guide.cc.join(', ')})` : ''}`);
+    if (!dryRun && guide.status === 'sent') {
+      await pool.query(`UPDATE order_intake_company_submission SET sfec_guide_sent_at = NOW() WHERE id = $1`, [sub.id]);
+    }
+  } catch (e: any) {
+    report.steps.push(`Enhanced SFEC how-to-claim email failed: ${e?.message || e}`);
+  }
 }
 
 /** Every learner of an order and where their TPGateway enrolment stands. */
@@ -575,7 +656,9 @@ async function reportEnrolmentResult(row: IntakeRow, ctx: OrderEmailContext, spo
   if (decision.key !== row.enrolment_result_key) {
     // The email carries each enrolled learner's enrolment ID and SSG grant (user rule, 2026-12-17).
     const withGrants = await withLearnerGrants(learners, { refresh: !dryRun });
-    const mail = await sendEnrolmentResultEmail(ctx, { sponsorship, summary: decision.summary, itemsHtml: enrolmentResultItemsHtml(withGrants) }, { dryRun });
+    // A company order: every learner, with the enrolment ID and grant, as an Excel file (user rule, 2026-12-19).
+    const dataFile = sponsorship === 'Company-sponsored' ? await companyResultDataFile(row, ctx, withGrants).catch(() => null) : null;
+    const mail = await sendEnrolmentResultEmail(ctx, { sponsorship, summary: decision.summary, itemsHtml: enrolmentResultItemsHtml(withGrants), dataFile }, { dryRun });
     report.steps.push(`Enrolment result email ${mail.status} → ${mail.to.join(', ') || 'nobody'}${mail.cc.length ? ` (cc ${mail.cc.join(', ')})` : ''}`);
     if (mail.status === 'sent' && !dryRun) await markEnrolmentResultReported(row, decision.key);
     preview = dryRun && mail.to.length > 0;
@@ -615,6 +698,41 @@ export async function withLearnerGrants(learners: OrderLearnerResult[], options:
     console.warn('[order-intake] grant lookup failed (non-fatal):', e?.message);
     return learners;
   }
+}
+
+/**
+ * The enrolment data of a company order as the Excel file of the staff form email (formDataWorkbookRule):
+ * the company, then each learner with their TPGateway result, enrolment ID and SSG grant.
+ */
+async function companyResultDataFile(row: IntakeRow, ctx: OrderEmailContext, learners: OrderLearnerResult[]) {
+  const apps = (await pool.query(
+    `SELECT trainee_full_name, trainee_nric, trainee_identity_type, trainee_id_type, date_of_birth, trainee_email, trainee_phone,
+            trainee_highest_qualification, ssg_funding_before, enrolment_id, employer_org_name, employer_uen,
+            employer_contact_name, employer_contact_designation, employer_contact_phone, employer_contact_email
+       FROM public.company_application WHERE order_intake_id = $1 AND ca_cancelled_at IS NULL ORDER BY created_at`, [row.id])).rows;
+  if (!apps.length) return null;
+  const first = apps[0];
+  const summary: FormSubmissionSummary = {
+    form: 'Enrolment result', sponsorship: 'Company-sponsored', courseTitle: ctx.courseTitle, courseCode: ctx.courseCode,
+    courseDates: courseDatesLabel(ctx.startDate, ctx.endDate), courseRunId: ctx.courseRunId, orderNumber: ctx.orderNumber,
+    company: [
+      ['Company', first.employer_org_name || ''], ['UEN', first.employer_uen || ''], ['Contact person', first.employer_contact_name || ''],
+      ['Designation', first.employer_contact_designation || ''], ['Contact number', first.employer_contact_phone || ''],
+      ['Contact email', first.employer_contact_email || ''], ['Enhanced SFEC', row.enhanced_sfec === true ? 'Ticked at checkout' : row.enhanced_sfec === false ? 'Not ticked at checkout' : 'Not given'],
+    ],
+    learners: apps.map((a: any) => {
+      const r = learners.find((l) => l.nric && l.nric === a.trainee_nric);
+      const state = r?.outcome === 'enrolled' ? 'enrolled' as const : r?.outcome === 'failed' ? 'refused' as const : 'waiting' as const;
+      return {
+        fullName: a.trainee_full_name, nric: a.trainee_nric, identityType: a.trainee_identity_type, idType: a.trainee_id_type,
+        dateOfBirth: a.date_of_birth, email: a.trainee_email, mobile: a.trainee_phone, qualification: a.trainee_highest_qualification,
+        fundedBefore: a.ssg_funding_before, state, enrolmentId: r?.enrolmentId ?? (String(a.enrolment_id || '').trim() || null),
+        grant: r?.grant ?? null, note: state === 'refused' ? (r?.error || 'TPGateway did not accept the enrolment') : state === 'waiting' ? 'Not enrolled yet' : 'Enrolled on TPGateway',
+      };
+    }),
+  };
+  const filename = formDataFileName(ctx.courseRunId, first.employer_org_name || 'company').replace(/^Enrolment_Form_/, 'Enrolment_Result_');
+  return { filename, contentType: XLSX_MIME, content: formDataWorkbook(summary) };
 }
 
 const CLASS_WAITS_FOR_RESULT = 'Class not settled yet: the learner joins the class once the enrolment result has reached Finance and Operations';

@@ -165,7 +165,8 @@ test('SFEC cannot pay the GST: an offset above the fee before GST is refused', (
 
 test('the SFEC invoice goes to the Finance team and the net-fee invoice to the company, as templates', () => {
   assert.equal(EMAIL_TEAM_TO_FALLBACK.ca_sfec_invoice_finance, 'finance');
-  assert.deepEqual(EMAIL_TEAM_CC.ca_sfec_invoice_company, ['finance']);
+  assert.deepEqual(EMAIL_TEAM_CC.ca_sfec_invoice_company, ['finance', 'operations']);
+  assert.deepEqual(EMAIL_TEAM_CC.ca_invoice_company, ['finance', 'operations']);
   assert.ok(ORDER_EMAIL_STAFF_KEYS.includes('ca_sfec_invoice_finance'));
   assert.ok(!ORDER_EMAIL_STAFF_KEYS.includes('ca_sfec_invoice_company'));
   for (const key of ['ca_sfec_invoice_company', 'ca_sfec_invoice_finance'] as const) {

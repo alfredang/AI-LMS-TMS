@@ -74,7 +74,11 @@ export async function sendFormRequestEmail(
 /** The order's enrolment result: To the Finance team, Cc the Operations team, beside the template's lists. */
 export async function sendEnrolmentResultEmail(
   ctx: OrderEmailContext,
-  input: { sponsorship: 'Self-sponsored' | 'Company-sponsored'; summary: string; itemsHtml: string },
+  input: {
+    sponsorship: 'Self-sponsored' | 'Company-sponsored'; summary: string; itemsHtml: string;
+    /** Every learner with their enrolment ID and SSG grant as an Excel file (a company order, user rule 2026-12-19). */
+    dataFile?: GmailAttachment | null;
+  },
   options: { dryRun: boolean; previewTo?: string },
 ): Promise<OrderEmailResult> {
   const template = (await loadOrderEmailTemplates()).order_enrolment_result;
@@ -89,7 +93,9 @@ export async function sendEnrolmentResultEmail(
   const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject };
   if (options.dryRun) return result;
   if (!to.length) return { ...result, status: 'skipped', detail: 'No Finance team member (Company Setting → Teams) and no To address on the Enrolment Result template' };
-  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html });
+  const attachments = input.dataFile ? [input.dataFile] : undefined;
+  if (attachments) result.attached = attachments.length;
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html, attachments });
   return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
 }
 
@@ -136,13 +142,14 @@ export async function sendStaffFormEmail(
 }
 
 /**
- * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide, user request 2026-12-17): To the
- * company contact, Cc the template's Cc and the Finance team. Sent when the company answers Yes to the
- * Enhanced SFEC question on its form.
+ * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide, user requests 2026-12-17 and
+ * 2026-12-19): To the company contact, Cc the template's Cc and the Finance team. Sent by the order flow
+ * once the enrolment result has reached Finance and Operations, when the company will use the SFEC. Its
+ * last step carries the Enhanced SFEC Claim form's QR code and link (`form`).
  */
 export async function sendSfecApplyGuideEmail(
   ctx: OrderEmailContext,
-  input: { contactName: string; contactEmail: string; employerName: string; learnerNames: string[] },
+  input: { contactName: string; contactEmail: string; employerName: string; learnerNames: string[]; form?: { link: string; qrUrl?: string | null } | null },
   options: { dryRun: boolean },
 ): Promise<OrderEmailResult> {
   const template = (await loadOrderEmailTemplates()).ca_sfec_apply_guide;
@@ -151,7 +158,8 @@ export async function sendSfecApplyGuideEmail(
   const mail = renderOrderEmail(template, {
     ...vars, CONTACT_NAME: input.contactName || 'Sir/Madam', EMPLOYER_NAME: input.employerName || 'your company',
     LEARNER_NAMES: names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] || 'your learners'),
-    SFEC_STEPS: sfecApplyStepsHtml(vars.COMPANY_NAME || ''),
+    SFEC_STEPS: sfecApplyStepsHtml(vars.COMPANY_NAME || '', input.form ?? null),
+    SFEC_FORM_LINK: input.form?.link || '',
   });
   const to = splitAddresses(input.contactEmail).valid;
   const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
@@ -160,5 +168,36 @@ export async function sendSfecApplyGuideEmail(
   if (options.dryRun) return result;
   if (!to.length) return { ...result, status: 'skipped', detail: 'The form has no valid contact email' };
   const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html });
+  return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
+}
+
+/**
+ * The company's Enhanced SFEC claim to staff (template ca_sfec_claim_staff, user rule 2026-12-19): To the
+ * Finance team, Cc the Operations team, beside the template's own To and Cc (formDataRecipients), with the
+ * photo or screenshot of the claim attached when the company added one.
+ */
+export async function sendSfecClaimStaffEmail(
+  ctx: OrderEmailContext,
+  input: {
+    employerName: string; uen: string; contactName: string; contactEmail: string; claimId: string; total: number;
+    itemsHtml: string; screenshotLink: string | null; nextStep: string; screenshot?: GmailAttachment | null;
+  },
+  options: { dryRun: boolean },
+): Promise<OrderEmailResult> {
+  const template = (await loadOrderEmailTemplates()).ca_sfec_claim_staff;
+  const money = `$${input.total.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const mail = renderOrderEmail(template, {
+    ...(await baseVars(ctx)), EMPLOYER_NAME: input.employerName, UEN: input.uen, CONTACT_NAME: input.contactName || '-',
+    CONTACT_EMAIL: input.contactEmail || '-', SFEC_CLAIM_ID: input.claimId, SFEC_AMOUNT: money, ITEMS: input.itemsHtml,
+    SCREENSHOT: input.screenshotLink ? `<a href="${escapeHtml(input.screenshotLink)}">attached, and in the company's supporting documents folder</a>` : 'none sent (it is optional)',
+    NEXT_STEP: input.nextStep, CLAIMS_LINK: `${siteUrl()}/?view=sfecClaim`,
+  });
+  const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
+  const lists = formDataRecipients('Company-sponsored', splitAddresses(template.to).valid, splitAddresses(template.cc).valid, teams);
+  const attachments = input.screenshot ? [input.screenshot] : undefined;
+  const result: OrderEmailResult = { status: 'dry_run', to: lists.to, cc: lists.cc, subject: mail.subject, attached: attachments?.length ?? 0 };
+  if (options.dryRun) return result;
+  if (!lists.to.length) return { ...result, status: 'skipped', detail: 'No Finance team member (Company Setting → Teams) and no To address on the template' };
+  const sent = await sendViaGmailOAuth({ to: lists.to.join(', '), cc: lists.cc, subject: mail.subject, html: mail.html, attachments });
   return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
 }

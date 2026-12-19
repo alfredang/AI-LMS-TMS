@@ -60,9 +60,16 @@ const TRAINER_REMINDER: SopEmailDef = {
 
 const SFEC_APPLY_GUIDE: SopEmailDef = {
   name: 'How to claim Enhanced SFEC (company)', kind: 'email',
-  when: 'When a company submits the Company SWDA Form or IBF Company Form and answers Yes to Enhanced SFEC',
+  when: 'When the company will use the Enhanced SFEC (ticked at checkout, or the switch on its company form): after its learners are enrolled and the enrolment data has gone to Finance and Operations; once per form',
   to: { text: 'The company contact on the form' }, cc: { template: 'ca_sfec_apply_guide', field: 'cc' },
-  note: 'The four steps as cards: unlock, submit the claim, the training provider requests the payment, the claim ID. The Finance team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES,
+  note: 'The four steps as cards: unlock, submit the claim, the training provider requests the payment, send the claim ID on the Enhanced SFEC Claim form (QR code and link; a photo or screenshot is optional). The Finance team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES,
+};
+
+const SFEC_CLAIM_STAFF: SopEmailDef = {
+  name: 'Enhanced SFEC claim to Finance', kind: 'alert',
+  when: 'When the company sends its claim ID on the Enhanced SFEC Claim form; the photo or screenshot attached',
+  to: { template: 'ca_sfec_claim_staff', field: 'to' }, cc: { template: 'ca_sfec_claim_staff', field: 'cc' },
+  note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. The claim is recorded on Finance → Claim Management → Enhanced SFEC Claim, then the invoice goes at the net fee less the SFEC', configure: ORDER_TEMPLATES,
 };
 
 export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
@@ -77,12 +84,12 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'IBF Company Form to the company', kind: 'email', when: 'When a company-sponsored order for an IBF course is received (in place of the Company SWDA form)',
       to: { text: 'The company contact on the order' }, cc: { template: 'ibf_company_form_request', field: 'cc' },
       note: 'The learners are enrolled for IBF-STS funding once all the supporting documents are in, like the Company SWDA form', configure: ORDER_TEMPLATES },
-    { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; summary in the body, form data as an Excel file and documents attached',
+    { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form, before the company\'s learners are enrolled; summary in the body, form data as an Excel file and documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
       note: 'Every form (Personal and Company SWDA) goes To the Finance team and Cc the Operations team (Company Setting → Teams), beside the lists set here; a company form carries a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled at once when the supporting documents cover every learner and the flow\'s auto-enrol switch is on, otherwise after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
     { name: 'Enrolment result to Finance', kind: 'alert', when: 'Once every learner of an order is enrolled or refused on TPGateway; again only if the result changes',
       to: { template: 'order_enrolment_result', field: 'to' }, cc: { template: 'order_enrolment_result', field: 'cc' },
-      note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. A learner TPGateway refused puts the order at Needs attention, which escalates to the Operations team', configure: ORDER_TEMPLATES },
+      note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. Each learner\'s enrolment ID and SSG grant; a company order also attaches them as an Excel file, after the grants are in. A learner TPGateway refused puts the order at Needs attention, which escalates to the Operations team', configure: ORDER_TEMPLATES },
     { name: 'Invoice to the learner (website order)', kind: 'email', when: 'After a self-sponsored learner is enrolled on TPGateway and their QuickBooks invoices are made; a learner using SkillsFuture Credit waits for the claim ID. Once per invoice',
       to: { text: 'The learner on the SWDA Personal form, with their QuickBooks invoice (PDF)' }, cc: { template: 'order_invoice_learner', field: 'cc' },
       note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while Order Enrolment Emails → Make the QuickBooks invoices of a self-sponsored website order is on', configure: ORDER_TEMPLATES },
@@ -105,22 +112,24 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   get 'storefront-order-company'() {
     return [
       ...pickSopEmails('storefront-order', ['Company enrolment form to the company', 'IBF Company Form to the company', 'Submitted form to staff', 'Enrolment result to Finance']),
-      { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified',
-        to: { text: 'The company contact on the company form, sent by the TMS with the invoice PDF' }, cc: { column: 'da_invoice_email_cc' },
-        note: 'Held while Company Application → Auto-send invoice email is off. A company that answered Yes to Enhanced SFEC: held until Finance records the claim, then sent once by the Enhanced SFEC Subflow at the net fee. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
+      { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified. The learners join the class after it',
+        to: { text: 'The company contact on the company form, sent by the TMS with the invoice PDF' }, cc: { text: 'QuickBooks\' default invoice Cc, the Finance team and the Operations team (Company Setting → Teams)' },
+        note: 'Held while Company Application → Auto-send invoice email is off. A company that uses the Enhanced SFEC: held until its claim is in (Enhanced SFEC Claim form, or Finance records it), then sent once by the Enhanced SFEC Subflow at the net fee less the SFEC. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
       SFEC_APPLY_GUIDE,
+      SFEC_CLAIM_STAFF,
       ...pickSopEmails('storefront-order', ['Order needs attention alert (escalation to Operations)']),
     ];
   },
   // Called by the Company Subflow (user request, 2026-12-17).
   'enhanced-sfec': [
     SFEC_APPLY_GUIDE,
-    { name: 'Enhanced SFEC invoice to Finance', kind: 'alert', when: 'When Finance has recorded the claim and its SFEC invoice is made; once per claim',
+    SFEC_CLAIM_STAFF,
+    { name: 'Enhanced SFEC invoice to Finance', kind: 'alert', when: 'When the claim is in (the company\'s Enhanced SFEC Claim form, or recorded by Finance) and its SFEC invoice is made; once per claim',
       to: { template: 'ca_sfec_invoice_finance', field: 'to' }, cc: { template: 'ca_sfec_invoice_finance', field: 'cc' },
       note: 'While To is empty: the Finance team (Company Setting → Teams)', configure: ORDER_TEMPLATES },
     { name: 'Net-fee invoice to the company (Enhanced SFEC)', kind: 'email', when: 'Once the company invoice carries the SFEC deduction; once per claim',
       to: { text: 'The company contact on the company form, with the updated invoice (PDF)' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
-      note: 'The Finance team (Company Setting → Teams) is always added to the Cc. Only while Company Application → Auto-send invoice email is on. It is the company\'s invoice email: the held one is not sent after it', configure: ORDER_TEMPLATES },
+      note: 'The Finance and Operations teams (Company Setting → Teams) are always added to the Cc. Only while Company Application → Auto-send invoice email is on. It is the company\'s invoice email: the held one is not sent after it', configure: ORDER_TEMPLATES },
   ],
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',

@@ -46,8 +46,12 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   da_swda_form_request: ['finance', 'operations'],
   // The learner's invoice email is copied to Finance (user rule, 2026-12-16).
   da_invoice_learner: ['finance'],
-  // The company's net-fee invoice after an Enhanced SFEC claim is copied to Finance (user rule, 2026-12-17).
-  ca_sfec_invoice_company: ['finance'],
+  // The company's net-fee invoice after an Enhanced SFEC claim is copied to Finance (user rule, 2026-12-17)
+  // and the Operations team (user rule, 2026-12-19: "send the invoice to the company contact person, cc to
+  // the Finance and operation team").
+  ca_sfec_invoice_company: ['finance', 'operations'],
+  // The company's invoice email (no Enhanced SFEC, or before it): the same Cc (user rule, 2026-12-19).
+  ca_invoice_company: ['finance', 'operations'],
   // The Enhanced SFEC how-to-claim email to a company is copied to Finance (user request, 2026-12-17).
   ca_sfec_apply_guide: ['finance'],
   // Every enrolment result goes to Finance to check, Cc the Operations team (user rule, 2026-12-17).

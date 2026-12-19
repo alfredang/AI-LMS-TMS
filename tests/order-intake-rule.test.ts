@@ -141,7 +141,7 @@ test('a company learner is enrolled when the documents cover every learner, else
   const submission = read('lib/orderIntake/companySubmission.ts');
   assert.match(submission, /AWAITING_VERIFICATION = 'awaiting_verification'/);
   // Rows are created waiting; only documentsCoverEveryLearner (with the auto-enrol switch) releases them at submit.
-  assert.match(submission, /settings\.autoEnrol && coverAll/);
+  assert.match(submission, /coverAll && settings\.autoEnrol/);
   assert.ok(submission.indexOf('documentsCoverEveryLearner(docCheck)') < submission.indexOf('releaseCompanyLearners(applicationIds'));
   assert.doesNotMatch(submission, /processCompanyApplication\(|tpg\/enrolments/);
   // The release claims waiting rows only, then reports the result to Finance through the order flow.

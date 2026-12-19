@@ -106,6 +106,11 @@ export interface IncomingOrder {
   buyerPhone: string | null;
   quantity: number;
   company: { name?: string; uen?: string; contactName?: string; contactEmail?: string; contactPhone?: string } | null;
+  /**
+   * The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec, user rule 2026-12-19): true when the
+   * company will use its $10K Enhanced SFEC, false when not, null when the storefront did not say.
+   */
+  enhancedSfec: boolean | null;
 }
 
 const text = (v: unknown, max = 500) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -157,7 +162,18 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
       contactEmail: text(company.contactEmail ?? company.contact_email, 254).toLowerCase() || undefined,
       contactPhone: text(company.contactPhone ?? company.contact_phone, 40) || undefined,
     } : null,
+    enhancedSfec: enhancedSfecOf(facts.enhancedSfec ?? raw.enhancedSfec),
   };
+}
+
+/** The storefront's Enhanced SFEC tick: true, false, or null when it is not given. */
+export function enhancedSfecOf(v: unknown): boolean | null {
+  if (v === true || v === 1) return true;
+  if (v === false || v === 0) return false;
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['true', 'yes', '1', 'y'].includes(s)) return true;
+  if (['false', 'no', '0', 'n'].includes(s)) return false;
+  return null;
 }
 
 /**
@@ -172,6 +188,46 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
  */
 export function settleClassNow(order: { calendarOnly: boolean; enrolledLearners: number; resultReported: boolean }): boolean {
   return order.calendarOnly || (order.enrolledLearners > 0 && order.resultReported);
+}
+
+/**
+ * A company order's class waits for its invoice (user rule, 2026-12-19: the Website Registration -
+ * Company flow runs enrolment, enrolment data to Finance and Operations, the Enhanced SFEC check, the
+ * invoice, the invoice email, and only then the learners onto the class). Null: the class can be settled.
+ * - The company application pipeline (grants, then the QuickBooks invoices and their email) is still
+ *   running for a learner of the order. A pipeline that has not moved for SFEC_PIPELINE_STALE_MINUTES
+ *   (a restart in between) no longer holds the class.
+ * - The company will claim the Enhanced SFEC and has not sent its claim ID yet: the invoice goes at the
+ *   net fee less the SFEC once the claim is in. The learners still join the class
+ *   SFEC_CLAIM_CLASS_RELEASE_DAYS days before it starts, claim or not, so the welcome emails reach them.
+ * Pure.
+ */
+export const SFEC_CLAIM_CLASS_RELEASE_DAYS = 3;
+export const SFEC_PIPELINE_STALE_MINUTES = 60;
+export interface CompanyClassGate {
+  /** A learner of the order is still in the enrolment pipeline (grants, invoice, invoice email). */
+  invoiceStepRunning: boolean;
+  /** The company will use its Enhanced SFEC (the checkout tick, or the company form's switch). */
+  plansSfec: boolean;
+  /** Its SFEC claim ID is in: from the Enhanced SFEC Claim form, or recorded by Finance. */
+  sfecClaimIn: boolean;
+  /** Days from today (SGT) to the class's first day; null when the date is not known. */
+  daysToClass: number | null;
+}
+export function companyClassWait(g: CompanyClassGate): string | null {
+  if (g.invoiceStepRunning) return 'Class not settled yet: the grants and the QuickBooks invoice of the company are still being made';
+  if (g.plansSfec && !g.sfecClaimIn && (g.daysToClass === null || g.daysToClass > SFEC_CLAIM_CLASS_RELEASE_DAYS)) {
+    return `Class not settled yet: waiting for the company's Enhanced SFEC claim ID (Enhanced SFEC Claim form), so the invoice goes at the net fee less the SFEC; the learners join the class ${SFEC_CLAIM_CLASS_RELEASE_DAYS} days before it starts in any case`;
+  }
+  return null;
+}
+
+/** Whole days from `today` to `startDate` (both YYYY-MM-DD); null when either is missing. */
+export function daysBetween(today: string, startDate: string | null | undefined): number | null {
+  const a = /^\d{4}-\d{2}-\d{2}/.exec(String(today || ''));
+  const b = /^\d{4}-\d{2}-\d{2}/.exec(String(startDate || ''));
+  if (!a || !b) return null;
+  return Math.round((Date.parse(`${b[0]}T00:00:00Z`) - Date.parse(`${a[0]}T00:00:00Z`)) / 86_400_000);
 }
 
 /** The Needs attention reason of an order whose learners are enrolled but whose result email did not go. */
@@ -425,7 +481,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
-  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'attendance_tally_followup';
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -434,12 +490,12 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
   order_invoice_learner: 'order', order_invoice_finance: 'order',
-  da_enrolment_result: 'da', ca_sfec_apply_guide: 'order',
+  da_enrolment_result: 'da', ca_sfec_apply_guide: 'order', ca_sfec_claim_staff: 'order',
   attendance_tally_followup: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result', 'ca_sfec_claim_staff'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -462,6 +518,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   order_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   da_enrolment_result: { name: 'RESULT', why: 'or the email does not say whether TPGateway enrolled the learner' },
   ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
+  ca_sfec_claim_staff: { name: 'ITEMS', why: 'or the email does not show the claim ID and each learner\'s amount' },
   attendance_tally_followup: { name: 'ITEMS', why: 'or the email does not show the three attendance figures' },
 };
 
@@ -497,7 +554,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   staff_form_data: {
     title: 'Enrolment form data to staff',
     sentTo: 'The To and Cc addresses below',
-    when: 'When a learner or a company submits the form: a summary (company, learners, enrolled on TPGateway, pending) in the body, the form data as an Excel file and the supporting documents attached',
+    when: 'When a learner or a company submits the form, before a company\'s learners are enrolled: a summary (company, learners, enrolled on TPGateway, enrolling, waiting) in the body, the form data as an Excel file and the supporting documents attached',
   },
   order_enrolment_result: {
     title: 'Enrolment result to Finance',
@@ -577,7 +634,12 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   ca_sfec_apply_guide: {
     title: 'Enhanced SFEC: how to claim, to the company',
     sentTo: 'The company contact on the Company SWDA / IBF Company Form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
-    when: 'When the company answers Yes to "Will the company use the Enhanced SFEC?" on its form: once per form',
+    when: 'When the company will use the Enhanced SFEC (ticked at checkout, or the switch on its form): once per form, after the enrolment result has gone to Finance and Operations. Its last step carries the QR code and link of the Enhanced SFEC Claim form',
+  },
+  ca_sfec_claim_staff: {
+    title: 'Enhanced SFEC: claim from the company, to Finance',
+    sentTo: 'The Finance team of Company Setting → Teams and the To addresses below, Cc the Operations team and the Cc addresses below',
+    when: 'When a company sends its Enhanced SFEC claim ID on the Enhanced SFEC Claim form (/sfec-claim/<order>): the claim ID, each learner\'s amount and the screenshot, attached. The invoice at the net fee less the SFEC follows',
   },
 };
 
@@ -602,7 +664,8 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   order_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ORDER_NUMBER', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   da_enrolment_result: ['SUMMARY', 'RESULT', 'LEARNER_NAME', 'APPLICATION_ID', 'ENROLMENT_ID', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SITE_LINK', 'COMPANY_NAME'],
-  ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'SFEC_FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
+  ca_sfec_claim_staff: ['EMPLOYER_NAME', 'UEN', 'CONTACT_NAME', 'CONTACT_EMAIL', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'ITEMS', 'SCREENSHOT', 'NEXT_STEP', 'CLAIMS_LINK', 'COMPANY_NAME'],
 };
 
 /**
@@ -979,6 +1042,22 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p>Once we have the claim ID, we send you the invoice at the net fee: the course fee less the SkillsFuture grant and the Enhanced SFEC, with GST (the SFEC does not pay the GST).</p>',
       '<p>Questions? Reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  ca_sfec_claim_staff: {
+    subject: 'Enhanced SFEC claim {SFEC_CLAIM_ID}: {EMPLOYER_NAME}, {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>{EMPLOYER_NAME} (UEN {UEN}) has sent its Enhanced SFEC claim for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}, order {ORDER_NUMBER}.</p>',
+      '<p><strong>Claim ID:</strong> {SFEC_CLAIM_ID}<br><strong>Total claimed:</strong> {SFEC_AMOUNT}<br><strong>Sent by:</strong> {CONTACT_NAME} ({CONTACT_EMAIL})</p>',
+      '{ITEMS}',
+      '<p><strong>Screenshot:</strong> {SCREENSHOT}</p>',
+      '<p><strong>Next:</strong> {NEXT_STEP}</p>',
+      '<p>Check the claim on the SkillsFuture Enterprise Credit portal. To correct it, open Finance → Claim Management → Enhanced SFEC Claim: {CLAIMS_LINK}</p>',
+      '<p>{COMPANY_NAME}</p>',
       '</div>',
     ].join('\n'),
     to: '',
