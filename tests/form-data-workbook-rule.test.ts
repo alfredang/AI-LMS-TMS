@@ -85,10 +85,10 @@ test('a company form: the form and documents to staff first, then the enrolment,
   assert.ok(mail > 0 && release > mail, 'staff email → release to enrolment');
   assert.doesNotMatch(src, /afterEnrolment|markOrderResultReported/);
   // The enrolment result (ID and grant, as Excel) goes from the order flow once the grants are in,
-  // before the invoice sweep; the flow runs again after the invoice step to place the class.
+  // before the invoice sweep, and puts the learners on the class; the flow runs again after the invoice step to close the order out.
   const flow = bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order enrolment result')");
   assert.ok(flow > bulk.indexOf('Grant materialisation polling') && flow < bulk.indexOf('generateInvoicesForApplications(uniqueIds)'));
-  assert.ok(bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order class set-up')") > bulk.indexOf('await finaliseAutoEnrolStatus(uniqueIds);'));
+  assert.ok(bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order close-out')") > bulk.indexOf('await finaliseAutoEnrolStatus(uniqueIds);'));
   // Released or not depends on the documents and the auto-enrol switch only, never on the SFEC answer.
   assert.match(src, /const willEnrol = coverAll && settings\.autoEnrol;/);
   // The form: a switch, Off by default.

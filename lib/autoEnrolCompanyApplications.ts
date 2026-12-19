@@ -708,8 +708,7 @@ export interface CompanyOrderLink {
   flowEnabled: boolean;
   /**
    * The class may be settled: this very result (every learner's outcome) has reached Finance and
-   * Operations, and the invoice step is done (companyClassWait: the grants and invoice made, and the
-   * company's Enhanced SFEC claim in when it uses the SFEC).
+   * Operations. Neither the invoice nor an Enhanced SFEC claim holds it (user rule, 2026-12-19).
    */
   classReady: boolean;
 }
@@ -1270,9 +1269,9 @@ export async function bulkProcessCompanyApplications(
 
   // Learners from a website order's Company SWDA / IBF Company Form: with the grants in, the order flow
   // emails the enrolment data (each learner's enrolment ID and SSG grant, Excel attached) To Finance,
-  // Cc Operations, escalates a refused learner, and sends the Enhanced SFEC how-to-claim email when the
-  // company uses it (user rules, 2026-12-17 and 2026-12-19). The class waits for the invoice step below
-  // (companyClassWait). Never fatal.
+  // Cc Operations, escalates a refused learner, puts the enrolled learners on the class (Class Creation
+  // and Trainer Assignment Subflows) and then sends the Enhanced SFEC how-to-claim email when the company
+  // uses it (user rules, 2026-12-17 and 2026-12-19). The invoice step below comes after. Never fatal.
   await runOrderFlowFor(uniqueIds, 'order enrolment result');
 
   // Auto-invoice. Runs after the poll has confirmed every enroled row has
@@ -1323,10 +1322,9 @@ export async function bulkProcessCompanyApplications(
   }
 
   await finaliseAutoEnrolStatus(uniqueIds);
-  // The invoice step is done: the order flow now puts the learners on the class (a company with the
-  // Enhanced SFEC: once its claim is in, or 3 days before the class), then the trainer subflow and the
-  // storefront's Enrolled status (user flow, 2026-12-19).
-  await runOrderFlowFor(uniqueIds, 'order class set-up');
+  // The invoice step is done: the order flow runs once more to close the order out (a class set-up or
+  // storefront Enrolled report that did not finish, an invoice that needs attention). Safe to repeat.
+  await runOrderFlowFor(uniqueIds, 'order close-out');
 }
 
 /** Runs the website order flow (processOrderIntake) for the orders these applications came from. Never fatal. */

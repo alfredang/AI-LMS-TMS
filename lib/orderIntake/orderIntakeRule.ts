@@ -32,6 +32,8 @@ import {
   sgMobileValid, sgPhoneValid, uenValid,
 } from '../forms/swdaFieldRules';
 import { NATIONALITY_OPTIONS } from '../learner/nationality';
+import { validateEnrolmentDetails, type EnrolmentDetailsInput } from '../learner/enrolmentDetailRules';
+import { validateIbfPersonal, type IbfPersonalInfo } from '../forms/ibfFormRule';
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
 import { orderEscalationLabel } from './orderEscalationRule';
 import { formRoute } from '../forms/ibfFormRule';
@@ -192,36 +194,13 @@ export function settleClassNow(order: { calendarOnly: boolean; enrolledLearners:
 }
 
 /**
- * A company order's class waits for its invoice (user rule, 2026-12-19: the Website Registration -
- * Company flow runs enrolment, enrolment data to Finance and Operations, the Enhanced SFEC check, the
- * invoice, the invoice email, and only then the learners onto the class). Null: the class can be settled.
- * - The company application pipeline (grants, then the QuickBooks invoices and their email) is still
- *   running for a learner of the order. A pipeline that has not moved for SFEC_PIPELINE_STALE_MINUTES
- *   (a restart in between) no longer holds the class.
- * - The company will claim the Enhanced SFEC and has not sent its claim ID yet: the invoice goes at the
- *   net fee less the SFEC once the claim is in. The learners still join the class
- *   SFEC_CLAIM_CLASS_RELEASE_DAYS days before it starts, claim or not, so the welcome emails reach them.
- * Pure.
+ * A company order's class comes right after its enrolment (user rule, 2026-12-19, replacing the same-day
+ * "class waits for the invoice" rule): the learners are enrolled on TPGateway, the enrolment result goes
+ * to Finance and Operations, the learners join the class and the trainer subflow runs, THEN the Enhanced
+ * SFEC check and the invoice. Nothing about the SFEC claim or the invoice holds the class
+ * (settleClassNow is the only gate). COMPANY_ORDER_STEPS is that order, for the chart and the tests.
  */
-export const SFEC_CLAIM_CLASS_RELEASE_DAYS = 3;
-export const SFEC_PIPELINE_STALE_MINUTES = 60;
-export interface CompanyClassGate {
-  /** A learner of the order is still in the enrolment pipeline (grants, invoice, invoice email). */
-  invoiceStepRunning: boolean;
-  /** The company will use its Enhanced SFEC (the checkout tick, or the company form's switch). */
-  plansSfec: boolean;
-  /** Its SFEC claim ID is in: from the Enhanced SFEC Claim form, or recorded by Finance. */
-  sfecClaimIn: boolean;
-  /** Days from today (SGT) to the class's first day; null when the date is not known. */
-  daysToClass: number | null;
-}
-export function companyClassWait(g: CompanyClassGate): string | null {
-  if (g.invoiceStepRunning) return 'Class not settled yet: the grants and the QuickBooks invoice of the company are still being made';
-  if (g.plansSfec && !g.sfecClaimIn && (g.daysToClass === null || g.daysToClass > SFEC_CLAIM_CLASS_RELEASE_DAYS)) {
-    return `Class not settled yet: waiting for the company's Enhanced SFEC claim ID (Enhanced SFEC Claim form), so the invoice goes at the net fee less the SFEC; the learners join the class ${SFEC_CLAIM_CLASS_RELEASE_DAYS} days before it starts in any case`;
-  }
-  return null;
-}
+export const COMPANY_ORDER_STEPS = ['enrolment', 'result_to_staff', 'class', 'trainer', 'sfec_check', 'invoice', 'invoice_email'] as const;
 
 /** Whole days from `today` to `startDate` (both YYYY-MM-DD); null when either is missing. */
 export function daysBetween(today: string, startDate: string | null | undefined): number | null {
@@ -1187,4 +1166,49 @@ export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
   const dob = String(learner.dateOfBirth ?? '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(dob) && learnerDobValid(dob)) out.dateOfBirth = dob;
   return out;
+}
+
+/**
+ * Skip the Personal Form when the storefront already sent everything (user rule, 2026-12-19: "if the
+ * ai-lms-tms receive all the self-sponsored individual learner info from the ai-mms system, then skip the
+ * SWDA Personal Form subflow, and directly enrol the learner; if the info is not complete, then trigger
+ * the SWDA Personal form subflow; same for IBF Personal"). Complete = the order's own details pass the
+ * very checks the form makes on submit (validateEnrolmentDetails; an IBF class also its IBF-STS answers,
+ * validateIbfPersonal), so nothing is enrolled that the form would have refused. The form is still sent,
+ * with the reason, when:
+ * - the sponsorship is not known to be Self (the form asks who pays);
+ * - the order is for more than one seat (the checkout describes one learner);
+ * - the learner will use SkillsFuture Credit (the form's claim step: proforma, MySkillsFuture, Claim ID);
+ * - any detail is missing or would fail the form's check.
+ * Pure.
+ */
+export type OrderDirectEnrol =
+  | { direct: true; details: EnrolmentDetailsInput; ibfInfo: IbfPersonalInfo | null }
+  | { direct: false; reason: string };
+export function orderDirectEnrol(
+  order: { sponsorship: Sponsorship; quantity: number; buyerName: string | null; buyerEmail: string | null; buyerPhone: string | null },
+  payload: unknown, opts: { ibf: boolean },
+): OrderDirectEnrol {
+  if (order.sponsorship !== 'self') return { direct: false, reason: 'the order does not say Self-Sponsored' };
+  if (Number(order.quantity) !== 1) return { direct: false, reason: 'the order is for more than one learner' };
+  const learner = payload && typeof payload === 'object' && (payload as any).learner && typeof (payload as any).learner === 'object'
+    ? (payload as any).learner : null;
+  if (!learner) return { direct: false, reason: 'the website sent no learner details' };
+  const sfc = String(learner.usesSfc ?? learner.skillsFutureCredit ?? '').trim().toLowerCase();
+  if (learner.usesSfc === true || learner.skillsFutureCredit === true || sfc === 'yes' || sfc === 'true') {
+    return { direct: false, reason: 'the learner will use SkillsFuture Credit, which needs the form\'s claim step' };
+  }
+  const v = validateEnrolmentDetails({
+    traineeName: learner.name ?? order.buyerName, nric: learner.nric, dateOfBirth: learner.dateOfBirth, nationality: learner.nationality,
+    contactNumber: learner.phone ?? learner.contactNumber ?? order.buyerPhone, email: learner.email ?? order.buyerEmail,
+    sponsorshipType: 'Individual', usesSfc: false,
+  });
+  if (!v.ok) return { direct: false, reason: `not complete: ${Object.keys(v.errors).join(', ')}` };
+  let ibfInfo: IbfPersonalInfo | null = null;
+  if (opts.ibf) {
+    const i = validateIbfPersonal(learner.ibf && typeof learner.ibf === 'object' ? learner.ibf : learner);
+    if (!i.ok) return { direct: false, reason: `IBF-STS answers not complete: ${Object.keys(i.errors).join(', ')}` };
+    ibfInfo = i.data;
+  }
+  return { direct: true, details: v.data, ibfInfo };
 }

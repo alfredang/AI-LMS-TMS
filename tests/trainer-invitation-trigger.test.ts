@@ -196,6 +196,6 @@ test('Direct Application and Website Registration call the Trainer Assignment Su
     assert.match(read(f), /title: 'Class Creation Subflow', opens: CLASS_SUBFLOW/, f);
   }
   // Company (user flow 2026-12-19): invoice to the company, then the class, then the trainer subflow.
-  assert.match(order, /\{ id: 'c-class'[\s\S]*?\.\.\.trainerSteps\('c'\),\s*\],/);
+  assert.match(order, /\{ id: 'c-class'[\s\S]*?\.\.\.trainerSteps\('c'\),\s*\{ id: 'c-sfec'/);
   assert.match(read('WorkflowGuidesView.tsx'), /<DirectApplicationFlowChart trail=\{shareMenu\} onOpenWorkflow=/);
 });

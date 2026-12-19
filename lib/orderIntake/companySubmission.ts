@@ -331,8 +331,8 @@ function docCheckCoverage(check: DocCheckResult, nric: string): Array<[string, s
  * claiming UPDATE, so a second caller (a double submit, two staff pressing Enrol all) starts nobody
  * twice. The enrolment runs in the background (bulkProcessCompanyApplications): with the grants in, the
  * website order's flow emails the enrolment data To the Finance team, Cc the Operations team (template
- * order_enrolment_result, once per result) and the Enhanced SFEC guide; after the invoice step the
- * order flow runs again and settles the class (companyClassWait, user rule 2026-12-19). Returns the
+ * order_enrolment_result, once per result), puts the learners on the class, then sends the Enhanced
+ * SFEC guide; the invoice step comes after (user rule 2026-12-19: COMPANY_ORDER_STEPS). Returns the
  * released ids.
  */
 export async function releaseCompanyLearners(

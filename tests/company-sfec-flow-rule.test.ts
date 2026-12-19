@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  enhancedSfecOf, companyClassWait, daysBetween, SFEC_CLAIM_CLASS_RELEASE_DAYS, normaliseIncomingOrder,
+  enhancedSfecOf, COMPANY_ORDER_STEPS, daysBetween, normaliseIncomingOrder,
 } from '../lib/orderIntake/orderIntakeRule';
 import {
   validateSfecClaimForm, sfecClaimFormLink, sfecClaimQrUrl, sfecScreenshotAllowed, SFEC_MAX_AMOUNT_PER_LEARNER,
@@ -31,15 +31,25 @@ test('the order keeps the tick it came with (facts.enhancedSfec)', () => {
   assert.match(src, /enhancedSfecOf\(facts\.enhancedSfec \?\? raw\.enhancedSfec\)/);
 });
 
-test('the class waits for the invoice step, and for an SFEC claim until 3 days before the class', () => {
-  const base = { invoiceStepRunning: false, plansSfec: false, sfecClaimIn: false, daysToClass: 10 };
-  assert.equal(companyClassWait(base), null, 'no SFEC, invoice done: the class settles');
-  assert.match(String(companyClassWait({ ...base, invoiceStepRunning: true })), /invoice/);
-  assert.match(String(companyClassWait({ ...base, plansSfec: true })), /claim ID/);
-  assert.equal(companyClassWait({ ...base, plansSfec: true, sfecClaimIn: true }), null);
-  assert.equal(companyClassWait({ ...base, plansSfec: true, daysToClass: SFEC_CLAIM_CLASS_RELEASE_DAYS }), null, 'released 3 days before');
-  assert.notEqual(companyClassWait({ ...base, plansSfec: true, daysToClass: SFEC_CLAIM_CLASS_RELEASE_DAYS + 1 }), null);
-  assert.notEqual(companyClassWait({ ...base, plansSfec: true, daysToClass: null }), null);
+test('the class comes right after the enrolment result, before the Enhanced SFEC check and the invoice', () => {
+  assert.deepEqual([...COMPANY_ORDER_STEPS], ['enrolment', 'result_to_staff', 'class', 'trainer', 'sfec_check', 'invoice', 'invoice_email']);
+  const rule = read('lib/orderIntake/orderIntakeRule.ts');
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  // Nothing about the invoice or the SFEC claim holds the class any more.
+  assert.doesNotMatch(rule + flow, /companyClassWait|SFEC_CLAIM_CLASS_RELEASE_DAYS/);
+  const company = flow.slice(flow.indexOf("if (row.form_kind === 'company') {\n    const learners"), flow.indexOf('const requests = (await pool.query('));
+  const reported = company.indexOf('await reportEnrolmentResult(');
+  const cls = company.indexOf('await setUpCompanyLearners(row, report, dryRun)');
+  const guide = company.indexOf('await sendCompanySfecGuide(');
+  assert.ok(reported > 0 && reported < cls && cls < guide, 'result email → class → Enhanced SFEC guide');
+  // The chart draws the same order.
+  const chart = read('components/training-provider/OrderEnrolmentFlowChart.tsx');
+  const at = (id: string) => chart.indexOf(`{ id: '${id}'`);
+  assert.ok(at('c-enrol') < at('c-ok') && at('c-ok') < at('c-class') && at('c-class') < chart.indexOf("...trainerSteps('c')")
+    && chart.indexOf("...trainerSteps('c')") < at('c-sfec') && at('c-sfec') < at('c-inv') && at('c-inv') < at('c-invmail'));
+  // The pipeline: result and class before the invoice sweep.
+  const bulk = read('lib/autoEnrolCompanyApplications.ts');
+  assert.ok(bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order enrolment result')") < bulk.indexOf('generateInvoicesForApplications(uniqueIds)'));
 });
 
 test('daysBetween counts whole days, null when a date is missing', () => {
