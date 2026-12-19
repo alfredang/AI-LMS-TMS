@@ -360,7 +360,8 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
     declarationTrue: yes(body?.declarationTrue),
     declarationDocuments: yes(body?.declarationDocuments),
     consentMarketing: yes(body?.consentMarketing),
-    plansSfec: parsePlansSfec(body?.plansSfec),
+    // A switch, Off by default (user rule, 2026-12-19): not answered = No.
+    plansSfec: parsePlansSfec(body?.plansSfec) ?? false,
     learners: [],
   };
   if (!companyNameValid(data.companyName)) errors.companyName = 'Enter the company name';
@@ -372,7 +373,6 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
   if (!data.consentTerms) errors.consentTerms = 'Consent is needed to apply for the training grant';
   if (!data.declarationTrue) errors.declarationTrue = 'Please confirm the declaration';
   if (!data.declarationDocuments) errors.declarationDocuments = 'Please confirm the supporting documents cover every learner';
-  if (data.plansSfec === null) errors.plansSfec = 'Choose Yes or No';
 
   const rows: any[] = Array.isArray(body?.learners) ? body.learners : [];
   if (rows.length === 0) errors.learners = 'Add at least one learner';

@@ -488,6 +488,20 @@ async function billEnrolledLearners(row: IntakeRow, settings: OrderIntakeSetting
   return billing.reviewReason;
 }
 
+/**
+ * A company form's staff email has just given Finance and Operations the order's enrolment result
+ * (lib/orderIntake/companySubmission.ts): record it, so the order flow does not email the same result.
+ * Only a finished result (nobody waiting) is recorded; a later change is still emailed.
+ */
+export async function markOrderResultReported(intakeId: string): Promise<boolean> {
+  const row = await loadIntake({ id: intakeId });
+  if (!row) return false;
+  const decision = enrolmentResultDecision(await orderLearnerResults(row));
+  if (!decision.done) return false;
+  await markEnrolmentResultReported(row, decision.key);
+  return true;
+}
+
 async function markEnrolmentResultReported(row: IntakeRow, key: string): Promise<void> {
   await pool.query(`UPDATE order_intake SET enrolment_result_key = $2, updated_at = NOW() WHERE id = $1`, [row.id, key]);
   row.enrolment_result_key = key;

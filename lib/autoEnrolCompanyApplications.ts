@@ -1203,7 +1203,10 @@ export async function processCompanyApplication(
   }
 }
 
-export async function bulkProcessCompanyApplications(applicationIds: string[]): Promise<void> {
+export async function bulkProcessCompanyApplications(
+  applicationIds: string[],
+  options: { afterEnrolment?: () => Promise<void> } = {},
+): Promise<void> {
   const uniqueIds = Array.from(new Set(applicationIds.filter(Boolean)));
   if (!uniqueIds.length) return;
 
@@ -1213,6 +1216,12 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
     for (const id of batch) {
       await processCompanyApplication(id).catch(err => markFailed(id, 'pipeline', err));
     }
+  }
+
+  // Every learner has TPGateway's answer: the company form's staff email goes now, carrying the result
+  // (lib/orderIntake/companySubmission.ts, user rule 2026-12-19). Never fatal.
+  if (options.afterEnrolment) {
+    await options.afterEnrolment().catch((err) => console.warn('[bulkProcessCompanyApplications] after enrolment (non-fatal):', err instanceof Error ? err.message : err));
   }
 
   // Learners from a website order's Company SWDA form: the order flow reports the enrolment result

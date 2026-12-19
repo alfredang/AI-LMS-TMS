@@ -179,7 +179,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'As many learners as it is sending: name, NRIC / FIN, date of birth, email, mobile, qualification',
         'One supporting documents section for all the learners: evidence of employment (CPF statement, payslip or employment letter)',
         'Two declarations: the details are true, and the documents show every learner as an employee',
-        'Will the company use the Enhanced SFEC for this course? Yes or No',
+        'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default',
         'Every entry is checked before it is sent (UEN, NRIC check letter, mobile, email); no document or no declaration, no submit',
       ] },
           { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to WSQ Supporting Document', lines: ['Tertiary WSQ Projects / WSQ Supporting Document /', '<date> - <company name>'] },
@@ -191,7 +191,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
           { id: 'c-ibf-form', kind: 'human', system: 'Company', title: 'Company fills in the IBF Company Form', lines: [
             'The Company SWDA Form\'s fields, documents and declarations, checked the same way',
             'Plus the IBF-STS section: the kind of company and the IBF declaration',
-            'Will the company use the Enhanced SFEC for this course? Yes or No',
+            'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default',
             'The IBF-STS answers are facts for Finance; they never block the enrolment',
           ] },
           { id: 'c-ibf-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to IBF Supporting Document', lines: ['Tertiary WSQ Projects / IBF Supporting Document /', '<date> - <company name>'] },
@@ -205,29 +205,33 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
         label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [
           'A learner the documents do not name, a declaration missing, or the Auto-enrol switch off: the learners wait',
-          'After the staff email below (it links to the review page), an Admin or Training Provider clicks Enrol all learners there (or verifies each learner in Check Supporting Document)',
+          'The staff email below goes at once with these learners pending (it links to the review page); an Admin or Training Provider clicks Enrol all learners there (or verifies each learner in Check Supporting Document)',
         ] } },
       { id: 'c-auto', kind: 'process', system: 'TMS', title: 'Released to enrolment at once', lines: [
         'The automatic document check finds every learner covered: named in a document, or with a scanned file of their own or the company\'s',
         'Both declarations ticked; the Auto-enrol switch in Order Enrolment Emails is on',
-        'The enrolment runs in the background; the staff email below says the learners are being enrolled',
-        'Finance checks the documents against the enrolment result',
+        'With or without the Enhanced SFEC: the switch on the form never holds back the enrolment',
       ] },
-      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
-        'Template: Form Data to Staff, with the documents attached',
-        'The body summarises the company, the number of learners, how many are enrolled on TPGateway and how many are pending; every learner\'s details are in the attached Excel file (Summary and Learners sheets)',
+      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: [
+        'Each released learner is enrolled on the course run, in the background: the company sees Submit Successful at once',
+        'As soon as TPGateway has answered for every learner, the staff email below goes; grant and invoice follow as for an uploaded company application',
+      ] },
+      { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form and enrolment result emailed to Finance and Operations', lines: [
+        'Template: Form Data to Staff, with the documents attached; sent after the enrolment, so it carries each learner\'s result',
+        'The body summarises the company, the number of learners, how many are enrolled on TPGateway and how many are pending (and refused); every learner\'s details, enrolment ID, SSG grant or reason are in the attached Excel file (Summary and Learners sheets)',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
         'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in), for Finance to validate',
+        'Learners not released: sent at once, with them as pending',
       ] },
-      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Will the company use Enhanced SFEC?', down: 'No', opens: SFEC_WORKFLOW, side: {
+      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Will the company use the $10K Enhanced SFEC?', down: 'No', opens: SFEC_WORKFLOW, side: {
         label: 'Yes', title: 'How to claim Enhanced SFEC emailed to the company', rejoin: true, lines: [
-          'Sent when the form is submitted, last, after the staff email: four steps as cards (unlock, submit the claim, we request the payment, the claim ID)',
+          'A switch on the SWDA and IBF Company Forms, Off by default',
+          'Sent right after the staff email: four steps as cards (unlock, submit the claim, we request the payment, the claim ID)',
           'Template: SFEC: How to Claim (Company); To the company contact, Cc the Finance team',
           'The company invoice email waits for the claim ID (Enhanced SFEC Subflow)',
         ] } },
-      { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'Auto-enrol on TPGateway', lines: ['Each released learner is enrolled on the course run', 'Grant and invoice follow as for an uploaded company application'] },
       { id: 'c-result', kind: 'email', system: 'Email', title: 'Enrolment result emailed to Finance to check', lines: [
-        'Always, enrolled or refused: sent once TPGateway has answered for every learner',
+        'Only when the result was not in the staff email above: learners staff enrolled later (Enrol all learners), or a result that changed',
         'Template: Enrolment Result to Finance: each learner, with the enrolment ID or the reason',
         'To the Finance team, Cc the Operations team',
         'Could not be sent: the order stops at Needs attention (no E-number) until staff fix it and press Retry',
@@ -275,7 +279,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
   label: 'Enhanced SFEC', hint: 'The company pays part of the fee with its Enhanced SFEC',
   nodes: [
     { id: 'f-guide', kind: 'email', system: 'Email', title: 'How to claim Enhanced SFEC emailed to the company', lines: [
-      'Sent when the Company SWDA Form or IBF Company Form is submitted with Enhanced SFEC: Yes',
+      'Sent when the Company SWDA Form or IBF Company Form is submitted with the Enhanced SFEC switch on (Off by default), right after the staff email with the enrolment result; the learners are enrolled either way',
       'Template: SFEC: How to Claim (Company); To the company contact, Cc the template\'s Cc and the Finance team',
       'The four steps below, drawn as numbered cards',
     ] },

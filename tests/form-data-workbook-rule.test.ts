@@ -69,7 +69,25 @@ test('both form senders attach the Excel file and summarise in the body', () => 
     assert.match(src, /formSummaryHtml\(/);
     assert.match(src, /formDataWorkbook\(/);
   }
-  assert.match(company, /dataFile,/);
+  assert.match(company, /dataFile: \{/);
   assert.match(personal, /dataFile: \{/);
   assert.doesNotMatch(company, /htmlRowTable\(/, 'the company email no longer lists every learner in the body');
+});
+
+test('a company form: enrol first, then the staff email with the result; SFEC is an Off switch and never holds back the enrolment', () => {
+  const root = path.join(__dirname, '..');
+  const src = fs.readFileSync(path.join(root, 'lib/orderIntake/companySubmission.ts'), 'utf8');
+  const bulk = fs.readFileSync(path.join(root, 'lib/autoEnrolCompanyApplications.ts'), 'utf8');
+  const page = fs.readFileSync(path.join(root, 'pages/company-enrol/[token].tsx'), 'utf8');
+  // The staff email runs after the TPGateway enrolment, before the grant polling and the order flow.
+  assert.match(src, /releaseCompanyLearners\(applicationIds, AUTO_DOC_CHECK_VERIFIER, \{ afterEnrolment/);
+  const hook = bulk.indexOf('options.afterEnrolment()');
+  assert.ok(hook > 0 && hook < bulk.indexOf("const { processOrderIntake } = await import('./orderIntake/orderIntake')"), 'afterEnrolment runs before the order flow reports the result');
+  assert.ok(hook < bulk.indexOf('Grant materialisation polling'), 'and before the grant polling');
+  assert.match(src, /markOrderResultReported/);
+  // Released or not depends on the documents and the auto-enrol switch only, never on the SFEC answer.
+  assert.match(src, /const released = settings\.autoEnrol && coverAll/);
+  // The form: a switch, Off by default.
+  assert.match(page, /plansSfec: false/);
+  assert.match(page, /role="switch"/);
 });
