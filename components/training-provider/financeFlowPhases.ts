@@ -267,16 +267,17 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
 /**
  * Trainer Payroll Agentic Flow: pages/api/payroll/payouts (rows made when the Payout List loads),
  * lib/class/actualPaxRule.ts (pax), lib/payroll/calculate.ts (tiers), lib/payroll/trainerBill.ts (QuickBooks bill).
- * Non-WSQ (C-code) classes: the ai-mms site sends each one when its last session ends
- * (ai-lms, Courses module); the TMS creates the row (pages/api/external/ai-mms-class-completed.ts → lib/payroll/aiMmsAutoCreate.ts).
+ * Non-WSQ (C-code) classes: the TMS pulls the ended ones from ai-mms every night at 11:30 PM SGT
+ * (job ai_mms_payroll_pull → lib/payroll/aiMmsPayrollPull.ts → lib/payroll/aiMmsAutoCreate.ts); ai-mms sends nothing.
  * Payroll role, tenant switch training_provider.payroll_enabled. No email.
  */
 export const PAYROLL_PHASES: FlowPhase[] = [
-  { id: 'class', title: 'Class ends', hint: 'Non-WSQ: ai-mms sends it at the class end', nodes: [
-    { id: 'y-ai-mms', kind: 'start', who: 'Website', title: 'Non-WSQ class ends: ai-mms sends it to the TMS', lines: [
-      'Runs at the end of the class\'s last session (a one-off cron run on ai-mms, within about a minute); a daily 06:00 run sends any it missed',
-      'Only non-WSQ (C-code) classes with a trainer assigned; switch: ai-mms mmd/ai_mms_payroll/enabled',
-      'Sends the class code, course, dates, trainer name and learners marked present',
+  { id: 'class', title: 'Class ends', hint: 'Non-WSQ: the TMS pulls it from ai-mms each night', nodes: [
+    { id: 'y-ai-mms', kind: 'start', who: 'TMS', title: 'Nightly at 11:30 PM: the TMS reads ai-mms\'s completed classes', lines: [
+      'Scheduler job ai_mms_payroll_pull (off by default); ai-mms only answers its completed-classes list, it sends nothing',
+      'Looks back 7 days; the back-fill button on the Payout List reaches older classes',
+      'Only non-WSQ (C-code) classes with a trainer assigned and a learner marked present',
+      'A class that ends today is listed the next night until the ai-mms change for same-day classes is deployed',
     ] },
     { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create a pending row for each new class', lines: [
       'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
@@ -286,7 +287,12 @@ export const PAYROLL_PHASES: FlowPhase[] = [
     ] },
     { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
       'Payroll → Payout List; classes that ended in one calendar month (Month mode, the default) or a range of months',
-      'Any class not from ai-mms is typed in by hand (Manual Classes)',
+      'Non-WSQ classes arrive from ai-mms; there is no manual add. A non-WSQ row is edited in place on the Payout List',
+    ] },
+    { id: 'y-backfill', kind: 'step', who: 'Payroll', title: 'Back-fill past non-WSQ classes (1st of each month, or once)', lines: [
+      'Pull all past non-WSQ classes panel on the Payout List: Preview past classes first, then Create; nothing is created until confirmed',
+      'Same rules as the nightly pull, with no 7-day limit; a class already in payroll is skipped',
+      'Run it on the 1st of each month, before the payout run, so a class that ended on the last day is included',
     ] },
     { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, ended, trainer on it, pax above 0?', lines: [], no: {
       title: 'No payout row', lines: [
