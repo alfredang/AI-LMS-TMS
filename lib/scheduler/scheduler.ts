@@ -196,6 +196,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'ai_mms_payroll_pull',
+            name: 'Non-WSQ Payroll from ai-mms (nightly, 11:30 PM)',
+            description: 'Daily at 11:30 PM SGT, after the last non-WSQ class ends (11 PM): reads ai-mms\'s completed-classes list and creates one pending Trainer Payout row for each non-WSQ class that ended in the last 7 days and is not in payroll yet. It never changes a row that already exists, and never touches WSQ classes. Needs AI_MMS_COMPLETED_CLASSES_KEY and AI_MMS_COURSE_PRICE_KEY, and payroll switched on. Off by default; enable per tenant.',
+            cron_expression: '30 23 * * *', // daily at 11:30 PM SGT
+            api_endpoint: '/api/external/ai-mms-payroll-pull',
+            // Tenant opt-in: it creates payroll rows (money) from another system's data.
+            default_enabled: false,
+        },
+        {
             id: 'setup_class_trainers',
             name: 'Set Up Trainers on Confirmed Classes',
             description: 'Hourly, 7 AM to 10 PM SGT, and right after a trainer is assigned: for every Confirmed class that has not ended, each trainer assigned on the TMS gets their TMS account on the class (created when the email has none, with the Trainer role), so the class shows in My Classes and on the Trainer Calendar; a place on every Google Calendar event of the class, added without a Google notice; and co-host of the class\'s Google Meet, so they can admit learners, manage the meeting and record. Each step is done once per trainer and class; the co-host is redone when the class gets a new Meet room. Co-host needs the Google Meet permission on the Google sign-in (Company Settings → Integration → Google). Off by default; enable per tenant.',
@@ -613,6 +622,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('restore_stray_assessment_files', async () => {
             const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
             return runAutomation();
+        });
+        directHandlers.set('ai_mms_payroll_pull', async () => {
+            const { runScheduledAiMmsPayrollPull } = await import('../payroll/aiMmsPayrollPull');
+            return runScheduledAiMmsPayrollPull();
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
