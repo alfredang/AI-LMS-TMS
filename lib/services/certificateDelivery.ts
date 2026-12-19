@@ -10,6 +10,7 @@ import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { generateAndUploadCertificate } from './certificateService';
 import { checkCertificateIssuance } from './certificateIssuance';
 import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, registeredLearnerEmails } from '../learner/registeredLearner';
+import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { loadStaffTeams } from '../staffTeams/staffTeams';
 import type { CertificateEligibilityMode, CertificateIssueInput } from './certificateDeliveryRules';
@@ -183,6 +184,7 @@ export async function resolveCertificateCandidates(
 
   if (conditions.length === 0) return [];
 
+  await ensureEnrolmentDetailRequestTable();
   const result = await db.query(`
     SELECT
       e.id AS enrollment_id,

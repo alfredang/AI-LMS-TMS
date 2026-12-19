@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { CertificateIssueError, issueCertificate } from '../../../lib/services/certificateDelivery';
 import { getCertificateAttendanceThreshold } from '../../../lib/services/certificateIssuance';
 import { REGISTERED_LEARNER_JOIN_SQL } from '../../../lib/learner/registeredLearner';
+import { ensureEnrolmentDetailRequestTable } from '../../../lib/learner/enrolmentDetailRequest';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -287,6 +288,7 @@ export async function runAutomation(targetDate?: string) {
 async function _runAutomationInner(targetDate?: string) {
     await ensureLogTable();
     await ensureClassMembershipTables();
+    await ensureEnrolmentDetailRequestTable();
 
     const runId = crypto.randomUUID();
     const threshold = await getCertificateAttendanceThreshold();

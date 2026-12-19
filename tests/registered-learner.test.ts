@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, registeredLearnerEmails } from '../lib/learner/registeredLearner';
 
 test('SSG capitals are put in title case; particles stay lower case', () => {
@@ -24,7 +25,37 @@ test('registered emails: TMS first, SSG added only when different, invalid dropp
 });
 
 test('SSG records match by full NRIC, masked NRIC only on first letter + last four', () => {
-  assert.match(REGISTERED_LEARNER_JOIN_SQL, /UPPER\(BTRIM\(s\.learner_nric\)\) = UPPER\(BTRIM\(e\.nric\)\)/);
+  assert.match(REGISTERED_LEARNER_JOIN_SQL, /UPPER\(BTRIM\(s\.learner_nric\)\) = UPPER\(me\.nric\)/);
   assert.match(REGISTERED_LEARNER_JOIN_SQL, /RIGHT\(BTRIM\(s\.learner_nric\), 4\)/);
   assert.match(REGISTERED_LEARNER_JOIN_SQL, /personal_data_masked, false\) = false/);
+});
+
+// User rule, 2026-12-19: a WSQ, CASL or IBF certificate carries the name as per NRIC, from the
+// details the learner gave at enrolment.
+test('the NRIC is the enrolment\'s, else the learner profile\'s', () => {
+  assert.match(REGISTERED_LEARNER_JOIN_SQL, /NULLIF\(BTRIM\(e\.nric\), ''\),\s+\(SELECT NULLIF\(BTRIM\(lp\.nric\), ''\) FROM learner_profile lp WHERE lp\.user_id = e\.user_id/);
+});
+
+test('name order: SSG enrolment by NRIC, then the Personal Form, then SSG by email', () => {
+  const order = REGISTERED_LEARNER_JOIN_SQL.match(/COALESCE\(\s+NULLIF\(BTRIM\(ser\.learner_name\)[\s\S]*?\) AS ssg_name/)?.[0] || '';
+  const at = (s: string) => order.indexOf(s);
+  assert.ok(at('ser.learner_name') >= 0 && at('ser.learner_name') < at('se.trainee_name'));
+  assert.ok(at('se.trainee_name') < at('form.trainee_name'));
+  assert.ok(at('form.trainee_name') < at('mail.learner_name'));
+  assert.match(REGISTERED_LEARNER_JOIN_SQL, /FROM enrolment_detail_request f[\s\S]*?f\.status <> 'dismissed'[\s\S]*?f\.enrollment_uuid = e\.id/);
+});
+
+test('an SSG enrolment is matched by email only with no NRIC, and only when one learner has that email', () => {
+  const mail = REGISTERED_LEARNER_JOIN_SQL.slice(REGISTERED_LEARNER_JOIN_SQL.lastIndexOf('FROM ssg_enrolment_record s'));
+  assert.match(mail, /me\.nric IS NULL/);
+  assert.match(mail, /additional_emails/);
+  assert.match(mail, /COUNT\(DISTINCT UPPER\(BTRIM\(o\.learner_nric\)\)\)[\s\S]*?\) = 1/);
+});
+
+test('every certificate writer uses the rule, the learner\'s own download included', () => {
+  for (const file of ['../lib/services/certificateService.ts', '../lib/services/certificateDelivery.ts', '../pages/api/external/auto-create-certificates.ts']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(src, /REGISTERED_LEARNER_JOIN_SQL/, file);
+    assert.match(src, /ensureEnrolmentDetailRequestTable\(\)/, file);
+  }
 });

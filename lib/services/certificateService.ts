@@ -2,6 +2,8 @@ import { Pool } from 'pg';
 import { Readable } from 'stream';
 import { google, drive_v3, slides_v1 } from 'googleapis';
 import { getGoogleDriveClient, getGoogleSlidesClient, getGoogleCredentials } from '../google-auth/googleAuth';
+import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName } from '../learner/registeredLearner';
+import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 
 // --- Helper to extract folder ID from Google Drive URL or raw ID ---
 function extractFolderId(input: string): string {
@@ -41,6 +43,8 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
             e.id as enrolment_id,
             e.assessment_status,
             u.full_name,
+            -- The name as per NRIC from the learner's enrolment (lib/learner/registeredLearner.ts).
+            reg.ssg_name AS registered_name,
             c.title as course_name,
             -- The current code of a renewed course (user rule, 2026-12-05), printed as [Course Code].
             COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code,
@@ -50,8 +54,10 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
         JOIN app_user u ON e.user_id = u.id
         JOIN course c ON e.course_id = c.id
         JOIN course_run cr ON e.course_run_id = cr.id
+        ${REGISTERED_LEARNER_JOIN_SQL}
         WHERE e.id = $1
     `;
+    await ensureEnrolmentDetailRequestTable();
     const enrollRes = await pool.query(enrollQuery, [enrolmentId]);
 
     if (enrollRes.rowCount === 0) {
@@ -59,7 +65,9 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
     }
 
     const data = enrollRes.rows[0];
-    const learnerName = overrideLearnerName || data.full_name;
+    // A WSQ, CASL or IBF certificate carries the name as per NRIC (user rule, 2026-12-19); every
+    // caller gets it here, the learner's own download included. Other courses: the TMS name.
+    const learnerName = overrideLearnerName || displayPersonName(data.registered_name) || data.full_name;
 
     // 2. Get training provider settings from DB and initialize Google clients
     const drive = await getGoogleDriveClient(pool);
