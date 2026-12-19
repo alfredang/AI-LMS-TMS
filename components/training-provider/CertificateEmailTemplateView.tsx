@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { withAfterCourseSupport } from '@lib/email/certificateAfterCourse';
+import { withCompetentWording } from '@lib/email/certificateCompetentRule';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
@@ -10,11 +11,9 @@ const DEFAULT_SUBJECT = 'Certificate for Completing {COURSE_NAME}';
 
 const DEFAULT_BODY = `<p>Hello {STUDENT_NAME},</p>
 
-<p>Congratulations on successfully completing the course <i>{COURSE_NAME}</i>! We are truly proud of your perseverance, dedication, and motivation throughout the program.</p>
+<p>Congratulations on successfully completing the course <i>{COURSE_NAME}</i>{ASSESSED_COMPETENT}! We are truly proud of your perseverance, dedication, and motivation throughout the program.</p>
 
 <p>Please find attached your Certificate of Achievement in recognition of your accomplishment.</p>
-
-<p>You can also download your certificate here: <a href="{CERTIFICATE_URL}">{CERTIFICATE_URL}</a></p>
 
 <p>You may also view and download your certificate anytime from your Profile in the LMS portal.</p>
 
@@ -165,10 +164,11 @@ const CertificateEmailTemplateView: React.FC = () => {
   const variables = [
     { name: '{STUDENT_NAME}', desc: "The learner's registered name (SSG enrolment, else TMS account), as on the certificate" },
     { name: '{COURSE_NAME}', desc: 'The course title' },
+    { name: '{ASSESSED_COMPETENT}', desc: '" and have been assessed as Competent" for a WSQ, CASL or IBF course, empty for any other course. A phrase written out in the template is removed for a non-WSQ course' },
     { name: '{COMPANY_NAME}', desc: 'Your company name from Company Settings' },
     { name: '{COMPANY_SHORT_NAME}', desc: 'Your short company name' },
     { name: '{COMPANY_WEBSITE}', desc: 'Your company website URL' },
-    { name: '{CERTIFICATE_URL}', desc: 'Google Drive download link for the certificate' },
+    { name: '{CERTIFICATE_URL}', desc: 'Google Drive download link for the certificate. Best left out: the Gmail phone app shows the link as a second PDF beside the attachment' },
     { name: '{COMPANY_PHONE}', desc: 'Your company phone' },
     { name: '{COMPANY_SUPPORT_EMAIL}', desc: 'Your support email' },
     { name: '{AFTER_COURSE_SUPPORT}', desc: 'After your course: the TMS for the latest materials, the trainer for help, a free refresher on request. Added before the sign-off when the template leaves it out' },
@@ -194,9 +194,10 @@ const CertificateEmailTemplateView: React.FC = () => {
       .replace(/\{CERTIFICATE_URL\}/g, 'https://drive.google.com/file/d/example/view');
 
   const previewSubject = replaceVars(subject);
-  const previewBody = replaceVars(withAfterCourseSupport(body, {
+  // The preview course is a WSQ course, so it shows the "assessed as Competent" wording.
+  const previewBody = replaceVars(withCompetentWording(withAfterCourseSupport(body, {
     siteUrl: typeof window !== 'undefined' ? window.location.origin : '', enquiryEmail: companySupportEmail,
-  }));
+  }), { courseType: 'WSQ' }));
 
   return (
     <div className="space-y-6">
@@ -208,7 +209,7 @@ const CertificateEmailTemplateView: React.FC = () => {
               Certificate Email Template
             </h3>
             <p className="mt-2 max-w-4xl text-sm text-muted">
-              The Congratulations and Certificate email: sent at 6:30 PM after the class ends to each learner assessed Competent, To the learner's own registered email, with their Certificate of Achievement attached.
+              The Congratulations and Certificate email: sent at 6:30 PM on the class's last day to each learner who met the attendance minimum, To the learner's own registered email, with their Certificate of Achievement attached.
             </p>
           </div>
           <div className="flex items-center gap-3">
