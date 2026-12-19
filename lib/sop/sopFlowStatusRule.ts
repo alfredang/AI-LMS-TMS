@@ -41,7 +41,9 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Invoice Creation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
   // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
   'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
-  // Trainer Payroll: payouts are made when Payroll opens the Payout List, no job.
+  // Trainer Payroll: no job in the TMS Scheduler. A non-WSQ class is sent to the TMS by the ai-mms site's
+  // cron (ai-lms, Courses module) at the class's end, and the TMS creates its row; payouts are otherwise
+  // made when Payroll opens the Payout List.
   payroll: [],
 };
 

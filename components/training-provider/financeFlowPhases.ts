@@ -267,13 +267,26 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
 /**
  * Trainer Payroll Agentic Flow: pages/api/payroll/payouts (rows made when the Payout List loads),
  * lib/class/actualPaxRule.ts (pax), lib/payroll/calculate.ts (tiers), lib/payroll/trainerBill.ts (QuickBooks bill).
- * Payroll role, tenant switch training_provider.payroll_enabled. No scheduled job and no email.
+ * Non-WSQ (C-code) classes: the ai-mms site sends each one when its last session ends
+ * (ai-lms, Courses module); the TMS creates the row (pages/api/external/ai-mms-class-completed.ts → lib/payroll/aiMmsAutoCreate.ts).
+ * Payroll role, tenant switch training_provider.payroll_enabled. No email.
  */
 export const PAYROLL_PHASES: FlowPhase[] = [
-  { id: 'class', title: 'Class ends', hint: 'No scheduled job', nodes: [
-    { id: 'y-start', kind: 'start', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
+  { id: 'class', title: 'Class ends', hint: 'Non-WSQ: ai-mms sends it at the class end', nodes: [
+    { id: 'y-ai-mms', kind: 'start', who: 'Website', title: 'Non-WSQ class ends: ai-mms sends it to the TMS', lines: [
+      'Runs at the end of the class\'s last session (a one-off cron run on ai-mms, within about a minute); a daily 06:00 run sends any it missed',
+      'Only non-WSQ (C-code) classes with a trainer assigned; switch: ai-mms mmd/ai_mms_payroll/enabled',
+      'Sends the class code, course, dates, trainer name and learners marked present',
+    ] },
+    { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create a pending row for each new class', lines: [
+      'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
+      'Trainer matched by name to a trainer account; an unmatched trainer is still created, flagged',
+      'A class with no trainer, or 0 learners attended, gets no row; a missing price gets fee 0 and a flag',
+      'Nothing is paid here',
+    ] },
+    { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
       'Payroll → Payout List; classes that ended in one calendar month (Month mode, the default) or a range of months',
-      'Non-WSQ classes are typed in by hand (Manual Classes)',
+      'Any class not from ai-mms is typed in by hand (Manual Classes)',
     ] },
     { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, ended, trainer on it, pax above 0?', lines: [], no: {
       title: 'No payout row', lines: [
@@ -288,6 +301,11 @@ export const PAYROLL_PHASES: FlowPhase[] = [
     ] },
   ] },
   { id: 'review', title: 'Payroll review', hint: 'Payroll or Admin', nodes: [
+    { id: 'y-ai-mms-count', kind: 'step', who: 'Payroll', title: 'Apply the ai-mms learner count (chosen rows)', lines: [
+      'AiMmsAttendancePanel on the Payout List: preview first, then Apply for the rows Payroll picks; nothing is filled in automatically',
+      'Only pending rows that match exactly one ai-mms class are changed; completed, ambiguous, unmatched or already-billed rows are skipped and listed',
+      'Each change is logged with the old and new learner count and payout',
+    ] },
     { id: 'y-review', kind: 'check', who: 'Payroll', title: 'Review each payout', lines: [
       'Stored pax beside today\'s pax (flagged when they differ), SSG enrolled, e-attendance and manual attendance',
       'Learner review score; 2 or below shows red',
