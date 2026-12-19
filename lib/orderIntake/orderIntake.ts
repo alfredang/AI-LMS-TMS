@@ -11,7 +11,7 @@ import {
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyInvoiceReviewReason, formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  companyInvoiceReviewReason, courseDatesLabel, formKindFor, htmlFactTable, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type Sponsorship,
 } from './orderIntakeRule';
 import { getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
@@ -30,6 +30,7 @@ import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 import { orderTracker, type OrderTracker } from './orderTrackerRule';
 import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
 import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
+import { formDataFileName, formDataWorkbook, formSummaryHtml, XLSX_MIME, type FormSubmissionSummary } from './formDataWorkbookRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { reportEnrolledOrdersToStorefront } from './storefrontEnrolled';
 import type { CompanyOrderLink } from '../autoEnrolCompanyApplications';
@@ -846,6 +847,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
     const self = request.sponsorship_type === 'Individual';
 
     let result: string;
+    let refused = false;
     if (request.status === 'enrolled') result = `Already enrolled on TPGateway (${request.enrolment_ref || 'ref on file'}).`;
     else if (!settings.enabled) result = 'Not enrolled: the order enrolment flow is off. Enrol from E-Attendance → Enrolment Requests.';
     else if (!self) result = 'Not enrolled automatically: the learner chose Company sponsored. Verify the employment documents, then enrol from E-Attendance → Enrolment Requests.';
@@ -854,28 +856,62 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       const outcome = await enrolDetailRequestOnTpg(request, null, { deferClassSettle: true });
       request = { ...request, status: outcome.success ? 'enrolled' : 'failed', enrolment_ref: outcome.request?.enrolmentRef ?? request.enrolment_ref };
       result = outcome.success ? `Enrolled on TPGateway: ${outcome.message}` : `TPGateway did not accept the enrolment: ${outcome.message}`;
+      refused = !outcome.success;
       // The class (Admin Calendar, Google event, trainer invitation) is settled by processOrderIntake
       // below, after the email that follows has given Finance and Operations the result.
     }
 
     // The email below is the one that gives Finance and Operations the result: it names the SSG grant too.
+    let grant: string | null = null;
     if (request.status === 'enrolled' && request.enrolment_ref) {
       const [withGrant] = await withLearnerGrants([personalResultOf(request)], { refresh: true });
-      result += ` SSG grant: ${withGrant?.grant || 'Not issued by SSG yet'}.`;
+      grant = withGrant?.grant || 'Not issued by SSG yet';
+      result += ` SSG grant: ${grant}.`;
     }
     const ctx = await emailContext(row);
     // SkillsFuture Credit: the learner's proforma (the QuickBooks Estimate's PDF) goes with the form data.
     const proforma = self && request.uses_sfc && request.nric
       ? await formProformaFor(request.course_run_uuid, request.nric).catch(() => null) : null;
     const proformaPdf = proforma ? await readProformaPdf(proforma.id).catch(() => null) : null;
+    // The body opens with a summary (company, learners, enrolled, pending) and the form data goes as an
+    // Excel file too (lib/orderIntake/formDataWorkbookRule.ts, user rule 2026-12-19).
+    const formName = enrolmentFormName('personal', ctx.ibf || !!request.ibf_info);
+    const enrolled = request.status === 'enrolled';
+    const summary: FormSubmissionSummary = {
+      form: formName, sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',
+      courseTitle: ctx.courseTitle, courseCode: ctx.courseCode, courseDates: courseDatesLabel(ctx.startDate, ctx.endDate),
+      courseRunId: ctx.courseRunId, orderNumber: ctx.orderNumber,
+      company: [
+        ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
+        ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],
+      ],
+      learners: [{
+        fullName: request.trainee_name, nric: request.nric, dateOfBirth: request.date_of_birth, nationality: request.nationality,
+        email: request.email, mobile: request.contact_number,
+        state: enrolled ? 'enrolled' : refused ? 'refused' : 'waiting',
+        enrolmentId: enrolled ? request.enrolment_ref : null, grant, note: result,
+        extra: [
+          ...(self ? [
+            ['SkillsFuture Credit', request.uses_sfc === true ? 'Yes, will claim' : request.uses_sfc === false ? 'No' : 'Not asked'],
+            ['SkillsFuture Credit claim ID', request.uses_sfc ? (request.sfc_claim_id || 'Not given') : ''],
+            ['SkillsFuture Credit amount', request.uses_sfc && Number(request.sfc_amount) > 0 ? Number(request.sfc_amount).toFixed(2) : ''],
+            ['Proforma invoice', proforma ? proforma.proforma_no : ''],
+            ['Proforma net fee', proforma ? Number(proforma.net_fee || 0).toFixed(2) : ''],
+          ] as Array<[string, unknown]> : []),
+          ...ibfPersonalRows(request.ibf_info),
+        ],
+      }],
+    };
+    const dataFileName = formDataFileName(ctx.courseRunId, request.trainee_name || request.email || 'learner');
     const email = await sendStaffFormEmail(ctx, {
+      dataFile: { filename: dataFileName, contentType: XLSX_MIME, content: formDataWorkbook(summary) },
       attachments: proformaPdf
         ? [{ filename: `Proforma_${proformaPdf.number.replace(/[^A-Za-z0-9-]/g, '_')}.pdf`, contentType: 'application/pdf', content: proformaPdf.pdf }]
         : [],
       sponsorship: self ? 'Self-sponsored' : 'Company-sponsored',
       enrolmentResult: result,
-      formDataHtml: htmlFactTable([
-        ['Form', enrolmentFormName('personal', ctx.ibf || !!request.ibf_info)],
+      formDataHtml: formSummaryHtml(summary, dataFileName) + htmlFactTable([
+        ['Form', formName],
         ['Full name (as in NRIC)', request.trainee_name], ['NRIC / FIN', request.nric], ['Date of birth', request.date_of_birth],
         ['Nationality', request.nationality], ['Contact number', request.contact_number], ['Email', request.email],
         ['Sponsorship', self ? 'Self-sponsored' : 'Company-sponsored'],

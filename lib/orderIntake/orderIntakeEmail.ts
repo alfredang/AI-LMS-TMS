@@ -96,12 +96,17 @@ export async function sendEnrolmentResultEmail(
 /**
  * The submitted form to staff: To the Finance team, Cc the Operations team, beside the template's
  * own To and Cc lists (lib/staffTeams/staffTeamRule.ts, user rule 2026-12-17). A company form carries the link that downloads all its supporting documents.
+ * The body summarises the submission and the form data goes as an Excel file (`dataFile`, user rule 2026-12-19).
  * With nobody to send to, nothing is sent (and the caller reports it). Documents are attached while they fit in one message;
  * otherwise the email carries the Drive folder link only.
  */
 export async function sendStaffFormEmail(
   ctx: OrderEmailContext,
-  input: { sponsorship: 'Self-sponsored' | 'Company-sponsored'; formDataHtml: string; enrolmentResult: string; driveFolderLink?: string | null; downloadAllLink?: string | null; attachments?: GmailAttachment[] },
+  input: {
+    sponsorship: 'Self-sponsored' | 'Company-sponsored'; formDataHtml: string; enrolmentResult: string; driveFolderLink?: string | null; downloadAllLink?: string | null; attachments?: GmailAttachment[];
+    /** The form data as an Excel file (lib/orderIntake/formDataWorkbookRule.ts): always attached, whatever the documents' size. */
+    dataFile?: GmailAttachment | null;
+  },
   options: { dryRun: boolean; previewTo?: string },
 ): Promise<OrderEmailResult> {
   const template = (await loadOrderEmailTemplates()).staff_form_data;
@@ -117,13 +122,14 @@ export async function sendStaffFormEmail(
   const to = options.previewTo ? splitAddresses(options.previewTo).valid : lists.to;
   const cc = options.previewTo ? [] : lists.cc;
   const files = input.attachments || [];
-  const total = files.reduce((sum, f) => sum + f.content.length, 0);
-  const attach = total <= STAFF_EMAIL_MAX_ATTACHMENT_BYTES ? files : [];
+  const dataFile = input.dataFile ? [input.dataFile] : [];
+  const total = [...files, ...dataFile].reduce((sum, f) => sum + f.content.length, 0);
+  const attach = [...dataFile, ...(total <= STAFF_EMAIL_MAX_ATTACHMENT_BYTES ? files : [])];
   const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject, attached: attach.length };
-  if (files.length && !attach.length) result.detail = 'Documents too large for one email: see the Drive folder link';
+  if (files.length && attach.length === dataFile.length) result.detail = 'Documents too large for one email: see the Drive folder link';
   if (options.dryRun) return result;
   if (!to.length) return { ...result, status: 'skipped', detail: 'No To address set (Training Provider → Order Enrolment Emails) and no Finance or Operations team member (Company Setting → Teams)' };
-  const html = files.length && !attach.length
+  const html = files.length && attach.length === dataFile.length
     ? `${mail.html}<p><em>The documents are too large to attach. Open them from the Drive folder above.</em></p>` : mail.html;
   const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html, attachments: attach });
   return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };

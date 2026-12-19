@@ -6,13 +6,16 @@ import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { AUTO_DOC_CHECK_VERIFIER, checkSupportingDocuments, docCheckHtml, documentsCoverEveryLearner, type DocCheckResult } from './supportingDocCheckRule';
 import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
-import { ibfCompanyRows, ibfFormName, type IbfCompanyInfo } from '../forms/ibfFormRule';
+import { enrolmentFormName, ibfCompanyRows, type IbfCompanyInfo } from '../forms/ibfFormRule';
+import {
+  formDataFileName, formDataWorkbook, formSummaryHtml, XLSX_MIME, type FormLearner, type FormSubmissionSummary,
+} from './formDataWorkbookRule';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  supportingDocsFolderNameFor, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
+  courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
 } from './orderIntakeRule';
 
@@ -132,6 +135,8 @@ export async function submitCompanyForm(
   const startDmy = toDmy(run.start_date);
   const general = stored.find((d) => !d.learnerNric) ?? null;
   const applicationIds: string[] = [];
+  // Per learner (same order as data.learners): their application and, when already enrolled, the enrolment ID.
+  const learnerApps: Array<{ id: string | null; enrolmentId: string | null }> = [];
   let created = 0, updated = 0, alreadyEnrolled = 0;
   for (const learner of data.learners) {
     // The document staff check this learner against: their own, else the company's first one.
@@ -184,9 +189,14 @@ export async function submitCompanyForm(
           WHERE id = $1`, [id, ...values]);
       updated++;
       applicationIds.push(id);
+      learnerApps.push({ id, enrolmentId: null });
     };
     const existing = (await find()).rows[0];
-    if (existing && String(existing.enrolment_id || '').trim()) { alreadyEnrolled++; applicationIds.push(existing.id); continue; }
+    if (existing && String(existing.enrolment_id || '').trim()) {
+      alreadyEnrolled++; applicationIds.push(existing.id);
+      learnerApps.push({ id: existing.id, enrolmentId: String(existing.enrolment_id).trim() });
+      continue;
+    }
     if (existing) { await update(existing.id); continue; }
     try {
       const inserted = await pool.query<{ id: string }>(
@@ -194,6 +204,7 @@ export async function submitCompanyForm(
          VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}, '${AWAITING_VERIFICATION}') RETURNING id`, values);
       created++;
       applicationIds.push(inserted.rows[0].id);
+      learnerApps.push({ id: inserted.rows[0].id, enrolmentId: null });
     } catch (e: any) {
       // Two submits at once: the unique index kept one row; fill that one.
       const raced = e?.code === '23505' ? (await find()).rows[0] : null;
@@ -215,28 +226,46 @@ export async function submitCompanyForm(
     ? await releaseCompanyLearners(applicationIds, AUTO_DOC_CHECK_VERIFIER) : [];
   const waiting = data.learners.length - alreadyEnrolled - released.length;
 
-  // 3. The form data to staff, documents attached.
+  // 3. The form data to staff: a summary in the body, every learner in the attached Excel file
+  //    (lib/orderIntake/formDataWorkbookRule.ts, user rule 2026-12-19), documents attached.
   const attachments: GmailAttachment[] = stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) }));
-  const formDataHtml =
-    htmlFactTable([
+  const releasedSet = new Set(released);
+  const summary: FormSubmissionSummary = {
+    form: enrolmentFormName('company', !!run.ibf || !!ibfInfo), sponsorship: 'Company-sponsored',
+    courseTitle: run.title, courseCode: intake.course_code, courseDates: courseDatesLabel(run.start_date, run.end_date),
+    courseRunId: run.course_run_id, orderNumber: intake.order_number || '',
+    company: [
       ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
       ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
       ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
+      ['Supporting documents', stored.length ? `${stored.length} file(s)` : 'None uploaded'],
       ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
       ['Will use the Enhanced SFEC', data.plansSfec ? 'Yes: the how-to-claim email is sent to the contact; the invoice email waits for the SFEC claim ID (Finance → Claim Management → Enhanced SFEC Claim)' : 'No'],
-      ...(ibfInfo ? [['Form', ibfFormName('company')] as [string, string], ...ibfCompanyRows(ibfInfo)] : []),
-    ]) +
-    htmlRowTable(
-      ['#', 'Full name', 'Identity', 'ID type', 'NRIC / FIN', 'Date of birth', 'Email', 'Mobile', 'Highest qualification', 'SSG funding before'],
-      data.learners.map((l, i) => [i + 1, l.fullName, l.identityType, l.idType, l.nric, toDmy(l.dateOfBirth), l.email, l.mobile, l.qualification, l.fundedBefore]),
-    ) +
-    docCheckHtml(docCheck);
+      ...(ibfInfo ? ibfCompanyRows(ibfInfo) : []),
+    ],
+    learners: data.learners.map((l, i): FormLearner => {
+      const app = learnerApps[i];
+      const state = app?.enrolmentId ? 'enrolled' : app?.id && releasedSet.has(app.id) ? 'enrolling' : 'waiting';
+      return {
+        fullName: l.fullName, nric: l.nric, identityType: l.identityType, idType: l.idType, dateOfBirth: toDmy(l.dateOfBirth),
+        email: l.email, mobile: l.mobile, qualification: l.qualification, fundedBefore: l.fundedBefore,
+        state, enrolmentId: app?.enrolmentId ?? null,
+        note: state === 'enrolled' ? 'Already enrolled before this form'
+          : state === 'enrolling' ? 'Supporting documents in: enrolment result follows to Finance'
+          : 'Waiting for document verification (review page: Enrol all learners)',
+        extra: docCheckCoverage(docCheck, l.nric),
+      };
+    }),
+  };
+  const dataFileName = formDataFileName(run.course_run_id, data.companyName);
+  const formDataHtml = formSummaryHtml(summary, dataFileName) + docCheckHtml(docCheck);
+  const dataFile: GmailAttachment = { filename: dataFileName, contentType: XLSX_MIME, content: formDataWorkbook(summary) };
   let email: OrderEmailResult;
   try {
     email = await sendStaffFormEmail(
       { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id },
       {
-        sponsorship: 'Company-sponsored', formDataHtml, driveFolderLink: folder?.link, attachments,
+        sponsorship: 'Company-sponsored', formDataHtml, driveFolderLink: folder?.link, attachments, dataFile,
         downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
         enrolmentResult: (released.length
           ? `Enrolling now: all the supporting documents are in, so ${released.length} learner(s) are being enrolled on TPGateway. `
@@ -272,6 +301,14 @@ export async function submitCompanyForm(
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,
     documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, autoEnrolled: released.length, email,
   };
+}
+
+/** The automatic document check for one learner, as Excel columns. */
+function docCheckCoverage(check: DocCheckResult, nric: string): Array<[string, string]> {
+  const r = check.learners.find((l) => l.nric === nric);
+  if (!r) return [];
+  const label = r.status === 'named' ? 'Named in a document' : r.status === 'unreadable' ? 'Scanned file: check by eye' : 'Not named in any document';
+  return [['Document check', label], ['Found in', r.foundIn.join(', ')]];
 }
 
 /**

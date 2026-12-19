@@ -497,7 +497,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   staff_form_data: {
     title: 'Enrolment form data to staff',
     sentTo: 'The To and Cc addresses below',
-    when: 'When a learner or a company submits the form; supporting documents are attached',
+    when: 'When a learner or a company submits the form: a summary (company, learners, enrolled on TPGateway, pending) in the body, the form data as an Excel file and the supporting documents attached',
   },
   order_enrolment_result: {
     title: 'Enrolment result to Finance',

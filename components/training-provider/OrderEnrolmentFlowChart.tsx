@@ -138,6 +138,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-staff', kind: 'email', system: 'Email', title: 'Form and enrolment result emailed to Finance to check', lines: [
         'Always, enrolled or refused: sent as soon as TPGateway has answered',
         'Template: Form Data to Staff: the form, the SkillsFuture Credit answer, the enrolment ID and the SSG grant',
+        'The body opens with a summary (learners, enrolled on TPGateway, pending); the form data is attached as an Excel file',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
         'Could not be sent: the order stops at Needs attention (no E-number) and the learner stays off the class until staff fix it and press Retry',
       ] },
@@ -214,6 +215,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       ] },
       { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form emailed to Finance and Operations', lines: [
         'Template: Form Data to Staff, with the documents attached',
+        'The body summarises the company, the number of learners, how many are enrolled on TPGateway and how many are pending; every learner\'s details are in the attached Excel file (Summary and Learners sheets)',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
         'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in), for Finance to validate',
       ] },

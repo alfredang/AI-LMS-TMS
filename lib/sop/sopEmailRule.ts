@@ -77,7 +77,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'IBF Company Form to the company', kind: 'email', when: 'When a company-sponsored order for an IBF course is received (in place of the Company SWDA form)',
       to: { text: 'The company contact on the order' }, cc: { template: 'ibf_company_form_request', field: 'cc' },
       note: 'The learners are enrolled for IBF-STS funding once all the supporting documents are in, like the Company SWDA form', configure: ORDER_TEMPLATES },
-    { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; documents attached',
+    { name: 'Submitted form to staff', kind: 'alert', when: 'Every time a learner or a company submits the form; summary in the body, form data as an Excel file and documents attached',
       to: { template: 'staff_form_data', field: 'to' }, cc: { template: 'staff_form_data', field: 'cc' },
       note: 'Every form (Personal and Company SWDA) goes To the Finance team and Cc the Operations team (Company Setting → Teams), beside the lists set here; a company form carries a link to the review page (completed form, all supporting documents as one ZIP); company learners are enrolled at once when the supporting documents cover every learner and the flow\'s auto-enrol switch is on, otherwise after the review, when an admin clicks Enrol all learners', configure: ORDER_TEMPLATES },
     { name: 'Enrolment result to Finance', kind: 'alert', when: 'Once every learner of an order is enrolled or refused on TPGateway; again only if the result changes',
