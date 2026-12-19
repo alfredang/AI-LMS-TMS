@@ -60,7 +60,7 @@ const TRAINER_REMINDER: SopEmailDef = {
 
 const SFEC_APPLY_GUIDE: SopEmailDef = {
   name: 'How to claim Enhanced SFEC (company)', kind: 'email',
-  when: 'When the company will use the Enhanced SFEC (ticked at checkout, or the switch on its company form): after its learners are enrolled and the enrolment data has gone to Finance and Operations; once per form',
+  when: 'When the company will use the Enhanced SFEC (Enhanced SFEC chosen as the payment option at checkout, or the switch on its company form): after its learners are enrolled and the enrolment data has gone to Finance and Operations; once per form',
   to: { text: 'The company contact on the form' }, cc: { template: 'ca_sfec_apply_guide', field: 'cc' },
   note: 'The four steps as cards: unlock, submit the claim, the training provider requests the payment, send the claim ID on the Enhanced SFEC Claim form (QR code and link; a photo or screenshot is optional). The Finance team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES,
 };

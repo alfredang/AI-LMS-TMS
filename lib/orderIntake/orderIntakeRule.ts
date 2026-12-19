@@ -110,10 +110,87 @@ export interface IncomingOrder {
   quantity: number;
   company: { name?: string; uen?: string; contactName?: string; contactEmail?: string; contactPhone?: string } | null;
   /**
-   * The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec, user rule 2026-12-19): true when the
-   * company will use its $10K Enhanced SFEC, false when not, null when the storefront did not say.
+   * Will the company use its $10K Enhanced SFEC (user rules 2026-12-19 and 2026-12-20): true when the buyer
+   * chose Enhanced SFEC as the payment option at checkout (paymentMethod 'sfec'; a mixed cart's checkbox,
+   * ai-mms facts.enhancedSfec, still counts), false when not, null when the storefront did not say.
    */
   enhancedSfec: boolean | null;
+  /** The Funding Options choice at checkout (ai-mms facts.fundingOption): WSQ/CASL or IBF-STS; null when not given. */
+  fundingOption: FundingOption | null;
+  /**
+   * The payment option at checkout (ai-mms facts.paymentMethod, "Payment Options for the Nett Fee after Subsidy"):
+   * the storefront's code (sfec, purchaseorder, invoicing, bankpayment, cash, hitpay …); null when not given.
+   */
+  paymentMethod: string | null;
+}
+
+/**
+ * The SG storefront's checkout step 3 (ai-mms MMD_FundedPayment, user requests 2026-12-19 and 2026-12-20): a
+ * funded (TGS-) cart picks a Funding Option (WSQ/CASL or IBF-STS Funding) and, apart from it, a payment option
+ * for the nett fee after subsidy. Enhanced SFEC is one of the payment options (company-sponsored carts), no
+ * longer a checkbox. The codes are the storefront's payment method codes.
+ */
+export type FundingOption = 'wsq' | 'ibf';
+export const FUNDING_OPTION_LABEL: Record<FundingOption, string> = { wsq: 'WSQ/CASL Funding', ibf: 'IBF-STS Funding' };
+export const STOREFRONT_PAYMENT_LABEL: Record<string, string> = {
+  sfec: 'Enhanced SFEC',
+  purchaseorder: 'e-Invoice',
+  invoicing: 'Company Invoicing',
+  bankpayment: 'Bank Transfer',
+  cash: 'PayNow',
+  hitpay: 'CC, Grab Pay, PayNow (via HitPay)',
+  // A mixed cart still pays with its funding option itself.
+  cheque: 'WSQ/CASL Funding',
+  citrep: 'IBF-STS Funding',
+  free: 'Free',
+};
+/** The payment code of the Enhanced SFEC payment option. */
+export const SFEC_PAYMENT_METHOD = 'sfec';
+
+/** The storefront's Funding Option: its payment code (cheque = WSQ/CASL, citrep = IBF-STS) or key; null otherwise. */
+export function fundingOptionOf(v: unknown): FundingOption | null {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (s === 'cheque' || s === 'wsq') return 'wsq';
+  if (s === 'citrep' || s === 'ibf') return 'ibf';
+  return null;
+}
+
+/** The storefront's payment method code, lower case; null when missing or not a code. */
+export function paymentMethodOf(v: unknown): string | null {
+  const s = String(v ?? '').trim().toLowerCase();
+  return /^[a-z0-9_]{1,40}$/.test(s) ? s : null;
+}
+
+/** The payment option's name as the checkout shows it; the code itself when it is not known here. */
+export function paymentMethodLabel(code: string | null | undefined): string {
+  const c = paymentMethodOf(code);
+  return c ? STOREFRONT_PAYMENT_LABEL[c] || c : '';
+}
+
+/**
+ * Enhanced SFEC from the order: the payment option Enhanced SFEC says yes; otherwise the storefront's
+ * enhancedSfec flag (a mixed cart's checkbox; false when the buyer chose another payment option).
+ */
+export function orderEnhancedSfec(paymentMethod: string | null, flag: unknown): boolean | null {
+  if (paymentMethod === SFEC_PAYMENT_METHOD) return true;
+  return enhancedSfecOf(flag);
+}
+
+/** The order's checkout choices as staff email / Excel rows (empty values are dropped by the summary). */
+export function checkoutChoiceRows(o: { funding_option?: string | null; payment_method?: string | null }): Array<[string, string]> {
+  const funding = fundingOptionOf(o.funding_option);
+  return [
+    ['Funding option (checkout)', funding ? FUNDING_OPTION_LABEL[funding] : ''],
+    ['Payment option (checkout)', paymentMethodLabel(o.payment_method)],
+  ];
+}
+
+/** How the order's Enhanced SFEC reads in a staff email. */
+export function enhancedSfecChoiceLabel(o: { enhanced_sfec: boolean | null; payment_method?: string | null }): string {
+  if (o.payment_method === SFEC_PAYMENT_METHOD) return 'Chosen as the payment option at checkout';
+  if (o.enhanced_sfec === true) return 'Chosen at checkout';
+  if (o.enhanced_sfec === false) return 'Not chosen at checkout';
+  return 'Not given';
 }
 
 const text = (v: unknown, max = 500) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -143,6 +220,7 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
     : facts.company && typeof facts.company === 'object' ? facts.company : null;
   const email = text(person.email ?? raw.email, 254).toLowerCase();
   const quantity = Math.max(1, Math.round(Number(facts.quantity ?? raw.quantity) || 1));
+  const paymentMethod = paymentMethodOf(facts.paymentMethod ?? raw.paymentMethod);
   return {
     orderItemId,
     orderNumber: text(raw.registrationNumber ?? raw.orderNumber ?? raw.order_number, 60),
@@ -165,11 +243,14 @@ export function normaliseIncomingOrder(raw: any): IncomingOrder | null {
       contactEmail: text(company.contactEmail ?? company.contact_email, 254).toLowerCase() || undefined,
       contactPhone: text(company.contactPhone ?? company.contact_phone, 40) || undefined,
     } : null,
-    enhancedSfec: enhancedSfecOf(facts.enhancedSfec ?? raw.enhancedSfec),
+    enhancedSfec: orderEnhancedSfec(paymentMethod, facts.enhancedSfec ?? raw.enhancedSfec),
+    // A mixed cart pays with the funding itself (paymentMethod cheque / citrep) and sends no fundingOption.
+    fundingOption: fundingOptionOf(facts.fundingOption ?? raw.fundingOption) ?? fundingOptionOf(paymentMethod),
+    paymentMethod,
   };
 }
 
-/** The storefront's Enhanced SFEC tick: true, false, or null when it is not given. */
+/** The storefront's Enhanced SFEC flag: true, false, or null when it is not given. */
 export function enhancedSfecOf(v: unknown): boolean | null {
   if (v === true || v === 1) return true;
   if (v === false || v === 0) return false;
@@ -614,7 +695,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
   ca_sfec_apply_guide: {
     title: 'Enhanced SFEC: how to claim, to the company',
     sentTo: 'The company contact on the Company SWDA / IBF Company Form, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
-    when: 'When the company will use the Enhanced SFEC (ticked at checkout, or the switch on its form): once per form, after the enrolment result has gone to Finance and Operations. Its last step carries the QR code and link of the Enhanced SFEC Claim form',
+    when: 'When the company will use the Enhanced SFEC (Enhanced SFEC chosen as the payment option at checkout, or the switch on its form): once per form, after the enrolment result has gone to Finance and Operations. Its last step carries the QR code and link of the Enhanced SFEC Claim form',
   },
   ca_sfec_claim_staff: {
     title: 'Enhanced SFEC: claim from the company, to Finance',
@@ -1147,12 +1228,12 @@ export function orderReviewItemsHtml(items: OrderReviewItem[]): string {
 }
 
 /** The SWDA/IBF Personal Form fields a storefront order can start with (beyond name, email, phone). */
-export interface OrderLearnerPrefill { nric?: string; dateOfBirth?: string; nationality?: string }
+export interface OrderLearnerPrefill { nric?: string; dateOfBirth?: string; nationality?: string; usesSfc?: 'yes' }
 
 /**
  * A self-sponsored learner's TPG details from the storefront checkout (ai-mms SG checkout step 2,
  * user request 2026-12-19), kept in the order's receipt as `learner` {nric, dateOfBirth, nationality,
- * educationLevel}. Only values that pass the Personal Form's own checks are returned, and the NRIC
+ * educationLevel, usesSfc}. Only values that pass the Personal Form's own checks are returned, and the NRIC
  * only when it fits the nationality, so the form never starts with something it would refuse.
  */
 export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
@@ -1165,6 +1246,9 @@ export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
   if (nricFinValid(nric) && (!out.nationality || nricFitsNationality(nric, out.nationality))) out.nric = nric;
   const dob = String(learner.dateOfBirth ?? '').trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(dob) && learnerDobValid(dob)) out.dateOfBirth = dob;
+  // "Will you use SkillsFuture Credit?" Yes at checkout (2026-12-20): the form opens on its claim step's
+  // switch already on. The learner can still change it.
+  if (learner.usesSfc === true) out.usesSfc = 'yes';
   return out;
 }
 

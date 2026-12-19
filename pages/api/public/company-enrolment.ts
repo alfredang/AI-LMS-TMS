@@ -67,7 +67,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           contactName: intake.company?.contactName || intake.buyer_name || '',
           contactEmail: intake.company?.contactEmail || intake.buyer_email || '',
           contactPhone: String(intake.company?.contactPhone || intake.buyer_phone || '').replace(/\D/g, ''),
-          // The order's Enhanced SFEC tick at checkout sets the form's switch (user rule, 2026-12-19).
+          // Enhanced SFEC chosen as the payment option at checkout sets the form's switch (user rules, 2026-12-19 and 2026-12-20).
           plansSfec: intake.enhanced_sfec === true,
         },
         options: {

@@ -80,7 +80,7 @@ export default function CompanyEnrolmentPage() {
         const moveTo = formRouteRedirect(window.location.pathname, 'company', !!j.ibf);
         if (moveTo) router.replace(`${moveTo}${window.location.search}`);
         setCompany((c) => ({ ...c, ...Object.fromEntries(Object.entries(j.prefill || {}).filter(([, v]) => v)) }));
-        // The Enhanced SFEC tick from checkout sets the switch (user rule, 2026-12-19).
+        // Enhanced SFEC chosen as the payment option at checkout sets the switch (user rules, 2026-12-19 and 2026-12-20).
         setSfecFromOrder(j.prefill?.plansSfec === true);
         setLearners((rows) => (rows.length === 1 && !rows[0].fullName && j.order.seats > 1
           ? Array.from({ length: Math.min(j.order.seats, j.options.maxLearners) }, newLearner) : rows));
@@ -347,7 +347,7 @@ export default function CompanyEnrolmentPage() {
             </div>
             <p className="text-sm font-medium text-on-surface">{company.plansSfec ? 'Yes, we will claim the Enhanced SFEC' : 'No'}</p>
             {sfecFromOrder && (
-              <p className="text-xs text-on-surface-secondary">Set from your order: you ticked Enhanced SFEC at checkout.</p>
+              <p className="text-xs text-on-surface-secondary">Set from your order: you chose Enhanced SFEC as the payment option at checkout.</p>
             )}
             {company.plansSfec && (
               <p className="text-xs text-on-surface-secondary">

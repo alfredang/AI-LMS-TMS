@@ -1,6 +1,6 @@
 /**
- * Website Registration - Company (user flow, 2026-12-19): the storefront sends the Enhanced SFEC tick
- * with the order; the form and documents go to Finance and Operations at submit; the learners are
+ * Website Registration - Company (user flow, 2026-12-19; Enhanced SFEC a payment option since 2026-12-20): the
+ * storefront sends the funding option and the payment option (Enhanced SFEC is one) with the order; the form and documents go to Finance and Operations at submit; the learners are
  * enrolled; the enrolment data follows after the grants; an SFEC company gets the guide with a QR code
  * to the Enhanced SFEC Claim form; the invoice (less the SFEC) goes to the company Cc Finance and
  * Operations; only then the class, the trainer subflow and the storefront's Enrolled status.
@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  enhancedSfecOf, COMPANY_ORDER_STEPS, daysBetween, normaliseIncomingOrder,
+  enhancedSfecOf, COMPANY_ORDER_STEPS, daysBetween, normaliseIncomingOrder, fundingOptionOf, paymentMethodLabel,
+  checkoutChoiceRows, enhancedSfecChoiceLabel,
 } from '../lib/orderIntake/orderIntakeRule';
 import {
   validateSfecClaimForm, sfecClaimFormLink, sfecClaimQrUrl, sfecScreenshotAllowed, SFEC_MAX_AMOUNT_PER_LEARNER,
@@ -25,10 +26,56 @@ test('the storefront\'s Enhanced SFEC tick is read leniently and stays unknown w
   for (const v of [undefined, null, '', 'maybe']) assert.equal(enhancedSfecOf(v), null, String(v));
 });
 
-test('the order keeps the tick it came with (facts.enhancedSfec)', () => {
-  if (typeof normaliseIncomingOrder !== 'function') return;
-  const src = read('lib/orderIntake/orderIntakeRule.ts');
-  assert.match(src, /enhancedSfecOf\(facts\.enhancedSfec \?\? raw\.enhancedSfec\)/);
+const order = (facts: Record<string, unknown>) =>
+  normaliseIncomingOrder({ orderItemId: 9, courseCode: 'TGS-2024012345', sponsorship: 'Employer-Sponsored', facts })!;
+
+test('Enhanced SFEC is a payment option: paymentMethod sfec means yes (ai-mms checkout, 2026-12-20)', () => {
+  const sfec = order({ paymentMethod: 'sfec', fundingOption: 'cheque', enhancedSfec: true });
+  assert.equal(sfec.enhancedSfec, true);
+  assert.equal(sfec.paymentMethod, 'sfec');
+  assert.equal(sfec.fundingOption, 'wsq');
+  // The payment option alone is enough, even without the old flag.
+  assert.equal(order({ paymentMethod: 'SFEC' }).enhancedSfec, true);
+  // Another payment option: no SFEC.
+  const invoice = order({ paymentMethod: 'invoicing', fundingOption: 'citrep', enhancedSfec: false });
+  assert.equal(invoice.enhancedSfec, false);
+  assert.equal(invoice.fundingOption, 'ibf');
+  // A mixed cart keeps the checkbox and pays with the funding itself.
+  const mixed = order({ paymentMethod: 'cheque', enhancedSfec: true, fundingOption: null });
+  assert.equal(mixed.enhancedSfec, true);
+  assert.equal(mixed.fundingOption, 'wsq');
+  // Nothing sent: unknown.
+  const none = order({});
+  assert.equal(none.enhancedSfec, null);
+  assert.equal(none.fundingOption, null);
+  assert.equal(none.paymentMethod, null);
+});
+
+test('funding and payment options read and label as the checkout shows them', () => {
+  assert.equal(fundingOptionOf('cheque'), 'wsq');
+  assert.equal(fundingOptionOf('citrep'), 'ibf');
+  assert.equal(fundingOptionOf('hitpay'), null);
+  assert.equal(paymentMethodLabel('purchaseorder'), 'e-Invoice');
+  assert.equal(paymentMethodLabel('cash'), 'PayNow');
+  assert.equal(paymentMethodLabel('sfec'), 'Enhanced SFEC');
+  assert.equal(paymentMethodLabel('newmethod'), 'newmethod');
+  assert.equal(paymentMethodLabel(null), '');
+  assert.deepEqual(checkoutChoiceRows({ funding_option: 'wsq', payment_method: 'sfec' }),
+    [['Funding option (checkout)', 'WSQ/CASL Funding'], ['Payment option (checkout)', 'Enhanced SFEC']]);
+  assert.equal(enhancedSfecChoiceLabel({ enhanced_sfec: true, payment_method: 'sfec' }), 'Chosen as the payment option at checkout');
+  assert.equal(enhancedSfecChoiceLabel({ enhanced_sfec: false, payment_method: 'invoicing' }), 'Not chosen at checkout');
+  assert.equal(enhancedSfecChoiceLabel({ enhanced_sfec: null }), 'Not given');
+});
+
+test('the order keeps its funding and payment options; the chart asks about the payment option, WSQ first', () => {
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  assert.match(flow, /order\.fundingOption, order\.paymentMethod/);
+  assert.match(read('lib/orderIntake/orderIntakeSchema.ts'), /ADD COLUMN IF NOT EXISTS payment_method TEXT/);
+  assert.match(read('database/migrations/order_intake.sql'), /ADD COLUMN IF NOT EXISTS funding_option TEXT/);
+  const chart = read('components/training-provider/OrderEnrolmentFlowChart.tsx');
+  assert.match(chart, /title: 'Enhanced SFEC payment option\?'/);
+  assert.doesNotMatch(chart, /SFEC (option )?ticked|IBF course\?/);
+  assert.equal((chart.match(/title: 'WSQ course\?'/g) || []).length, 2);
 });
 
 test('the class comes right after the enrolment result, before the Enhanced SFEC check and the invoice', () => {
@@ -45,8 +92,8 @@ test('the class comes right after the enrolment result, before the Enhanced SFEC
   // The chart draws the same order.
   const chart = read('components/training-provider/OrderEnrolmentFlowChart.tsx');
   const at = (id: string) => chart.indexOf(`{ id: '${id}'`);
-  assert.ok(at('c-enrol') < at('c-ok') && at('c-ok') < at('c-class') && at('c-class') < chart.indexOf("...trainerSteps('c')")
-    && chart.indexOf("...trainerSteps('c')") < at('c-sfec') && at('c-sfec') < at('c-inv') && at('c-inv') < at('c-invmail'));
+  assert.ok(at('c-enrol') < at('c-ok') && at('c-ok') < at('c-class') && at('c-class') < chart.indexOf("...trainerSteps('c', 'c-sfec')")
+    && chart.indexOf("...trainerSteps('c', 'c-sfec')") < at('c-sfec') && at('c-sfec') < at('c-inv') && at('c-inv') < at('c-invmail'));
   // The pipeline: result and class before the invoice sweep.
   const bulk = read('lib/autoEnrolCompanyApplications.ts');
   assert.ok(bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order enrolment result')") < bulk.indexOf('generateInvoicesForApplications(uniqueIds)'));
@@ -109,4 +156,17 @@ test('the claim form is public by token, the camera is optional, and the claim r
 test('the company invoice is Cc\'d to Finance and Operations; Enrolled reaches the storefront only after the class', () => {
   assert.match(read('lib/quickbooks/sendCompanyApplicationInvoiceEmails.ts'), /ccWithTeams\('ca_invoice_company'/);
   assert.match(read('lib/orderIntake/storefrontEnrolled.ts'), /oi\.form_kind IS DISTINCT FROM 'company' OR oi\.calendar_result IS NOT NULL/);
+});
+
+test('every Yes/No side answer that carries on names the box it returns to (2026-12-20)', () => {
+  const chart = fs.readFileSync(path.join(__dirname, '..', 'components/training-provider/OrderEnrolmentFlowChart.tsx'), 'utf8');
+  assert.match(chart, /Then on to/);
+  assert.match(chart, /Also reached from/);
+  // The trainer decision's Yes skips the Trainer Assignment Subflow and goes on to billing / the SFEC check.
+  assert.match(chart, /\.\.\.trainerSteps\('s', 's-inv'\)/);
+  assert.match(chart, /\.\.\.trainerSteps\('c', 'c-sfec'\)/);
+  for (const [from, to] of [["'s-complete'", "'s-enrol'"], ["'s-sfc'", "'s-submit'"], ["'f-ok'", "'f-fin'"]]) {
+    const at = chart.indexOf(`id: ${from}`);
+    assert.ok(at > 0 && chart.slice(at, at + 400).includes(`rejoinAt: ${to}`), `${from} rejoins at ${to}`);
+  }
 });

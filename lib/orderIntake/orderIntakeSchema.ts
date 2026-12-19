@@ -77,8 +77,13 @@ ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS ibf_info JS
 -- "Will the company use the Enhanced SFEC?" and when its how-to-claim email went (lib/finance/sfecApplyGuideRule.ts).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS plans_sfec BOOLEAN;
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_guide_sent_at TIMESTAMPTZ;
--- The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec, user rule 2026-12-19); NULL when not given.
+-- Will the company use the Enhanced SFEC: the Enhanced SFEC payment option at checkout (ai-mms facts.paymentMethod 'sfec',
+-- or a mixed cart's facts.enhancedSfec tick; user rules 2026-12-19 and 2026-12-20); NULL when not given.
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enhanced_sfec BOOLEAN;
+-- The checkout's Funding Options choice ('wsq' WSQ/CASL, 'ibf' IBF-STS) and payment option for the nett fee
+-- (storefront payment code: sfec, purchaseorder, invoicing, bankpayment, cash, hitpay …), user request 2026-12-20.
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS funding_option TEXT;
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS payment_method TEXT;
 -- The company's Enhanced SFEC claim from the Enhanced SFEC Claim form (lib/orderIntake/sfecClaimSubmission.ts).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_claim_id TEXT;
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_claim_at TIMESTAMPTZ;

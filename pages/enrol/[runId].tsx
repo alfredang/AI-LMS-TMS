@@ -163,6 +163,7 @@ export default function EnrolmentRequestPage() {
             nric: f.nric || j.prefill.nric || '',
             dateOfBirth: f.dateOfBirth || j.prefill.dateOfBirth || '',
             nationality: f.nationality || j.prefill.nationality || '',
+            usesSfc: j.prefill.usesSfc === 'yes' ? 'yes' : f.usesSfc,
           }));
         }
       })

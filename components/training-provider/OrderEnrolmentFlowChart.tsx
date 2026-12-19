@@ -22,7 +22,10 @@ export interface FlowNode {
   title: string;
   lines?: string[];
   /** Decision: what happens on the branch that leaves the main line. */
-  side?: { label: string; title: string; lines: string[]; rejoin?: boolean };
+  /** A decision's other answer. rejoin: it carries on in the flow, at rejoinAt (a box id of the same
+   *  list) or, when not given, the next box; the card names that box and the box shows where else it is
+   *  reached from (user request, 2026-12-20: "for Yes/No option, it will still route to the next step"). */
+  side?: { label: string; title: string; lines: string[]; rejoin?: boolean; rejoinAt?: string };
   /** Label on the connector that leaves this node downwards. */
   down?: string;
   /** The escalation checkpoint at this step (lib/orderIntake/orderEscalationRule.ts). */
@@ -47,9 +50,9 @@ const TPG_SUBFLOW = { id: 'tpg-enrolment', title: 'TPG Enrollment Subflow' };
 const CLASS_SUBFLOW = { id: 'class-creation', title: 'Class Creation Subflow' };
 const COMPANY_INVOICE_SUBFLOW = { id: 'company-invoice', title: 'Company Invoice Subflow' };
 /** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
-const trainerSteps = (p: string): FlowNode[] => [
+const trainerSteps = (p: string, next: string): FlowNode[] => [
   { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
-    label: 'Yes', title: 'No invitation is sent', rejoin: true, lines: [
+    label: 'Yes', title: 'No invitation is sent', rejoin: true, rejoinAt: next, lines: [
       'The class already has a confirmed trainer, or an invitation is waiting for an answer',
     ] } },
   { id: `${p}-trainer-sub`, kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
@@ -65,9 +68,13 @@ const routeSteps = (n: FlowNode): string[] =>
 const flatNodes = (nodes: FlowNode[]): FlowNode[] => nodes.flatMap((n) => [n, ...(n.routes ?? []).flatMap((r) => flatNodes(r.nodes))]);
 
 const TRUNK: FlowNode[] = [
-  { id: 'order', kind: 'start', system: 'Storefront', title: 'New order on the website', lines: ['A buyer registers for a course and picks Self-Sponsored or Employer-Sponsored'] },
+  { id: 'order', kind: 'start', system: 'Storefront', title: 'New order on the website', lines: [
+    'A buyer registers for a course and picks Self-Sponsored or Employer-Sponsored',
+    'Checkout step 3: Funding Options (WSQ/CASL or IBF-STS Funding), then a payment option for the nett fee after subsidy',
+    'Company-sponsored payment options: Enhanced SFEC, e-Invoice, Company Invoicing, Bank Transfer, PayNow, HitPay; self-sponsored: Bank Transfer, PayNow, HitPay',
+  ] },
   { id: 'trigger', kind: 'trigger', system: 'TMS', title: 'Order reaches the TMS', escalate: 'not_received', lines: [
-    'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship, company and the Enhanced SFEC tick',
+    'The moment an order is placed, the storefront sends it with all its details: learner, course, class dates, sponsorship, company, the funding option and the payment option (Enhanced SFEC is one of them)',
     'The TMS confirms which orders it saved; an order it does not confirm is emailed to staff by the storefront as an escalation',
     'No schedule: each new order also brings in any order an earlier call missed, and any cancellation or change',
     'E6 Did the order keep its class? An order the buyer moved to another class after its form was emailed stops at Needs attention; staff move the learner to the new class, then press Retry',
@@ -92,13 +99,13 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
     label: 'Self-sponsored', hint: 'The learner pays; an order with no sponsorship choice comes here too',
     nodes: [
       { id: 's-complete', kind: 'decision', system: 'TMS', title: 'All learner details sent by the website?', down: 'No', side: {
-        label: 'Yes', title: 'Personal Form skipped: straight to the TPG Enrollment Subflow', rejoin: true, lines: [
-          'The checkout already gave the name, NRIC / FIN, date of birth, nationality, mobile and email, and each passes the form\'s own check (an IBF course: its IBF-STS answers too)',
+        label: 'Yes', title: 'Personal Form skipped: straight to the TPG Enrollment Subflow', rejoin: true, rejoinAt: 's-enrol', lines: [
+          'Checkout step 2 already gave the name as per NRIC, NRIC / FIN, date of birth, nationality, Singapore mobile and email, and No to "Will you use SkillsFuture Credit?"; each passes the form\'s own check (an IBF course: its IBF-STS answers too)',
           'No form email: the learner\'s enrolment request is saved from the order and enrolled on TPGateway at once',
           'Still the form when: who pays is not known, the order is for more than one learner, or the learner will use SkillsFuture Credit (the claim step is on the form)',
         ] } },
-      { id: 's-route', kind: 'decision', system: 'TMS', title: 'IBF course?', routes: [
-        { label: 'No: WSQ course', nodes: [
+      { id: 's-route', kind: 'decision', system: 'TMS', title: 'WSQ course?', routes: [
+        { label: 'Yes: WSQ course (most orders)', nodes: [
           { id: 's-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'SWDA Personal Form emailed to the learner', lines: [
             'Template: SWDA Personal Form', 'Option 1: a QR code; Option 2: the link /enrol/<class>', 'The form opens with the name and email filled in',
           ] },
@@ -109,7 +116,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
             'An order with no sponsorship choice gets this form too; a learner who picks Company on it is not enrolled or billed by this flow: staff enrol them',
           ] },
         ] },
-        { label: 'Yes: IBF course', nodes: [
+        { label: 'No: IBF course', nodes: [
           { id: 's-ibf-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'IBF Personal Form emailed to the learner', lines: [
             'Template: IBF Personal Form', 'Option 1: a QR code; Option 2: the link /ibf-enrol/<class>', 'The form opens with the name and email filled in',
           ] },
@@ -121,7 +128,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         ] },
       ] },
       { id: 's-sfc', kind: 'decision', system: 'Buyer', title: 'Use SkillsFuture Credit?', down: 'Yes', side: {
-        label: 'No', title: 'Straight to the Submit page', rejoin: true, lines: [
+        label: 'No', title: 'Straight to the Submit page', rejoin: true, rejoinAt: 's-submit', lines: [
           'The default: Next goes to the Submit page, no proforma and no claim',
         ] } },
       { id: 's-proforma', kind: 'process', system: 'QuickBooks', title: 'Proforma Invoice Subflow', opens: PROFORMA_SUBFLOW, lines: [
@@ -154,7 +161,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Existing class: the learner is added. New class: created in the TMS with the course run ID',
         'Admin Calendar, one Google Calendar event and one Google Meet; the learner is a guest with no Google email',
       ] },
-      ...trainerSteps('s'),
+      ...trainerSteps('s', 's-inv'),
       { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Generation Subflow', opens: INVOICE_SUBFLOW, lines: [
         'Up to three QuickBooks invoices, as for a Direct Application:',
         'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID',
@@ -174,8 +181,8 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
   company: {
     label: 'Company-sponsored', hint: 'The employer pays',
     nodes: [
-      { id: 'c-route', kind: 'decision', system: 'TMS', title: 'IBF course?', routes: [
-        { label: 'No: WSQ course', nodes: [
+      { id: 'c-route', kind: 'decision', system: 'TMS', title: 'WSQ course?', routes: [
+        { label: 'Yes: WSQ course (most orders)', nodes: [
           { id: 'c-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'Company SWDA Form emailed to the client', lines: [
             'Template: Company SWDA Form', 'Option 1: a QR code; Option 2: the link /company-enrol/<token>', 'It asks for the UEN and the supporting documents',
           ] },
@@ -184,19 +191,19 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'As many learners as it is sending: name, NRIC / FIN, date of birth, email, mobile, qualification',
         'One supporting documents section for all the learners: evidence of employment (CPF statement, payslip or employment letter)',
         'Two declarations: the details are true, and the documents show every learner as an employee',
-        'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default',
+        'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default; On when Enhanced SFEC was the payment option at checkout',
         'Every entry is checked before it is sent (UEN, NRIC check letter, mobile, email); no document or no declaration, no submit',
       ] },
           { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to WSQ Supporting Document', lines: ['Tertiary WSQ Projects / WSQ Supporting Document /', '<date> - <company name>'] },
         ] },
-        { label: 'Yes: IBF course', nodes: [
+        { label: 'No: IBF course', nodes: [
           { id: 'c-ibf-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'IBF Company Form emailed to the client', lines: [
             'Template: IBF Company Form', 'Option 1: a QR code; Option 2: the link /ibf-company-enrol/<token>', 'It asks for the UEN and the supporting documents',
           ] },
           { id: 'c-ibf-form', kind: 'human', system: 'Company', title: 'Company fills in the IBF Company Form', lines: [
             'The Company SWDA Form\'s fields, documents and declarations, checked the same way',
             'Plus the IBF-STS section: the kind of company and the IBF declaration',
-            'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default',
+            'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default; On when Enhanced SFEC was the payment option at checkout',
             'The IBF-STS answers are facts for Finance; they never block the enrolment',
           ] },
           { id: 'c-ibf-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to IBF Supporting Document', lines: ['Tertiary WSQ Projects / IBF Supporting Document /', '<date> - <company name>'] },
@@ -231,10 +238,10 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Admin Calendar, one Google Calendar event and one Google Meet; the learners are guests with no Google email',
         'Class and trainer onboarding follow: the Trainer Assignment Subflow below, then the Pre Class Info emails',
       ] },
-      ...trainerSteps('c'),
-      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Enhanced SFEC option ticked?', down: 'No', opens: SFEC_WORKFLOW, side: {
+      ...trainerSteps('c', 'c-sfec'),
+      { id: 'c-sfec', kind: 'decision', system: 'TMS', title: 'Enhanced SFEC payment option?', down: 'No', opens: SFEC_WORKFLOW, side: {
         label: 'Yes', title: 'Enhanced SFEC Subflow', rejoin: true, lines: [
-          'Ticked at checkout on the website (sent with the order), or switched on in the company form',
+          'Enhanced SFEC chosen as the payment option at checkout (sent with the order), or switched on in the company form',
           'The how-to-claim guide with a QR code to the Enhanced SFEC Claim form; the company sends the claim ID (photo optional)',
           'The claim goes to Finance and Operations; the company invoice email waits for it. The learners are on the class already',
         ] } },
@@ -248,16 +255,16 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-invmail', kind: 'email', system: 'Email', title: 'Invoice emailed to the company, Cc Finance and Operations', lines: [
         'The company invoice (PDF) to the company contact on the form; Cc QuickBooks\' default invoice Cc, the Finance team and the Operations team',
         'While Company Application → Auto-send invoice email is on',
-        'Enhanced SFEC ticked: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
+        'Enhanced SFEC payment option: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
         'Grant invoices are not emailed: they are billed to SSG',
-      ], opens: SFEC_WORKFLOW },
+      ] },
     ],
   },
 };
 
 /**
  * The Enhanced SFEC Subflow (user requests, 2026-12-17 and 2026-12-19), as the code runs it: the order's
- * Enhanced SFEC tick or the company form's switch (lib/orderIntake/orderIntake.ts → sendCompanySfecGuide,
+ * Enhanced SFEC payment option at checkout or the company form's switch (lib/orderIntake/orderIntake.ts → sendCompanySfecGuide,
  * steps in lib/finance/sfecApplyGuideRule.ts), the Enhanced SFEC Claim form (pages/sfec-claim/[token].tsx,
  * lib/orderIntake/sfecClaimSubmission.ts, rule lib/finance/sfecClaimFormRule.ts),
  * the held company invoice email (holdInvoiceForSfec in sendCompanyApplicationInvoiceEmails.ts), the claim
@@ -268,7 +275,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
   label: 'Enhanced SFEC', hint: 'The company pays part of the fee with its Enhanced SFEC',
   nodes: [
     { id: 'f-guide', kind: 'email', system: 'Email', title: 'Enhanced SFEC procedure emailed to the company, with a QR code', lines: [
-      'Sent when the Enhanced SFEC option is ticked (at checkout on the website, or on the company form), after the learners are enrolled, the enrolment data has gone to Finance and Operations and the learners are on the class',
+      'Sent when the company chose Enhanced SFEC as its payment option at checkout on the website (or switched it on in the company form), after the learners are enrolled, the enrolment data has gone to Finance and Operations and the learners are on the class',
       'Template: SFEC: How to Claim (Company); To the company contact, Cc the template\'s Cc and the Finance team',
       'The four steps below as numbered cards; the last one carries the QR code and the link to the Enhanced SFEC Claim form',
     ] },
@@ -301,7 +308,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
       'Never made twice for one claim',
     ] },
     { id: 'f-ok', kind: 'decision', system: 'QuickBooks', title: 'Company invoice can take the SFEC?', down: 'Yes', side: {
-      label: 'No', title: 'Company invoice not changed; company not emailed', rejoin: true, lines: [
+      label: 'No', title: 'Company invoice not changed; company not emailed', rejoin: true, rejoinAt: 'f-fin', lines: [
         'A payment is already applied to the company invoice, or the SFEC is more than the fee before GST: no deduction, shown to Finance on the claim',
         'The SFEC invoice is still recorded on the claim and emailed to Finance; only the net-fee email to the company is skipped',
         'SFEC cannot pay the GST; Finance decides and corrects the claim',
@@ -582,9 +589,21 @@ const OrderEnrolmentFlowChart: React.FC<{
     const state = stateOf(node.id);
     const sideHasLines = !!node.side && node.side.lines.length > 0;
     const prefix = node.kind === 'decision' ? `${node.side?.label || 'No'} → ` : node.kind === 'trigger' ? 'Not confirmed → ' : 'Fails → ';
+    // Where a side answer comes back into the flow, and which side answers come back at this box.
+    const rejoinIndex = (n: FlowNode, at: number) => (n.side?.rejoinAt ? list.findIndex((m) => m.id === n.side!.rejoinAt) : at + 1);
+    const rejoinTo = node.side?.rejoin ? list[rejoinIndex(node, i)] : undefined;
+    const joinsHere = list.filter((n, j) => j < i && n.side?.rejoin && rejoinIndex(n, j) === i);
     return (
       <React.Fragment key={node.id}>
         {i > 0 && <div className={grid}><Connector lit={state !== 'idle'} label={list[i - 1].down} /></div>}
+        {joinsHere.map((n) => (
+          <div key={`join-${n.id}`} className={grid}>
+            <p className="justify-self-center rounded-full border border-success bg-success-bg px-3 py-0.5 text-[11px] font-semibold text-success">
+              ↩ Also reached from “{n.title}” → {n.side!.label}
+            </p>
+            <span className="hidden md:block" /><span className="hidden md:block" />
+          </div>
+        ))}
         <div className={grid} {...(extra || {})}>
           <NodeBox node={node} state={state} onClick={() => jump(node.id)} />
           {node.side || node.escalate ? (
@@ -597,7 +616,11 @@ const OrderEnrolmentFlowChart: React.FC<{
             <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${state === 'active' ? 'oe-flow-side-live' : ''}`}>
               <p className="text-xs font-bold text-on-surface">{node.side!.label} → {node.side!.title}</p>
               <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side!.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
-              {node.side!.rejoin && <p className="mt-1 text-[11px] font-semibold text-success">↩ Then the flow carries on</p>}
+              {node.side!.rejoin && (
+                <p className="mt-1 text-[11px] font-semibold text-success">
+                  ↩ Then on to {rejoinTo ? <>“{rejoinTo.title}”</> : 'the next step'}{node.down ? `, like the ${node.down} answer` : ''}
+                </p>
+              )}
               {node.escalate && <div className="mt-2"><EscalationCard kind={node.escalate} live={false} prefix="Cannot: " /></div>}
             </div>
           ) : node.escalate ? (
@@ -794,7 +817,7 @@ const OrderEnrolmentFlowChart: React.FC<{
         ) : (
           <>
             {variant === 'sfec'
-              ? pill('from', `From ${parent.title}`, 'Enhanced SFEC option ticked? → Yes')
+              ? pill('from', `From ${parent.title}`, 'Enhanced SFEC payment option? → Yes')
               : pill('from', `From ${MAIN_WORKFLOW.title}`, `Who pays? → ${sub!.label} (${sub!.hint.toLowerCase()})`)}
             <div className={grid}><Connector lit={stateOf(sub!.nodes[0].id) !== 'idle'} /></div>
             {sub!.nodes.map((node, i) => row(node, i, sub!.nodes))}

@@ -1,6 +1,7 @@
 /**
- * Enhanced SFEC for a company registration (user rules, 2026-12-17 and 2026-12-19): the company ticks
- * Enhanced SFEC at checkout on the storefront (facts.enhancedSfec), which sets the switch on the Company
+ * Enhanced SFEC for a company registration (user rules, 2026-12-17, 2026-12-19 and 2026-12-20): the company
+ * chooses Enhanced SFEC as its payment option for the nett fee at checkout on the storefront (facts.paymentMethod
+ * 'sfec'; a mixed cart still has the checkbox, facts.enhancedSfec), which sets the switch on the Company
  * SWDA Form and the IBF Company Form. On Yes, once its learners are enrolled and the enrolment result has
  * gone to Finance and Operations, the company is emailed how to claim it, in four steps drawn as cards
  * (template ca_sfec_apply_guide):

@@ -12,7 +12,7 @@ import {
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  companyInvoiceReviewReason, courseDatesLabel, formKindFor, htmlFactTable, orderDirectEnrol, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  checkoutChoiceRows, companyInvoiceReviewReason, courseDatesLabel, enhancedSfecChoiceLabel, formKindFor, htmlFactTable, orderDirectEnrol, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type OrderLearnerPrefill, type Sponsorship,
 } from './orderIntakeRule';
 import { ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
@@ -66,8 +66,12 @@ export interface IntakeRow {
   buyer_phone: string | null;
   quantity: number;
   company: any;
-  /** The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec); null when not given. */
+  /** Will the company use the Enhanced SFEC: the payment option Enhanced SFEC at checkout (or a mixed cart's tick); null when not given. */
   enhanced_sfec: boolean | null;
+  /** The Funding Options choice at checkout: 'wsq' (WSQ/CASL) or 'ibf' (IBF-STS); null when not given. */
+  funding_option: string | null;
+  /** The payment option at checkout (storefront payment code, e.g. sfec, invoicing, bankpayment); null when not given. */
+  payment_method: string | null;
   course_run_uuid: string | null;
   calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
   historical_calendar_only: boolean;
@@ -88,7 +92,7 @@ export interface IntakeRow {
 
 export const INTAKE_COLUMNS = `id, order_item_id::text AS order_item_id, order_number, course_code, course_title,
   start_date::text AS start_date, end_date::text AS end_date, date_label, external_run_id, sponsorship, buyer_name,
-  buyer_email, buyer_phone, quantity, company, enhanced_sfec, course_run_uuid, calendar_result, historical_calendar_only, enrolment_result_key, token, state, last_error, run_request, form_kind,
+  buyer_email, buyer_phone, quantity, company, enhanced_sfec, funding_option, payment_method, course_run_uuid, calendar_result, historical_calendar_only, enrolment_result_key, token, state, last_error, run_request, form_kind,
   form_email_to, form_email_sent_at, form_submitted_at, enrolled_at, cancelled_at, created_at, updated_at`;
 
 export async function loadIntake(where: { id?: string; token?: string }): Promise<IntakeRow | null> {
@@ -128,14 +132,15 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
       const state: OrderIntakeState = !orderHandledHere(order.courseCode) ? 'skipped' : order.cancelled ? 'cancelled' : 'received';
       const inserted = await pool.query<{ id: string }>(
         `INSERT INTO order_intake (source, order_item_id, order_number, course_code, course_title, start_date, end_date, date_label,
-           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload, historical_calendar_only, enhanced_sfec)
+           external_run_id, sponsorship, buyer_name, buyer_email, buyer_phone, quantity, company, token, state, cancelled_at, source_payload, historical_calendar_only, enhanced_sfec,
+           funding_option, payment_method)
          VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17,
-                 CASE WHEN $18 THEN NOW() END, $19::jsonb, $20, $21)
+                 CASE WHEN $18 THEN NOW() END, $19::jsonb, $20, $21, $22, $23)
          ON CONFLICT (source, order_item_id) DO NOTHING RETURNING id`,
         [SOURCE, order.orderItemId, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate,
           order.dateLabel, order.externalRunId, order.sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone,
           order.quantity, JSON.stringify(order.company), randomBytes(24).toString('base64url'), state, order.cancelled, payload, historicalCalendarOnly,
-          order.enhancedSfec],
+          order.enhancedSfec, order.fundingOption, order.paymentMethod],
       );
       if (inserted.rows[0]) { result.created++; result.ids.push(inserted.rows[0].id); }
       continue;
@@ -162,12 +167,14 @@ export async function receiveOrders(orders: IncomingOrder[], rawByItem?: Map<num
               buyer_phone = COALESCE($12, buyer_phone), quantity = $13, company = COALESCE($14::jsonb, company),
               source_payload = COALESCE($15::jsonb, source_payload),
               calendar_result = CASE WHEN $16 THEN NULL ELSE calendar_result END,
-              enhanced_sfec = COALESCE($17, enhanced_sfec), updated_at = NOW()
+              enhanced_sfec = COALESCE($17, enhanced_sfec), funding_option = COALESCE($18, funding_option),
+              payment_method = COALESCE($19, payment_method), updated_at = NOW()
         WHERE id = $1`,
       [prior.id, order.orderNumber || null, order.courseCode, order.courseTitle || null, order.startDate, order.endDate, order.dateLabel,
         order.externalRunId, sponsorship, order.buyerName || null, order.buyerEmail, order.buyerPhone, order.quantity,
         order.company ? JSON.stringify(order.company) : null, payload === 'null' ? null : payload,
-        moved || !!order.buyerEmail && order.buyerEmail !== prior.buyer_email, order.enhancedSfec],
+        moved || !!order.buyerEmail && order.buyerEmail !== prior.buyer_email, order.enhancedSfec,
+        order.fundingOption, order.paymentMethod],
     );
     if (moved) {
       result.changed++;
@@ -575,7 +582,7 @@ async function companySubmissionOf(row: IntakeRow): Promise<{
        FROM order_intake_company_submission WHERE order_intake_id = $1 ORDER BY submitted_at DESC LIMIT 1`, [row.id])).rows[0] ?? null;
 }
 
-/** Will the company claim the Enhanced SFEC: its form's switch, else the order's checkout tick. */
+/** Will the company claim the Enhanced SFEC: its form's switch, else the order's payment option at checkout. */
 function companyPlansSfec(row: IntakeRow, sub: { plans_sfec: boolean | null } | null): boolean {
   return (sub?.plans_sfec ?? row.enhanced_sfec) === true;
 }
@@ -583,7 +590,7 @@ function companyPlansSfec(row: IntakeRow, sub: { plans_sfec: boolean | null } | 
 /**
  * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide), once per company form, after the
  * enrolment result has reached Finance and Operations (user rule, 2026-12-19): only when the company will
- * use the SFEC (checkout tick or the form's switch) and has not sent its claim yet. Its last step carries
+ * use the SFEC (Enhanced SFEC payment option at checkout, or the form's switch) and has not sent its claim yet. Its last step carries
  * the QR code and link of the Enhanced SFEC Claim form. Never throws.
  */
 async function sendCompanySfecGuide(row: IntakeRow, ctx: OrderEmailContext, report: IntakeStepReport, dryRun: boolean): Promise<void> {
@@ -698,7 +705,7 @@ async function companyResultDataFile(row: IntakeRow, ctx: OrderEmailContext, lea
     company: [
       ['Company', first.employer_org_name || ''], ['UEN', first.employer_uen || ''], ['Contact person', first.employer_contact_name || ''],
       ['Designation', first.employer_contact_designation || ''], ['Contact number', first.employer_contact_phone || ''],
-      ['Contact email', first.employer_contact_email || ''], ['Enhanced SFEC', row.enhanced_sfec === true ? 'Ticked at checkout' : row.enhanced_sfec === false ? 'Not ticked at checkout' : 'Not given'],
+      ['Contact email', first.employer_contact_email || ''], ...checkoutChoiceRows(row), ['Enhanced SFEC', enhancedSfecChoiceLabel(row)],
     ],
     learners: apps.map((a: any) => {
       const r = learners.find((l) => l.nric && l.nric === a.trainee_nric);
@@ -996,6 +1003,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
       company: [
         ['Company', request.employer_name], ['Company UEN', request.employer_uen], ['Company contact', request.employer_contact_name],
         ['Company contact email', request.employer_contact_email], ['Company contact number', request.employer_contact_number],
+        ...checkoutChoiceRows(row),
       ],
       learners: [{
         fullName: request.trainee_name, nric: request.nric, dateOfBirth: request.date_of_birth, nationality: request.nationality,

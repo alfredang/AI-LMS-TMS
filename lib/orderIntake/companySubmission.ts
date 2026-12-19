@@ -15,7 +15,7 @@ import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
+  checkoutChoiceRows, courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
 } from './orderIntakeRule';
 
@@ -253,6 +253,7 @@ export async function submitCompanyForm(
         ['Will use the $10K Enhanced SFEC', data.plansSfec
           ? 'Yes: after the enrolment the contact is emailed how to claim it, with the Enhanced SFEC Claim form; the invoice waits for the claim ID'
           : 'No'],
+        ...checkoutChoiceRows(intake),
         ...(ibfInfo ? ibfCompanyRows(ibfInfo) : []),
       ],
       learners: data.learners.map((l, i): FormLearner => {

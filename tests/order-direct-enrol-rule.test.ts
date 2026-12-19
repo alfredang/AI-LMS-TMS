@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { orderDirectEnrol } from '../lib/orderIntake/orderIntakeRule';
+import { normaliseIncomingOrder, orderDirectEnrol, orderLearnerPrefill } from '../lib/orderIntake/orderIntakeRule';
 
 const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const order = { sponsorship: 'self' as const, quantity: 1, buyerName: 'Tan Ah Kow', buyerEmail: 'ahkow@example.com', buyerPhone: '91234567' };
@@ -54,4 +54,43 @@ test('the flow tries the direct path before the form email, and the chart draws 
   assert.match(flow, /if \(!plan\.direct\) \{ report\.steps\.push\(/);
   const chart = read('components/training-provider/OrderEnrolmentFlowChart.tsx');
   assert.ok(chart.indexOf("{ id: 's-complete'") > 0 && chart.indexOf("{ id: 's-complete'") < chart.indexOf("{ id: 's-route'"));
+});
+
+// 2026-12-20: the receipt exactly as ai-mms builds it (MMD_Courses_Model_TmsRegistrationFeed::receipt and
+// orderParties): a self-sponsored WSQ checkout now gives a Singapore mobile and "Will you use SkillsFuture
+// Credit?", so it is enrolled with no Personal Form; Yes keeps the form, which opens on the claim step's switch.
+const receipt = (learnerOver: Record<string, unknown> = {}, phone = '+65 9123 4567', sponsorship = 'Self-Sponsored') => ({
+  orderId: 48500, orderItemId: 61001, registrationNumber: '100043100', courseCode: 'TGS-2023037589',
+  person: { email: 'ahkow@example.com', name: 'Tan Ah Kow', phone },
+  facts: { quantity: '1.0000', sponsorship, paymentMethod: 'bankpayment', fundingOption: 'cheque' },
+  company: null,
+  learner: { nric: 'S1234567D', dateOfBirth: '1985-04-12', nationality: 'Singapore Citizen', educationLevel: 'Diploma', usesSfc: false, ...learnerOver },
+});
+const planFor = (raw: ReturnType<typeof receipt>) => {
+  const o = normaliseIncomingOrder(raw)!;
+  return orderDirectEnrol({ sponsorship: o.sponsorship, quantity: o.quantity, buyerName: o.buyerName, buyerEmail: o.buyerEmail, buyerPhone: o.buyerPhone }, raw, { ibf: false });
+};
+
+test('an ai-mms self-sponsored WSQ receipt with every detail and No to SkillsFuture Credit skips the form', () => {
+  const plan = planFor(receipt());
+  assert.equal(plan.direct, true, JSON.stringify(plan));
+  if (plan.direct) { assert.equal(plan.details.contactNumber, '91234567'); assert.equal(plan.details.traineeName, 'Tan Ah Kow'); }
+});
+
+test('Yes to SkillsFuture Credit, a landline, or a company order: the form is sent', () => {
+  assert.equal(planFor(receipt({ usesSfc: true })).direct, false);
+  assert.deepEqual(orderLearnerPrefill(receipt({ usesSfc: true })), { nationality: 'Singapore Citizen', nric: 'S1234567D', dateOfBirth: '1985-04-12', usesSfc: 'yes' });
+  assert.equal(orderLearnerPrefill(receipt()).usesSfc, undefined);
+  assert.equal(planFor(receipt({}, '6123 4567')).direct, false, 'landline');
+  assert.equal(planFor(receipt({}, '+65 9123 4567', 'Employer-Sponsored')).direct, false, 'company always gets the Company Form');
+});
+
+test('ai-mms asks for the mobile and SkillsFuture Credit at step 2 and sends usesSfc', () => {
+  const mms = path.join(__dirname, '..', '..', 'ai-mms');
+  if (!fs.existsSync(mms)) return; // the storefront repo is not beside this one
+  const helper = fs.readFileSync(path.join(mms, 'app/code/local/MMD/FundedPayment/Helper/Registration.php'), 'utf8');
+  const feed = fs.readFileSync(path.join(mms, 'app/code/local/MMD/Courses/Model/TmsRegistrationFeed.php'), 'utf8');
+  assert.match(helper, /sgMobileValid\(\$telephone\)/);
+  assert.match(helper, /mmd_learner_uses_sfc/);
+  assert.match(feed, /\$learner\['usesSfc'\]/);
 });
