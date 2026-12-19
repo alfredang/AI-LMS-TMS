@@ -111,7 +111,8 @@ export const REGISTERED_LEARNER_JOIN_SQL = `
 const LOWER_PARTICLES = new Set(['bin', 'binti', 'binte', 'bte', 'bt', 'd/o', 's/o', 'a/l', 'a/p']);
 
 /**
- * Name as written to the learner and on the certificate. SSG keeps names in capitals
+ * Name as written to the learner in an email greeting (the certificate itself prints the NRIC
+ * name in capitals: `nricCertificateName`). SSG keeps names in capitals
  * ("TAN CHENG HUI"); an all-capitals name is put in title case ("Tan Cheng Hui", "Afiq Mudrikah
  * bin Abdul Malik"). A name already in mixed case is kept as written.
  */
@@ -126,6 +127,16 @@ export function displayPersonName(raw: string | null | undefined): string {
       ? word
       : word.replace(/(^|[-'(])([a-z])/g, (_m, sep: string, ch: string) => sep + ch.toUpperCase())))
     .join(' ');
+}
+
+/**
+ * The name printed on a WSQ, CASL or IBF certificate: in capitals, exactly as on the NRIC (user
+ * rule, 2026-12-19). Takes the name as per NRIC from the enrolment (`reg.ssg_name`); only the
+ * spacing is tidied, and a name typed in mixed case on a form is put in capitals, as the NRIC
+ * prints it. Empty when the enrolment has no such name: the caller then uses the TMS name as is.
+ */
+export function nricCertificateName(raw: string | null | undefined): string {
+  return String(raw || '').replace(/\s+/g, ' ').trim().toUpperCase();
 }
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;

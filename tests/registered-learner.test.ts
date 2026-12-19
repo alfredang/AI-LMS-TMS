@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, registeredLearnerEmails } from '../lib/learner/registeredLearner';
+import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName, nricCertificateName, registeredLearnerEmails } from '../lib/learner/registeredLearner';
 
 test('SSG capitals are put in title case; particles stay lower case', () => {
   assert.equal(displayPersonName('TAN CHENG HUI'), 'Tan Cheng Hui');
@@ -58,4 +58,15 @@ test('every certificate writer uses the rule, the learner\'s own download includ
     assert.match(src, /REGISTERED_LEARNER_JOIN_SQL/, file);
     assert.match(src, /ensureEnrolmentDetailRequestTable\(\)/, file);
   }
+});
+
+test('the certificate prints the NRIC name in capitals, exactly as on the NRIC', () => {
+  assert.equal(nricCertificateName('TAN CHENG HUI'), 'TAN CHENG HUI');
+  assert.equal(nricCertificateName('AFIQ MUDRIKAH BIN ABDUL MALIK'), 'AFIQ MUDRIKAH BIN ABDUL MALIK');
+  assert.equal(nricCertificateName('  Raj Kumar s/o   Muthu '), 'RAJ KUMAR S/O MUTHU');
+  assert.equal(nricCertificateName(null), '');
+  const service = readFileSync('lib/services/certificateService.ts', 'utf8');
+  // The NRIC name wins over the name a caller passes in (the email greeting is title case).
+  assert.match(service, /nricCertificateName\(data\.registered_name\) \|\| overrideLearnerName \|\| data\.full_name/);
+  assert.doesNotMatch(service, /displayPersonName/);
 });

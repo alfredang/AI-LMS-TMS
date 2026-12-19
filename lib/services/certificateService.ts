@@ -2,7 +2,7 @@ import { Pool } from 'pg';
 import { Readable } from 'stream';
 import { google, drive_v3, slides_v1 } from 'googleapis';
 import { getGoogleDriveClient, getGoogleSlidesClient, getGoogleCredentials } from '../google-auth/googleAuth';
-import { REGISTERED_LEARNER_JOIN_SQL, displayPersonName } from '../learner/registeredLearner';
+import { REGISTERED_LEARNER_JOIN_SQL, nricCertificateName } from '../learner/registeredLearner';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 
 // --- Helper to extract folder ID from Google Drive URL or raw ID ---
@@ -65,9 +65,10 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
     }
 
     const data = enrollRes.rows[0];
-    // A WSQ, CASL or IBF certificate carries the name as per NRIC (user rule, 2026-12-19); every
-    // caller gets it here, the learner's own download included. Other courses: the TMS name.
-    const learnerName = overrideLearnerName || displayPersonName(data.registered_name) || data.full_name;
+    // A WSQ, CASL or IBF certificate carries the name in capitals exactly as on the NRIC (user
+    // rules, 2026-12-19); it comes first, so every caller gets it here, the learner's own download
+    // included, whatever name the caller greets the learner by. Other courses: the TMS name.
+    const learnerName = nricCertificateName(data.registered_name) || overrideLearnerName || data.full_name;
 
     // 2. Get training provider settings from DB and initialize Google clients
     const drive = await getGoogleDriveClient(pool);
