@@ -7,6 +7,7 @@ import ManualClassDialog, { ManualClass } from './ManualClassDialog';
 import { PayoutTier } from '@lib/payroll/calculate';
 import { authHeader } from '@lib/auth/authHeader';
 import AiMmsAttendancePanel from './AiMmsAttendancePanel';
+import AiMmsPastPullPanel from './AiMmsPastPullPanel';
 import { fmtDate } from '@lib/payroll/formatDate';
 import DateRangeCell, { parseMultiDates, collapseMultiDates } from '../ui/DateRangeCell';
 import {
@@ -659,22 +660,16 @@ const PayoutListView: React.FC = () => {
           <div>
             <h1 className="text-2xl font-bold leading-tight">Trainer Payouts</h1>
             <p className="text-sm text-on-surface-secondary mt-0.5">
-              Set each trainer&apos;s actual payout and mark it as paid. WSQ classes appear
-              automatically; non-WSQ classes are added by hand and tagged.
+              Set each trainer&apos;s actual payout and mark it as paid. WSQ and non-WSQ
+              classes appear automatically.
             </p>
           </div>
         </div>
-        {/* Primary action — pinned top-right */}
-        <button
-          onClick={() => setCreatingManual(true)}
-          className="inline-flex items-center gap-1.5 h-9 pl-3 pr-4 text-sm font-semibold bg-primary text-white rounded-lg shadow-sm shadow-primary/30 ring-1 ring-inset ring-white/10 hover:opacity-90 active:scale-[0.98] transition flex-shrink-0"
-        >
-          <Icon name={IconName.Plus} className="w-4 h-4" />
-          Add Non-WSQ class
-        </button>
       </div>
 
       <AiMmsAttendancePanel onApplied={() => load(true)} />
+
+      <AiMmsPastPullPanel onApplied={() => load(true)} />
 
       {/* Summary: prominent all-time overview + compact selected-window detail */}
       <div className="space-y-3">
@@ -997,7 +992,7 @@ const PayoutListView: React.FC = () => {
                     {rows.length === 0 ? (
                       <>
                         <p className="text-sm font-medium">No classes in this window</p>
-                        <p className="text-xs">WSQ payouts appear automatically once a class is confirmed and has ended. Use “Add non-WSQ class” to add a non-funded class.</p>
+                        <p className="text-xs">WSQ payouts appear automatically once a class is confirmed and has ended. Non-WSQ classes come from ai-mms once they have ended.</p>
                       </>
                     ) : (
                       <>
