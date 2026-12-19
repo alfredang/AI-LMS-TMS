@@ -6,6 +6,7 @@ import { ConfirmPopup } from '../admin/ConfirmPopup';
 import ManualClassDialog, { ManualClass } from './ManualClassDialog';
 import { PayoutTier } from '@lib/payroll/calculate';
 import { authHeader } from '@lib/auth/authHeader';
+import AiMmsAttendancePanel from './AiMmsAttendancePanel';
 import { fmtDate } from '@lib/payroll/formatDate';
 import DateRangeCell, { parseMultiDates, collapseMultiDates } from '../ui/DateRangeCell';
 import {
@@ -672,6 +673,8 @@ const PayoutListView: React.FC = () => {
           Add Non-WSQ class
         </button>
       </div>
+
+      <AiMmsAttendancePanel onApplied={() => load(true)} />
 
       {/* Summary: prominent all-time overview + compact selected-window detail */}
       <div className="space-y-3">
