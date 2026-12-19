@@ -67,6 +67,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           contactName: intake.company?.contactName || intake.buyer_name || '',
           contactEmail: intake.company?.contactEmail || intake.buyer_email || '',
           contactPhone: String(intake.company?.contactPhone || intake.buyer_phone || '').replace(/\D/g, ''),
+          // The order's Enhanced SFEC tick at checkout sets the form's switch (user rule, 2026-12-19).
+          plansSfec: intake.enhanced_sfec === true,
         },
         options: {
           identityTypes: TRAINEE_IDENTITY_TYPES, idTypes: TRAINEE_ID_TYPES, qualifications: QUALIFICATIONS, designations: CONTACT_DESIGNATIONS,

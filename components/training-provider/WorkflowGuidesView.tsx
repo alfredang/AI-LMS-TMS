@@ -7,6 +7,7 @@ import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnro
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
+import { CLASS_CREATION_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
@@ -57,9 +58,9 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'enhanced-sfec',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec',
   // Class Delivery (id training)
-  'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
+  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
   'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
   // General
@@ -68,6 +69,34 @@ const SOP_CARD_ORDER = [
 const sopCardRank = (id: string) => { const i = SOP_CARD_ORDER.indexOf(id); return i === -1 ? SOP_CARD_ORDER.length : i; };
 
 const WORKFLOWS: Workflow[] = [
+  {
+    id: 'class-creation',
+    category: 'training',
+    title: 'Class Creation Subflow',
+    icon: '🗓️',
+    color: 'border-emerald-500 bg-success-bg',
+    description: 'Reusable: called by the Direct Application Agentic Flow and the two Website Registration subflows once a learner is enrolled on TPGateway. Existing class: the learner is added. New class: created in the TMS with the course run ID → Admin Calendar → one Google Calendar event and one Google Meet → the learner added with no Google email → on to the Trainer Assignment Subflow.',
+    flowChart: 'phases',
+    phases: CLASS_CREATION_PHASES,
+    chartNote: 'It has no job of its own: it runs inside the flow that calls it. The Admin Calendar writes Google Calendar one way; no Google email goes to a learner or a trainer.',
+    updated: '19 Dec 2026',
+    steps: [
+      { title: 'Class in the TMS for the course run ID? Else created from TPGateway', detail: '', type: 'logic' },
+      { title: 'Learner added to the class: it shows on the Admin Calendar', detail: '', type: 'storage' },
+      { title: 'One Google Calendar event and one Google Meet for the class', detail: '', type: 'action' },
+      { title: 'Learner added to the event with no Google email; on to the Trainer Assignment Subflow', detail: '', type: 'action' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/admin/import-course-run', description: 'Creates the class in the TMS from its TPGateway course run' },
+      { method: 'POST', url: 'events.insert / events.patch', service: 'Google Calendar', description: 'The class event, its Meet and its guests, always with sendUpdates none' },
+      { method: 'PATCH', url: 'spaces.patch', service: 'Google Meet', description: 'Turns auto-recording on for the class\'s Meet room' },
+    ],
+    dbTables: [
+      { name: 'course_run / course_session', description: 'The class and its session days' },
+      { name: 'enrollment', description: 'The learner on the class' },
+      { name: 'course_run_calendar_event', description: 'The class\'s Google Calendar event' },
+    ],
+  },
   {
     id: 'trainer-invitation',
     category: 'training',
@@ -284,13 +313,13 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'personal-invoice',
     category: 'finance',
-    title: 'Invoice Creation Subflow',
+    title: 'Invoice Generation Subflow',
     icon: '📄',
     color: 'border-blue-500 bg-info-bg',
     description: 'Called by Direct Application and Web Registration once a self-sponsored learner is enrolled on TPGateway → QuickBooks makes up to three invoices: the net fee after the WSQ subsidy and SFC claim (TC<yy>-<mmdd>-<last 6 of the enrolment ID>), the SWDA or IBF grant (numbered by the grant ID) and the SFC claim, if any (SFC-<application ID> for a Direct Application; a website order\'s is numbered by its SkillsFuture Credit claim ID) → Direct Application PDFs saved to Google Drive (a website order\'s are read from QuickBooks) → the learner gets the net fee invoice and Finance the grant and SFC invoices, once the claim ID is in.',
     flowChart: 'phases',
     phases: INVOICE_CREATION_PHASES,
-    chartNote: 'Formerly the Personal Invoice Agentic Flow. The invoices are made through the QuickBooks Online Accounting API v3 from the TMS server. The switches (Auto generate QuickBooks invoice, invoice ID sync, invoice emails, website order invoices) are in Company Settings and Training Provider → Templates → Order Enrolment Emails. Red boxes are escalations: staff are told.',
+    chartNote: 'Formerly the Invoice Creation Subflow. The invoices are made through the QuickBooks Online Accounting API v3 from the TMS server. The switches (Auto generate QuickBooks invoice, invoice ID sync, invoice emails, website order invoices) are in Company Settings and Training Provider → Templates → Order Enrolment Emails. Red boxes are escalations: staff are told.',
     updated: '18 Dec 2026',
     steps: [
       { title: 'Called by Direct Application or Web Registration (Personal) after the TPGateway enrolment, or Generate Invoice', detail: '', type: 'action' },
@@ -328,7 +357,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'company-invoice',
     category: 'finance',
-    title: 'Company Invoice Agentic Flow',
+    title: 'Company Invoice Subflow',
     icon: '🏢',
     color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
     description: 'A company\'s learners are enrolled on TPGateway from the Company SWDA form → once every learner has an enrolment ID and a grant, QuickBooks makes one company invoice per class and a grant invoice per learner (and the Enhanced SFEC invoice when the company claims it) → the invoice is emailed to the company contact.',
@@ -711,31 +740,61 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'tpg-enrolment',
+    category: 'admin',
+    title: 'TPG Enrollment Subflow',
+    icon: '🏛️',
+    color: 'border-amber-500 bg-warning-bg',
+    description: 'Reusable: called by the Direct Application Agentic Flow and the two Website Registration subflows. Learner details checked → course run on TPGateway → the learner is enrolled → enrolment ID and SSG grant saved → the result, enrolled or refused, emailed to Finance and Operations.',
+    flowChart: 'phases',
+    phases: TPG_ENROLMENT_PHASES,
+    chartNote: 'It has no job of its own: it runs inside the flow that calls it. Red boxes are escalations: staff are told.',
+    updated: '19 Dec 2026',
+    steps: [
+      { title: 'Learner details complete? Course run on TPGateway?', detail: '', type: 'logic' },
+      { title: 'Enrol the learner on TPGateway; refused is escalated', detail: '', type: 'action' },
+      { title: 'Save the enrolment ID and the SSG grant', detail: '', type: 'storage' },
+      { title: 'Enrolment result emailed to Finance and Operations', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Creates the enrolment on the course run' },
+      { method: 'POST', url: '/tpg/grants/search', service: 'SSG TPGateway', description: 'Reads the learner\'s SSG grant' },
+      { method: 'POST', url: '/api/external/wsq-submit-runs', description: 'Creates a missing course run on TPGateway (x-api-key; preview first)' },
+    ],
+    dbTables: [
+      { name: 'da_application', description: 'A Direct Application with its enrolment ID and grant' },
+      { name: 'enrolment_detail_request', description: 'A Personal Form with its enrolment result' },
+      { name: 'company_application', description: 'A company learner with the enrolment ID and grant' },
+      { name: 'ssg_enrolment_record / ssg_grants', description: 'The SSG enrolment and grant of each learner' },
+    ],
+  },
+  {
     id: 'enhanced-sfec',
     category: 'admin',
     title: 'Enhanced SFEC Subflow',
     icon: '💳',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'Called by the Company Subflow when the company answers Yes to Enhanced SFEC on its form: how-to-claim email in four steps (unlock, submit the claim, the training provider requests the payment, the claim ID) → the company invoice email waits → Finance enters the claim ID on Finance → Claim Management → Enhanced SFEC Claim → Enhanced SFEC invoice made and deducted from the company invoice (net fee after the grant and the SFEC; SFEC never pays the GST) → SFEC invoice emailed to Finance and the net-fee invoice to the company, once.',
+    description: 'Called by the Company Subflow when the Enhanced SFEC option is ticked (at checkout on the website, or on the company form): how-to-claim email in four steps with a QR code (unlock, submit the claim, the training provider requests the payment, send the claim ID on the Enhanced SFEC Claim form) → the claim goes to Finance and Operations → the company invoice email waits → Finance enters the claim ID on Finance → Claim Management → Enhanced SFEC Claim → Enhanced SFEC invoice made and deducted from the company invoice (net fee after the grant and the SFEC; SFEC never pays the GST) → SFEC invoice emailed to Finance and the net-fee invoice to the company, once.',
     flowChart: 'enhanced-sfec',
-    updated: '18 Dec 2026',
+    updated: '19 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="sfec", which is the source of truth.
     steps: [
       { title: 'How to claim Enhanced SFEC emailed to the company', detail: '', type: 'email' },
       { title: 'Company unlocks, submits the claim; training provider requests the payment', detail: '', type: 'action' },
-      { title: 'Finance enters the claim ID in the TMS', detail: '', type: 'action' },
+      { title: 'Company sends the claim ID on the Enhanced SFEC Claim form (photo optional); the claim is emailed to Finance and Operations', detail: '', type: 'action' },
       { title: 'Enhanced SFEC invoice made; company invoice at the net fee', detail: '', type: 'action' },
       { title: 'SFEC invoice to Finance; net-fee invoice to the company', detail: '', type: 'email' },
     ],
     endpoints: [
       { method: 'POST', url: '/api/public/company-enrolment', description: 'The company form with its Enhanced SFEC answer; Yes sends the how-to-claim email' },
+      { method: 'POST', url: '/api/public/sfec-claim', description: 'The Enhanced SFEC Claim form (/sfec-claim/<token>): claim ID, amount per learner, optional photo' },
       { method: 'GET', url: '/api/finance/sfec-claims', description: 'The recorded Enhanced SFEC claims (Finance → Claim Management → Enhanced SFEC Claim)' },
       { method: 'POST', url: '/api/finance/sfec-claims', description: 'Records a claim; { action: \'invoice\', dryRun } previews, then makes the SFEC invoice, the deduction and the two emails' },
       { method: 'POST', url: 'Invoice create, invoice update, invoice PDF', service: 'QuickBooks', description: 'The Enhanced SFEC invoice (billed to SWDA, numbered by the claim ID) and the negative Out of Scope line on the company invoice' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The how-to-claim email, the SFEC invoice to Finance and the net-fee invoice to the company' },
     ],
     dbTables: [
-      { name: 'order_intake_company_submission', description: 'The company form: plans_sfec (the answer) and sfec_guide_sent_at (when the how-to-claim email went)' },
+      { name: 'order_intake_company_submission', description: 'The company form: plans_sfec (the answer), sfec_guide_sent_at (when the how-to-claim email went), sfec_claim_id and sfec_screenshot_link (the claim form)' },
       { name: 'sfec_claim', description: 'The claim Finance recorded: claim ID, company, amount, SFEC invoice, when each email went' },
       { name: 'sfec_claim_trainee', description: 'Each learner of the claim, by enrolment ID, with their amount' },
       { name: 'company_application', description: 'The learner: claim ID and amount (SFC / SFEC Claims), company invoice and when it was emailed' },

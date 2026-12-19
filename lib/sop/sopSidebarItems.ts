@@ -38,9 +38,11 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'storefront-order', label: 'Web Registration', title: 'Website Course Registration Agentic Flow', icon: '🛒' },
     { id: 'storefront-order-personal', label: 'Web Reg - Personal', title: 'Website Registration - Personal Subflow', icon: '👤' },
     { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
+    { id: 'tpg-enrolment', label: 'TPG Enrollment', title: 'TPG Enrollment Subflow', icon: '🏛️' },
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
   ],
   training: [
+    { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },
     { id: 'trainer-invitation', label: 'Trainer Assignment', title: 'Trainer Assignment Agentic Flow', icon: '📨' },
     { id: 'trainer-assignment-subflow', label: 'Assignment Subflow', title: 'Trainer Assignment Subflow', icon: '🔁' },
     { id: 'trainer-ranking-subflow', label: 'Ranking Subflow', title: 'Trainer Ranking Subflow', icon: '⭐' },
@@ -51,8 +53,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
   ],
   finance: [
     { id: 'proforma-invoice', label: 'Proforma Subflow', title: 'Proforma Invoice Subflow', icon: '🧾' },
-    { id: 'personal-invoice', label: 'Invoice Subflow', title: 'Invoice Creation Subflow', icon: '📄' },
-    { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Agentic Flow', icon: '🏢' },
+    { id: 'personal-invoice', label: 'Invoice Subflow', title: 'Invoice Generation Subflow', icon: '📄' },
+    { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Subflow', icon: '🏢' },
     { id: 'receipt', label: 'Receipt', title: 'Receipt Agentic Flow', icon: '🧾' },
     { id: 'billing-history', label: 'Billing History', title: 'Billing History Agentic Flow', icon: '💰' },
     { id: 'payroll', label: 'Payroll', title: 'Trainer Payroll Agentic Flow', icon: '💵' },

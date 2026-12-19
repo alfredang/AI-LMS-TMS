@@ -13,7 +13,7 @@ const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file),
 
 // The rule is read from the source and compiled here: importing lib/autoEnrolCompanyApplications.ts
 // would load lib/db.ts, which connects to the database in .env.local and runs its start-up schema guards.
-interface CompanyOrderLink { live: boolean; companyForm: boolean; flowEnabled: boolean; resultReported: boolean }
+interface CompanyOrderLink { live: boolean; companyForm: boolean; flowEnabled: boolean; classReady: boolean }
 const companyClassSetupTiming: (link: CompanyOrderLink | null) => string = (() => {
   const src = read('lib/autoEnrolCompanyApplications.ts');
   const start = src.indexOf('export function companyClassSetupTiming(');
@@ -22,15 +22,15 @@ const companyClassSetupTiming: (link: CompanyOrderLink | null) => string = (() =
   return new Function(`${js}; return companyClassSetupTiming;`)();
 })();
 const link = (over: Partial<CompanyOrderLink> = {}): CompanyOrderLink =>
-  ({ live: true, companyForm: true, flowEnabled: true, resultReported: false, ...over });
+  ({ live: true, companyForm: true, flowEnabled: true, classReady: false, ...over });
 
 test('a company application with no website order is set up now, as before', () => {
   assert.equal(companyClassSetupTiming(null), 'now');
 });
 
-test('a website-order company learner waits for the enrolment result email', () => {
+test('a website-order company learner waits until the order flow says the class is ready', () => {
   assert.equal(companyClassSetupTiming(link()), 'after_order_result');
-  assert.equal(companyClassSetupTiming(link({ resultReported: true })), 'now');
+  assert.equal(companyClassSetupTiming(link({ classReady: true })), 'now');
 });
 
 test('an order the flow no longer runs does not hold the class back', () => {
@@ -69,7 +69,11 @@ test('the order flow sets the company class up only after the result email', () 
   const setUp = company.indexOf('await setUpCompanyLearners(row, report, dryRun)');
   assert.ok(reported > 0 && settle > reported && setUp > settle, 'result email → settleClassNow → company learners on the class');
   assert.match(company, /resultEmailOwed\(decision, reported, dryRun\)\) return stopForBilling\(RESULT_NOT_REPORTED_REASON/);
-  // An enrolled company order catches up only with its result reported.
-  assert.match(src, /row\.form_kind === 'company' && await companyResultReported\(row\)\) await setUpCompanyLearners/);
+  // An enrolled company order catches up only with its result reported and no class wait (invoice, SFEC claim).
+  assert.match(src, /row\.form_kind === 'company' && await companyResultReported\(row\)\) \{[\s\S]{0,200}classWait = await companyClassWaitFor\(row\);[\s\S]{0,120}else await setUpCompanyLearners/);
+  // The result email, then the Enhanced SFEC guide, then the class wait, then the class.
+  const guide = company.indexOf('await sendCompanySfecGuide(');
+  const wait = company.indexOf('classWait = await companyClassWaitFor(row)');
+  assert.ok(reported < guide && guide < wait && wait < settle, 'result → SFEC guide → class wait → class');
   assert.match(src, /decision\.done && decision\.enrolled > 0 && !!row\.enrolment_result_key && decision\.key === row\.enrolment_result_key/);
 });

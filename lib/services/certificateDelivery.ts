@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { withAfterCourseSupport } from '../email/certificateAfterCourse';
+import { withCompetentWording } from '../email/certificateCompetentRule';
 import type { Pool } from 'pg';
 
 import pool from '../db';
@@ -27,6 +28,8 @@ export interface CertificateCandidate {
   certificateUrl: string | null;
   courseId: string;
   courseCode: string | null;
+  /** WSQ / CASL / IBF / …: decides the "assessed as Competent" wording (certificateCompetentRule). */
+  courseType?: string | null;
   courseTitle: string;
   courseRunUuid: string;
   courseRunId: string | null;
@@ -128,6 +131,7 @@ function buildCandidate(row: any): CertificateCandidate {
     certificateUrl: rawCertificate && rawCertificate !== GENERATING_MARKER ? rawCertificate : null,
     courseId: row.course_id,
     courseCode: row.course_code || null,
+    courseType: row.course_type || null,
     courseTitle: row.course_title,
     courseRunUuid: row.course_run_uuid,
     courseRunId: row.course_run_id || null,
@@ -192,6 +196,7 @@ export async function resolveCertificateCandidates(
       e.enrolment_status,
       c.id AS course_id,
       COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code,
+      c.course_type::text AS course_type,
       c.title AS course_title,
       cr.id AS course_run_uuid,
       cr.course_run_id,
@@ -387,11 +392,13 @@ async function sendIssuedCertificate(
   );
 
   const subject = replace(row.certificate_email_subject || 'Certificate for Completing {COURSE_NAME}', false);
-  const defaultBody = `Dear {STUDENT_NAME},\n\nCongratulations on successfully completing {COURSE_NAME}.\n\nYour Certificate of Achievement is attached. You can also download it here: {CERTIFICATE_URL}\n\nBest regards,\n{COMPANY_SHORT_NAME}`;
+  // No Drive link: the Gmail phone app shows a Drive link as a second PDF card (user request, 2026-12-19).
+  const defaultBody = `Dear {STUDENT_NAME},\n\nCongratulations on successfully completing {COURSE_NAME}{ASSESSED_COMPETENT}.\n\nYour Certificate of Achievement is attached. You can also download it anytime from your profile on the TMS.\n\nBest regards,\n{COMPANY_SHORT_NAME}`;
   // After your course: the TMS for the latest materials, the trainer for help, a free refresher on request (user request, 2026-12-17).
-  const template = withAfterCourseSupport(row.certificate_email_body || defaultBody, {
+  // "Assessed as Competent" only for WSQ, CASL and IBF courses (user rule, 2026-12-19).
+  const template = withCompetentWording(withAfterCourseSupport(row.certificate_email_body || defaultBody, {
     siteUrl: tp.siteUrl, enquiryEmail: row.support_email || row.company_email || '',
-  });
+  }), { courseType: target.courseType, courseCode: target.courseCode });
   const isHtml = /<[a-z][\s\S]*>/i.test(template);
   const body = replace(template, isHtml);
   const html = isHtml

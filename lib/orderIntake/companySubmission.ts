@@ -6,13 +6,16 @@ import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { AUTO_DOC_CHECK_VERIFIER, checkSupportingDocuments, docCheckHtml, documentsCoverEveryLearner, type DocCheckResult } from './supportingDocCheckRule';
 import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
-import { ibfCompanyRows, ibfFormName, type IbfCompanyInfo } from '../forms/ibfFormRule';
+import { enrolmentFormName, ibfCompanyRows, type IbfCompanyInfo } from '../forms/ibfFormRule';
+import {
+  formDataFileName, formDataWorkbook, formLearnerCounts, formSummaryHtml, XLSX_MIME, type FormLearner, type FormLearnerCounts, type FormSubmissionSummary,
+} from './formDataWorkbookRule';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
-import { sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
+import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  supportingDocsFolderNameFor, htmlFactTable, htmlRowTable, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
+  courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
 } from './orderIntakeRule';
 
@@ -25,13 +28,15 @@ import {
  * (the parent folder is a setting, never code; the files keep the folder's own sharing: no
  * public link), each learner becomes a company application row that WAITS
  * (auto_enrol_status = 'awaiting_verification') and staff, with the Finance and Operations teams,
- * get the completed form by email with the documents attached and a link that downloads all of
- * them as one ZIP (/supporting-documents/<submission>, staff sign-in). When all the supporting
- * documents are in (documentsCoverEveryLearner, user rule 2026-12-17) and the order flow's auto-enrol
- * switch is on, the learners are released at once to the usual company application enrolment
- * (TPGateway, grant, invoice) and the enrolment result goes to the Finance team to check, Cc the
- * Operations team. Otherwise they wait: staff verify the documents (Check Supporting Document, or
- * Enrol all learners on the review page), and that releases them the same way.
+ * get the completed form at once (user flow 2026-12-19: form and documents to Finance and
+ * Operations BEFORE the enrolment), the data as an Excel file, the documents attached and a link that
+ * downloads all of them as one ZIP (/supporting-documents/<submission>, staff sign-in). When all the
+ * supporting documents are in (documentsCoverEveryLearner, user rule 2026-12-17) and the order flow's
+ * auto-enrol switch is on, the learners are released at once to the usual company application
+ * enrolment (TPGateway, grant, invoice); once the grants are in, the order flow emails the enrolment
+ * result (enrolment ID, SSG grant, as Excel) To Finance, Cc Operations, then the Enhanced SFEC guide
+ * when the company uses it. Otherwise they wait: staff verify the documents (Check Supporting
+ * Document, or Enrol all learners on the review page), and that releases them the same way.
  */
 export const AWAITING_VERIFICATION = 'awaiting_verification';
 
@@ -56,13 +61,16 @@ export interface CompanySubmissionResult {
   documentCheck: DocCheckResult;
   /** Learners released to enrolment at once because every one is covered by the documents. */
   autoEnrolled: number;
-  email: OrderEmailResult;
+  /** The staff email; null while it waits for the TPGateway enrolment (emailQueued). */
+  email: OrderEmailResult | null;
+  /** Learners are being enrolled: the staff email follows with their result. */
+  emailQueued: boolean;
 }
 
 export class CompanyFormError extends Error {}
 
 
-async function supportingFolder(parentId: string, companyName: string, ibf: boolean): Promise<{ id: string; link: string }> {
+export async function supportingFolder(parentId: string, companyName: string, ibf: boolean): Promise<{ id: string; link: string }> {
   const drive = await getDriveClient();
   // WSQ Supporting Document, or IBF Supporting Document for an IBF class (user request, 2026-12-17).
   const rootName = supportingDocsFolderNameFor(ibf);
@@ -132,6 +140,8 @@ export async function submitCompanyForm(
   const startDmy = toDmy(run.start_date);
   const general = stored.find((d) => !d.learnerNric) ?? null;
   const applicationIds: string[] = [];
+  // Per learner (same order as data.learners): their application and, when already enrolled, the enrolment ID.
+  const learnerApps: Array<{ id: string | null; enrolmentId: string | null }> = [];
   let created = 0, updated = 0, alreadyEnrolled = 0;
   for (const learner of data.learners) {
     // The document staff check this learner against: their own, else the company's first one.
@@ -184,9 +194,14 @@ export async function submitCompanyForm(
           WHERE id = $1`, [id, ...values]);
       updated++;
       applicationIds.push(id);
+      learnerApps.push({ id, enrolmentId: null });
     };
     const existing = (await find()).rows[0];
-    if (existing && String(existing.enrolment_id || '').trim()) { alreadyEnrolled++; applicationIds.push(existing.id); continue; }
+    if (existing && String(existing.enrolment_id || '').trim()) {
+      alreadyEnrolled++; applicationIds.push(existing.id);
+      learnerApps.push({ id: existing.id, enrolmentId: String(existing.enrolment_id).trim() });
+      continue;
+    }
     if (existing) { await update(existing.id); continue; }
     try {
       const inserted = await pool.query<{ id: string }>(
@@ -194,6 +209,7 @@ export async function submitCompanyForm(
          VALUES (${columns.map((_, i) => `$${i + 1}`).join(', ')}, '${AWAITING_VERIFICATION}') RETURNING id`, values);
       created++;
       applicationIds.push(inserted.rows[0].id);
+      learnerApps.push({ id: inserted.rows[0].id, enrolmentId: null });
     } catch (e: any) {
       // Two submits at once: the unique index kept one row; fill that one.
       const raced = e?.code === '23505' ? (await find()).rows[0] : null;
@@ -209,79 +225,119 @@ export async function submitCompanyForm(
       WHERE id = $1 AND state NOT IN ('cancelled', 'skipped')`,
     [intake.id, JSON.stringify({ name: data.companyName, uen: data.uen, contactName: data.contactName, contactEmail: data.contactEmail, contactPhone: data.contactPhone })]);
 
-  // All the supporting documents are in: enrol now, the result goes to Finance to check.
+  // The order of the Website Registration - Company flow (user rule, 2026-12-19): the completed form and
+  // its supporting documents go to the Finance and Operations teams first, then, when the documents
+  // cover every learner, the learners are enrolled on TPGateway, with or without the Enhanced SFEC. The
+  // enrolment data (enrolment ID, SSG grant) follows in its own email from the order flow
+  // (order_enrolment_result), then the Enhanced SFEC guide, the invoice and the class.
   const coverAll = documentsCoverEveryLearner(docCheck);
-  const released = settings.autoEnrol && coverAll
-    ? await releaseCompanyLearners(applicationIds, AUTO_DOC_CHECK_VERIFIER) : [];
-  const waiting = data.learners.length - alreadyEnrolled - released.length;
+  const ctx = { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id };
+  const notReleasedReason = !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
+    : !settings.autoEnrol ? 'auto-enrol is off in Order Enrolment Emails' : '';
+  const willEnrol = coverAll && settings.autoEnrol;
 
-  // 3. The form data to staff, documents attached.
-  const attachments: GmailAttachment[] = stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) }));
-  const formDataHtml =
-    htmlFactTable([
-      ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
-      ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
-      ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
-      ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
-      ['Will use the Enhanced SFEC', data.plansSfec ? 'Yes: the how-to-claim email is sent to the contact; the invoice email waits for the SFEC claim ID (Finance → Claim Management → Enhanced SFEC Claim)' : 'No'],
-      ...(ibfInfo ? [['Form', ibfFormName('company')] as [string, string], ...ibfCompanyRows(ibfInfo)] : []),
-    ]) +
-    htmlRowTable(
-      ['#', 'Full name', 'Identity', 'ID type', 'NRIC / FIN', 'Date of birth', 'Email', 'Mobile', 'Highest qualification', 'SSG funding before'],
-      data.learners.map((l, i) => [i + 1, l.fullName, l.identityType, l.idType, l.nric, toDmy(l.dateOfBirth), l.email, l.mobile, l.qualification, l.fundedBefore]),
-    ) +
-    docCheckHtml(docCheck);
+  // 3. The form data and documents to staff (summary in the body, every learner in the attached Excel file).
   let email: OrderEmailResult;
   try {
-    email = await sendStaffFormEmail(
-      { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id },
-      {
-        sponsorship: 'Company-sponsored', formDataHtml, driveFolderLink: folder?.link, attachments,
-        downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
-        enrolmentResult: (released.length
-          ? `Enrolling now: all the supporting documents are in, so ${released.length} learner(s) are being enrolled on TPGateway. `
-            + 'The enrolment result follows to the Finance team to check against the documents.'
-          : `Not enrolled yet: ${waiting} learner(s) wait for document verification`
-            + (!coverAll ? ' (the documents do not cover every learner, or a declaration is missing)'
-              : !settings.autoEnrol ? ' (auto-enrol is off in Order Enrolment Emails)' : '')
-            + '. Open the review page and press Enrol all learners, or Company Applications → Check Supporting Document; the TMS then enrols them on TPGateway.')
-          + (alreadyEnrolled ? ` ${alreadyEnrolled} learner(s) were already enrolled.` : ''),
-      }, { dryRun: false });
+    const apps = await applicationStates(learnerApps.map((a) => a.id).filter((v): v is string => !!v));
+    const summary: FormSubmissionSummary = {
+      form: enrolmentFormName('company', !!run.ibf || !!ibfInfo), sponsorship: 'Company-sponsored',
+      courseTitle: run.title, courseCode: intake.course_code, courseDates: courseDatesLabel(run.start_date, run.end_date),
+      courseRunId: run.course_run_id, orderNumber: intake.order_number || '',
+      company: [
+        ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
+        ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
+        ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
+        ['Supporting documents', stored.length ? `${stored.length} file(s)` : 'None uploaded'],
+        ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
+        ['Will use the $10K Enhanced SFEC', data.plansSfec
+          ? 'Yes: after the enrolment the contact is emailed how to claim it, with the Enhanced SFEC Claim form; the invoice waits for the claim ID'
+          : 'No'],
+        ...(ibfInfo ? ibfCompanyRows(ibfInfo) : []),
+      ],
+      learners: data.learners.map((l, i): FormLearner => {
+        const app = apps.find((a) => a.id === learnerApps[i]?.id);
+        const state = app?.enrolmentId ? 'enrolled' : willEnrol ? 'enrolling' : 'waiting';
+        return {
+          fullName: l.fullName, nric: l.nric, identityType: l.identityType, idType: l.idType, dateOfBirth: toDmy(l.dateOfBirth),
+          email: l.email, mobile: l.mobile, qualification: l.qualification, fundedBefore: l.fundedBefore,
+          state, enrolmentId: app?.enrolmentId ?? null,
+          note: state === 'enrolled' ? 'Already enrolled before this form'
+            : state === 'enrolling' ? 'Being enrolled on TPGateway now: the enrolment result follows in its own email'
+            : `Waiting for staff to enrol${notReleasedReason ? `: ${notReleasedReason}` : ''} (review page: Enrol all learners)`,
+          extra: docCheckCoverage(docCheck, l.nric),
+        };
+      }),
+    };
+    const counts = formLearnerCounts(summary.learners);
+    const dataFileName = formDataFileName(run.course_run_id, data.companyName);
+    email = await sendStaffFormEmail(ctx, {
+      sponsorship: 'Company-sponsored', formDataHtml: formSummaryHtml(summary, dataFileName) + docCheckHtml(docCheck),
+      driveFolderLink: folder?.link,
+      // Read now: the uploads are temporary files the request removes when it ends.
+      attachments: stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) })),
+      dataFile: { filename: dataFileName, contentType: XLSX_MIME, content: formDataWorkbook(summary) },
+      downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
+      enrolmentResult: companyEnrolmentPlanText(counts, notReleasedReason),
+    }, { dryRun: false });
   } catch (e: any) {
     email = { status: 'failed', to: [], cc: [], subject: '', detail: e?.message || String(e) };
   }
   await pool.query(
     `UPDATE order_intake_company_submission SET staff_email_status = $2, staff_email_sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END WHERE id = $1`,
-    [submission.id, email.status]);
+    [submission.id, email.status]).catch(() => undefined);
 
-  // 4. Enhanced SFEC: a company that will use it is shown how to claim it (lib/finance/sfecApplyGuideRule.ts).
-  if (data.plansSfec) {
-    try {
-      const guide = await sendSfecApplyGuideEmail(
-        { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id },
-        { contactName: data.contactName, contactEmail: data.contactEmail, employerName: data.companyName, learnerNames: data.learners.map((l) => l.fullName) },
-        { dryRun: false });
-      if (guide.status === 'sent') await pool.query(`UPDATE order_intake_company_submission SET sfec_guide_sent_at = NOW() WHERE id = $1`, [submission.id]);
-      else console.warn(`[company-form] Enhanced SFEC guide ${guide.status}: ${guide.detail || ''}`);
-    } catch (e: any) {
-      console.error('[company-form] Enhanced SFEC guide failed:', e?.message);
-    }
-  }
+  // 4. The documents cover every learner: enrol now (TPGateway, grants, invoice). The order flow then
+  //    emails the enrolment data, the Enhanced SFEC guide, and settles the class after the invoice.
+  const released = willEnrol ? await releaseCompanyLearners(applicationIds, AUTO_DOC_CHECK_VERIFIER) : [];
 
   return {
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,
-    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, autoEnrolled: released.length, email,
+    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, autoEnrolled: released.length,
+    email, emailQueued: false,
   };
+}
+
+/** Each application's TPGateway state, read again after the enrolment. */
+async function applicationStates(ids: string[]): Promise<Array<{ id: string; nric: string; enrolmentId: string | null; status: string | null; error: string | null }>> {
+  if (!ids.length) return [];
+  const rows = (await pool.query(
+    `SELECT id::text, trainee_nric, enrolment_id, auto_enrol_status, auto_enrol_error FROM public.company_application WHERE id = ANY($1::uuid[])`, [ids])).rows;
+  return rows.map((r: any) => ({
+    id: r.id, nric: r.trainee_nric || '', enrolmentId: String(r.enrolment_id || '').trim() || null,
+    status: r.auto_enrol_status ?? null, error: r.auto_enrol_error ?? null,
+  }));
+}
+
+/** The Enrolment line of the staff email: what happens next, since the email goes before the enrolment. */
+function companyEnrolmentPlanText(c: FormLearnerCounts, notReleasedReason: string): string {
+  const parts: string[] = [];
+  if (c.enrolled) parts.push(`${c.enrolled} of ${c.learners} learner(s) already enrolled on TPGateway`);
+  if (c.enrolling) parts.push(`${c.enrolling} of ${c.learners} learner(s) being enrolled on TPGateway now (all the supporting documents are in): the enrolment result, with each learner's enrolment ID and SSG grant, follows to the Finance team in its own email`);
+  if (c.waiting) parts.push(`${c.waiting} waiting for staff to enrol${notReleasedReason ? ` (${notReleasedReason})` : ''}: open the review page and press Enrol all learners, or Company Applications → Check Supporting Document`);
+  return parts.join('. ') + '.';
+}
+
+/** The automatic document check for one learner, as Excel columns. */
+function docCheckCoverage(check: DocCheckResult, nric: string): Array<[string, string]> {
+  const r = check.learners.find((l) => l.nric === nric);
+  if (!r) return [];
+  const label = r.status === 'named' ? 'Named in a document' : r.status === 'unreadable' ? 'Scanned file: check by eye' : 'Not named in any document';
+  return [['Document check', label], ['Found in', r.foundIn.join(', ')]];
 }
 
 /**
  * Releases waiting company applications to the usual enrolment (TPGateway, grant, invoice), in one
  * claiming UPDATE, so a second caller (a double submit, two staff pressing Enrol all) starts nobody
- * twice. The enrolment runs in the background; once it has finished, the website order's flow runs
- * again, which emails the enrolment result To the Finance team, Cc the Operations team (template
- * order_enrolment_result, sent once per result). Returns the released ids.
+ * twice. The enrolment runs in the background (bulkProcessCompanyApplications): with the grants in, the
+ * website order's flow emails the enrolment data To the Finance team, Cc the Operations team (template
+ * order_enrolment_result, once per result) and the Enhanced SFEC guide; after the invoice step the
+ * order flow runs again and settles the class (companyClassWait, user rule 2026-12-19). Returns the
+ * released ids.
  */
-export async function releaseCompanyLearners(applicationIds: string[], verifiedBy: string | null): Promise<string[]> {
+export async function releaseCompanyLearners(
+  applicationIds: string[], verifiedBy: string | null,
+): Promise<string[]> {
   if (!applicationIds.length) return [];
   const released = (await pool.query<{ id: string; order_intake_id: string | null }>(
     `UPDATE public.company_application

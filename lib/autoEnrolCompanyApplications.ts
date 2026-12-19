@@ -706,12 +706,16 @@ export interface CompanyOrderLink {
   companyForm: boolean;
   /** The Order Enrolment flow is switched on (order_intake_setting). */
   flowEnabled: boolean;
-  /** This very result (every learner's outcome) has reached Finance and Operations. */
-  resultReported: boolean;
+  /**
+   * The class may be settled: this very result (every learner's outcome) has reached Finance and
+   * Operations, and the invoice step is done (companyClassWait: the grants and invoice made, and the
+   * company's Enhanced SFEC claim in when it uses the SFEC).
+   */
+  classReady: boolean;
 }
 export function companyClassSetupTiming(link: CompanyOrderLink | null): CompanyClassSetupTiming {
   if (!link || !link.live || !link.companyForm || !link.flowEnabled) return 'now';
-  return link.resultReported ? 'now' : 'after_order_result';
+  return link.classReady ? 'now' : 'after_order_result';
 }
 
 async function companyClassTimingFor(orderIntakeId: unknown): Promise<CompanyClassSetupTiming> {
@@ -1203,7 +1207,9 @@ export async function processCompanyApplication(
   }
 }
 
-export async function bulkProcessCompanyApplications(applicationIds: string[]): Promise<void> {
+export async function bulkProcessCompanyApplications(
+  applicationIds: string[],
+): Promise<void> {
   const uniqueIds = Array.from(new Set(applicationIds.filter(Boolean)));
   if (!uniqueIds.length) return;
 
@@ -1215,19 +1221,6 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
     }
   }
 
-  // Learners from a website order's Company SWDA form: the order flow reports the enrolment result
-  // To Finance, Cc Operations, and escalates a refused learner (user rules, 2026-12-17). Never fatal.
-  try {
-    const orders = (await pool.query<{ order_intake_id: string }>(
-      `SELECT DISTINCT order_intake_id::text AS order_intake_id FROM public.company_application
-        WHERE id = ANY($1::uuid[]) AND order_intake_id IS NOT NULL`, [uniqueIds])).rows;
-    if (orders.length) {
-      const { processOrderIntake } = await import('./orderIntake/orderIntake');
-      for (const o of orders) await processOrderIntake(o.order_intake_id, { dryRun: false }).catch(() => undefined);
-    }
-  } catch (err) {
-    console.warn('[bulkProcessCompanyApplications] order enrolment result (non-fatal):', err instanceof Error ? err.message : err);
-  }
 
   // Grant materialisation polling — SSG creates the grant asynchronously as a
   // side-effect of POST /tpg/enrolments. The grant typically appears within
@@ -1274,6 +1267,13 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
     console.log(`[bulkProcessCompanyApplications] grant poll iteration ${pollIteration}: ${pendingCount} row(s) still awaiting grant — sleeping ${POLL_INTERVAL_MS}ms`);
     await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
   }
+
+  // Learners from a website order's Company SWDA / IBF Company Form: with the grants in, the order flow
+  // emails the enrolment data (each learner's enrolment ID and SSG grant, Excel attached) To Finance,
+  // Cc Operations, escalates a refused learner, and sends the Enhanced SFEC how-to-claim email when the
+  // company uses it (user rules, 2026-12-17 and 2026-12-19). The class waits for the invoice step below
+  // (companyClassWait). Never fatal.
+  await runOrderFlowFor(uniqueIds, 'order enrolment result');
 
   // Auto-invoice. Runs after the poll has confirmed every enroled row has
   // a grant_id (or is marked grant_ineligible), so skippedAwaitingGrants
@@ -1323,6 +1323,24 @@ export async function bulkProcessCompanyApplications(applicationIds: string[]): 
   }
 
   await finaliseAutoEnrolStatus(uniqueIds);
+  // The invoice step is done: the order flow now puts the learners on the class (a company with the
+  // Enhanced SFEC: once its claim is in, or 3 days before the class), then the trainer subflow and the
+  // storefront's Enrolled status (user flow, 2026-12-19).
+  await runOrderFlowFor(uniqueIds, 'order class set-up');
+}
+
+/** Runs the website order flow (processOrderIntake) for the orders these applications came from. Never fatal. */
+async function runOrderFlowFor(applicationIds: string[], label: string): Promise<void> {
+  try {
+    const orders = (await pool.query<{ order_intake_id: string }>(
+      `SELECT DISTINCT order_intake_id::text AS order_intake_id FROM public.company_application
+        WHERE id = ANY($1::uuid[]) AND order_intake_id IS NOT NULL`, [applicationIds])).rows;
+    if (!orders.length) return;
+    const { processOrderIntake } = await import('./orderIntake/orderIntake');
+    for (const o of orders) await processOrderIntake(o.order_intake_id, { dryRun: false }).catch(() => undefined);
+  } catch (err) {
+    console.warn(`[bulkProcessCompanyApplications] ${label} (non-fatal):`, err instanceof Error ? err.message : err);
+  }
 }
 
 /**

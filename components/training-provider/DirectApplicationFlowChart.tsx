@@ -31,8 +31,11 @@ interface FlowNode {
 
 /** The same id and title as TRAINER_SUBFLOW_WORKFLOW (tests/trainer-invitation-trigger.test.ts keeps them equal). */
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
-/** The Invoice Creation Subflow (Finance), called after the enrolment (user request, 2026-12-18). */
-const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Creation Subflow' };
+/** The Invoice Generation Subflow (Finance), called after the enrolment (user request, 2026-12-18). */
+const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Generation Subflow' };
+/** The reusable subflows the flow calls (sharedSubflowPhases.ts; user request, 2026-12-19). */
+const TPG_SUBFLOW = { id: 'tpg-enrolment', title: 'TPG Enrollment Subflow' };
+const CLASS_SUBFLOW = { id: 'class-creation', title: 'Class Creation Subflow' };
 
 const FLOW: FlowNode[] = [
   { kind: 'start', system: 'TPGateway', title: 'Learner applies', lines: ['Direct Application on MySkillsFuture / TPGateway'] },
@@ -87,27 +90,17 @@ const FLOW: FlowNode[] = [
     ],
     then: 'Form not filled in after the reminder, no learner email, class not in the TMS (the import from TPGateway failed), class already started, or the switch is off',
   } },
-  { kind: 'process', system: 'SSG', title: 'Auto-enrol on SSG', lines: [
-    'SSG enrolment API, retried while SSG catches up with the confirmation',
-    'A duplicate adopts the existing enrolment',
-    'Enrolment ID (ENR-…) saved, grant looked up',
-  ] },
-  { kind: 'process', system: 'TMS', title: '✉ Enrolment result emailed to Finance to check', lines: [
-    'Sent when this application\'s run has finished (after the steps below), once for each new result: enrolled (with the ENR- ID), refused by SSG (with the reason), or not enrolled because learner details are missing (SSG was not asked; the learner gets the SWDA form)',
-    'Template: Enrolment Result to Finance (Order Enrolment Emails → Direct Application flow)',
-    'To the Finance team (while the template has no To), Cc the Operations team; the same result is never emailed twice',
+  { kind: 'process', system: 'SSG', title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW, lines: [
+    'The learner is enrolled on the course run through the SSG enrolment API, retried while SSG catches up with the confirmation; a duplicate adopts the existing enrolment',
+    'The enrolment ID (ENR-…) and the SSG grant are saved; the SkillsFuture Credit claim ID and TPGateway\'s payment status are read again at every pull',
+    'The result, enrolled or refused, is emailed To the Finance team, Cc the Operations team, once for each new result',
   ] },
   { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused' },
-  { kind: 'process', system: 'TMS', title: 'Save the SSG IDs', lines: [
-    'Enrolment ID (ENR-…) from the SSG enrolment',
-    'Grant ID from the SSG grant search',
-    'SkillsFuture Credit claim ID, once TPGateway gives it (read again at every pull)',
-    'The QuickBooks invoice made further down carries these IDs',
-    'A claim ID that arrives after the invoice was made is added to that invoice in QuickBooks before it is emailed (no amount changes)',
-    'TPGateway\'s payment status (Paid or Pending) is read at every pull too',
-  ] },
-  { kind: 'process', system: 'Admin Calendar', title: 'Find the class', lines: [
-    'The class is looked up in the TMS by the application\'s course run ID',
+  { kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
+    'The class is looked up in the TMS by the application\'s course run ID; a class that exists gets the new learner, never a second class',
+    'The learner is on the class, which shows on the Admin Calendar: green with a trainer, orange without',
+    'One Google Calendar event and one Google Meet for the class (auto-recording on, saved as the Virtual Class Link); the learner is added as a guest with no Google email',
+    'One way: the Admin Calendar writes Google Calendar, nothing is read back. Needs Auto-add learner to calendar and Sync Google Calendar on',
   ] },
   { kind: 'decision', system: 'Admin Calendar', title: 'Class in TMS?', escalate: 'class_missing', auto: {
     title: 'Class created from TPGateway',
@@ -115,18 +108,13 @@ const FLOW: FlowNode[] = [
       'The class is created in the TMS with the application\'s course run ID (the Import Course Run routine)',
       'Its sessions are read from TPGateway, so it has its days on the calendars',
     ],
-    then: 'The class could not be created (course not in the TMS, run cancelled on TPGateway)',
+    then: 'The class could not be created (course not in the TMS, run cancelled on TPGateway); the flow does not stop: the admin is alerted and the invoices are still made',
   } },
-  { kind: 'process', system: 'Admin Calendar', title: 'Learner on the Admin Calendar class', lines: [
-    'The SSG enrolment is recorded and the learner\'s email is registered on the class with that course run ID',
-    'A class that already exists gets the new learner: never a second class for the same run',
-    'Class not in the TMS (No above): the flow does not stop; the admin is alerted and the invoices are still made',
-    'The class shows on the Admin Calendar: green with a trainer, orange without (daily trainer reminder)',
-  ] },
+  { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
   { kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', side: {
     label: 'Yes', title: 'No invitation is sent', lines: [
       'The class already has a trainer on it (any trainer on the TMS class), or an invitation is waiting for an answer',
-      'The flow carries on with the Google event',
+      'The flow carries on with the invoices',
     ] } },
   { kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
     'Starts at once, only while Scheduler → Auto Send Trainer Invitations is switched on (off: no invitation is sent), for a class with learners and no trainer on it',
@@ -134,19 +122,7 @@ const FLOW: FlowNode[] = [
     'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
     'Also every Monday 10 AM for classes in the next 3 weeks; an unanswered invitation gets a reminder',
   ] },
-  { kind: 'process', system: 'Google Calendar', title: 'Google event from the class', lines: [
-    'The class\'s own event is looked up first (by its course run ID); one that exists is used, never a duplicate',
-    'None yet, class of two days or more: ONE recurring event is created from the Admin Calendar class, with every session day in it and the course title, course code, course run ID, mode and venue',
-    'One-day class: a single event',
-    'One Google Meet link for the class, the same on every session day, with auto-recording on',
-    'A class that already has separate day events (made before the recurring event) keeps them: they are never merged or deleted automatically, and day one\'s Meet room is copied to the other days',
-    'The Meet link is saved on the TMS class (Virtual Class Link) and shows on the Admin Calendar',
-    'The learner is added as a guest on every session day; Google Calendar sends the learner no email or notice',
-    'Needs Auto-add learner to calendar and Sync Google Calendar on',
-    'One way only: the TMS Admin Calendar creates, edits and removes the Google event. Nothing changed on Google Calendar (guests, title, time, Meet link) is copied back into the TMS: Google Calendar is for viewing',
-  ] },
-  { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
-  { kind: 'process', system: 'QuickBooks', title: 'Invoice Creation Subflow', opens: INVOICE_SUBFLOW, lines: [
+  { kind: 'process', system: 'QuickBooks', title: 'Invoice Generation Subflow', opens: INVOICE_SUBFLOW, lines: [
     'When Auto QuickBooks invoice is on, QuickBooks makes the invoices in the current format and numbering',
     'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID (e.g. GRN-2601-166607)',
     'The SkillsFuture Credit claim amount, only when the learner uses SFC: billed to WSG, numbered SFC-<application ID>',

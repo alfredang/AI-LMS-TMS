@@ -68,14 +68,16 @@ test('Enhanced SFEC: the company answers, gets four steps, and its invoice email
     learners: [{ fullName: 'Tan Mei Ling', identityType: 'NRIC', idType: 'Singapore Pink Identification Card', nric: 'S1234567D',
       dateOfBirth: '01-02-1990', email: 'mei@example.com', mobile: '91234567', qualification: 'Diploma', fundedBefore: 'No' }],
   };
+  // A switch, Off by default (user rule, 2026-12-19): not answered = No, and never an error.
   const unanswered = validateCompanySubmission(company);
-  assert.equal(unanswered.ok, false);
-  if (!unanswered.ok) assert.ok(unanswered.errors.plansSfec);
+  assert.equal(unanswered.ok && unanswered.data.plansSfec, false);
+  const no = validateCompanySubmission({ ...company, plansSfec: 'no' });
+  assert.equal(no.ok && no.data.plansSfec, false);
   const yes = validateCompanySubmission({ ...company, plansSfec: 'yes' });
   assert.equal(yes.ok && yes.data.plansSfec, true);
 
   const steps = sfecApplySteps('Acme Training');
-  assert.deepEqual(steps.map((s) => s.title), ['Unlock your Enhanced SFEC', 'Submit the claim', 'We request the payment', 'Get the claim ID']);
+  assert.deepEqual(steps.map((s) => s.title), ['Unlock your Enhanced SFEC', 'Submit the claim', 'We request the payment', 'Send us the claim ID']);
   assert.match(steps[2].text, /Acme Training requests the payment/);
   const html = sfecApplyStepsHtml('A & B <Training>');
   for (const s of steps) assert.ok(html.includes(s.title));

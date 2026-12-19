@@ -19,7 +19,7 @@ interface Company {
   /** IBF class only: the IBF-STS section of the IBF Company Form. */
   ibfCompanyType: string; ibfDeclaration: boolean;
   /** Will the company use the Enhanced SFEC for this course? (lib/finance/sfecApplyGuideRule.ts) */
-  plansSfec: '' | 'yes' | 'no';
+  plansSfec: boolean;
 }
 interface Info {
   /** An IBF class: the page is the IBF Company Form. */
@@ -36,7 +36,7 @@ const newLearner = (): Learner => ({
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
   consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
-  ibfCompanyType: '', ibfDeclaration: false, plansSfec: '',
+  ibfCompanyType: '', ibfDeclaration: false, plansSfec: false,
 };
 
 const fmtDay = (ymd: string | null) => {
@@ -61,6 +61,7 @@ export default function CompanyEnrolmentPage() {
   const [info, setInfo] = useState<Info | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [company, setCompany] = useState<Company>(EMPTY);
+  const [sfecFromOrder, setSfecFromOrder] = useState(false);
   const [learners, setLearners] = useState<Learner[]>([newLearner()]);
   const [companyDocs, setCompanyDocs] = useState<File[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -79,6 +80,8 @@ export default function CompanyEnrolmentPage() {
         const moveTo = formRouteRedirect(window.location.pathname, 'company', !!j.ibf);
         if (moveTo) router.replace(`${moveTo}${window.location.search}`);
         setCompany((c) => ({ ...c, ...Object.fromEntries(Object.entries(j.prefill || {}).filter(([, v]) => v)) }));
+        // The Enhanced SFEC tick from checkout sets the switch (user rule, 2026-12-19).
+        setSfecFromOrder(j.prefill?.plansSfec === true);
         setLearners((rows) => (rows.length === 1 && !rows[0].fullName && j.order.seats > 1
           ? Array.from({ length: Math.min(j.order.seats, j.options.maxLearners) }, newLearner) : rows));
       })
@@ -127,7 +130,7 @@ export default function CompanyEnrolmentPage() {
     try {
       const body = new FormData();
       body.append('token', token);
-      body.append('payload', JSON.stringify({ ...company, learners }));
+      body.append('payload', JSON.stringify({ ...company, plansSfec: company.plansSfec ? 'yes' : 'no', learners }));
       companyDocs.forEach((f) => body.append('doc', f, f.name));
       const res = await fetch('/api/public/company-enrolment', { method: 'POST', body });
       const json = await res.json();
@@ -322,20 +325,36 @@ export default function CompanyEnrolmentPage() {
           <h2 className="text-lg font-bold text-on-surface">Enhanced SkillsFuture Enterprise Credit (SFEC)</h2>
           <p className="text-sm text-on-surface-secondary">
             An eligible employer can pay part of the fee left after the SkillsFuture grant with its Enhanced SFEC (not the GST).
-            Answer Yes and we email you how to claim it in four steps; your invoice then comes at the net fee once the claim ID is in.
+            Switch it on and, once your learners are enrolled, we email you how to claim it in four steps, with a form to send us
+            the claim ID. Your invoice then comes at the net fee, less the Enhanced SFEC.
           </p>
-          <fieldset>
-            <legend className="mb-2 text-sm font-medium text-on-surface">Will the company use the Enhanced SFEC for this course? <span className="text-danger">*</span></legend>
-            <div className="flex flex-wrap gap-3">
-              {([['yes', 'Yes, we will claim the Enhanced SFEC'], ['no', 'No']] as const).map(([value, label]) => (
-                <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm text-on-surface ${company.plansSfec === value ? 'border-primary bg-surface-elevated' : 'border-strong'}`}>
-                  <input type="radio" name="plansSfec" value={value} checked={company.plansSfec === value} onChange={() => setC('plansSfec', value)} />
-                  {label}
-                </label>
-              ))}
+          <div className="space-y-2 rounded-lg border border-strong p-4">
+            <div className="flex items-center justify-between gap-3">
+              <span id="plans-sfec-label" className="text-sm font-medium text-on-surface">
+                Will the company use its $10,000 Enhanced SFEC for this course?
+              </span>
+              <button
+                id="plans-sfec"
+                type="button"
+                role="switch"
+                aria-checked={company.plansSfec}
+                aria-labelledby="plans-sfec-label"
+                onClick={() => setC('plansSfec', !company.plansSfec)}
+                className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border p-1 transition ${company.plansSfec ? 'border-primary bg-primary' : 'border-strong bg-surface-hover'}`}
+              >
+                <span className={`h-6 w-6 rounded-full bg-surface shadow transition ${company.plansSfec ? 'translate-x-6' : 'translate-x-0'}`} />
+              </button>
             </div>
-            {errors.plansSfec && <p className="mt-1 text-xs text-danger">{errors.plansSfec}</p>}
-          </fieldset>
+            <p className="text-sm font-medium text-on-surface">{company.plansSfec ? 'Yes, we will claim the Enhanced SFEC' : 'No'}</p>
+            {sfecFromOrder && (
+              <p className="text-xs text-on-surface-secondary">Set from your order: you ticked Enhanced SFEC at checkout.</p>
+            )}
+            {company.plansSfec && (
+              <p className="text-xs text-on-surface-secondary">
+                We enrol your learners as usual, then email you how to submit the Enhanced SFEC claim in four steps and send us the claim ID on our Enhanced SFEC Claim form.
+              </p>
+            )}
+          </div>
         </section>
 
         <section className="space-y-3">

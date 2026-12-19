@@ -190,6 +190,12 @@ test('Direct Application and Website Registration call the Trainer Assignment Su
   const order = read('OrderEnrolmentFlowChart.tsx');
   // Both registration subflows, Personal and Company, right after the class is settled.
   assert.match(order, /\.\.\.trainerSteps\('s'\),\s*\{ id: 's-inv'/);
-  assert.match(order, /\.\.\.trainerSteps\('c'\),\s*\{ id: 'c-qbo'/);
+  // The main flows call the reusable subflows (user request, 2026-12-19).
+  for (const f of ['DirectApplicationFlowChart.tsx', 'OrderEnrolmentFlowChart.tsx']) {
+    assert.match(read(f), /title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW/, f);
+    assert.match(read(f), /title: 'Class Creation Subflow', opens: CLASS_SUBFLOW/, f);
+  }
+  // Company (user flow 2026-12-19): invoice to the company, then the class, then the trainer subflow.
+  assert.match(order, /\{ id: 'c-class'[\s\S]*?\.\.\.trainerSteps\('c'\),\s*\],/);
   assert.match(read('WorkflowGuidesView.tsx'), /<DirectApplicationFlowChart trail=\{shareMenu\} onOpenWorkflow=/);
 });

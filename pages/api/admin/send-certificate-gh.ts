@@ -4,6 +4,7 @@ import { google } from 'googleapis';
 import pool from '@lib/db';
 import { getTrainingPartnerIdentifiers } from '@lib/trainingPartnerIdentifiers';
 import { withAfterCourseSupport } from '@lib/email/certificateAfterCourse';
+import { withCompetentWording, type CertificateCourse } from '@lib/email/certificateCompetentRule';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -161,7 +162,19 @@ Support Team
 {COMPANY_SHORT_NAME}
 Tel: ${tp.contactTel} | Email: ${tp.supportEmail || tp.companyEmail} | WhatsApp: https://wa.me/${tp.contactTel.replace(/[^0-9]/g, '')}`;
 
-    const bodyText = withAfterCourseSupport(dbBody || defaultBody, { siteUrl: tp.siteUrl, enquiryEmail: tp.supportEmail || replyToEmail })
+    // "Assessed as Competent" only for WSQ, CASL and IBF courses (user rule, 2026-12-19). This form sends a
+    // course title only, so the course is found by its title; no match leaves the phrase out.
+    let course: CertificateCourse = {};
+    try {
+      const courseRes = await pool.query(
+        `SELECT course_type::text AS course_type, COALESCE(NULLIF(new_course_code, ''), course_code) AS course_code
+           FROM course WHERE LOWER(BTRIM(title)) = LOWER(BTRIM($1)) ORDER BY updated_at DESC NULLS LAST LIMIT 1`,
+        [courseName],
+      );
+      if (courseRes.rows[0]) course = { courseType: courseRes.rows[0].course_type, courseCode: courseRes.rows[0].course_code };
+    } catch (e) { /* no course match: the phrase is left out */ }
+
+    const bodyText = withCompetentWording(withAfterCourseSupport(dbBody || defaultBody, { siteUrl: tp.siteUrl, enquiryEmail: tp.supportEmail || replyToEmail }), course)
       .replace(/\{STUDENT_NAME\}/g, studentName)
       .replace(/\{COURSE_NAME\}/g, courseName)
       .replace(/\{COMPANY_NAME\}/g, tp.name || 'Training Provider')

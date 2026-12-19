@@ -1,5 +1,7 @@
 import pool from '../db';
 import { holdInvoiceForSfec } from '../finance/sfecApplyGuideRule';
+import { loadStaffTeams } from '../staffTeams/staffTeams';
+import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { qboFetchInvoicePdf, qboGetDefaultInvoiceEmailFields } from '../services/qboInvoiceService';
 import { sendViaGmailOAuth } from '../gmailOauthSend';
 import {
@@ -302,9 +304,12 @@ export async function sendCompanyApplicationInvoiceEmails(
       const text = buildCaInvoiceEmailText(docNumber, readCaInvoicePaymentDetails());
       const emailFields = await qboGetDefaultInvoiceEmailFields(undefined);
       const pdf = await qboFetchInvoicePdf(undefined, g.invoiceId);
+      // QuickBooks' default Cc, then the Finance and Operations teams (user rule, 2026-12-19).
+      const teams = await loadStaffTeams().catch(() => ({}));
+      const cc = ccWithTeams('ca_invoice_company', String(emailFields.BillEmailCc?.Address || '').split(',').map((a) => a.trim()).filter(Boolean), teams, [g.employerEmail]);
       const sent = await sendViaGmailOAuth({
         to: g.employerEmail,
-        cc: emailFields.BillEmailCc?.Address,
+        cc: cc.length ? cc.join(', ') : undefined,
         bcc: emailFields.BillEmailBcc?.Address,
         subject: `Invoice ${docNumber}`,
         text,

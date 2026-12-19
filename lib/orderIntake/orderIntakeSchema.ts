@@ -77,6 +77,13 @@ ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS ibf_info JS
 -- "Will the company use the Enhanced SFEC?" and when its how-to-claim email went (lib/finance/sfecApplyGuideRule.ts).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS plans_sfec BOOLEAN;
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_guide_sent_at TIMESTAMPTZ;
+-- The order's Enhanced SFEC tick at checkout (ai-mms facts.enhancedSfec, user rule 2026-12-19); NULL when not given.
+ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enhanced_sfec BOOLEAN;
+-- The company's Enhanced SFEC claim from the Enhanced SFEC Claim form (lib/orderIntake/sfecClaimSubmission.ts).
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_claim_id TEXT;
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_claim_at TIMESTAMPTZ;
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_screenshot_link TEXT;
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_claim_email_status TEXT;
 
 CREATE TABLE IF NOT EXISTS order_intake_document (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_VARIABLES, RETIRED_ORDER_INTAKE_TASK_ID, STOREFRONT_ORDER_SOURCE,
+  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_VARIABLES, orderLearnerPrefill, RETIRED_ORDER_INTAKE_TASK_ID, STOREFRONT_ORDER_SOURCE,
   SUPPORTING_DOCS_FOLDER_NAME, formKindFor, normaliseIncomingOrder, orderHandledHere, renderOrderEmail, safeFileName,
   splitAddresses, sponsorshipOf, supportingDocAllowed, supportingDocFolderName, toDmy, parseFormDate, validateCompanySubmission,
 } from '../lib/orderIntake/orderIntakeRule';
@@ -141,7 +141,7 @@ test('a company learner is enrolled when the documents cover every learner, else
   const submission = read('lib/orderIntake/companySubmission.ts');
   assert.match(submission, /AWAITING_VERIFICATION = 'awaiting_verification'/);
   // Rows are created waiting; only documentsCoverEveryLearner (with the auto-enrol switch) releases them at submit.
-  assert.match(submission, /settings\.autoEnrol && coverAll/);
+  assert.match(submission, /coverAll && settings\.autoEnrol/);
   assert.ok(submission.indexOf('documentsCoverEveryLearner(docCheck)') < submission.indexOf('releaseCompanyLearners(applicationIds'));
   assert.doesNotMatch(submission, /processCompanyApplication\(|tpg\/enrolments/);
   // The release claims waiting rows only, then reports the result to Finance through the order flow.
@@ -289,4 +289,17 @@ test('an order posted by the storefront at placement carries the learner, course
   assert.equal(order!.company?.contactEmail, 'hr@acme.example');
   assert.equal(order!.cancelled, false);
   assert.equal(normaliseIncomingOrder({ orderItemId: 12345, courseCode: 'TGS-2024043854', sourceStatus: 'Cancelled' })!.cancelled, true);
+});
+
+test('orderLearnerPrefill: the storefront checkout learner details, only when the Personal Form would accept them', () => {
+  // S1234567D and F1234567N are computed check-letter examples, not real people.
+  assert.deepEqual(orderLearnerPrefill({ learner: { nric: 's1234567d', dateOfBirth: '1985-02-03', nationality: 'Singapore Citizen', educationLevel: 'Diploma' } }),
+    { nric: 'S1234567D', dateOfBirth: '1985-02-03', nationality: 'Singapore Citizen' });
+  assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'F1234567N', nationality: 'Foreigner' } }), { nric: 'F1234567N', nationality: 'Foreigner' });
+  // A FIN does not fit a citizen, a bad check letter, an impossible date and an unknown nationality are dropped.
+  assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'F1234567N', nationality: 'Singapore Citizen' } }), { nationality: 'Singapore Citizen' });
+  assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'S1234567A', dateOfBirth: '1985-02-30', nationality: 'Singaporean' } }), {});
+  assert.deepEqual(orderLearnerPrefill({ learner: { dateOfBirth: '2024-01-01' } }), {});
+  assert.deepEqual(orderLearnerPrefill(null), {});
+  assert.deepEqual(orderLearnerPrefill({ person: { email: 'a@b.co' } }), {});
 });
