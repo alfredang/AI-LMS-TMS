@@ -278,8 +278,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         (employer && d.employerContactEmail) || null, (employer && d.employerContactNumber) || null,
         d.nationality,
         employer ? null : usesSfc,
-        // The SkillsFuture Credit amount is the claim's, as SSG gave it on the claim step.
-        usesSfc && formProforma?.sfc_claim_amount ? formProforma.sfc_claim_amount : null,
+        // The SkillsFuture Credit amount is the claim's, as SSG gave it on the claim step; until SSG has
+        // it, what the learner said at the storefront checkout they will claim (the order's learner.sfcAmount).
+        usesSfc ? (formProforma?.sfc_claim_amount || order?.prefill.sfcAmount || null) : null,
         null,
         ibfInfo ? JSON.stringify(ibfInfo) : null,
         usesSfc ? formProforma?.sfc_claim_id ?? null : null,

@@ -113,8 +113,10 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
     { id: 'i-learner', kind: 'step', who: 'QuickBooks', title: '1. Net fee invoice: the fee after the WSQ subsidy and the SFC claim', lines: [
       'Number TC<yy>-<mmdd>-<last 6 digits of the enrolment ID>, dated the day it is made, e.g. TC26-1218-166607',
       'Customer WSQ Individual (Not for Company), billed to the learner\'s name; term Due on receipt',
-      'Lines: the course (product SKU = course code, GST), less the SSG grant (Out of Scope, Grant Ref #), less the SkillsFuture Credit (Out of Scope, Application ID and Claim ID), plus GST',
+      'Lines: the course (product SKU = course code, GST) with the learner\'s Enrolment ID, less the SSG grant (Out of Scope, Grant Ref # = the grant ID), less the SkillsFuture Credit (Out of Scope, Application ID and, when there is one, the SkillsFuture Claim ID), plus GST',
       'Its total is the net fee the learner pays',
+      'Made as soon as the learner is enrolled: it never waits for a trainer or a Confirmed class',
+      'SSG has not issued the grant yet: the TMS tries again by itself (a website order 5, 15 and 45 minutes after the enrolment; every order and application with each scheduled run), so the learner always ends with the net-fee invoice',
     ] },
     { id: 'i-grant', kind: 'step', who: 'QuickBooks', title: '2. Grant invoice: the SWDA or IBF grant amount', lines: [
       'Number = the SSG Baseline grant ID, e.g. GRN-2601-166607 (no Baseline grant: the first other grant ID)',

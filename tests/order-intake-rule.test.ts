@@ -296,6 +296,12 @@ test('orderLearnerPrefill: the storefront checkout learner details, only when th
   assert.deepEqual(orderLearnerPrefill({ learner: { nric: 's1234567d', dateOfBirth: '1985-02-03', nationality: 'Singapore Citizen', educationLevel: 'Diploma' } }),
     { nric: 'S1234567D', dateOfBirth: '1985-02-03', nationality: 'Singapore Citizen' });
   assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'F1234567N', nationality: 'Foreigner' } }), { nric: 'F1234567N', nationality: 'Foreigner' });
+  // SkillsFuture Credit: Yes opens the claim step; the amount said at checkout comes with it, never alone.
+  assert.deepEqual(orderLearnerPrefill({ learner: { usesSfc: true, sfcAmount: 312 } }), { usesSfc: 'yes', sfcAmount: 312 });
+  assert.deepEqual(orderLearnerPrefill({ learner: { usesSfc: true, sfcAmount: '200.505' } }), { usesSfc: 'yes', sfcAmount: 200.51 });
+  assert.deepEqual(orderLearnerPrefill({ learner: { usesSfc: true } }), { usesSfc: 'yes' });
+  for (const bad of [0, -5, 'abc', 1e9]) assert.deepEqual(orderLearnerPrefill({ learner: { usesSfc: true, sfcAmount: bad } }), { usesSfc: 'yes' });
+  assert.deepEqual(orderLearnerPrefill({ learner: { usesSfc: false, sfcAmount: 312 } }), {});
   // A FIN does not fit a citizen, a bad check letter, an impossible date and an unknown nationality are dropped.
   assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'F1234567N', nationality: 'Singapore Citizen' } }), { nationality: 'Singapore Citizen' });
   assert.deepEqual(orderLearnerPrefill({ learner: { nric: 'S1234567A', dateOfBirth: '1985-02-30', nationality: 'Singaporean' } }), {});

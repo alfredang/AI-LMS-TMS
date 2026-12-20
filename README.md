@@ -200,11 +200,12 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 - **Invoice Generation Subflow** (Finance; called by Direct Application and Web Registration - Personal; formerly Personal Invoice Agentic Flow)
   1. Learner enrolled on TPGateway with an enrolment ID and SSG grant
   2. QuickBooks Online API v3 (`query`, `POST invoice`, `invoice/{id}/pdf`) makes up to three invoices, never twice for one enrolment (a used number is reissued `-R2`):
-     - Net fee after the WSQ subsidy and SFC claim, plus GST: `TC<yy>-<mmdd>-<last 6 of the enrolment ID>`, customer WSQ Individual, Due on receipt
+     - Net fee after the WSQ subsidy and SFC claim, plus GST: `TC<yy>-<mmdd>-<last 6 of the enrolment ID>`, customer WSQ Individual, Due on receipt. It names the learner's SSG enrolment ID on the course line, the grant ID on each subsidy line and, when there is one, the SkillsFuture claim ID on the credit line
      - SWDA or IBF grant amount: numbered by the SSG grant ID (e.g. `GRN-2601-166607`), customer WSG, PO# = the net fee invoice
      - SkillsFuture Credit claim amount, if any: `SFC-<MySkillsFuture application ID>`, customer WSG, 25 Days SFC, PO# = the net fee invoice
   3. PDFs to Google Drive; recorded in the learner's billing history
   4. Net fee invoice emailed to the learner (Cc Finance); grant and SFC invoices to Finance once the claim ID is in
+  5. A website order (self-sponsored, Order invoices switch on): the invoice is made as soon as the learner is enrolled, with or without a trainer on the class. While SSG has not issued the grant yet the TMS tries again by itself, 5, 15 and 45 minutes after the enrolment and then with every scheduled Direct Application run, so the learner always ends with the net-fee invoice
 - **Company Invoice Subflow**
   1. Send Excel template to company contact
   2. Receive completed Excel file

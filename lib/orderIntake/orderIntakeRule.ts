@@ -1250,12 +1250,16 @@ export function orderReviewItemsHtml(items: OrderReviewItem[]): string {
 }
 
 /** The SWDA/IBF Personal Form fields a storefront order can start with (beyond name, email, phone). */
-export interface OrderLearnerPrefill { nric?: string; dateOfBirth?: string; nationality?: string; usesSfc?: 'yes' }
+export interface OrderLearnerPrefill {
+  nric?: string; dateOfBirth?: string; nationality?: string; usesSfc?: 'yes';
+  /** With usesSfc: the SkillsFuture Credit amount the learner said at checkout they will claim (S$). */
+  sfcAmount?: number;
+}
 
 /**
  * A self-sponsored learner's TPG details from the storefront checkout (ai-mms SG checkout step 2,
  * user request 2026-12-19), kept in the order's receipt as `learner` {nric, dateOfBirth, nationality,
- * educationLevel, usesSfc}. Only values that pass the Personal Form's own checks are returned, and the NRIC
+ * educationLevel, usesSfc, sfcAmount}. Only values that pass the Personal Form's own checks are returned, and the NRIC
  * only when it fits the nationality, so the form never starts with something it would refuse.
  */
 export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
@@ -1270,7 +1274,13 @@ export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
   if (/^\d{4}-\d{2}-\d{2}$/.test(dob) && learnerDobValid(dob)) out.dateOfBirth = dob;
   // "Will you use SkillsFuture Credit?" Yes at checkout (2026-12-20): the form opens on its claim step's
   // switch already on. The learner can still change it.
-  if (learner.usesSfc === true) out.usesSfc = 'yes';
+  if (learner.usesSfc === true) {
+    out.usesSfc = 'yes';
+    // The amount they said they will claim (checkout, 2026-12-20): what the learner declared, used for the
+    // invoice and staff emails until SSG gives the claim's own amount.
+    const amount = Math.round(Number(learner.sfcAmount) * 100) / 100;
+    if (Number.isFinite(amount) && amount > 0 && amount <= SFC_MAX_CLAIM) out.sfcAmount = amount;
+  }
   return out;
 }
 
