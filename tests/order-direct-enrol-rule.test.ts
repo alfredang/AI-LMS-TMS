@@ -9,7 +9,7 @@ import {
   orderLearnerPrefill, orderLearnerSfcAmount, orderSfcProformaDue, orderSfcStepsHtml, sfcAmountToClaim,
 } from '../lib/orderIntake/orderIntakeRule';
 import { EMAIL_TEAM_CC } from '../lib/staffTeams/staffTeamRule';
-import { personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
+import { GRANT_READ_GAP_MS, GRANT_READ_TRIES, grantReadAgain, personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
 
 const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const order = { sponsorship: 'self' as const, quantity: 1, buyerName: 'Tan Ah Kow', buyerEmail: 'ahkow@example.com', buyerPhone: '91234567' };
@@ -184,4 +184,17 @@ test('the enrolled learner\'s class place is tagged as the order\'s, so the clas
   assert.match(sql, /enrolment_ref[^\n]*IS NOT NULL/);
   assert.match(sql, /e\.raw_data->>'source' = 'enrolment-request'/);
   assert.match(read('lib/calendar/myCalendarRule.ts'), /raw_data->>'source' = '\$\{STOREFRONT_ORDER_ENROLMENT_SOURCE\}'/);
+});
+
+test('the result email asks TPGateway again for the grant before it says "Not issued by SSG yet"', () => {
+  // 2026-12-20, order 100043051: SSG had applied two grants, but the email went with "Not issued by SSG yet"
+  // because one read came back empty. SSG applies the grant by itself, a few seconds after the enrolment.
+  assert.ok(GRANT_READ_TRIES >= 3 && GRANT_READ_TRIES * GRANT_READ_GAP_MS <= 30_000, 'a few reads, inside the order lock\'s 30 s');
+  assert.equal(grantReadAgain(0, 1), true);
+  assert.equal(grantReadAgain(0, 0), false, 'every enrolled learner has a grant: no more reads');
+  assert.equal(grantReadAgain(GRANT_READ_TRIES - 1, 1), false, 'tries used up: the email goes and says so');
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  const fn = flow.slice(flow.indexOf('export async function withLearnerGrants('), flow.indexOf('The enrolment data of a company order as the Excel file'));
+  assert.match(fn, /grantReadAgain\(attempt, without\)/);
+  assert.match(fn, /if \(!r\.success\) console\.warn/);
 });

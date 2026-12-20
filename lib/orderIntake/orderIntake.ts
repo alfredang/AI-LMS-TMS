@@ -8,7 +8,7 @@ import { alertOrdersInReview } from './orderReviewAlert';
 import { sendEnrolmentResultEmail, sendFormRequestEmail, sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import { sfecClaimFormLink, sfecClaimQrUrl } from '../finance/sfecClaimFormRule';
 import {
-  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, personalLearnerOutcome,
+  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_READ_GAP_MS, grantReadAgain, personalLearnerOutcome,
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
@@ -704,15 +704,27 @@ export async function withLearnerGrants(learners: OrderLearnerResult[], options:
   const ids = Array.from(new Set(learners.filter((l) => l.outcome === 'enrolled' && l.enrolmentId).map((l) => String(l.enrolmentId).trim())));
   if (!ids.length) return learners;
   try {
-    if (options.refresh) await refreshGrantsForEnrolments(ids).catch((e: any) => console.warn('[order-intake] grant read failed (non-fatal):', e?.message));
-    const rows = (await pool.query(
-      `SELECT enrollment_id, grant_id, status, COALESCE(NULLIF(TRIM(funding_scheme_description), ''), funding_scheme_code) AS scheme,
-              (CASE WHEN COALESCE(approved_grant_amount, 0) > 0 THEN approved_grant_amount ELSE COALESCE(estimated_grant_amount, 0) END)::float8 AS amount
-         FROM ssg_grants WHERE LOWER(TRIM(enrollment_id)) = ANY($1::text[]) ORDER BY grant_id`, [ids.map((id) => id.toLowerCase())])).rows;
     const byEnrolment = new Map<string, LearnerGrant[]>();
-    for (const r of rows) {
-      const key = String(r.enrollment_id || '').trim().toLowerCase();
-      byEnrolment.set(key, [...(byEnrolment.get(key) || []), { grantId: r.grant_id, scheme: r.scheme, amount: r.amount, status: r.status }]);
+    for (let attempt = 0; ; attempt++) {
+      if (options.refresh) {
+        // Only the enrolments still without a grant are asked again; a failed read is logged, never silent.
+        const missing = ids.filter((id) => !byEnrolment.has(id.toLowerCase()));
+        const read = await refreshGrantsForEnrolments(missing).catch((e: any) => { console.warn('[order-intake] grant read failed (non-fatal):', e?.message); return []; });
+        for (const r of read) if (!r.success) console.warn(`[order-intake] grant read for ${r.enrolmentId} failed (try ${attempt + 1}): ${r.error}`);
+      }
+      const rows = (await pool.query(
+        `SELECT enrollment_id, grant_id, status, COALESCE(NULLIF(TRIM(funding_scheme_description), ''), funding_scheme_code) AS scheme,
+                (CASE WHEN COALESCE(approved_grant_amount, 0) > 0 THEN approved_grant_amount ELSE COALESCE(estimated_grant_amount, 0) END)::float8 AS amount
+           FROM ssg_grants WHERE LOWER(TRIM(enrollment_id)) = ANY($1::text[]) ORDER BY grant_id`, [ids.map((id) => id.toLowerCase())])).rows;
+      byEnrolment.clear();
+      for (const r of rows) {
+        const key = String(r.enrollment_id || '').trim().toLowerCase();
+        byEnrolment.set(key, [...(byEnrolment.get(key) || []), { grantId: r.grant_id, scheme: r.scheme, amount: r.amount, status: r.status }]);
+      }
+      // SSG applies the grant a few seconds after the enrolment: ask again before saying "Not issued by SSG yet".
+      const without = ids.filter((id) => !byEnrolment.has(id.toLowerCase())).length;
+      if (!options.refresh || !grantReadAgain(attempt, without)) break;
+      await new Promise((resolve) => setTimeout(resolve, GRANT_READ_GAP_MS));
     }
     return learners.map((l) => l.outcome === 'enrolled' && l.enrolmentId
       ? { ...l, grant: grantSummary(byEnrolment.get(String(l.enrolmentId).trim().toLowerCase()) || []) } : l);

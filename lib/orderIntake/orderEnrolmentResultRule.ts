@@ -19,6 +19,19 @@ export interface LearnerGrant { grantId: string | null; scheme: string | null; a
 export const GRANT_NOT_ISSUED = 'Not issued by SSG yet';
 
 /**
+ * SSG applies the grant by itself when the learner is enrolled, a few seconds later, and the order flow
+ * now reports the result in the same pass as the enrolment. So before the result email says "Not issued
+ * by SSG yet", TPGateway is asked again: up to this many reads, this far apart (user request, 2026-12-20:
+ * order 100043051's email went without the two grants SSG had issued).
+ */
+export const GRANT_READ_TRIES = 5;
+export const GRANT_READ_GAP_MS = 6_000;
+
+/** Is another TPGateway grant read due? Only while an enrolled learner still has no grant and tries are left. */
+export const grantReadAgain = (attempt: number, enrolledWithoutGrant: number): boolean =>
+  enrolledWithoutGrant > 0 && attempt + 1 < GRANT_READ_TRIES;
+
+/**
  * The grant details of one enrolled learner for the enrolment result email (user rule, 2026-12-17:
  * "the enrolment and grant info is sent to the Finance and Operation teams"): each grant's ID, scheme
  * and amount. SSG issues a grant some time after the enrolment, so an enrolment with none says so.
