@@ -198,3 +198,33 @@ eraser-ring-dashed.png
 
 # Raw TPGateway financial transaction reports — real learner PII (names, NRIC, payment refs).
 transaction data/
+
+# Documents never go into the repo (user rule, 2026-12-20). A push builds on the production
+# server, so a committed PDF, Word, Excel or PowerPoint file lands on the VPS and, the repo being
+# public, on GitHub. Documents are kept on Google Drive; local copies stay local.
+*.pdf
+*.doc
+*.docx
+*.docm
+*.dot
+*.dotx
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+*.ppt
+*.pptx
+*.pps
+*.ppsx
+*.odt
+*.ods
+*.odp
+*.rtf
+*.pages
+*.numbers
+# Exception: the blank templates the app itself serves for download (no personal data).
+!public/ssg_templates/**
+!public/company_templates/**
+!public/certificate_template/**
+!public/templates/courseware/**
+!public/templates/slides/**
