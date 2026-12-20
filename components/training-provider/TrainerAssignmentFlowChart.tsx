@@ -70,15 +70,22 @@ const SUBFLOW: TaNode[] = [
     '3. The other approved trainers, ranked: highest average Course Feedback score, then most classes conducted',
     '4. The course\'s default last trainer (the backup, Last in the Approved Trainers table): always the last invitation, after every other approved trainer',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
-    'Skips a trainer already invited for this class, who declined, or who teaches another class at the same time',
+    'Skips a trainer already invited for this class or who declined',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
     side: { label: 'No', title: '', lines: [] },
     escalation: {
-      no: 'E1', title: 'Nobody left to invite: every approved trainer was invited and none took the class (declined, or no answer), none could be invited (no Trainer account, a class at the same time), or the course has no approved trainer',
+      no: 'E1', title: 'Nobody left to invite: every approved trainer was invited and none took the class (declined, or no answer), none could be invited (no Trainer account, a schedule conflict on the class days), or the course has no approved trainer',
       action: 'Add or reorder approved trainers on the course, assign a trainer by hand, or reschedule or cancel the class',
       mail: 'To the Training team (Company Setting → Teams) and the saved exhausted-alert recipients, Cc the Operations team; once per round (again only after a new invitation goes out or the invitations are reset). It lists each approved trainer and what happened. The Mon–Fri 9:30 AM trainer reminder also lists the class until it has a trainer',
     } },
+  { id: 'free', kind: 'decision', system: 'TMS', title: 'Trainer free on the class days?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Schedule conflict: not invited, the next trainer', lines: [
+    'A trainer who already teaches another class at the same time is not invited: the next approved trainer is picked at once',
+    'Their whole schedule is checked: funded (WSQ, CASL, IBF) classes on the TMS and non-WSQ classes on the storefront',
+    'Every email and Trainer account of the same person is checked, so a class under their other email counts',
+    'Same day, overlapping hours is a conflict; a day class and a night class on one day are not. A class with no hours counts as the whole day',
+    'Checked again when the trainer accepts, in case they took another class after the invitation',
+  ] } },
   { id: 'invite', kind: 'email', system: 'Email', title: 'Invitation emailed to the trainer', lines: [
     'Template: Trainer Invitation Email, with Accept and Decline buttons; Cc the template\'s CC',
     'A WhatsApp message to the trainer as well',
@@ -94,7 +101,7 @@ const SUBFLOW: TaNode[] = [
   ] } },
   { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next trainer at once', lines: [
     'Declined: the Trainer Decline Email template goes to the trainer',
-    'A trainer who accepts but already teaches another class at that time is declined for them ("Class at the Same Time"): no email, the page tells them why',
+    'A trainer who accepts but by then teaches another class at that time (on the TMS or a non-WSQ class) is declined for them ("Class at the Same Time"): no email, the page tells them why',
     'Either way the next approved trainer is invited at once, not waiting for Monday, while Auto Send Trainer Invitations is switched on (the same checks as Ready to invite?)',
   ] } },
   { id: 'assign', kind: 'process', system: 'TMS', title: 'Trainer assigned to the class', lines: [
@@ -331,7 +338,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
-                    <li>3. Declined, or a class at the same time: the next trainer at once</li>
+                    <li>3. Schedule conflict on the class days (TMS or non-WSQ class): not invited, the next trainer. Declined: the next trainer at once</li>
                     <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
                     <li>6. Joined within 3 days of the class: Welcome to TIA TMS to the trainer and again to the learners at once, until 9 AM on day one</li>

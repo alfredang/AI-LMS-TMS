@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { findTrainerClashes } from '../../../../lib/trainers/trainerClashRule';
+import { findTrainerClashes, trainerClashLine } from '../../../../lib/trainers/trainerClashRule';
 import { google } from 'googleapis';
 import pool from '@lib/db';
 import {
@@ -253,7 +253,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(200).send(renderPage(
           'Class at the Same Time',
-          `Thank you, ${invitation.trainer_name}. You already teach a class at the same time (${clashes.slice(0, 2).map((c) => `course run ${c.courseRunId} on ${c.date}, ${c.startTime}–${c.endTime}`).join('; ')}), so this class cannot be assigned to you. We will offer it to another trainer.`,
+          `Thank you, ${invitation.trainer_name}. You already teach a class at the same time (${clashes.slice(0, 2).map(trainerClashLine).join('; ')}), so this class cannot be assigned to you. We will offer it to another trainer.`,
           'gray'
         ));
       }
