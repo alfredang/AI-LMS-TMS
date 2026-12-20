@@ -147,6 +147,19 @@ async function recordInBillingHistory(r: RequestRow, invoiceId: string, docNumbe
   );
 }
 
+/**
+ * The grant invoice number on the learner's billing history row, which Finance's All Course Runs reads
+ * for its Grant Invoice column (invoice_jobs.grn_doc_number). Never throws.
+ */
+async function recordGrantInvoiceInBillingHistory(enrolmentId: string, grantDocNumber: string | null, steps: string[], who: string): Promise<void> {
+  const doc = String(grantDocNumber || '').trim();
+  if (!doc) return;
+  await pool.query(
+    `UPDATE public.invoice_jobs SET grn_doc_number = $2, updated_at = now()
+      WHERE UPPER(TRIM(enrolment_id)) = $1 AND COALESCE(TRIM(grn_doc_number), '') <> $2`, [enrolmentId, doc])
+    .catch((e) => steps.push(`${who}: grant invoice ${doc} not recorded in the billing history yet (${errorText(e)})`));
+}
+
 /** Make, adopt or wait for one learner's invoices, then email them. Returns the Needs-attention reason, if any. */
 async function billLearner(
   order: OrderForBilling, r: RequestRow, dryRun: boolean, steps: string[],
@@ -245,6 +258,7 @@ async function billLearner(
   const grants = (await loadSplitGrantDeductionsFromDb(enrolmentId).catch(() => ({ lines: [] as { grantId: string; amount: number }[] }))).lines
     .filter((l) => Number(l.amount) > 0);
   let grantInvoiceId = isInvoiceId(r.grant_invoice_id) ? String(r.grant_invoice_id).trim() : null;
+  let grantDocNumber = grantInvoiceId ? r.grant_invoice_doc_number : null;
   let sfcInvoiceId = isInvoiceId(r.sfc_invoice_id) ? String(r.sfc_invoice_id).trim() : null;
   const state = () => orderInvoiceNext({ invoice_id: invoiceId, grant_invoice_id: grantInvoiceId, sfc_invoice_id: sfcInvoiceId,
     hasGrant: grants.length > 0, skillsfuture_credit: sfcOnInvoice, sfc_claim_id: claimId });
@@ -253,6 +267,7 @@ async function billLearner(
       const grant = await createDirectApplicationGrantInvoice({ enrolmentId, mainInvoiceDocNumber: docNumber, courseReferenceNumber: r.course_reference });
       if (grant) {
         grantInvoiceId = grant.invoiceId;
+        grantDocNumber = grant.docNumber;
         await saveRequest(r.id, { grant_invoice_id: grant.invoiceId, grant_invoice_doc_number: grant.docNumber, invoice_error: null });
         steps.push(`${who}: grant invoice ${grant.docNumber} ${grant.reusedExisting ? 'found in' : 'made in'} QuickBooks`);
       }
@@ -265,6 +280,9 @@ async function billLearner(
       return fail(reason('failed', { error: message }));
     }
   }
+
+  // The grant invoice number beside the learner's invoice in Finance's All Course Runs.
+  await recordGrantInvoiceInBillingHistory(enrolmentId, grantDocNumber, steps, who);
 
   // 3. The SkillsFuture Credit invoice, once the claim ID is known.
   const next = state();

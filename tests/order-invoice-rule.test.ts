@@ -159,3 +159,11 @@ test('the invoice names the enrolment ID, the grant ID and the SkillsFuture clai
   assert.match(invoice, /key: 'grantRef', label: 'Grant Ref #', value: `1\. \$\{g\.grantId\}`/);
   assert.match(invoice, /key: 'sfcClaim' as const, label: 'SkillsFuture Claim ID', value: sfcClaimId/);
 });
+
+test('the grant invoice number is recorded beside the learner invoice for Finance (All Course Runs)', () => {
+  const service = readFileSync('lib/orderIntake/orderInvoice.ts', 'utf8');
+  assert.match(service, /UPDATE public\.invoice_jobs SET grn_doc_number = \$2/);
+  assert.match(service, /await recordGrantInvoiceInBillingHistory\(enrolmentId, grantDocNumber, steps, who\)/);
+  // Finance's table reads that column for its Grant Invoice number.
+  assert.match(readFileSync('pages/api/finance/all-course-runs.ts', 'utf8'), /ij\.grn_doc_number/);
+});
