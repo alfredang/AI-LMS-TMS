@@ -2,6 +2,8 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import path from 'path';
 import fs from 'fs';
 import { isServableUpload } from '../../../lib/uploads/servable';
+import { driveFileIdFromSegments, DRIVE_UPLOAD_SEGMENT, safeUploadName } from '../../../lib/uploads/documentStorageRule';
+import { findDriveUpload, openDriveUpload } from '../../../lib/uploads/documentDrive';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -18,6 +20,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Same answer as a missing file, so a probe learns nothing
     if (!isServableUpload(filePath)) {
       return res.status(404).json({ message: 'File not found' });
+    }
+
+    // A document kept on Google Drive (lib/uploads/documentStorageRule.ts): streamed from Drive,
+    // and only when this app stored it. Never looked up on disk.
+    if (filePath[0] === DRIVE_UPLOAD_SEGMENT) {
+      const fileId = driveFileIdFromSegments(filePath);
+      const driveFile = fileId ? await findDriveUpload(fileId) : null;
+      if (!driveFile) return res.status(404).json({ message: 'File not found' });
+      const name = safeUploadName(driveFile.name);
+      const driveExt = path.extname(name).toLowerCase();
+      const inline = driveExt === '.pdf';
+      res.setHeader('Content-Type', inline ? 'application/pdf' : (driveFile.mimeType || 'application/octet-stream'));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${name}"`);
+      if (driveFile.size != null) res.setHeader('Content-Length', driveFile.size);
+      const stream = await openDriveUpload(driveFile.id);
+      stream.on('error', (err) => {
+        console.error('Error streaming Drive document:', err);
+        if (!res.headersSent) res.status(502).json({ message: 'File could not be read' });
+        else res.end();
+      });
+      stream.pipe(res);
+      return;
     }
 
     // Join the path segments

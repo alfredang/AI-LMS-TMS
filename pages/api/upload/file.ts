@@ -4,6 +4,7 @@ import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
+import { DocumentDriveError, storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -30,18 +31,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    // Parsed into the system temp folder first: a document then goes to Google Drive and never
+    // into the uploads folder (lib/uploads/documentStorageRule.ts).
     const form = new IncomingForm({
-      uploadDir,
       keepExtensions: true,
       allowEmptyFiles: true,
       minFileSize: 0,
-      filename: (name: string, ext: string, part: any) => {
-        // Create unique filename with timestamp
-        const timestamp = Date.now();
-        const originalName = part.originalFilename || 'file';
-        const cleanName = originalName.replace(/[^a-zA-Z0-9.-]/g, '_');
-        return `${timestamp}_${cleanName}`;
-      }
     });
 
     const [fields, files] = await form.parse(req);
@@ -55,15 +50,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
-    // Generate the public URL path
-    const relativePath = path.relative(path.join(process.cwd(), 'public'), file.filepath);
-    const fileUrl = `/${relativePath.replace(/\\/g, '/')}`;
+    const driveUrl = await storeDocumentOnDrive(
+      { filepath: file.filepath, originalName: file.originalFilename, mimeType: file.mimetype },
+      ['Submissions'],
+    );
+
+    let fileUrl = driveUrl;
+    if (!fileUrl) {
+      const cleanName = (file.originalFilename || 'file').replace(/[^a-zA-Z0-9.-]/g, '_');
+      const storedName = `${Date.now()}_${cleanName}`;
+      fs.copyFileSync(file.filepath, path.join(uploadDir, storedName));
+      try { fs.unlinkSync(file.filepath); } catch { /* temp file already gone */ }
+      fileUrl = `/uploads/submissions/${storedName}`;
+    }
 
     return res.status(200).json({
       success: true,
       data: {
         filename: file.originalFilename,
-        filepath: file.filepath,
         fileUrl: fileUrl,
         size: file.size,
         mimetype: file.mimetype
@@ -72,6 +76,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   } catch (error) {
     console.error('Error uploading file:', error);
+    if (error instanceof DocumentDriveError) return res.status(503).json({ success: false, error: error.message });
     return res.status(500).json({
       success: false,
       error: 'Internal server error'

@@ -4,6 +4,7 @@ import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
+import { DocumentDriveError, removeDriveUpload, storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -81,6 +82,29 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
+    // A document (PDF, Word ...) is kept on Google Drive, never on the server's disk
+    // (lib/uploads/documentStorageRule.ts). Images and tenants with no Drive folder carry on below.
+    const driveUrl = await storeDocumentOnDrive(
+      { filepath: uploadedFile.filepath, originalName: uploadedFile.originalFilename, mimeType: uploadedFile.mimetype },
+      ['Learners', fileType === 'cv' ? 'CV' : 'Certification'],
+    );
+    if (driveUrl) {
+      if (oldFileUrl && typeof oldFileUrl === 'string') await removeDriveUpload(oldFileUrl);
+      return res.status(200).json({
+        success: true,
+        data: {
+          originalFilename: uploadedFile.originalFilename,
+          filename: uploadedFile.originalFilename,
+          fileName: driveUrl.split('/').pop(),
+          storedFilename: driveUrl.split('/').pop(),
+          fileUrl: driveUrl,
+          size: uploadedFile.size,
+          fileSize: uploadedFile.size,
+          mimetype: uploadedFile.mimetype,
+        },
+      });
+    }
+
     // Ensure upload directory exists
     const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'learner', fileType as string);
     if (!fs.existsSync(uploadDir)) {
@@ -126,6 +150,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   } catch (error) {
     console.error('❌ Learner Upload Error:', error);
+    if (error instanceof DocumentDriveError) return res.status(503).json({ success: false, error: error.message });
     res.status(500).json({
       success: false,
       error: error instanceof Error ? error.message : 'Upload failed'

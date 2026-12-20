@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
+import { removeDriveUpload } from '../../../lib/uploads/documentDrive';
 
 interface ApiResponse {
   success: boolean;
@@ -308,7 +309,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
               const fs = require('fs');
               const path = require('path');
               
-              if (fileUrl && fileUrl.startsWith('/uploads/developer/certification/')) {
+              if (await removeDriveUpload(fileUrl)) {
+                console.log('🗑️ Developer Update API: certification document moved to the Drive bin');
+              } else if (fileUrl && fileUrl.startsWith('/uploads/developer/certification/')) {
                 const fileName = path.basename(fileUrl);
                 const filePath = path.join(process.cwd(), 'public', 'uploads', 'developer', 'certification', fileName);
                 

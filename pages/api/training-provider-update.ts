@@ -9,6 +9,7 @@ import {
   TRAINING_PROVIDER_FOLDER_BY_FIELD,
   trainingProviderSkipTimestampForFolder,
 } from '../../lib/constants/trainingProviderUploadLayout';
+import { storeDocumentOnDrive } from '../../lib/uploads/documentDrive';
 
 /** Legacy handler: only these fields are wired to DB here; paths still use same disk layout as `training-provider/update`. */
 const FOLDER_MAPPING: { [key: string]: string } = Object.fromEntries(
@@ -56,6 +57,15 @@ const deleteOldFile = (filePath: string) => {
 
 // Helper function to save uploaded file
 const saveUploadedFile = async (file: File, userId: string, fieldName: string): Promise<string> => {
+  // A document (a Word or PDF template ...) is kept on Google Drive, never on the server's disk
+  // (lib/uploads/documentStorageRule.ts). Logos, keys, certificates and tenants with no Drive
+  // folder carry on below.
+  const driveUrl = await storeDocumentOnDrive(
+    { filepath: file.filepath, originalName: file.originalFilename, mimeType: file.mimetype },
+    ['Company', TRAINING_PROVIDER_FOLDER_BY_FIELD[fieldName] || 'misc'],
+  );
+  if (driveUrl) return driveUrl;
+
   console.log('💾 saveUploadedFile called with:', { fieldName, userId, fileSize: file.size });
   console.log('🔍 File object details:', {
     filepath: file.filepath,

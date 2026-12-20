@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { extractOriginalFilename } from '../../../utils/fileUtils';
 import { isServablePublicPath } from '../../../lib/uploads/servable';
+import { parseDriveUploadUrl } from '../../../lib/uploads/documentStorageRule';
 
 export default function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -19,6 +20,11 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
     // Remove leading slash and ensure it's in the uploads directory
     const cleanPath = filePath.startsWith('/') ? filePath.substring(1) : filePath;
     
+    // A document kept on Google Drive is served by the uploads route.
+    if (parseDriveUploadUrl(`/${cleanPath}`)) {
+      return res.redirect(307, `/${cleanPath.split('/').map(encodeURIComponent).join('/')}`);
+    }
+
     // Security check: ensure the path is within the uploads directory
     if (!cleanPath.startsWith('uploads/')) {
       return res.status(403).json({ message: 'Access denied' });

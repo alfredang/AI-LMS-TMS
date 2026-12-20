@@ -14,6 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import { putDefaultTrainerFirst } from '@/lib/trainers/courseDefaultTrainer';
 import { capStarred } from '@/lib/trainers/approvedTrainerRankRule';
+import { storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Configure formidable
 export const config = {
@@ -109,6 +110,11 @@ interface CourseData {
   resourceLinks?: Array<{ id: string; topicId: string; type: string; title: string; url: string; instructions?: string }>;
 }
 
+/** Drive folder, under TMS Uploads / Course Materials, for each kind of course file. */
+const COURSE_FILE_AREAS: Record<string, string> = {
+  plans: 'Plans', guides: 'Guides', slides: 'Slides', assessments: 'Assessments', images: 'Images',
+};
+
 // Ensure upload directories exist
 const ensureUploadDirs = () => {
   const dirs = [
@@ -127,6 +133,14 @@ const ensureUploadDirs = () => {
 };
 
 const saveUploadedFile = async (file: FormidableFile, subfolder: string): Promise<string> => {
+  // A document (PDF, Word, Excel, PowerPoint ...) is kept on Google Drive, never on the server's
+  // disk (lib/uploads/documentStorageRule.ts). Images and tenants with no Drive folder carry on.
+  const driveUrl = await storeDocumentOnDrive(
+    { filepath: file.filepath, originalName: file.originalFilename, mimeType: file.mimetype },
+    ['Course Materials', COURSE_FILE_AREAS[subfolder] || subfolder],
+  );
+  if (driveUrl) return driveUrl;
+
   const uploadDir = path.join('public/uploads', subfolder);
   if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });

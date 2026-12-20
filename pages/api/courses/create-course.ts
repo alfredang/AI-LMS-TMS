@@ -10,6 +10,15 @@ import { sanitizeGoogleLink } from '../../../lib/utils/sanitizeGoogleLink';
 import { resolveCourseIdByCode } from '../../../lib/courseCode';
 import { resolveTscFields } from '../../../lib/courseCaslSkills';
 import { ensureCaslSkillsColumn } from '../../../lib/course-casl-skills-ensure-column';
+import { storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
+
+/** Drive folder, under TMS Uploads / Course Materials, for each kind of course file. */
+const COURSE_FILE_AREAS: Record<string, string> = {
+  plans: 'Plans', guides: 'Guides', slides: 'Slides', assessments: 'Assessments', images: 'Images',
+};
+
+/** The link stored for an uploaded course file: its Drive link, else its place in the uploads folder. */
+const storedFileUrl = (file: any, subfolder: string): string => file.driveUrl || `/uploads/${subfolder}/${file.filename}`;
 
 // Configure multer for file uploads
 const storage: StorageEngine = multer.diskStorage({
@@ -164,6 +173,17 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
       const files = req.files as any[];
       console.log('📁 Received files:', files?.map(f => f.fieldname) || []);
       
+      // A document (PDF, Word, PowerPoint ...) is kept on Google Drive, never on the server's disk
+      // (lib/uploads/documentStorageRule.ts): it is sent from the parser's file and that file is
+      // removed. Images and tenants with no Drive folder keep the file where multer put it.
+      for (const file of files || []) {
+        const area = COURSE_FILE_AREAS[String(file.destination || '').split('/').pop() || ''] || 'Other';
+        file.driveUrl = await storeDocumentOnDrive(
+          { filepath: file.path, originalName: file.originalname, mimeType: file.mimetype },
+          ['Course Materials', area],
+        );
+      }
+
       // Convert files array to object for easier access
       const filesByFieldname: { [key: string]: any } = {};
       if (files) {
@@ -179,7 +199,7 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
       console.log('📎 Trainer slides info:', {
         hasTrainerSlidesFile: !!(filesByFieldname?.trainerSlides),
         trainerSlidesUrl: courseData.trainerSlidesUrl,
-        finalValue: filesByFieldname?.trainerSlides ? `/uploads/slides/${filesByFieldname.trainerSlides[0].filename}` : courseData.trainerSlidesUrl || null
+        finalValue: filesByFieldname?.trainerSlides ? storedFileUrl(filesByFieldname.trainerSlides[0], 'slides') : courseData.trainerSlidesUrl || null
       });
 
       // Ensure casl_skills exists BEFORE the transaction: the DDL runs on its own
@@ -228,7 +248,7 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
 
         const courseValues = [
           courseData.title,
-          filesByFieldname?.courseImage ? `/uploads/images/${filesByFieldname.courseImage[0].filename}` : (courseData.imageUrl || null),
+          filesByFieldname?.courseImage ? storedFileUrl(filesByFieldname.courseImage[0], 'images') : (courseData.imageUrl || null),
           courseData.courseCode,
           tsc.tscTitle,
           tsc.tscCode,
@@ -237,19 +257,19 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
           courseData.modeOfLearning || 'Physical',
           courseData.courseType || 'Non-WSQ',
           courseData.learningOutcomes || null,
-          filesByFieldname?.learnerGuide ? `/uploads/guides/${filesByFieldname.learnerGuide[0].filename}` : null,
-          filesByFieldname?.learnerSlides ? `/uploads/slides/${filesByFieldname.learnerSlides[0].filename}` : null,
-          filesByFieldname?.lessonPlan ? `/uploads/plans/${filesByFieldname.lessonPlan[0].filename}` : null,
-          filesByFieldname?.assessmentPlan ? `/uploads/plans/${filesByFieldname.assessmentPlan[0].filename}` : null,
-          filesByFieldname?.facilitatorGuide ? `/uploads/guides/${filesByFieldname.facilitatorGuide[0].filename}` : null,
-          filesByFieldname?.trainerSlides ? `/uploads/slides/${filesByFieldname.trainerSlides[0].filename}` : courseData.trainerSlidesUrl || null,
-          filesByFieldname?.writtenAssessment ? `/uploads/assessments/${filesByFieldname.writtenAssessment[0].filename}` : sanitizeGoogleLink(courseData.writtenAssessmentLink) || null,
-          filesByFieldname?.practicalPerformanceAssessment ? `/uploads/assessments/${filesByFieldname.practicalPerformanceAssessment[0].filename}` : sanitizeGoogleLink(courseData.practicalPerformanceAssessmentLink) || null,
+          filesByFieldname?.learnerGuide ? storedFileUrl(filesByFieldname.learnerGuide[0], 'guides') : null,
+          filesByFieldname?.learnerSlides ? storedFileUrl(filesByFieldname.learnerSlides[0], 'slides') : null,
+          filesByFieldname?.lessonPlan ? storedFileUrl(filesByFieldname.lessonPlan[0], 'plans') : null,
+          filesByFieldname?.assessmentPlan ? storedFileUrl(filesByFieldname.assessmentPlan[0], 'plans') : null,
+          filesByFieldname?.facilitatorGuide ? storedFileUrl(filesByFieldname.facilitatorGuide[0], 'guides') : null,
+          filesByFieldname?.trainerSlides ? storedFileUrl(filesByFieldname.trainerSlides[0], 'slides') : courseData.trainerSlidesUrl || null,
+          filesByFieldname?.writtenAssessment ? storedFileUrl(filesByFieldname.writtenAssessment[0], 'assessments') : sanitizeGoogleLink(courseData.writtenAssessmentLink) || null,
+          filesByFieldname?.practicalPerformanceAssessment ? storedFileUrl(filesByFieldname.practicalPerformanceAssessment[0], 'assessments') : sanitizeGoogleLink(courseData.practicalPerformanceAssessmentLink) || null,
           courseData.courseLink || null,
           courseData.assessmentRecordLink || null,
           courseData.assessmentSummaryRecordUrl || null,
           courseData.resourceLinks ? JSON.stringify(courseData.resourceLinks) : null,
-          filesByFieldname?.activities ? `/uploads/plans/${filesByFieldname.activities[0].filename}` : courseData.activitiesUrl || null,
+          filesByFieldname?.activities ? storedFileUrl(filesByFieldname.activities[0], 'plans') : courseData.activitiesUrl || null,
           courseData.labSimulatorUrl?.trim() || null,
           courseData.practiceExamUrl?.trim() || null,
         ];
@@ -378,7 +398,7 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
             
             // Use the actual saved filename (with timestamp) instead of original name
             const fileUrl = assessmentFile 
-              ? `/uploads/assessments/${assessmentFile.filename}` 
+              ? storedFileUrl(assessmentFile, 'assessments') 
               : null;
               
             await client.query(assessmentInsertQuery, [

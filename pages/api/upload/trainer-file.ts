@@ -4,6 +4,7 @@ import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
+import { DocumentDriveError, removeDriveUpload, storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -71,6 +72,29 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
+    // A document (PDF, Word ...) is kept on Google Drive, never on the server's disk
+    // (lib/uploads/documentStorageRule.ts). Images and tenants with no Drive folder carry on below.
+    const driveUrl = await storeDocumentOnDrive(
+      { filepath: file.filepath, originalName: file.originalFilename, mimeType: file.mimetype },
+      ['Trainers', fileType === 'cv' ? 'CV' : 'Certification'],
+    );
+    if (driveUrl) {
+      if (oldFileUrl && typeof oldFileUrl === 'string') await removeDriveUpload(oldFileUrl);
+      return res.status(200).json({
+        success: true,
+        data: {
+          originalFilename: file.originalFilename,
+          filename: file.originalFilename,
+          fileName: driveUrl.split('/').pop(),
+          storedFilename: driveUrl.split('/').pop(),
+          fileUrl: driveUrl,
+          size: file.size,
+          fileSize: file.size,
+          mimetype: file.mimetype,
+        },
+      });
+    }
+
     // Set upload directory based on file type and ensure it exists
     const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'trainers', fileType as string);
     if (!fs.existsSync(uploadDir)) {
@@ -125,6 +149,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   } catch (error) {
     console.error('❌ Error uploading trainer file:', error);
+    if (error instanceof DocumentDriveError) return res.status(503).json({ success: false, error: error.message });
     return res.status(500).json({
       success: false,
       error: 'Internal server error'

@@ -3,6 +3,9 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
+import { parseDriveUploadUrl } from '../../../lib/uploads/documentStorageRule';
+import { removeDriveUpload } from '../../../lib/uploads/documentDrive';
+import { isServablePublicPath } from '../../../lib/uploads/servable';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Handle CORS
@@ -24,12 +27,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
+    // A document kept on Google Drive goes to the Drive bin (lib/uploads/documentStorageRule.ts).
+    if (parseDriveUploadUrl(fileUrl)) {
+      const removed = await removeDriveUpload(fileUrl);
+      return removed
+        ? res.status(200).json({ success: true, message: 'File deleted successfully' })
+        : res.status(404).json({ success: false, error: 'File not found' });
+    }
+
+    // Only an uploaded web asset may be removed here: never a build file, and never the keys,
+    // certificates or config the server keeps in the uploads volume.
+    const relativePath = fileUrl.replace(/^\/+/, '');
+    if (!relativePath.startsWith('uploads/') || !isServablePublicPath(relativePath)) {
+      return res.status(403).json({ success: false, error: 'Access denied' });
+    }
+
     // Construct the full file path
-    const filePath = path.join(process.cwd(), 'public', fileUrl);
-    
-    // Security check: make sure the path is within the public directory
-    const publicDir = path.join(process.cwd(), 'public');
-    if (!filePath.startsWith(publicDir)) {
+    const filePath = path.join(process.cwd(), 'public', relativePath);
+
+    // Security check: make sure the resolved path is within the uploads directory
+    const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads') + path.sep;
+    if (!path.resolve(filePath).startsWith(uploadsDir)) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
