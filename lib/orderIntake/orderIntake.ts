@@ -265,8 +265,28 @@ async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUu
   };
 }
 
+/**
+ * The class place the enrolment step made for an order's enrolled learner is the order's own: tagged
+ * with the storefront-order source, which calendarHasLearnersSql counts, so the class is on the Admin
+ * Calendar and the storefront is told Enrolled at once, not when the 3-hourly SSG sync stores the
+ * enrolment (order 100043051, 2026-12-20: the place kept the form's source and the order's Enrolled
+ * status waited). Only a place with TPGateway's enrolment ID on its request. Idempotent; never throws.
+ */
+export const TAG_ORDER_CLASS_PLACES_SQL = `UPDATE enrollment e
+    SET raw_data = COALESCE(e.raw_data, '{}'::jsonb) || jsonb_build_object('source', $2::text, 'first_source', e.raw_data->>'source')
+   FROM enrolment_detail_request r
+  WHERE r.order_intake_id = $1 AND r.enrollment_uuid = e.id AND r.status = 'enrolled'
+    AND NULLIF(TRIM(COALESCE(r.enrolment_ref, '')), '') IS NOT NULL
+    AND e.raw_data->>'source' = 'enrolment-request'`;
+
+async function tagOrderClassPlaces(row: IntakeRow): Promise<void> {
+  await pool.query(TAG_ORDER_CLASS_PLACES_SQL, [row.id, STOREFRONT_ORDER_SOURCE])
+    .catch((e) => console.warn(`[order-intake] ${row.order_number || row.id}: class place not tagged:`, e instanceof Error ? e.message : e));
+}
+
 /** Move one order one or more steps forward. Safe to call again at any point. */
 async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRun: boolean) {
+  if (!dryRun && row.form_kind !== 'company') await tagOrderClassPlaces(row);
   if (!row.start_date || !row.buyer_email || row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid) return;
   // A company order's booking contact is not a learner: its learners join from the company form
   // (bulkProcessCompanyApplications), so only a personal order puts the buyer on the class.

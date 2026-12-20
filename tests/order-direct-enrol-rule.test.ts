@@ -173,3 +173,15 @@ test('ai-mms asks for the mobile and SkillsFuture Credit at step 2 and sends use
   assert.match(feed, /\$learner\['usesSfc'\]/);
   assert.match(feed, /\$learner\['sfcAmount'\]/);
 });
+
+test('the enrolled learner\'s class place is tagged as the order\'s, so the class and the storefront status do not wait for the SSG sync', () => {
+  // 2026-12-20, order 100043051: the place made by the enrolment step kept source enrolment-request, which
+  // calendarHasLearnersSql does not count, so the storefront was not told Enrolled until the 3-hourly sync.
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  assert.match(flow, /if \(!dryRun && row\.form_kind !== 'company'\) await tagOrderClassPlaces\(row\);\n  if \(!row\.start_date/);
+  const sql = flow.slice(flow.indexOf('export const TAG_ORDER_CLASS_PLACES_SQL'), flow.indexOf('async function tagOrderClassPlaces'));
+  assert.match(sql, /r\.status = 'enrolled'/);
+  assert.match(sql, /enrolment_ref[^\n]*IS NOT NULL/);
+  assert.match(sql, /e\.raw_data->>'source' = 'enrolment-request'/);
+  assert.match(read('lib/calendar/myCalendarRule.ts'), /raw_data->>'source' = '\$\{STOREFRONT_ORDER_ENROLMENT_SOURCE\}'/);
+});
