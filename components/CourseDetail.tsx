@@ -25,6 +25,7 @@ import { SwdaEnrolmentSection } from './trainer/SwdaEnrolmentSection';
 import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
 import QuizQrOverlay, { MyQuizQrOverlay } from './QuizQrOverlay';
+import { AssessmentWordDownloadButton } from './learner/AssessmentWordDownloadButton';
 import { AssessmentUploadZone, AssessmentUploadState, UploadSuccessAlert, runAssessmentUpload } from './learner/AssessmentUploadZone';
 import { TRAQOM_SURVEY_URL, traqomScanPath } from '../lib/traqom/scanLink';
 
@@ -868,6 +869,7 @@ const AssessmentsSection: React.FC<{
                                     )
                                 )}
                             </div>
+                            <AssessmentWordDownloadButton link={effectiveWrittenLink} className="mb-3" />
                         </>
                     )}
 
@@ -958,6 +960,7 @@ const AssessmentsSection: React.FC<{
                                     )
                                 )}
                             </div>
+                            <AssessmentWordDownloadButton link={effectivePracticalLink} className="mb-3" />
                         </>
                     )}
 
@@ -1056,6 +1059,7 @@ const AssessmentsSection: React.FC<{
                                 )
                             )}
                         </div>
+                        <AssessmentWordDownloadButton link={config.link} className="mb-3" />
 
                         {/* Learner file submission */}
                         {userRole === UserRole.Learner && isPublished && (() => {
