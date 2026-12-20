@@ -28,6 +28,7 @@ import CalendarAttendeesPanel from './CalendarAttendeesPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
 import { HelpTip } from '../ui/HelpTip';
 import { convertSsgDateToHtml, getModeLabel, modeOfTrainingOptions } from '@/lib/ssg/sessionEditHelpers';
+import StorefrontClassChangesPanel from './StorefrontClassChangesPanel';
 
 interface ClassRow {
   id: string;            // course_run UUID
@@ -112,6 +113,7 @@ const RescheduleCancelView: React.FC = () => {
   const currentUserEmail = currentUser?.email || '';
 
   const [classes, setClasses] = useState<ClassRow[]>([]);
+  const [pageTab, setPageTab] = useState<'classes' | 'requests'>('classes');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -383,9 +385,18 @@ const RescheduleCancelView: React.FC = () => {
     <div>
       <div className="mb-3">
         <h2 className="text-3xl font-bold dark:text-white">Reschedule &amp; Cancel</h2>
-        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class.</p>
+        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class. Website requests lists every reschedule and withdrawal learners submitted on the website.</p>
       </div>
 
+      {/* Classes: staff changes. Website requests: what learners asked for on the website forms. */}
+      <div className="tabs mb-4">
+        <button type="button" onClick={() => setPageTab('classes')} className={`tab ${pageTab === 'classes' ? 'tab-active' : ''}`}>Classes</button>
+        <button type="button" onClick={() => setPageTab('requests')} className={`tab ${pageTab === 'requests' ? 'tab-active' : ''}`}>Website requests</button>
+      </div>
+
+      {pageTab === 'requests' && <StorefrontClassChangesPanel />}
+
+      <div className={pageTab === 'classes' ? '' : 'hidden'}>
       {/* Calendar sync + notify opt-ins */}
       <div className="mb-4 rounded-md border border-default bg-surface-elevated p-3 text-sm space-y-2">
         <p className="text-xs text-muted -mb-1 flex items-center gap-1">
@@ -649,6 +660,8 @@ const RescheduleCancelView: React.FC = () => {
           <Button variant="ghost" disabled={page >= totalPages - 1} onClick={() => { const p = page + 1; setPage(p); void fetchClasses({ page: p }); }}>Next</Button>
         </div>
       )}
+
+      </div>
 
       {/* Move class modal */}
       {moveTarget && (

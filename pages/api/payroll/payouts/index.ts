@@ -1,12 +1,12 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { actualPaxSql, runHasLmsSessionsSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 import pool from '@lib/db';
-import { estimatedPayout, DEFAULT_PAYOUT_TIERS, PayoutTier } from '@lib/payroll/calculate';
+import { createWsqPayoutRows, loadPayrollTiers } from '@lib/payroll/wsqPayoutCreate';
 import { requireRole } from '@lib/auth/requireRole';
 import { requirePayrollEnabled } from '@lib/payroll/requireEnabled';
 import { ensureClassDatesColumn } from '@lib/payroll/ensureClassDates';
 import { ensureTrainerUnlinkedColumn } from '@lib/payroll/ensureTrainerUnlinked';
-import { ensureBillNoColumn, BILL_NO_LOCK_NAMESPACE } from '@lib/payroll/billNo';
+import { ensureBillNoColumn } from '@lib/payroll/billNo';
 import { ensurePayoutColumns, EFFECTIVE_END_DATE } from '@lib/payroll/ensurePayoutColumns';
 import { ensureTrainerBillTable } from '@lib/payroll/ensureTrainerBillTable';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '@lib/feedbackFormDefaults';
@@ -76,17 +76,6 @@ async function loadReviewScores(courseRunIds: string[]): Promise<Map<string, Lea
   return scores;
 }
 
-async function loadTiers(): Promise<PayoutTier[]> {
-  try {
-    const r = await pool.query(`SELECT payroll_tiers FROM training_provider ORDER BY id LIMIT 1`);
-    const v = r.rows[0]?.payroll_tiers;
-    if (Array.isArray(v) && v.length > 0) return v as PayoutTier[];
-  } catch (e) {
-    console.warn('payroll: failed to load tiers, using defaults', e);
-  }
-  return DEFAULT_PAYOUT_TIERS;
-}
-
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
@@ -112,7 +101,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
            AND ${expr} <= LEAST((($1 || '-01')::date + INTERVAL '1 month' - INTERVAL '1 day')::date, CURRENT_DATE)`
         : `${expr} <= CURRENT_DATE
            AND ${expr} >= (CURRENT_DATE - ($1 || ' months')::interval)`;
-    const dateBoundSql = dateBoundOver('cr.end_date');
     const effectiveDateBoundSql = dateBoundOver(EFFECTIVE_END_DATE);
     const dateBoundParam = monthParam || String(months);
     await ensureBillNoColumn();
@@ -124,129 +112,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // The manual branch selects trainer_unlinked; without this it fails on a
     // deploy whose migration hasn't been applied by hand yet.
     await ensureTrainerUnlinkedColumn();
-    const tiers = await loadTiers();
+    const tiers = await loadPayrollTiers();
 
-    // Find every (course_run, trainer) pair for runs whose end_date is within the last N months
-    // and not cancelled. Trainer rows come from course_run_trainer junction (canonical).
-    const candidatesQuery = `
-      SELECT
-        cr.id              AS course_run_id,
-        cr.course_run_id   AS course_run_code,
-        c.title            AS course_title,
-        c.course_code      AS course_code,
-        c.course_fee       AS course_fee,
-        cr.start_date::text AS start_date,
-        cr.end_date::text  AS end_date,
-        crt.trainer_id     AS trainer_id,
-        crt.trainer_name   AS trainer_name,
-        -- Actual pax: SSG-enrolled learners who took e-attendance (actualPaxRule).
-        ${actualPaxSql('cr')} AS num_learners
-      FROM course_run cr
-      LEFT JOIN course c ON c.id = cr.course_id
-      INNER JOIN course_run_trainer crt ON crt.course_run_id = cr.id
-      WHERE cr.end_date IS NOT NULL
-        AND ${dateBoundSql}
-        AND cr.class_status::text = 'Confirmed'
-        AND crt.trainer_id IS NOT NULL
-        -- Only once the class has ended (SGT), so the pax is frozen after its last
-        -- e-attendance, not part-way through the final day.
-        AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date
-    `;
-    const candidates = await pool.query(candidatesQuery, [dateBoundParam]);
-
-    // Materialize on read: insert any (course_run, trainer) pair that doesn't yet have a
-    // payout row. Skip classes where no SSG learner took e-attendance: nothing to pay out.
-    const toInsert = candidates.rows
-      .map((row) => {
-        const numLearners = Number(row.num_learners) || 0;
-        if (numLearners < 1) return null;
-        const courseFee = Number(row.course_fee) || 0;
-        const { tier, amount } = estimatedPayout(numLearners, courseFee, tiers);
-        return [
-          row.course_run_id,
-          row.trainer_id,
-          numLearners,
-          courseFee,
-          tier?.percent ?? 0,
-          amount,
-          row.start_date, // drives the bill number
-        ];
-      })
-      .filter((v): v is (string | number)[] => v !== null);
-
-    // One multi-row INSERT per chunk instead of a query per candidate. Chunked so the
-    // bound-parameter count stays well under Postgres' 65535 limit (7 cols × 500 = 3500).
-    //
-    // Each new row gets its Bill No here, at creation — every payout is numbered,
-    // pending included, the way the legacy spreadsheet was. The ref is built in SQL
-    // rather than JS so the whole batch is numbered in one atomic statement:
-    // TX<YYMMDD> from the class start date, then a per-day sequence continuing past
-    // the highest suffix already used that day (across BOTH payout tables).
-    // Rows already present are left untouched by ON CONFLICT DO NOTHING, so a
-    // number is never reissued or changed on a later refresh.
-    // Serialized under the bill-number advisory lock (key 0 = "all days"): two
-    // browser tabs refreshing at once would otherwise number the same fresh rows
-    // identically and one INSERT would trip the unique index.
-    const insertClient = toInsert.length > 0 ? await pool.connect() : null;
-    if (insertClient) await insertClient.query('BEGIN');
-    try {
-    if (insertClient) {
-      await insertClient.query(`SELECT pg_advisory_xact_lock($1, 0)`, [BILL_NO_LOCK_NAMESPACE]);
-    }
-    const CHUNK = 500;
-    for (let start = 0; start < toInsert.length; start += CHUNK) {
-      const batch = toInsert.slice(start, start + CHUNK);
-      const valuesSql = batch
-        .map((_, k) => {
-          const b = k * 7;
-          return `($${b + 1}::uuid, $${b + 2}::uuid, $${b + 3}::int, $${b + 4}::numeric, $${b + 5}::numeric, $${b + 6}::numeric, $${b + 7}::date)`;
-        })
-        .join(', ');
-      await insertClient!.query(
-        `WITH input (course_run_id, trainer_id, num_learners, course_fee, tier_percent, estimated_payout, class_date)
-                AS (VALUES ${valuesSql}),
-         -- Only rows that don't already have a payout: numbering must not leave
-         -- gaps for pairs that are about to be skipped by ON CONFLICT.
-         fresh AS (
-           SELECT i.* FROM input i
-            WHERE NOT EXISTS (
-              SELECT 1 FROM trainer_payout t
-               WHERE t.course_run_id = i.course_run_id AND t.trainer_id = i.trainer_id
-            )
-         ),
-         used AS (
-           SELECT day_prefix, MAX(suffix) AS max_suffix FROM (
-             SELECT substring(bill_no FROM 1 FOR 8) AS day_prefix,
-                    NULLIF(regexp_replace(substring(bill_no FROM 9), '\\D', '', 'g'), '')::bigint AS suffix
-               FROM trainer_payout WHERE bill_no IS NOT NULL
-             UNION ALL
-             SELECT substring(bill_no FROM 1 FOR 8),
-                    NULLIF(regexp_replace(substring(bill_no FROM 9), '\\D', '', 'g'), '')::bigint
-               FROM payroll_manual_class WHERE bill_no IS NOT NULL
-           ) x GROUP BY day_prefix
-         )
-         INSERT INTO trainer_payout
-            (course_run_id, trainer_id, num_learners, course_fee, tier_percent, estimated_payout, bill_no)
-         SELECT f.course_run_id, f.trainer_id, f.num_learners, f.course_fee, f.tier_percent, f.estimated_payout,
-                CASE WHEN f.class_date IS NULL THEN NULL ELSE
-                  'TX' || to_char(f.class_date, 'YYMMDD')
-                       || lpad((COALESCE(u.max_suffix, 0)
-                                + row_number() OVER (PARTITION BY f.class_date
-                                                     ORDER BY f.course_run_id, f.trainer_id))::text, 2, '0')
-                END
-           FROM fresh f
-           LEFT JOIN used u ON u.day_prefix = 'TX' || to_char(f.class_date, 'YYMMDD')
-         ON CONFLICT (course_run_id, trainer_id) DO NOTHING`,
-        batch.flat()
-      );
-    }
-    if (insertClient) await insertClient.query('COMMIT');
-    } catch (e) {
-      if (insertClient) await insertClient.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      insertClient?.release();
-    }
+    // Make the payroll record of every completed class in the window that has none yet
+    // (one row per class and trainer). The nightly job wsq_payroll_class_completed makes the
+    // same rows when a class completes; this covers a tenant whose job is off and older months.
+    await createWsqPayoutRows({
+      window: monthParam ? { month: monthParam } : { months },
+      dryRun: false,
+      tiers,
+    });
 
     // A payout stays visible/payable only while its trainer is STILL assigned to
     // the class (course_run_trainer). Payouts are materialized once and frozen, so
@@ -384,6 +259,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         mc.id,
         mc.class_title,
         mc.course_code,
+        -- The ai-mms class code is the class's course run ID. Read through to_jsonb so a
+        -- database without the column (migration payroll_ai_mms_class_code.sql) still lists.
+        to_jsonb(mc)->>'ai_mms_class_code' AS ai_mms_class_code,
         mc.trainer_id,
         mc.trainer_unlinked,
         mc.trainer_name,
@@ -414,7 +292,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       id: m.id,
       source: 'manual' as const,
       course_run_id: m.id, // synthetic per-class key (used by the class filter)
-      course_run_code: null,
+      course_run_code: m.ai_mms_class_code || null, // non-WSQ: the ai-mms class code
       course_title: m.class_title,
       course_code: m.course_code,
       start_date: m.start_date,

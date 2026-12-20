@@ -40,6 +40,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
     { id: 'tpg-enrolment', label: 'TPG Enrollment', title: 'TPG Enrollment Subflow', icon: '🏛️' },
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
+    { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
+    { id: 'class-withdrawal', label: 'Withdrawal', title: 'Withdrawal Subflow', icon: '↩️' },
   ],
   training: [
     { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },

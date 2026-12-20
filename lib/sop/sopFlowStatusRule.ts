@@ -21,6 +21,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'enhanced-sfec': [],
   // Reusable subflows with no job of their own: they run inside the flow that calls them.
   'tpg-enrolment': [], 'class-creation': [],
+  // Reschedule and Withdrawal Subflows: the website calls the TMS when its form is submitted, no job (user request, 2026-12-21).
+  'class-reschedule': [], 'class-withdrawal': [],
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],
@@ -43,8 +45,9 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Invoice Generation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
   // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
   'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
-  // Trainer Payroll: the nightly pull of ended non-WSQ classes from ai-mms (job ai_mms_payroll_pull, off by default).
-  payroll: ['ai_mms_payroll_pull'],
+  // Trainer Payroll, two triggers (user rule, 2026-12-21; lib/payroll/wsqPayoutRule.ts): a completed TMS class
+  // (job wsq_payroll_class_completed) and a completed ai-mms non-WSQ class (job ai_mms_payroll_pull, off by default).
+  payroll: ['wsq_payroll_class_completed', 'ai_mms_payroll_pull'],
 };
 
 export const SOP_FLOW_HUNG_MINUTES = 60;

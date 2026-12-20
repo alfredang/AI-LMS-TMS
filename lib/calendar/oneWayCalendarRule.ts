@@ -10,9 +10,13 @@
  * no second one is created (ensureClassCalendarEvent), reading back the Meet room the
  * TMS itself asked Google to create (planClassMeet), and showing the guest list.
  *
- *   - googleToTmsSyncAllowed(): false. The guest import (importCalendarLearners) and the
- *     daily sync's class_type / Meet link writes (sync-google-calendar) check it.
- *     CALENDAR_PULL_FROM_GOOGLE=true brings the old two-way behaviour back for a tenant.
+ * Since 2026-12-21 there is no switch that brings a pull back (user rule: "there should not be
+ * any auto sync of Google Calendar to the TMS in the system any more"): the guest import, the
+ * daily sync's class_type / Meet link writes, the Sync from Calendar tool and the storefront
+ * sync's trainer-from-calendar fallback are deleted, with the five scheduled calendar jobs.
+ * GOOGLE_TO_TMS_SYNC is the constant new code checks; tests/one-way-calendar-rule.test.ts
+ * fails if a pull or a scheduled calendar job comes back.
+ *
  *   - lmsHandlesStorefrontOrder(code): only TGS- course codes get a calendar event from a
  *     storefront order here. A non-WSQ (C-code) order is the storefront's to put on its
  *     own calendar (it creates those events itself since 2026-12-14), so the TMS skips it
@@ -22,9 +26,17 @@
  */
 type Env = Record<string, string | undefined>;
 
-export function googleToTmsSyncAllowed(env: Env = process.env): boolean {
-  return (env.CALENDAR_PULL_FROM_GOOGLE || '').trim().toLowerCase() === 'true';
-}
+/** Nothing on Google Calendar is ever copied into the TMS. Not configurable. */
+export const GOOGLE_TO_TMS_SYNC = false as const;
+
+/** Scheduler jobs that synced Google Calendar on a timer. All removed; none may come back. */
+export const REMOVED_CALENDAR_SYNC_JOBS = [
+  'sync_google_calendar',
+  'sync_trainers_to_calendar',
+  'auto_add_today_enrolments_to_calendar',
+  'import_calendar_learners',
+  'mms_registration_calendar',
+] as const;
 
 /** A funded (SSG) course: WSQ, CASL and IBF courses all carry a TGS- code. */
 export function isFundedCourseCode(code: string | null | undefined): boolean {

@@ -58,6 +58,7 @@ interface CourseRunRow {
   is_da?: boolean | null;
   da_application_id?: string | null;
   sfc_invoice_id?: string | null;
+  sfc_invoice_doc_number?: string | null;
   sfc_invoice_drive_web_view_link?: string | null;
   is_company?: boolean | null;
   company_application_id?: string | null;
@@ -1148,7 +1149,7 @@ const AllCourseRunsView: React.FC = () => {
                 <th colSpan={5} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-blue-300 dark:border-blue-600 ${groupHeaderColors.course}`}>Course</th>
                 <th colSpan={5} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-green-300 dark:border-green-600 ${groupHeaderColors.trainee}`}>Trainee</th>
                 <th colSpan={4} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-purple-300 dark:border-purple-600 ${groupHeaderColors.sponsor}`}>Employer</th>
-                <th colSpan={9} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-amber-300 dark:border-amber-600 ${groupHeaderColors.enrolment}`}>Enrolment</th>
+                <th colSpan={10} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-amber-300 dark:border-amber-600 ${groupHeaderColors.enrolment}`}>Enrolment</th>
                 <th colSpan={3} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-indigo-300 dark:border-indigo-600 ${groupHeaderColors.bl}`}>BL Grant</th>
                 <th colSpan={4} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-teal-300 dark:border-teal-600 ${groupHeaderColors.nbl}`}>Non-BL Grant</th>
                 <th colSpan={1} className={`text-center text-[10px] uppercase tracking-wider px-2 py-1.5 border-b-2 border-orange-300 dark:border-orange-600 ${groupHeaderColors.tg}`}>TG</th>
@@ -1202,6 +1203,7 @@ const AllCourseRunsView: React.FC = () => {
                 <th className={headerCell}>Invoice ID</th>
                 <th className={headerCell}>Invoice No</th>
                 <th className={headerCell}>GRN Ref</th>
+                <th className={headerCell}>SFC Ref</th>
                 <th className={headerCell}>Sent</th>
                 <th className={headerCell}>Cust Inv</th>
                 <th className={headerCell}>GRN Inv</th>
@@ -1330,6 +1332,7 @@ const AllCourseRunsView: React.FC = () => {
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.invoice_id || '-'}</td>
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.invoice_no || '-'}</td>
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.grn_doc_number || '-'}</td>
+                    <td className={`${cell} text-on-surface-secondary font-mono`}>{r.sfc_invoice_doc_number || '-'}</td>
                     <td className={`${cell} text-on-surface-secondary`}>{r.invoice_sent_at ? formatDate(String(r.invoice_sent_at).slice(0, 10)) : '-'}</td>
                     <td className={cell}>
                       {r.invoice_drive_web_view_link ? (

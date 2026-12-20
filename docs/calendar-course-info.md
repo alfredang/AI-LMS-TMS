@@ -1,5 +1,7 @@
 # Missing Calendar course information
 
+> **2026-12-21:** the job `auto_add_today_enrolments_to_calendar` is removed (no scheduled Google Calendar sync). The check below runs only when `POST /api/external/auto-add-today-enrolments-to-calendar` is called, or from the Admin Calendar's Sync all to Google Calendar.
+
 The existing `auto_add_today_enrolments_to_calendar` job also checks descriptions
 of existing upcoming Google Calendar events. Its schedule is unchanged; the seeded
 schedule is every three hours in Asia/Singapore. Runtime enablement and timings

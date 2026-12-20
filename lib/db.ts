@@ -63,6 +63,9 @@ ensureColumns(pool, 'da_application', {
   sfc_invoice_drive_web_view_link: 'text',
   grant_invoice_id: 'character varying(100)',
   sfc_invoice_id: 'character varying(100)',
+  // The QuickBooks numbers of the grant and SkillsFuture Credit invoices, beside their ids (user rule, 2026-12-21).
+  grant_invoice_doc_number: 'text',
+  sfc_invoice_doc_number: 'text',
 }).catch(warnAutoMigration);
 
 ensureColumns(pool, 'training_provider', {

@@ -185,6 +185,13 @@ async function updateRow(
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** The grant or SkillsFuture Credit invoice number of an application, kept in the TMS. Never throws. */
+async function recordDaInvoiceNumber(appId: string, enrolmentId: string | null | undefined, kind: 'grant' | 'sfc', docNumber: string | null | undefined): Promise<void> {
+  const { saveDaInvoiceNumber } = await import('./directApplicationInvoiceNumbers');
+  await saveDaInvoiceNumber({ applicationRowId: appId, enrolmentId, kind, docNumber })
+    .catch((e) => console.warn(`[da-invoice-numbers] ${kind} invoice number not saved (non-fatal):`, e instanceof Error ? e.message : e));
+}
+
 /**
  * Backoff between enrolment retries, one entry per retry.
  *
@@ -1566,6 +1573,8 @@ async function processDirectApplicationUnlocked(
 
       if (grantInvoice) {
         await updateRow(appId, { grant_invoice_id: grantInvoice.invoiceId });
+        // Its number too, on the application and on the billing row Finance's All Course Runs reads.
+        await recordDaInvoiceNumber(appId, enrolmentReference, 'grant', grantInvoice.docNumber);
         existingGrantInvoiceId = grantInvoice.invoiceId;
 
         const grantDriveFileOk = await driveFileStillPresent(existingGrantDriveFileId);
@@ -1630,6 +1639,7 @@ async function processDirectApplicationUnlocked(
 
       if (sfcInvoice) {
         await updateRow(appId, { sfc_invoice_id: sfcInvoice.invoiceId });
+        await recordDaInvoiceNumber(appId, enrolmentReference, 'sfc', sfcInvoice.docNumber);
         existingSfcInvoiceId = sfcInvoice.invoiceId;
 
         const sfcDriveFileOk = await driveFileStillPresent(existingSfcDriveFileId);

@@ -24,8 +24,8 @@
  * out gets it on the next run, in a message that Bccs only the new learners.
  *
  * The learners are every class member (classMemberSql), the class's SSG
- * enrolments and its self-registration requests; Google Calendar guests are
- * imported as learners first (lib/calendar/importCalendarLearners.ts).
+ * enrolments and its self-registration requests. A Google Calendar guest is never
+ * made a learner: Google Calendar is one way (lib/calendar/oneWayCalendarRule.ts).
  *
  * Pure module (no DB import): unit-tested in tests/funded-class-emails.test.ts.
  */

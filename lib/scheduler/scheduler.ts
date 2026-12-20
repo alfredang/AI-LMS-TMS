@@ -144,7 +144,6 @@ async function seedDefaults() {
         days_in_advance?: number;
         default_enabled?: boolean;
     }> = [
-        {id:'mms_registration_calendar',name:'MMS Registration Calendar',description:'Read MMS registrations, ensure basic class events and immediately run existing LMS enrichment. Requires verified writer cutover; disabled by default.',cron_expression:'*/30 * * * *',api_endpoint:'/api/external/mms-registration-calendar',default_enabled:false},
         {id:'mms_nonfunded_discovery',name:'MMS Non-funded Master List Sync',description:'Queue existing C-code Master List classes for MMS at 10 pm SGT, including pending, ongoing and future classes. Calendar does not discover classes.',cron_expression:'0 22 * * *',api_endpoint:'/api/external/mms-sync',default_enabled:false},
         {id:'mms_nonfunded_reconcile',name:'MMS Non-funded Class Reconciliation',description:'Synchronize existing non-funded Master List classes and reconcile MMS registrations every two minutes. TGS courses are excluded.',cron_expression:'*/2 * * * *',api_endpoint:'/api/external/mms-sync?mode=reconcile',default_enabled:false},
         {id:'mms_nonfunded_worker',name:'MMS Non-funded Sync Worker',description:'Deliver committed non-funded changes and retry failures every minute. Requires the configured pilot allowlist and integration credentials.',cron_expression:'* * * * *',api_endpoint:'/api/external/mms-sync?mode=worker',default_enabled:false},
@@ -203,6 +202,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/ai-mms-payroll-pull',
             // Tenant opt-in: it creates payroll rows (money) from another system's data.
             default_enabled: false,
+        },
+        {
+            id: 'wsq_payroll_class_completed',
+            name: 'WSQ Payroll when a Class Completes (nightly, 11:35 PM)',
+            description: 'Daily at 11:35 PM SGT, after the class day is over: makes one pending Trainer Payout row for each trainer of every Confirmed WSQ, CASL or IBF class that completed in the last 7 days and is not in payroll yet, with the pax (SSG-enrolled learners who took e-attendance) and the estimated payout. It never changes a row that already exists; a class where nobody took e-attendance gets no row and is looked at again the next night. The Payout List makes the same rows when Payroll opens it. Does nothing while payroll is switched off (Company Settings).',
+            cron_expression: '35 23 * * *', // daily at 11:35 PM SGT
+            api_endpoint: '/api/external/wsq-payroll-class-completed',
         },
         {
             id: 'setup_class_trainers',
@@ -344,14 +350,6 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
-            id: 'import_calendar_learners',
-            name: 'Import Google Calendar Guests as Learners',
-            description: 'Daily at 9:30 AM SGT: funded (TGS) classes starting in the next 14 days with a trainer and a calendar event. Every calendar guest who is not staff and not on the class yet is registered on the TMS (account when new + Confirmed enrolment); a guest whose name fits a learner already on the class has the email added to that account instead. Reads the calendar only. Off by default; enable per tenant.',
-            cron_expression: '30 9 * * *',
-            api_endpoint: '/api/external/import-calendar-learners',
-            default_enabled: false,
-        },
-        {
             id: 'auto_send_class_confirmation',
             name: 'Auto Send Class Confirm Emails',
             description: 'Sends Class Confirm emails to confirmed learners in TGS-coded course runs starting soon. Uses the email template configured in Company Settings.',
@@ -417,22 +415,6 @@ async function seedDefaults() {
             description: 'SSG → LMS backstop: for each current/upcoming run, reconciles local enrollment.enrolment_id against SSG (links the live TPGateway reference, clears stale ones). enrolment_id ONLY — never adds/removes learners or changes roster status. Per-action reconciliation already runs on enrol/move/cancel; this catches enrolments changed directly on TPGateway. Runs daily at 3:30 AM SGT.',
             cron_expression: '30 3 * * *', // 3:30 AM SGT daily
             api_endpoint: '/api/external/sync-enrolment-ids',
-        },
-        {
-            id: 'sync_google_calendar',
-            name: 'Sync Google Calendar (Virtual Classes)',
-            description: 'Checks Google Calendar for events in the next 21 days. Events with [VIRTUAL] in the title are matched to course runs — sets class_type to Virtual, stores the Google Meet link and turns auto-recording on for the Meet room. Runs daily at 1:00 AM SGT.',
-            cron_expression: '0 1 * * *', // 1:00 AM SGT daily
-            api_endpoint: '/api/external/sync-google-calendar',
-        },
-        {
-            id: 'sync_trainers_to_calendar',
-            name: 'Add Trainers to Google Calendar',
-            description: 'Daily (LMS → Calendar): for every upcoming class in the window (today + days_in_advance, SGT) that has a trainer assigned IN THE LMS, adds that trainer as an attendee on the matching Google Calendar event (reuses addTrainerToCalendar). Only ADDS — it never reads trainers back from the calendar and never overwrites LMS data. This is the trainer counterpart to the learner calendar sync. Logged to lms_to_calendar_trainer_sync_log. DISABLED by default — enable from the Task Scheduler.',
-            cron_expression: '0 2 * * *', // 2:00 AM SGT daily
-            api_endpoint: '/api/external/sync-trainers-to-calendar',
-            days_in_advance: 7,
-            default_enabled: false,
         },
         {
             id: 'auto_send_courseware_attendance',
@@ -523,13 +505,6 @@ async function seedDefaults() {
             api_endpoint: '/api/external/reconcile-enrolment-cancellations',
         },
         {
-            id: 'auto_add_today_enrolments_to_calendar',
-            name: 'Auto Add Today\'s Enrolments to Calendar',
-            description: 'First creates (or adopts) the Google Calendar event for any class starting in the next 30 days that has Confirmed learners but no event yet, with the Course Run ID, the learners and any LMS-assigned trainer (no calendar emails sent). Then pulls today\'s (SGT) enrolments from SSG, and for each Confirmed enrolment whose class has a matching Google Calendar event but whose learner email is not yet an attendee, adds the email to the event. Runs every 3 hours.',
-            cron_expression: '0 */3 * * *', // Every 3 hours
-            api_endpoint: '/api/external/auto-add-today-enrolments-to-calendar',
-        },
-        {
             id: 'auto_sanitise_data',
             name: 'Auto Sanitise Old PII',
             description: 'Weekly sweep that redacts NRIC and phone digits on rows older than the retention window configured in Company Settings → Security Setting → Auto Sanitise Data. Honours the master toggle (off → skipped). Default Sunday 02:00 SGT.',
@@ -573,6 +548,12 @@ async function seedDefaults() {
         },
     ];
 
+    // No scheduled Google Calendar sync (user rules, 2026-12-14 and 2026-12-21): Google Calendar
+    // changes only when a class changes on the TMS Admin Calendar, one way. The jobs
+    // sync_google_calendar, sync_trainers_to_calendar, auto_add_today_enrolments_to_calendar,
+    // import_calendar_learners and mms_registration_calendar are removed; the DELETE below takes
+    // their rows out of scheduler_config. Do not add a periodic calendar sync job
+    // (tests/one-way-calendar-rule.test.ts).
     const ids = defaults.map(t => t.id);
     await pool.query(
         `DELETE FROM scheduler_config WHERE id NOT IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`,
@@ -626,6 +607,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('ai_mms_payroll_pull', async () => {
             const { runScheduledAiMmsPayrollPull } = await import('../payroll/aiMmsPayrollPull');
             return runScheduledAiMmsPayrollPull();
+        });
+        directHandlers.set('wsq_payroll_class_completed', async () => {
+            const { runScheduledWsqPayrollClassCompleted } = await import('../payroll/wsqPayoutCreate');
+            return runScheduledWsqPayrollClassCompleted();
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
@@ -695,10 +680,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
             const { runAutomation } = await import('../../pages/api/external/funded-class-emails');
             return runAutomation('trainer_welcome');
         });
-        directHandlers.set('import_calendar_learners', async () => {
-            const { runAutomation } = await import('../../pages/api/external/import-calendar-learners');
-            return runAutomation();
-        });
         directHandlers.set('auto_send_class_confirmation', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-course-confirmation');
             return runAutomation('auto_send_class_confirmation');
@@ -726,10 +707,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('sync_trainer_to_tpg', async () => {
             const { runSyncTrainerToTpg } = await import('../../pages/api/external/sync-trainer-to-tpg');
             return runSyncTrainerToTpg();
-        });
-        directHandlers.set('sync_google_calendar', async () => {
-            const { runSyncGoogleCalendar } = await import('../../pages/api/external/sync-google-calendar');
-            return runSyncGoogleCalendar();
         });
         directHandlers.set('auto_send_courseware_attendance', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-send-courseware-attendance');
@@ -779,16 +756,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
             const { runAutomation } = await import('../../pages/api/external/reconcile-enrolment-cancellations');
             return runAutomation();
         });
-        directHandlers.set('mms_registration_calendar', async () => {
-            const { runMmsRegistrationCalendar } = await import('../calendar/mmsCalendarService');
-            const report = await runMmsRegistrationCalendar({ dryRun: false });
-            if (report.status === 'error') throw new Error(`MMS Calendar processing failed; review run ${report.id}`);
-            return report;
-        });
-        directHandlers.set('auto_add_today_enrolments_to_calendar', async () => {
-            const { runAutomation } = await import('../../pages/api/external/auto-add-today-enrolments-to-calendar');
-            return runAutomation();
-        });
         directHandlers.set('auto_sanitise_data', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-sanitise-data');
             return runAutomation();
@@ -811,10 +778,6 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('sync_course_availability', async () => {
             const { runAutomation } = await import('../../pages/api/external/sync-course-availability');
-            return runAutomation();
-        });
-        directHandlers.set('sync_trainers_to_calendar', async () => {
-            const { runAutomation } = await import('../../pages/api/external/sync-trainers-to-calendar');
             return runAutomation();
         });
     }

@@ -576,8 +576,8 @@ const sections: EndpointSection[] = [
       {
         method: 'POST',
         path: '/api/external/auto-add-today-enrolments-to-calendar',
-        title: 'Auto: Add Today’s Enrolments to Calendar',
-        description: 'Scheduler job. Pulls today’s (SGT) SSG enrolments, then for each Confirmed enrolment whose class has a matching Google Calendar event, adds the learner’s email as an attendee if not already present. Matches events by stripped course title + start date within a small date window.',
+        title: 'Manual: Add Today’s Enrolments to Calendar (TMS → Google)',
+        description: 'Manual trigger only: no scheduled job calls it (the scheduled calendar sync jobs were removed, 2026-12-21). One way, TMS to Google Calendar: creates the Google Calendar event for a class with Confirmed learners and no event, and adds today’s Confirmed learners as guests, without a Google email. Nothing is read back into the TMS.',
         headers: [
           { name: 'x-api-key', value: '<API_KEY>', description: 'API key (or ?apiKey= query param, or x-internal-scheduler header for the internal cron)' },
         ],
@@ -804,8 +804,8 @@ const sections: EndpointSection[] = [
       {
         method: 'POST',
         path: '/api/external/sync-google-calendar',
-        title: 'Sync: Google Calendar → Course Run (Virtual/Hybrid + Meet Link)',
-        description: 'Runs daily 1:00 AM SGT. Reads events on the training provider’s Google Calendar within a configurable look-ahead window (default 21 days). For events tagged [VIRTUAL] or [HYBRID] in the title, matches them to a course_run (by run ID in the description, or by title+date), then sets class_type and stores the extracted Google Meet link on that run.',
+        title: 'Check: Google Meet auto-recording and calendar differences',
+        description: 'Manual check only: no scheduled job calls it (removed 2026-12-21). Reads the class calendar for the date range, turns Meet auto-recording ON for upcoming Virtual/Hybrid classes (TMS to Google) and REPORTS where an event differs from its class (calendar_differs_not_applied, meet_link_not_on_calendar). It never writes a class: no class type, Meet link or learner comes from Google Calendar. Correct the class on the Admin Calendar.',
         headers: [
           { name: 'Content-Type', value: 'application/json' },
         ],
@@ -815,7 +815,7 @@ const sections: EndpointSection[] = [
         ],
         exampleRequest: `curl -X POST "__BASE_URL__/api/external/sync-google-calendar" \\
   -H "Content-Type: application/json" -d '{}'`,
-        exampleResponse: `{ "success": true, "summary": { "totalEvents": 40, "virtualEvents": 6, "updated": 4, "skipped": 2, "calendarId": "..." }, "results": [...] }`,
+        exampleResponse: `{ "success": true, "summary": { "totalEvents": 40, "virtualEvents": 6, "updated": 0, "skipped": 6, "calendarId": "..." }, "results": [...] }`,
       },
       {
         method: 'POST',
@@ -883,8 +883,8 @@ const sections: EndpointSection[] = [
       {
         method: 'GET',
         path: '/api/external/sync-trainers-to-calendar',
-        title: 'Sync: LMS Trainers → Google Calendar (Daily)',
-        description: 'Daily job, LMS → Calendar direction (the counterpart to auto-add-today-enrolments-to-calendar, which pushes learners). The LMS is the source of truth: for every upcoming class in the configured window (default 7 days ahead), pushes each LMS-assigned trainer (course_run_trainer junction, or legacy assigned_trainer_email) onto the matching Google Calendar event as an attendee. Add-only — never reads trainers back from the calendar, never removes/creates events, never emails (sendUpdates: none). GET reads recent run logs; POST triggers a run.',
+        title: 'Manual: TMS Trainers → Google Calendar',
+        description: 'Manual trigger only: no scheduled job calls it (removed 2026-12-21). One way, TMS to Google Calendar: for every upcoming class in the window (default 7 days ahead), adds each trainer assigned on the TMS as a guest on the class’s Google Calendar event, without a Google email. It never reads a trainer back from the calendar.',
         headers: [
           { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
         ],

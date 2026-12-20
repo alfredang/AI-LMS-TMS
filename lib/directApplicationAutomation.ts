@@ -283,6 +283,14 @@ export async function runScheduledDirectApplicationAutomation() {
   } catch (error) {
     console.error('[order-invoice] failed:', error instanceof Error ? error.message : error);
   }
+  // The numbers of grant and SkillsFuture Credit invoices the TMS holds only by id (made by Finance's
+  // SkillsFuture claim import, or before 2026-12-21) are read from QuickBooks and saved (user rule, 2026-12-21).
+  try {
+    const { syncDaInvoiceNumbers } = await import('./directApplicationInvoiceNumbers');
+    await syncDaInvoiceNumbers({ dryRun: false });
+  } catch (error) {
+    console.error('[da-invoice-numbers] failed:', error instanceof Error ? error.message : error);
+  }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');

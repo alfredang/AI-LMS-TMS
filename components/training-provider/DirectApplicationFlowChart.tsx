@@ -158,6 +158,9 @@ const FLOW: FlowNode[] = [
   ] },
   { kind: 'end', system: 'TMS', title: 'Done', lines: [
     'Direct Applications shows ENROL, CAL, invoice and EMAIL',
+    'Kept on the application in the TMS: the enrolment ID, the grant ID, the SkillsFuture Credit claim ID, and the QuickBooks ID and number of each of the three invoices (learner, grant, SkillsFuture Credit)',
+    'Finance → All Course Runs shows them: Enrolment ID, Grant ID, Invoice No, GRN Ref and SFC Ref',
+    'A grant or SkillsFuture Credit invoice held only by its QuickBooks ID (made by Finance\'s claim import, or before 21 Dec 2026) gets its number read from QuickBooks after every scheduled run',
     'Run report on Retrieve Direct Application',
   ] },
 ];

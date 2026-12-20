@@ -886,7 +886,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                             size="sm"
                             onClick={() => { setShowCalendarModal(true); setCalSyncResult(null); }}
                         >
-                            Sync Google Calendar
+                            Check Meet Recording
                         </Button>
                         <Button
                             variant="secondary"
@@ -2329,11 +2329,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                     <div className="bg-surface rounded-lg shadow-xl w-full max-w-lg">
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-4">
-                                <h3 className="text-lg font-semibold text-on-surface">Sync with Google Calendar</h3>
+                                <h3 className="text-lg font-semibold text-on-surface">Check Meet Recording</h3>
                                 <button onClick={() => !calSyncing && setShowCalendarModal(false)} className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-2xl leading-none">&times;</button>
                             </div>
                             <p className="text-sm text-muted mb-4">
-                                Check Google Calendar events in the date range. Events with <code className="bg-surface-elevated px-1 rounded text-xs">[VIRTUAL]</code> in the title will have their class type set to Virtual and Google Meet link saved.
+                                Turns Google Meet auto-recording on for the Virtual and Hybrid classes in the date range, and lists where a Google Calendar event differs from its class. Nothing on Google Calendar changes a class: correct the class on the Admin Calendar.
                             </p>
 
                             <div className="grid grid-cols-2 gap-4 mb-4">
@@ -2382,8 +2382,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                     <p className="text-[10px] text-muted">Virtual Events</p>
                                                 </div>
                                                 <div className="bg-success-bg rounded-lg p-2 text-center">
-                                                    <p className="text-lg font-bold text-success">{calSyncResult.summary?.updated || 0}</p>
-                                                    <p className="text-[10px] text-muted">Classes Updated</p>
+                                                    <p className="text-lg font-bold text-success">{calSyncResult.summary?.autoRecording?.turnedOn || 0}</p>
+                                                    <p className="text-[10px] text-muted">Recording Turned On</p>
                                                 </div>
                                             </div>
 
@@ -2436,7 +2436,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                 </Button>
                                 {!calSyncResult && (
                                     <Button variant="primary" onClick={handleCalendarSync} disabled={calSyncing}>
-                                        {calSyncing ? 'Syncing...' : 'Sync Now'}
+                                        {calSyncing ? 'Checking...' : 'Check Now'}
                                     </Button>
                                 )}
                             </div>

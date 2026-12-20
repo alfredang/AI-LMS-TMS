@@ -134,9 +134,11 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
         'Two invoices only: the net fee invoice and the grant invoice',
       ] } },
     { id: 'i-store', kind: 'store', who: 'Google Drive', title: 'PDFs saved, invoices recorded', lines: [
-      'Each Direct Application invoice PDF is saved to Google Drive; the invoice numbers are kept on the application (da_application)',
+      'Each Direct Application invoice PDF is saved to Google Drive; the QuickBooks ID and number of all three invoices are kept on the application (da_application), beside its enrolment ID, grant ID and SkillsFuture claim ID',
+      'Finance → All Course Runs shows the grant invoice number (GRN Ref) and the SkillsFuture Credit invoice number (SFC Ref) beside the learner\'s invoice',
       'A website order\'s invoice PDFs are not saved to Google Drive: the TMS fetches them from QuickBooks when needed (/api/billing/invoice-pdf)',
       'The invoice is recorded for the learner\'s Billing History (invoice_jobs)',
+      'A website order: the grant invoice number is recorded beside the net fee invoice (invoice_jobs.grn_doc_number), so Finance → All Course Runs shows the enrolment ID, the grant IDs and both invoice numbers',
     ] },
   ] },
   { id: 'email', title: 'Email the invoices', hint: 'After every scheduled run', nodes: [
@@ -149,7 +151,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
       'Only applications saved after the invoice email switch was turned on; while it is off, QuickBooks sends the learner invoice when Auto-send invoice email is on',
     ] },
     { id: 'i-mail-finance', kind: 'step', who: 'Finance', title: 'One email to Finance with the grant and SFC invoices', lines: [
-      'Template Direct Application invoices to Finance (or the website order one); an empty To goes to the Finance team',
+      'Template Direct Application invoices to Finance (or the website order one); an empty To goes to the Finance team; Cc the template\'s Cc list',
       'The grant and SFC invoices are billed to WSG and never emailed to the learner',
     ] },
     { id: 'i-end', kind: 'end', who: 'Learner', title: 'Back to the calling flow', lines: [
@@ -282,45 +284,58 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Trainer Payroll Agentic Flow: pages/api/payroll/payouts (rows made when the Payout List loads),
+ * Trainer Payroll Agentic Flow. Two triggers, one per kind of class (user rule, 2026-12-21;
+ * lib/payroll/wsqPayoutRule.ts):
+ *  - non-WSQ (C-code) classes complete on the SG storefront: the TMS pulls the ended ones from ai-mms every
+ *    night at 11:30 PM SGT (job ai_mms_payroll_pull → lib/payroll/aiMmsPayrollPull.ts → aiMmsAutoCreate.ts);
+ *  - WSQ, CASL and IBF (TGS-) classes complete on the TMS: job wsq_payroll_class_completed, 11:35 PM SGT
+ *    (lib/payroll/wsqPayoutCreate.ts), and the Payout List (pages/api/payroll/payouts) through the same function.
  * lib/class/actualPaxRule.ts (pax), lib/payroll/calculate.ts (tiers), lib/payroll/trainerBill.ts (QuickBooks bill).
- * Non-WSQ (C-code) classes: the TMS pulls the ended ones from ai-mms every night at 11:30 PM SGT
- * (job ai_mms_payroll_pull → lib/payroll/aiMmsPayrollPull.ts → lib/payroll/aiMmsAutoCreate.ts); ai-mms sends nothing.
  * Payroll role, tenant switch training_provider.payroll_enabled. No email.
  */
 export const PAYROLL_PHASES: FlowPhase[] = [
-  { id: 'class', title: 'Class ends', hint: 'Non-WSQ: the TMS pulls it from ai-mms each night', nodes: [
+  { id: 'class', title: 'Non-WSQ class completes (C-code, SG storefront)', hint: 'Trigger 1: the TMS pulls it from ai-mms each night', nodes: [
     { id: 'y-ai-mms', kind: 'start', who: 'TMS', title: 'Nightly at 11:30 PM: the TMS reads ai-mms\'s completed classes', lines: [
       'Scheduler job ai_mms_payroll_pull (off by default); ai-mms only answers its completed-classes list, it sends nothing',
       'Looks back 7 days; the back-fill button on the Payout List reaches older classes',
       'Only non-WSQ (C-code) classes with a trainer assigned and a learner marked present',
       'A class that ends today is listed the next night until the ai-mms change for same-day classes is deployed',
     ] },
-    { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create a pending row for each new class', lines: [
+    { id: 'y-row-mms', kind: 'step', who: 'TMS', title: 'Add the non-WSQ class to the payroll records (Pending)', lines: [
+      'Record: course title, course code, course run ID (the ai-mms class code), start date, end date, attendees, trainer, estimated payout',
+      'Attendees = learners marked present on ai-mms; estimated payout = website list price × attendees × tier %',
       'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
       'Trainer matched by name to a trainer account; an unmatched trainer is still created, flagged',
-      'A class with no trainer, or 0 learners attended, gets no row; a missing price gets fee 0 and a flag',
-      'Nothing is paid here',
-    ] },
-    { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
-      'Payroll → Payout List; classes that ended in one calendar month (Month mode, the default) or a range of months',
-      'Non-WSQ classes arrive from ai-mms; there is no manual add. A non-WSQ row is edited in place on the Payout List',
+      'A class with no trainer, or 0 attendees, gets no row; a missing price gets fee 0 and a flag',
     ] },
     { id: 'y-backfill', kind: 'step', who: 'Payroll', title: 'Back-fill past non-WSQ classes (1st of each month, or once)', lines: [
       'Pull all past non-WSQ classes panel on the Payout List: Preview past classes first, then Create; nothing is created until confirmed',
       'Same rules as the nightly pull, with no 7-day limit; a class already in payroll is skipped',
       'Run it on the 1st of each month, before the payout run, so a class that ended on the last day is included',
     ] },
-    { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, ended, trainer on it, pax above 0?', lines: [], no: {
-      title: 'No payout row', lines: [
-        'A class not Confirmed, not ended (Singapore time) or with 0 pax gets no row',
+  ] },
+  { id: 'wsq-class', title: 'WSQ class completes (TGS- code, TMS)', hint: 'Trigger 2: WSQ, CASL and IBF classes on the TMS', nodes: [
+    { id: 'y-wsq', kind: 'step', who: 'TMS', title: 'Nightly at 11:35 PM: the TMS looks for its completed classes', lines: [
+      'Scheduler job wsq_payroll_class_completed; classes whose last day was in the last 7 days, today included once the class day is over (11 PM)',
+      'The Payout List makes the same rows when Payroll opens it, for the months it shows',
+      'Does nothing while Payroll is switched off',
+    ] },
+    { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, completed, trainer on it, pax above 0?', lines: [], no: {
+      title: 'No payroll record', lines: [
+        'A class not Confirmed, not completed (Singapore time), deleted or with 0 pax gets no row; it is looked at again the next night',
         'Only trainers on the class\'s trainer list (course_run_trainer) get a row',
         'A trainer taken off the class: their Pending row is hidden',
       ] } },
-    { id: 'y-row', kind: 'step', who: 'TMS', title: 'Create the payout (Pending)', lines: [
-      'One row per class and trainer, bill number TX + class start date + a 2-digit number',
+    { id: 'y-row', kind: 'step', who: 'TMS', title: 'Add the WSQ class to the payroll records (Pending)', lines: [
+      'Record: course title, course code, course run ID, start date, end date, SSG enrolment, SSG e-attendance, manual attendance, trainer, estimated payout',
+      'One row per class and trainer, bill number TX + class start date + a 2-digit number; a pair already in payroll is never made again',
       'Pax = learners with a Confirmed SSG enrolment who took e-attendance',
       'Estimated payout = course fee × pax × tier % (Company Settings payroll tiers; default 1 pax 70%, 2 pax 60%, 3–4 pax 50%, 5+ pax 40%)',
+      'Nothing is paid here',
+    ] },
+    { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
+      'Payroll → Payout List: WSQ and non-WSQ classes in one table; classes that ended in one calendar month (Month mode, the default) or a range of months',
+      'Non-WSQ classes arrive from ai-mms; there is no manual add. A non-WSQ row is edited in place on the Payout List',
     ] },
   ] },
   { id: 'review', title: 'Payroll review', hint: 'Payroll or Admin', nodes: [

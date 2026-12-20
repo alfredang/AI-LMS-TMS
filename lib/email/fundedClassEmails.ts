@@ -26,8 +26,6 @@ import { coursewareDates, renderCoursewareEmail } from '../learner/coursewareEma
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
-import { googleToTmsSyncAllowed } from '../calendar/oneWayCalendarRule';
-import { importCalendarLearners, loadStaffAddresses, type CalendarImportResult } from '../calendar/importCalendarLearners';
 import { pushTrainerToTpgForRun } from '../ssg/pushTrainerToTpgForRun';
 import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { loadStaffTeams } from '../staffTeams/staffTeams';
@@ -54,7 +52,6 @@ export interface FundedClassEmailClass {
   subject?: string;
   status: 'sent' | 'nothing_new' | 'not_confirmed' | 'error' | 'dry_run' | 'preview';
   error?: string;
-  calendar?: Pick<CalendarImportResult, 'status' | 'reason' | 'enrolled' | 'linked'>;
 }
 
 export interface FundedClassEmailSummary {
@@ -219,7 +216,6 @@ export async function runFundedClassEmails(
     [daysAhead, fromOffset, opts.courseRunId || null],
   )).rows;
 
-  const staff = await loadStaffAddresses();
   const tenantHours = await loadTenantClassHours();
   const tenantVenue = await getTenantDefaultClassVenue();
   for (const run of runs) {
@@ -228,14 +224,6 @@ export async function runFundedClassEmails(
       confirmed: false, learners: 0, newRecipients: 0, sent: 0, status: 'not_confirmed',
     };
     try {
-      // Only when the old two-way sync is switched back on (oneWayCalendarRule.ts): guests on the
-      // class's calendar event join the class first.
-      if (googleToTmsSyncAllowed() && run.has_trainer && run.has_event && !preview && !forTrainers) {
-        const imp = await importCalendarLearners(run.id, { dryRun, staff });
-        if (imp.status !== 'ok' || imp.enrolled.length || imp.linked.length) {
-          cls.calendar = { status: imp.status, reason: imp.reason, enrolled: imp.enrolled, linked: imp.linked };
-        }
-      }
       // Learner emails need a learner only; trainer emails need a Confirmed class (fundedClassEmailRule.ts).
       cls.confirmed = (await pool.query(`SELECT ${classGetsEmailSql(kind, 'cr')} AS ok FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0]?.ok === true;
       if (!cls.confirmed && !preview) { summary.classes.push(cls); continue; }

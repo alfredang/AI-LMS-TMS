@@ -966,7 +966,7 @@ const PayoutListView: React.FC = () => {
                 <th className="px-3 py-2 whitespace-nowrap">Trainer</th>
                 <th className="px-3 py-2 whitespace-nowrap">Start Date</th>
                 <th className="px-3 py-2 whitespace-nowrap">End Date</th>
-                <th className="px-2 py-2 whitespace-nowrap text-right w-14"># Pax</th>
+                <th className="px-2 py-2 whitespace-nowrap text-right w-14" title="WSQ: SSG-enrolled learners who took e-attendance. Non-WSQ: attendees marked present on the storefront (ai-mms)"># Pax</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Enrolled</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via SSG e-attendance">E-Attendance</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via Manual Attendance (QR check-in or trainer mark)">Manual Att.</th>
@@ -1179,7 +1179,7 @@ const PayoutListView: React.FC = () => {
                                 <th className="px-2 py-2 whitespace-nowrap">Run ID</th>
                                 <th className="px-2 py-2 whitespace-nowrap">Dates</th>
                                 <th className="px-2 py-2 whitespace-nowrap">End Date</th>
-                                <th className="px-2 py-2 whitespace-nowrap text-right">Pax</th>
+                                <th className="px-2 py-2 whitespace-nowrap text-right" title="WSQ: SSG-enrolled learners who took e-attendance. Non-WSQ: attendees marked present on the storefront (ai-mms)">Pax</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right" title="Learners enrolled on SSG (TPGateway enrolment Confirmed)">Enrolled</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via SSG e-attendance">E-Attendance</th>
                                 <th className="px-2 py-2 whitespace-nowrap text-right" title="SSG-enrolled learners present via Manual Attendance (QR check-in or trainer mark)">Manual Att.</th>

@@ -2,11 +2,10 @@ import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { google, type calendar_v3 } from 'googleapis';
 import pool from '@lib/db';
-import { collectRunCalendarEvents, isGoogleMeetLink, meetLinkOfEvent, storeRunMeetLink } from '@lib/calendar/meetLink';
+import { collectRunCalendarEvents, isGoogleMeetLink, meetLinkOfEvent } from '@lib/calendar/meetLink';
 import { eventDateIso, extractEventRunId } from '@lib/calendar/eventMatch';
 import { ensureMeetAutoRecording, meetAccessToken } from '@lib/calendar/meetRecording';
 import { autoRecordingOk, roomsNeedingAutoRecording, type AutoRecordingResult } from '@lib/calendar/meetRecordingRule';
-import { googleToTmsSyncAllowed } from '@lib/calendar/oneWayCalendarRule';
 import { getGoogleCredentials } from '@lib/google-auth/googleAuth';
 import { getLocalYMD } from '../../../lib/dateHelpers';
 import { emailService } from '../../../lib/services/emailService';
@@ -14,21 +13,18 @@ import { emailService } from '../../../lib/services/emailService';
 /**
  * POST /api/external/sync-google-calendar
  *
- * Since 2026-12-14 Google Calendar is one way, TMS to Google (lib/calendar/oneWayCalendarRule.ts):
- * this job only turns auto-recording ON for class Meet rooms and REPORTS where the calendar
- * differs from the class (`calendar_differs_not_applied`). It writes class_type and the Meet
- * link below only when CALENDAR_PULL_FROM_GOOGLE=true (the old behaviour):
+ * Google Calendar is one way, TMS to Google (lib/calendar/oneWayCalendarRule.ts). This is a
+ * manual check, never a scheduled job (the sync_google_calendar job was removed 2026-12-21), and
+ * it never writes a class: no class_type, no Meet link, nothing from an event is stored.
  *
- * Reads events from the training provider's Google Calendar (configurable days ahead, default 21).
- * For events with [VIRTUAL] or [HYBRID] in the title:
- *   - Sets class_type to Virtual or Hybrid on the matching course_run
- *   - Extracts and stores the Google Meet link
- *   - Turns auto-recording ON for the class's Meet room (lib/calendar/meetRecordingRule.ts)
+ * It reads the class calendar (configurable days ahead, default 21) and
+ *   - turns auto-recording ON for the Meet room of every upcoming Virtual/Hybrid class and
+ *     every [VIRTUAL]/[HYBRID] event (TMS to Google; lib/calendar/meetRecordingRule.ts);
+ *   - REPORTS where an event differs from its class (`calendar_differs_not_applied`,
+ *     `meet_link_not_on_calendar`) so staff can correct the class on the Admin Calendar.
  *
- * Matching: event summary is matched to course_run by finding the course title
- * within the event summary, or by matching course_run_id in the event description.
- *
- * Runs daily at 1:00 AM SGT via scheduler.
+ * A class's own event is matched by the course_run_calendar_event mapping or the
+ * "Course Run ID: <id>" in the description, never by title.
  */
 
 const DEFAULT_LOOK_AHEAD_DAYS = 21;
@@ -61,16 +57,7 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
   const dryRun = !!options?.dryRun;
   await ensureColumns();
 
-  // Read configurable look-ahead days from scheduler_config
-  let lookAheadDays = DEFAULT_LOOK_AHEAD_DAYS;
-  try {
-    const configRes = await pool.query(
-      `SELECT days_in_advance FROM scheduler_config WHERE id = 'sync_google_calendar' LIMIT 1`
-    );
-    if (configRes.rows[0]?.days_in_advance != null) {
-      lookAheadDays = configRes.rows[0].days_in_advance;
-    }
-  } catch { /* table or column may not exist yet */ }
+  const lookAheadDays = DEFAULT_LOOK_AHEAD_DAYS;
 
   const credentials = await getGoogleCredentials(pool);
 
@@ -184,8 +171,7 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
     linkOwner.get(link)!.add(owner);
   }
 
-  const pullFromGoogle = googleToTmsSyncAllowed();
-  let updated = 0;
+  const updated = 0; // nothing is ever written to a class from Google Calendar
   let skipped = 0;
   const results: any[] = [];
 
@@ -278,29 +264,17 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
       results.push({ courseRunId: run.course_run_id, courseTitle: run.course_title, status: 'meet_link_not_on_calendar', meetLink: current });
     }
 
-    // The rooms this class will actually use after this sync: the calendar's when it
-    // has any, else the stored link that was left in place.
-    const finalLink = nextLink === undefined ? current : nextLink;
+    // The rooms this class uses: the calendar's when it has any, else the stored link.
+    const finalLink = current; // the stored link stays: nothing here changes the class
     await ensureRecording(run, classType, own.meetLinks.length > 0 ? own.meetLinks : [finalLink]);
 
     if (changes.length === 0) { skipped++; results.push({ courseRunId: run.course_run_id, status: 'no_changes' }); continue; }
 
-    // One way, TMS to Google (user rule, 2026-12-14; lib/calendar/oneWayCalendarRule.ts):
-    // a title tag or a different room on Google Calendar never changes the class. The
-    // difference is reported for staff; auto-recording above is still set (TMS to Google).
-    if (!pullFromGoogle) {
-      skipped++;
-      results.push({ courseRunId: run.course_run_id, courseTitle: run.course_title, status: 'calendar_differs_not_applied', changes });
-      continue;
-    }
-
-    if (!dryRun && nextLink !== undefined) await storeRunMeetLink(run.id, nextLink);
-    if (!dryRun && classType && run.class_type !== classType) {
-      await pool.query(`UPDATE course_run SET class_type = $1, updated_at = NOW() WHERE id = $2`, [classType, run.id]);
-    }
-    updated++;
-    console.log(`  ${dryRun ? '🔎 Would update' : '✅ Updated'} ${run.course_run_id} (${run.course_title}): ${changes.join(', ')}`);
-    results.push({ courseRunId: run.course_run_id, courseTitle: run.course_title, changes, meetLink: nextLink === undefined ? current || null : nextLink });
+    // One way, TMS to Google (lib/calendar/oneWayCalendarRule.ts): a title tag or a different
+    // room on Google Calendar never changes the class. The difference is reported for staff,
+    // who correct the class on the Admin Calendar.
+    skipped++;
+    results.push({ courseRunId: run.course_run_id, courseTitle: run.course_title, status: 'calendar_differs_not_applied', changes });
   }
 
   // Every upcoming [VIRTUAL]/[HYBRID] calendar event with a Meet room records

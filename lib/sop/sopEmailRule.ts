@@ -134,6 +134,23 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'The company contact on the company form, with the updated invoice (PDF)' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
       note: 'The Finance and Operations teams (Company Setting → Teams) are always added to the Cc. Only while Company Application → Auto-send invoice email is on. It is the company\'s invoice email: the held one is not sent after it', configure: ORDER_TEMPLATES },
   ],
+  // Reschedule and Withdrawal Subflows (user request, 2026-12-21): every email is the storefront's; the TMS sends none.
+  'class-reschedule': [
+    { name: 'Class Reschedule Confirmation', kind: 'email', when: 'Sent by the storefront once the TMS has moved the learner',
+      to: { text: 'The learner (the email on the form)' }, cc: { text: 'Storefront: the Finance team and the Operations team' },
+      configure: 'Storefront (ai-mms) admin → System → Transactional Emails (wording); Company Setting → Teams (lists)' },
+    { name: 'Reschedule not done (to staff)', kind: 'alert', when: 'Sent by the storefront when the TMS could not move the learner, or has not answered',
+      to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },
+      note: 'The request stays on Admin → Reschedule & Cancel → Website requests with the reason', configure: 'Storefront (ai-mms) admin → Company Setting → Teams' },
+  ],
+  'class-withdrawal': [
+    { name: 'Withdrawal alert (refund and class details)', kind: 'alert', when: 'Sent by the storefront for every withdrawal request, whether or not the learner was taken off the class',
+      to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },
+      note: 'Refund needed or not, the amount to refund, the net amount paid, the order, the class and its dates, and what was done', configure: 'Storefront (ai-mms) admin → Company Setting → Teams' },
+    { name: 'Class Withdrawal Confirmation', kind: 'email', when: 'Sent by the storefront once the learner is off the class',
+      to: { text: 'The learner (the email on the form)' },
+      configure: 'Storefront (ai-mms) admin → System → Transactional Emails' },
+  ],
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',
       ...classEmail('final_course_confirmation'), note: 'One email per class, every learner in Bcc. It says the TIA TMS sign-in details follow in the Welcome to TIA TMS email. The Operations team (Company Setting → Teams) is always added to the Cc.', configure: CLASS_TEMPLATES },
@@ -153,7 +170,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'ssg-process-steps': [],
   'lesson-delivery': [
     { name: 'Google Meet auto-recording is not on', kind: 'alert',
-      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically; sent only by the Google Calendar sync job (sync_google_calendar), which is switched off on a one-way tenant',
+      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically; sent only by the manual Meet recording check on Upcoming Classes (POST /api/external/sync-google-calendar); no scheduled job sends it',
       to: { env: ['MEET_RECORDING_RECIPIENTS', 'FUNDING_REMINDER_RECIPIENTS'] }, configure: 'Server setting MEET_RECORDING_RECIPIENTS' },
     { name: 'Attendance does not tally (trainer follow-up)', kind: 'alert',
       when: 'Daily at 11 AM, for a funded class whose sessions started today: SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day',

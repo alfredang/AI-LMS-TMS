@@ -1,5 +1,7 @@
 # MMS registration Calendar consolidation
 
+> **2026-12-21:** the scheduler task `mms_registration_calendar` and the three-hour enrolment job are removed (no scheduled Google Calendar sync). The pipeline below runs only when `POST /api/external/mms-registration-calendar` is called.
+
 Initial implementation deployed on 2 December 2026. The replacement task remains
 disabled and the legacy writer retained pending acceptance. The 3 December
 applicant-invitation update below is prepared locally and has not been deployed.

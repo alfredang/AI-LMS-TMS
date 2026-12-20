@@ -237,19 +237,10 @@ export async function processJobs(limit = 20, sourceKey: string | null = null): 
             if (!response.ok || !result.success)
                 throw new MmsSyncError(result.error || `MMS returned HTTP ${response.status}`, response.status >= 500 || response.status === 408 || response.status === 429 ? 'retry' : 'needs_review');
             if (snapshot.schema_version === 2) result.reverse_reconciliation = await reconcileMmsRegistrations(pool, source, result.native_registrations || []);
+            // A class with no trainer stays without one: a trainer is never read off a Google
+            // Calendar event's guest list (one way, lib/calendar/oneWayCalendarRule.ts).
             if (snapshot.schema_version === 2 && result.trainer_resolution === 'none' && !snapshot.cancelled) {
-                try {
-                    const { calendarTrainerFallback, saveCalendarTrainer } = await import('./calendarTrainerFallback');
-                    const fallback = await calendarTrainerFallback(pool, source, config.url, config.key);
-                    if (fallback.trainer && await saveCalendarTrainer(pool, source, fallback.trainer)) {
-                        await queueSource(source.source_run_key, 'calendar-trainer-fallback');
-                        result.trainer_fallback = { email: fallback.trainer.email, state: 'queued' };
-                    } else if (fallback.warning) {
-                        result.warnings = [...new Set([...(result.warnings || []), fallback.warning])];
-                    }
-                } catch {
-                    result.warnings = [...new Set([...(result.warnings || []), 'Calendar trainer fallback could not complete; review the linked event and trainer lists.'])];
-                }
+                result.warnings = [...new Set([...(result.warnings || []), 'No trainer is assigned to this class: assign one on the Admin Calendar.'])];
             }
             // Record class synchronization independently of participant-access readiness.
             assertRunApproval(source as any, snapshot);

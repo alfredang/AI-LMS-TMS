@@ -1,0 +1,52 @@
+/**
+ * Class Withdrawal workflow, the WSQ half (user request 2026-12-21): what the storefront (ai-mms
+ * MMD_Refund_Model_Service) is told after a learner is taken off a class. Pure: no database, no
+ * network. The flow is drawn here (SOP → Enrollment & Grant → Withdrawal Subflow) and in ai-mms
+ * (Agentic Workflows → Training → Withdrawal).
+ *
+ * The learner leaves the class (so the TMS Admin Calendar no longer lists them) and its Google
+ * Calendar events; a class with nobody left is Cancelled and its calendar events removed. The
+ * TPGateway enrolment is NOT cancelled here: Finance and Operations decide the refund first, and
+ * staff cancel the enrolment on Admin → Reschedule & Cancel. The refund alert is ai-mms's.
+ */
+
+export interface WithdrawalOutcome {
+  runId: string;
+  /** The learner was already off the class (a repeated request). */
+  alreadyRemoved: boolean;
+  /** What the Google Calendar guest removal answered ("removed from 2 event(s)", "skipped: ..."). */
+  calendarGuest?: string | null;
+  /** The class still has a learner. */
+  classHasLearners: boolean;
+  /** The class was set to Cancelled by this request. */
+  classCancelled: boolean;
+  /** Calendar events removed for a cancelled class, as text ("removed 2", "skipped: ..."). */
+  classCalendar?: string | null;
+}
+
+/** A learner can only be withdrawn by the form from a class that has not started. */
+export function withdrawalBlocker(input: { found: boolean; startDate: string | null; today: string; inClass: boolean; everInClass: boolean }): string | null {
+  if (!input.found) return 'The class was not found in the LMS';
+  if (!input.inClass && !input.everInClass) return 'The learner is not in this class';
+  if (input.inClass && (!input.startDate || input.startDate <= input.today)) {
+    return 'The class has already started: staff decide the withdrawal on Reschedule & Cancel';
+  }
+  return null;
+}
+
+/** One line for the storefront's Withdrawal Requests grid and the TMS Website requests page (What happened). */
+export function withdrawalSummary(o: WithdrawalOutcome): string {
+  const parts = [
+    o.alreadyRemoved
+      ? `Already off class ${o.runId} in the LMS.`
+      : `Removed from class ${o.runId} in the LMS (off the Admin Calendar).`,
+  ];
+  if (o.calendarGuest && !o.classCancelled) parts.push(`Google Calendar guest ${o.calendarGuest}.`);
+  if (o.classCancelled) {
+    parts.push(`Class ${o.runId} had no learner left and was cancelled${o.classCalendar ? `; calendar events ${o.classCalendar}` : ''}.`);
+  } else if (!o.classHasLearners) {
+    parts.push(`Class ${o.runId} has no learner left.`);
+  }
+  if (!o.alreadyRemoved) parts.push('TPGateway enrolment not cancelled: cancel it on Reschedule & Cancel once the withdrawal is agreed.');
+  return parts.join(' ');
+}

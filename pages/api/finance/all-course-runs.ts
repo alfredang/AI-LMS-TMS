@@ -257,8 +257,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           ij.grn_doc_number,
           CASE WHEN TRIM(COALESCE(ij.invoice_no, '')) ILIKE 'GRN-%' THEN TRIM(ij.invoice_no) END,
           CASE WHEN TRIM(COALESCE(ij.qbo_doc_number, '')) ILIKE 'GRN-%' THEN TRIM(ij.qbo_doc_number) END,
-          CASE WHEN ca_chk.doc_ok THEN ca_chk.grant_invoice_doc_number END
+          CASE WHEN ca_chk.doc_ok THEN ca_chk.grant_invoice_doc_number END,
+          da_chk.grant_invoice_doc_number
         ) AS grn_doc_number,
+        da_chk.sfc_invoice_doc_number AS sfc_invoice_doc_number,
         COALESCE(ij.drive_web_view_link, CASE WHEN ca_chk.doc_ok THEN ca_chk.invoice_drive_web_view_link END) AS invoice_drive_web_view_link,
         COALESCE(
           ij.grn_drive_web_view_link,
@@ -322,7 +324,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                da.grant_invoice_drive_web_view_link,
                da.grant_invoice_drive_file_id,
                da.sfc_invoice_id,
-               da.sfc_invoice_drive_web_view_link
+               da.sfc_invoice_drive_web_view_link,
+               -- Read through to_jsonb: the two columns are added at start-up and may not exist yet.
+               NULLIF(TRIM(to_jsonb(da)->>'grant_invoice_doc_number'), '') AS grant_invoice_doc_number,
+               NULLIF(TRIM(to_jsonb(da)->>'sfc_invoice_doc_number'), '') AS sfc_invoice_doc_number
         FROM public.da_application da
         WHERE LOWER(TRIM(COALESCE(da.enrolment_id,''))) = LOWER(TRIM(COALESCE(se.enrolment_id,'')))
           -- A cancelled Direct Application leaves the SSG enrolment Confirmed but no longer makes it

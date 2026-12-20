@@ -7,7 +7,7 @@ import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnro
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CLASS_CREATION_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
@@ -58,7 +58,7 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
@@ -320,7 +320,7 @@ const WORKFLOWS: Workflow[] = [
     flowChart: 'phases',
     phases: INVOICE_CREATION_PHASES,
     chartNote: 'Formerly the Invoice Creation Subflow. The invoices are made through the QuickBooks Online Accounting API v3 from the TMS server. The switches (Auto generate QuickBooks invoice, invoice ID sync, invoice emails, website order invoices) are in Company Settings and Training Provider → Templates → Order Enrolment Emails. Red boxes are escalations: staff are told.',
-    updated: '18 Dec 2026',
+    updated: '21 Dec 2026',
     steps: [
       { title: 'Called by Direct Application or Web Registration (Personal) after the TPGateway enrolment, or Generate Invoice', detail: '', type: 'action' },
       { title: 'Needs the enrolment ID, the SSG grant, the course fee and the QuickBooks product; else it waits and staff are alerted', detail: '', type: 'logic' },
@@ -330,6 +330,7 @@ const WORKFLOWS: Workflow[] = [
     endpoints: [
       { method: 'POST', url: '/api/admin/da-generate-invoice', description: 'Generate Invoice on View Direct Application or Finance → All Course Runs' },
       { method: 'POST', url: '/api/external/da-invoice-ids', description: 'Add the SkillsFuture Credit claim ID to issued invoices (x-api-key; dryRun default true)' },
+      { method: 'POST', url: '/api/external/da-invoice-numbers', description: 'Save the numbers of grant and SkillsFuture Credit invoices the TMS holds only by id, read from QuickBooks (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/external/da-invoice-emails', description: 'The invoice emails to the learner and Finance (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/external/order-invoices', description: 'Invoices of self-sponsored website orders (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/admin/run-auto-generate-da-invoices', description: 'The manual Direct Application invoice sweep: invoices every enrolled application that has none, even with Auto generate QuickBooks invoice off; a failed invoice is not retried by the scheduled run' },
@@ -346,7 +347,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'Website order invoices to Finance', email: 'Grant and SFC invoices to Finance (website order)', path: 'Training Provider → Templates → Order Enrolment Emails', description: 'The grant and SkillsFuture Credit invoices of a website order' },
     ],
     dbTables: [
-      { name: 'da_application', description: 'Each Direct Application with its three invoice IDs and Drive links' },
+      { name: 'da_application', description: 'Each Direct Application with its enrolment ID, grant ID, SkillsFuture claim ID, and the QuickBooks IDs and numbers of its three invoices, with their Drive links' },
       { name: 'invoice_jobs', description: 'Every finished invoice, read by the learner\'s Billing History' },
       { name: 'ssg_grants', description: 'The SSG grant of each enrolment' },
       { name: 'order_intake / enrolment_detail_request', description: 'A website order\'s invoice IDs and its learner\'s SkillsFuture Credit claim ID' },
@@ -450,19 +451,22 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Payroll Agentic Flow',
     icon: '💵',
     color: 'border-rose-500 bg-danger-bg',
-    description: 'A Confirmed class ends → a payout is made for each trainer when Payroll opens the Payout List (pax = learners who took e-attendance; tier % of the course fee) → Payroll reviews it and marks it paid → a supplier bill for the trainer is posted to QuickBooks → the trainer sees it in Trainer Payout History.',
+    description: 'A class completes → it is added to the payroll records: a non-WSQ (C-code) class when it completes on the SG storefront (ai-mms), a WSQ (TGS-) class when it completes on the TMS, each with its course, course run ID, dates, attendance, trainer and estimated payout (tier % of the course fee) → Payroll reviews it and marks it paid → a supplier bill for the trainer is posted to QuickBooks → the trainer sees it in Trainer Payout History.',
     flowChart: 'phases',
     phases: PAYROLL_PHASES,
-    chartNote: 'Payroll runs for a tenant with Payroll switched on (Company Settings); the tiers are its payroll tiers. No scheduled job and no email: payouts are made when the Payout List opens, and a failed bill shows on Billing Invoices.',
-    updated: '18 Dec 2026',
+    chartNote: 'Payroll runs for a tenant with Payroll switched on (Company Settings); the tiers are its payroll tiers. Two nightly jobs add the completed classes (non-WSQ from ai-mms at 11:30 PM, WSQ from the TMS at 11:35 PM), and the Payout List adds any WSQ class they missed. No email: a failed bill shows on Billing Invoices.',
+    updated: '21 Dec 2026',
     steps: [
-      { title: 'Payroll opens the Payout List: a Pending payout for each ended, Confirmed class and each trainer on it (course_run_trainer) with pax', detail: '', type: 'action' },
+      { title: 'Non-WSQ class completes on ai-mms: a Pending row with course, course run ID, dates, attendees, trainer and estimated payout', detail: '', type: 'action' },
+      { title: 'WSQ class completes on the TMS: a Pending row for each trainer on it (course_run_trainer) with course, course run ID, dates, SSG enrolment, SSG e-attendance, manual attendance and estimated payout', detail: '', type: 'action' },
       { title: 'Pax = Confirmed SSG enrolments who took e-attendance; payout = course fee × pax × tier %', detail: '', type: 'logic' },
       { title: 'Payroll reviews and marks paid (Completed)', detail: '', type: 'action' },
       { title: 'Supplier bill for the trainer posted to QuickBooks; trainer sees it in Payout History', detail: '', type: 'storage' },
     ],
     endpoints: [
-      { method: 'GET', url: '/api/payroll/payouts', description: 'The Payout List; makes the payout rows of ended classes' },
+      { method: 'GET', url: '/api/payroll/payouts', description: 'The Payout List; makes the payout rows of completed WSQ classes not in payroll yet' },
+      { method: 'POST', url: '/api/external/wsq-payroll-class-completed', description: 'Payroll rows for completed WSQ classes, the nightly job (dryRun default true, days)' },
+      { method: 'POST', url: '/api/external/ai-mms-payroll-pull', description: 'Payroll rows for completed non-WSQ classes from ai-mms, the nightly job (dryRun default true)' },
       { method: 'PUT', url: '/api/payroll/payouts/{id}', description: 'Edit a payout or change its status (Pending, Completed, Cancelled)' },
       { method: 'GET', url: '/api/payroll/manual-classes', description: 'Non-WSQ classes typed in by hand (POST adds one)' },
       { method: 'GET', url: '/api/payroll/bills', description: 'Billing Invoices: the trainer bills and their QuickBooks status' },
@@ -476,7 +480,7 @@ const WORKFLOWS: Workflow[] = [
     dbTables: [
       { name: 'trainer_payout', description: 'One row per class and trainer: pax, fee, %, estimated and actual payout, status, payment date' },
       { name: 'trainer_bill', description: 'The QuickBooks bill of each paid payout: pending, posted, failed or voided' },
-      { name: 'payroll_manual_class', description: 'Non-WSQ classes typed in by hand' },
+      { name: 'payroll_manual_class', description: 'Non-WSQ classes: one row per completed ai-mms class (ai_mms_class_code = its course run ID), and older ones typed in by hand' },
       { name: 'payroll_pax_recalc_log', description: 'Every pax change made by Recalculate Pax' },
       { name: 'training_provider', description: 'payroll_enabled and payroll_tiers' },
     ],
@@ -654,7 +658,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'The self-sponsored part of Website Course Registration: all learner details sent by the website? Yes: the Personal Form is skipped and the learner is enrolled directly; No: SWDA Personal form (IBF course: IBF Personal Form) emailed (QR code or link) → learner submits it → auto-enrol on TPGateway → enrolment result to Finance, then the learner joins the class → form data to Finance and Operations → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → learner invoice emailed to the learner, grant and SkillsFuture Credit invoices to the Finance team, with an escalation at every decision point.',
     flowChart: 'storefront-order-personal',
-    updated: '18 Dec 2026',
+    updated: '21 Dec 2026',
     // Summary only: the detail page draws OrderEnrolmentFlowChart variant="self", which is the source of truth.
     steps: [
       { title: 'All learner details sent by the website? Yes: skip the form, enrol directly', detail: '', type: 'action' },
@@ -806,6 +810,67 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'class-reschedule',
+    category: 'admin',
+    title: 'Reschedule Subflow',
+    icon: '🔀',
+    color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
+    description: 'A learner of a funded class asks on the website\'s Class Reschedule Request form to move to another date: request recorded → enrolment moved on TPGateway → learner moved to the new class on the Admin Calendar and Google Calendar → a new class with no trainer starts Trainer Assignment → an old class with nobody left is Cancelled and its calendar events removed → the website emails the confirmation to the learner, Cc Finance and Operations. A non-WSQ class is moved by the website itself.',
+    flowChart: 'phases',
+    phases: CLASS_RESCHEDULE_PHASES,
+    chartNote: 'It has no job of its own: the website calls it when the form is submitted. The emails are the website\'s (ai-mms). Red boxes are escalations: staff are told.',
+    updated: '21 Dec 2026',
+    steps: [
+      { title: 'Class Reschedule Request form on the website; the request is recorded', detail: '', type: 'storage' },
+      { title: 'Can the learner be moved? If not, staff are told', detail: '', type: 'logic' },
+      { title: 'TPGateway enrolment, class and calendar guests moved', detail: '', type: 'action' },
+      { title: 'New class with no trainer: Trainer Assignment; old class with nobody left: Cancelled', detail: '', type: 'logic' },
+      { title: 'Confirmation emailed to the learner by the website', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'GET', url: '/api/external/reschedule-request?learnerEmail=', description: 'The learner\'s funded classes that have not started and the dates each can move to (x-api-key)' },
+      { method: 'POST', url: '/api/external/reschedule-request', description: 'Moves the learner; { dryRun } default true checks and changes nothing (x-api-key)' },
+      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Website requests)' },
+      { method: 'POST', url: 'Enrolment update', service: 'SSG TPGateway', description: 'Moves the enrolment to the new course run' },
+      { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'Guests of the two classes; the events of a cancelled class (no Google email)' },
+    ],
+    dbTables: [
+      { name: 'storefront_class_change', description: 'One row per website request: Received, Completed or Failed, with what happened' },
+      { name: 'enrollment', description: 'The learner\'s place, moved to the new class' },
+      { name: 'course_run / class_auto_cancel', description: 'An old class with nobody left, Cancelled, and the status it returns to' },
+      { name: 'trainer_invitation', description: 'The invitation sent for a new class with no trainer' },
+    ],
+  },
+  {
+    id: 'class-withdrawal',
+    category: 'admin',
+    title: 'Withdrawal Subflow',
+    icon: '↩️',
+    color: 'border-rose-500 bg-rose-50 dark:bg-rose-900/10',
+    description: 'A learner of a funded class withdraws on the website\'s Withdrawal Form: request recorded → learner taken off a class that has not started, off the Admin Calendar and Google Calendar → a class with nobody left is Cancelled and its calendar events removed → the website alerts Finance and Operations with the refund amount and the class details → staff cancel the TPGateway enrolment once the withdrawal is agreed. A non-WSQ class is handled by the website itself.',
+    flowChart: 'phases',
+    phases: CLASS_WITHDRAWAL_PHASES,
+    chartNote: 'It has no job of its own: the website calls it when the form is submitted. The emails are the website\'s (ai-mms). The form never cancels a TPGateway enrolment and never pays a refund. Red boxes are escalations: staff are told.',
+    updated: '21 Dec 2026',
+    steps: [
+      { title: 'Withdrawal Form on the website; the request is recorded', detail: '', type: 'storage' },
+      { title: 'Class picked, not started, learner not marked present? If not, staff decide', detail: '', type: 'logic' },
+      { title: 'Learner taken off the class and its calendar events; a class with nobody left is Cancelled', detail: '', type: 'action' },
+      { title: 'Withdrawal alert with the refund amount to Finance and Operations, by the website', detail: '', type: 'email' },
+      { title: 'Staff cancel the TPGateway enrolment on Reschedule & Cancel', detail: '', type: 'action' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/withdrawal-request', description: 'Records the request and takes the learner off the class; { dryRun } default true changes nothing (x-api-key)' },
+      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Website requests)' },
+      { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'The learner removed as a guest; the events of a cancelled class (no Google email)' },
+    ],
+    dbTables: [
+      { name: 'storefront_class_change', description: 'One row per website request: Received, Completed or Failed, with what happened; the NRIC masked' },
+      { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
+      { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
+    ],
+  },
+  {
     id: 'direct-application',
     category: 'admin',
     title: 'Direct Application Agentic Flow',
@@ -813,7 +878,7 @@ const WORKFLOWS: Workflow[] = [
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
     description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → enrolment ID, grant ID and SkillsFuture claim ID checked → learner invoice emailed to the learner (Cc Finance team), grant and SkillsFuture Credit invoices emailed to the Finance team, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
     flowChart: 'direct-application',
-    updated: '18 Dec 2026',
+    updated: '21 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
@@ -840,6 +905,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'GET', url: '/api/public/da-form-qr', description: 'The QR code picture in the SWDA Personal form email; a live token only' },
       { method: 'POST', url: '/api/external/da-identity-forms', description: 'Email the SWDA form to learners whose application has no NRIC / ID (x-api-key; dryRun default true, applicationId)' },
       { method: 'POST', url: '/api/external/da-invoice-ids', description: 'Adds the SkillsFuture Credit claim ID to an issued invoice (x-api-key; dryRun default true)' },
+      { method: 'POST', url: '/api/external/da-invoice-numbers', description: 'Save the numbers of grant and SkillsFuture Credit invoices the TMS holds only by id, read from QuickBooks (x-api-key; dryRun default true)' },
       { method: 'POST', url: '/api/external/da-invoice-emails', description: 'Invoice emails to the learner and the Finance team (x-api-key; dryRun default true, applicationId, previewTo)' },
       { method: 'POST', url: '/api/external/da-escalation', description: 'Preview the escalation email (x-api-key; dryRun default true, previewTo)' },
       { method: 'POST', url: '/api/external/da-flow-status', description: 'Hourly flow status check (x-api-key; dryRun default true, previewTo): emails the admin when the flow is Stopped' },
@@ -852,7 +918,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The SWDA form, escalation, flow stopped, invoice and cancellation emails' },
     ],
     dbTables: [
-      { name: 'da_application', description: 'One row per TPGateway application: status, payment status (Paid / Pending), SkillsFuture claim ID, Enrolment ID, grant, calendar and invoice state' },
+      { name: 'da_application', description: 'One row per TPGateway application: status, payment status (Paid / Pending), SkillsFuture claim ID, Enrolment ID, grant ID, calendar state, and the QuickBooks IDs and numbers of its three invoices (learner, grant, SkillsFuture Credit)' },
       { name: 'da_automation_run', description: 'Report of every Fetch & Enrol run: fetched, imported, enrolled, cancelled, errors; read for the flow status (Active, Inactive, Stopped)' },
       { name: 'da_application_sync_state', description: 'Where the last pull from TPGateway stopped, so the next pull carries on from there' },
       { name: 'da_application_source_sync', description: 'Each application as TPGateway last returned it, to spot changes and cancellations' },

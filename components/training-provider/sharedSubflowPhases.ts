@@ -8,7 +8,8 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  * change a chart with the code it draws.
  *
  * The library, by category (lib/sop/sopSidebarItems.ts):
- *   Enrollment & Grant: TPG Enrollment Subflow (here), Enhanced SFEC Subflow (OrderEnrolmentFlowChart)
+ *   Enrollment & Grant: TPG Enrollment Subflow (here), Enhanced SFEC Subflow (OrderEnrolmentFlowChart),
+ *                       Reschedule Subflow and Withdrawal Subflow (here)
  *   Class Delivery:     Class Creation Subflow (here), Trainer Assignment Subflow, Trainer Ranking
  *                       Subflow, Class Evaluation Subflow, Certificate Subflow
  *   Finance:            Proforma Invoice Subflow, Invoice Generation Subflow, Company Invoice Subflow
@@ -113,6 +114,121 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
     { id: 'k-end', kind: 'end', who: 'Trainer', title: 'On to the Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
       'A class with no confirmed trainer invites the course\'s next approved trainer',
       'On accept: the trainer is on the class and TPGateway, a guest on the Google event and co-host of the Meet, with no Google email',
+    ] },
+  ] },
+];
+
+/**
+ * Reschedule Subflow (user request, 2026-12-21): a learner of a funded class asks on the website to
+ * move to another date. The website (ai-mms MMD_Reschedule) records the request, asks the TMS and
+ * emails the learner and staff; the TMS moves the learner and keeps the record. Code:
+ * pages/api/external/reschedule-request.ts, lib/rescheduleHelpers.ts (checkLmsReadiness,
+ * executeRescheduleFlow), lib/reschedule/rescheduleRequest.ts (afterLearnerMoved),
+ * lib/reschedule/storefrontClassChange.ts (the record). A non-WSQ (C-code) class is moved by the
+ * website itself and never reaches the TMS.
+ */
+export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
+  { id: 'request', title: 'Request on the website', hint: 'A WSQ, CASL or IBF class that has not started', nodes: [
+    { id: 'r-start', kind: 'start', who: 'Learner', title: 'Class Reschedule Request form', lines: [
+      'The learner signs in with a code emailed to them, picks one of their classes that has not started and a new date',
+      'The form lists only the classes and dates the TMS gives it',
+    ] },
+    { id: 'r-post', kind: 'step', who: 'Website', title: 'The website sends the request to the TMS at once', lines: [
+      'The request is saved on the website first, then sent; no scheduled job on the TMS',
+      'No answer from the TMS: the website sends it again every hour, up to 24 times',
+    ] },
+    { id: 'r-record', kind: 'store', who: 'TMS', title: 'Request recorded as Received', lines: [
+      'One record per request: learner, course, the class left and the class joined',
+      'Listed on Admin → Reschedule & Cancel → Website requests',
+    ] },
+  ] },
+  { id: 'move', title: 'Move the learner', hint: 'TPGateway, class and calendar', nodes: [
+    { id: 'r-ready', kind: 'decision', who: 'TMS', title: 'Can the learner be moved?', lines: [
+      'The learner is in the class, both classes are in the TMS and the new class can take them',
+    ], no: { escalate: true, title: 'Not moved: recorded as Failed with the reason', lines: [
+      'Nothing is changed on TPGateway, the class or the calendar',
+      'The website emails the request and the reason To the Finance team, Cc the Operations team; staff move the learner on Reschedule & Cancel',
+    ] } },
+    { id: 'r-tpg', kind: 'step', who: 'SSG TPGateway', title: 'Enrolment moved to the new course run', lines: [
+      'A failed TPGateway step stops the move: recorded as Failed and staff are told as above',
+    ] },
+    { id: 'r-class', kind: 'step', who: 'TMS', title: 'Learner moved to the new class', lines: [
+      'Off the old class and on the new one, so the Admin Calendar shows the change',
+      'Guest of the new class\'s Google Calendar events and no longer of the old ones; Google sends no email',
+    ] },
+  ] },
+  { id: 'after', title: 'The two classes', hint: 'A trainer for the new class, the old class tidied', nodes: [
+    { id: 'r-trainer', kind: 'step', who: 'Trainer', title: 'New class with no confirmed trainer: Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
+      'The course\'s next approved trainer is invited; a class that has its trainer is left as it is',
+    ] },
+    { id: 'r-old', kind: 'decision', who: 'TMS', title: 'Old class still has a learner?', lines: [], no: { title: 'Old class Cancelled', lines: [
+      'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar',
+      'It returns to its status if a learner joins it later',
+    ] } },
+    { id: 'r-done', kind: 'store', who: 'TMS', title: 'Request recorded as Completed', lines: [
+      'With one line saying what was done (What happened)',
+      'A repeated request for a learner already moved answers the same and changes nothing',
+    ] },
+    { id: 'r-end', kind: 'end', who: 'Website', title: 'Class Reschedule Confirmation emailed to the learner', lines: [
+      'Sent by the website, Cc the Finance team and the Operations team',
+    ] },
+  ] },
+];
+
+/**
+ * Withdrawal Subflow (user request, 2026-12-21): a learner of a funded class withdraws on the
+ * website's Withdrawal Form. The website (ai-mms MMD_Refund) records the request, asks the TMS and
+ * emails the learner and staff; the TMS takes the learner off the class and keeps the record. Code:
+ * pages/api/external/withdrawal-request.ts, lib/reschedule/withdrawalRequest.ts (withdrawLearner),
+ * withdrawalRequestRule.ts, lib/reschedule/storefrontClassChange.ts (the record). The TPGateway
+ * enrolment is not cancelled by the form. A non-WSQ (C-code) class is handled by the website itself.
+ */
+export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
+  { id: 'request', title: 'Request on the website', hint: 'A WSQ, CASL or IBF class', nodes: [
+    { id: 'w-start', kind: 'start', who: 'Learner', title: 'Withdrawal Form', lines: [
+      'The learner signs in with a code emailed to them and picks the class to leave',
+      'They give the net amount paid, any SkillsFuture Credit claimed, the amount to refund and the reason',
+    ] },
+    { id: 'w-post', kind: 'step', who: 'Website', title: 'The website sends the request to the TMS at once', lines: [
+      'The request is saved on the website first, then sent; no scheduled job on the TMS',
+      'No answer from the TMS: the website sends it again every hour, up to 24 times',
+    ] },
+    { id: 'w-record', kind: 'store', who: 'TMS', title: 'Request recorded as Received', lines: [
+      'One record per request: learner, course, class, order number, amounts and reason; the NRIC is kept masked',
+      'Listed on Admin → Reschedule & Cancel → Website requests',
+    ] },
+  ] },
+  { id: 'remove', title: 'Take the learner off the class', hint: 'Only a class that has not started', nodes: [
+    { id: 'w-ready', kind: 'decision', who: 'TMS', title: 'Class picked, not started, learner not marked present?', lines: [
+      'A learner who typed the class by hand (not in the list) has no class picked',
+    ], no: { escalate: true, title: 'Not removed: staff decide', lines: [
+      'No class picked: the record stays Received. Class started, learner not in it or marked present: recorded as Failed with the reason',
+      'Nothing is changed; the website\'s alert to Finance and Operations says so, and staff handle it on Reschedule & Cancel',
+    ] } },
+    { id: 'w-class', kind: 'step', who: 'TMS', title: 'Learner taken off the class', lines: [
+      'The enrolment becomes Admin Removed: off the class list and the Admin Calendar',
+      'Removed as a guest of the class\'s Google Calendar events; Google sends no email',
+    ] },
+    { id: 'w-empty', kind: 'decision', who: 'TMS', title: 'Class still has a learner?', lines: [], no: { title: 'Class Cancelled', lines: [
+      'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar',
+      'It returns to its status if a learner joins it later',
+    ] } },
+    { id: 'w-done', kind: 'store', who: 'TMS', title: 'Request recorded as Completed', lines: [
+      'With one line saying what was done (What happened)',
+      'A repeated request for a learner already off the class answers the same and changes nothing',
+    ] },
+  ] },
+  { id: 'refund', title: 'Refund and TPGateway', hint: 'Decided by staff, never by the form', nodes: [
+    { id: 'w-alert', kind: 'step', who: 'Finance', title: 'Withdrawal alert to Finance and Operations', lines: [
+      'Sent by the website for every withdrawal, To the Finance team, Cc the Operations team',
+      'Refund needed or not, the amount to refund, the net amount paid, SkillsFuture Credit claimed, the order and its payment option, the class and its dates, and what was done',
+    ] },
+    { id: 'w-tpg', kind: 'step', who: 'Admin', title: 'Staff cancel the TPGateway enrolment', lines: [
+      'On Admin → Reschedule & Cancel, once the withdrawal is agreed; the form never cancels it',
+      'Finance pays any refund outside the TMS; no invoice or order is changed by the form',
+    ] },
+    { id: 'w-end', kind: 'end', who: 'Website', title: 'Class Withdrawal Confirmation emailed to the learner', lines: [
+      'Sent by the website once the learner is off the class',
     ] },
   ] },
 ];
