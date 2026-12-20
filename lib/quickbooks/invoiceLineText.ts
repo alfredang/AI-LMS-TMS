@@ -89,7 +89,7 @@ export interface LineField {
 }
 
 /** `sfcClaim` has no product label on purpose: it is always appended, beside whatever the product's own claim line cites. */
-export type FieldKey = 'name' | 'nric' | 'date' | 'run' | 'grantRef' | 'claim' | 'sfcClaim';
+export type FieldKey = 'name' | 'nric' | 'date' | 'run' | 'enrolment' | 'grantRef' | 'claim' | 'sfcClaim';
 
 export interface BuiltLineText {
   text: string;
@@ -120,6 +120,10 @@ const LABEL_ALIASES: Record<string, FieldKey> = {
   'courserun': 'run',
   'run': 'run',
   'courserunid': 'run',
+  'enrolmentid': 'enrolment',
+  'enrollmentid': 'enrolment',
+  'enrolmentref': 'enrolment',
+  'enrolmentreference': 'enrolment',
   'grantref': 'grantRef',
   'grantrefno': 'grantRef',
   'grantreference': 'grantRef',

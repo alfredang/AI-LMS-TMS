@@ -274,6 +274,15 @@ export async function runScheduledDirectApplicationAutomation() {
   } catch (error) {
     console.error('[da-invoice-email] failed:', error instanceof Error ? error.message : error);
   }
+  // Website orders whose invoice still waits for SSG's grant or a claim ID: billed with the same invoice
+  // code, so the learner gets the net-fee invoice without a second order (user rule, 2026-12-20;
+  // billing only, the order flow itself is never scheduled; off = nothing).
+  try {
+    const { billWaitingOrders } = await import('./orderIntake/orderInvoice');
+    await billWaitingOrders();
+  } catch (error) {
+    console.error('[order-invoice] failed:', error instanceof Error ? error.message : error);
+  }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');

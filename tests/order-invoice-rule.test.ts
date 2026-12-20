@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  ORDER_INVOICE_REASON_PREFIX, gstRateOf, invoiceErrorKind, isSkillsFutureCreditLine, orderBillingGate, orderInvoiceAmounts,
+  ORDER_INVOICE_REASON_PREFIX, gstRateOf, invoiceErrorKind, isSkillsFutureCreditLine, orderBillingGate, orderInvoiceAmounts, ORDER_INVOICE_FOLLOW_UP_MINUTES, orderInvoiceFollowUpDelayMs,
   orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice, requestBillingGate, sfcDeductionMatchesClaim,
   sfcDeductionOnInvoice, waitedTooLong,
 } from '../lib/orderIntake/orderInvoiceRule';
@@ -114,4 +114,48 @@ test('the invoice columns are in the migration and its twin; no scheduled job an
   const service = readFileSync('lib/orderIntake/orderInvoice.ts', 'utf8');
   assert.doesNotMatch(service, /@[a-z0-9-]+\.(com|sg)/i);
   assert.doesNotMatch(readFileSync('lib/scheduler/scheduler.ts', 'utf8'), /order_invoice/);
+});
+
+test('the learner always ends with the net-fee invoice: no trainer needed, a waiting invoice is tried again (user rules, 2026-12-20)', () => {
+  // Order 100043051: enrolled on TPGateway with the class still Pending and no trainer. The invoice is the
+  // learner's, so nothing in the billing code may look at the class's trainer or status.
+  for (const f of ['lib/orderIntake/orderInvoice.ts', 'lib/orderIntake/orderInvoiceRule.ts']) {
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /course_run_has_trainer|runHasTrainerSql|class_status|trainer_invitation|classHasNoTrainerSql/, f);
+  }
+  // A wait is carried on by the TMS: in-process a few minutes after the enrolment, then with every Direct Application run.
+  assert.deepEqual([...ORDER_INVOICE_FOLLOW_UP_MINUTES], [5, 15, 45]);
+  assert.equal(orderInvoiceFollowUpDelayMs(0), 5 * 60_000);
+  assert.equal(orderInvoiceFollowUpDelayMs(2), 45 * 60_000);
+  for (const bad of [3, -1, 0.5, NaN]) assert.equal(orderInvoiceFollowUpDelayMs(bad), null);
+  const flow = readFileSync('lib/orderIntake/orderIntake.ts', 'utf8');
+  assert.match(flow, /if \(billing\.waiting\) billOrderAgainSoon\(row\.id\)/);
+  const da = readFileSync('lib/directApplicationAutomation.ts', 'utf8');
+  assert.match(da, /billWaitingOrders\(\)/);
+  // Billing only: the order flow itself is still never scheduled.
+  assert.doesNotMatch(da, /runOrderIntake|processOrderIntake/);
+});
+
+test('the invoice names the enrolment ID, the grant ID and the SkillsFuture claim ID (user rule, 2026-12-20)', async () => {
+  const { buildDirectApplicationCourseLine } = await import('../lib/quickbooks/createDirectApplicationInvoice');
+  const app = {
+    id: 'r1', trainee_name: 'Tan Ah Kow', trainee_email: 'a@example.com', trainee_id: 'S1234567D', course_title: 'Agentic AI',
+    course_reference_number: 'TGS-2023036088', course_start_date: '2026-12-24', course_end_date: '2026-12-25', course_run_id: '1362654',
+    full_course_fee: 900, gst: 81, skillsfuture_subsidy: null, skillsfuture_credit: 0, grant_id: null, application_id: null, qb_customer_ref: null,
+    bl_grant_id: null, bl_amount: null, other_grant_id: null, other_scheme_code: null, other_amount: null,
+  } as any;
+  const product = { name: 'WSQ - Agentic AI', description: 'WSQ - Agentic AI (TGS-2023036088)\nName:\nNRIC:\nCourse Date:\nCourse Run:' };
+  // The product's template has no Enrolment ID label: the line still carries it, after the product's own labels.
+  const line = buildDirectApplicationCourseLine({ ...app, enrolment_id: 'enr-2612-073136' }, product, 'WSQ');
+  assert.match(line, /Course Run: 1362654\nEnrolment ID: ENR-2612-073136$/);
+  // A product that lists the label places it itself, in its own wording.
+  const own = buildDirectApplicationCourseLine({ ...app, enrolment_id: 'ENR-2612-073136' },
+    { ...product, description: 'WSQ - Agentic AI (TGS-2023036088)\nName:\nEnrollment ID :\nCourse Run:' }, 'WSQ');
+  assert.match(own, /Name: Tan Ah Kow\nEnrollment ID : ENR-2612-073136\nCourse Run: 1362654/);
+  // Never a placeholder, and nothing on a proforma (made before the enrolment).
+  assert.doesNotMatch(buildDirectApplicationCourseLine({ ...app, enrolment_id: 'MANUAL-123' }, product, 'WSQ'), /Enrolment ID|MANUAL/);
+  assert.doesNotMatch(buildDirectApplicationCourseLine(app, product, 'WSQ'), /Enrolment ID/);
+  // The grant ID is on the funding line and the claim ID on the SkillsFuture Credit line.
+  const invoice = readFileSync('lib/quickbooks/createDirectApplicationInvoice.ts', 'utf8');
+  assert.match(invoice, /key: 'grantRef', label: 'Grant Ref #', value: `1\. \$\{g\.grantId\}`/);
+  assert.match(invoice, /key: 'sfcClaim' as const, label: 'SkillsFuture Claim ID', value: sfcClaimId/);
 });

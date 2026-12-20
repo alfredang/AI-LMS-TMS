@@ -205,6 +205,20 @@ export function daysSince(since: string | Date | null | undefined, now = new Dat
   return Number.isFinite(t) ? Math.max(0, Math.floor((now.getTime() - t) / 86_400_000)) : 0;
 }
 
+/**
+ * An invoice that waits (SSG has not issued the grant yet, Consolidated Finance holds the job) is tried
+ * again by the TMS itself, so the learner gets the net-fee invoice without a second order or a staff
+ * Retry (user rule, 2026-12-20): these minutes after the enrolment, in the app's own process, and
+ * after that with every scheduled Direct Application run (9 AM, noon, 3 PM, 6 PM), which also covers a
+ * restart in between. Billing only: the order flow itself is never scheduled.
+ */
+export const ORDER_INVOICE_FOLLOW_UP_MINUTES = [5, 15, 45] as const;
+
+/** The delay before follow-up number `attempt` (0-based), or null when the in-process tries are used up. */
+export const orderInvoiceFollowUpDelayMs = (attempt: number): number | null =>
+  Number.isInteger(attempt) && attempt >= 0 && attempt < ORDER_INVOICE_FOLLOW_UP_MINUTES.length
+    ? ORDER_INVOICE_FOLLOW_UP_MINUTES[attempt] * 60_000 : null;
+
 /** True once a wait has gone on long enough to tell staff. */
 export const waitedTooLong = (since: string | Date | null | undefined, now = new Date()): boolean =>
   daysSince(since, now) >= ORDER_INVOICE_WAIT_DAYS;

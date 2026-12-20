@@ -26,8 +26,9 @@ import { historicalCalendarBackfill, isHistoricalCalendarScope } from '../../../
  *   then the learner joins the class (Admin Calendar → Google Calendar) and is invoiced;
  *   company: the learners are released to enrolment at once when the documents cover every
  *   learner and auto-enrol is on, else they wait until staff verify the documents (Enrol all).
- *   No scheduled job: an order that waits (course run, SSG grant, SkillsFuture Credit claim ID)
- *   moves on with the next call here, Retry on the order, or POST /api/external/order-invoices.
+ *   No scheduled job: an order that waits for its course run moves on with the next call here or
+ *   Retry on the order. A waiting invoice (SSG grant, SkillsFuture Credit claim ID) is tried again by
+ *   the TMS itself (billOrderAgainSoon, then every Direct Application run), or POST /api/external/order-invoices.
  *   A C-code (non-WSQ) order is left to the storefront.
  *
  * POST /api/external/mms-order

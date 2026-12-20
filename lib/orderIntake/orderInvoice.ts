@@ -40,7 +40,7 @@ import {
 } from '../directApplicationInvoiceEmailRule';
 import {
   ORDER_BILLING_GATE_TEXT, ORDER_INVOICE_BATCH_ID, REQUEST_BILLING_GATE_TEXT, invoiceErrorKind, isInvoiceId,
-  orderBillingGate, orderInvoiceAmounts, orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice,
+  orderBillingGate, orderInvoiceAmounts, orderInvoiceFollowUpDelayMs, orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice,
   requestBillingGate, sfcDeductionMatchesClaim, sfcDeductionOnInvoice, waitedTooLong, type OrderBillingGate,
 } from './orderInvoiceRule';
 
@@ -59,6 +59,8 @@ export interface OrderBillingResult {
   steps: string[];
   /** Set when the order must stop at Needs attention; starts with "QuickBooks invoice". */
   reviewReason: string | null;
+  /** A learner's invoices or invoice emails are not finished and nothing stopped them: tried again later. */
+  waiting?: boolean;
 }
 
 interface RequestRow {
@@ -454,7 +456,10 @@ export async function billOrderAfterEnrolment(
         orderInvoiceReviewReason('failed', { learner: r.trainee_name, enrolmentId: r.enrolment_ref, error: errorText(e) }));
       reviewReason ||= stop;
     }
-    return { gate, steps, reviewReason };
+    // Still owed with nothing wrong (SSG's grant or the claim ID is not in yet): the follow-up carries it on.
+    const waiting = !options.dryRun && !reviewReason
+      && (await loadRequests(order.id)).some((r) => requestBillingGate({ ...r, daApplicationExists: r.da_exists }) === 'bill' && !r.invoiced_at);
+    return { gate, steps, reviewReason, waiting };
   } catch (e) {
     const reason = orderInvoiceReviewReason('failed', { error: errorText(e) });
     steps.push(reason);
@@ -467,7 +472,7 @@ export interface OrderInvoiceRunReport {
   dryRun: boolean;
   from: string | null;
   checked: number;
-  orders: Array<{ id: string; orderNumber: string | null; state: string; steps: string[]; reviewReason: string | null }>;
+  orders: Array<{ id: string; orderNumber: string | null; state: string; steps: string[]; reviewReason: string | null; waiting?: boolean }>;
 }
 
 /**
@@ -503,9 +508,50 @@ export async function billStorefrontOrders(options: { dryRun?: boolean; intakeId
         [row.id, result.reviewReason]);
       state = 'review';
     }
-    report.orders.push({ id: row.id, orderNumber: row.order_number, state, steps: result.steps, reviewReason: result.reviewReason });
+    report.orders.push({ id: row.id, orderNumber: row.order_number, state, steps: result.steps, reviewReason: result.reviewReason, waiting: result.waiting });
   }
   return report;
+}
+
+/**
+ * The waiting invoices of website orders, carried on for real: every order (or one), then the Needs
+ * Attention Alert for an order billing had to stop. Called by the follow-up below and after every
+ * scheduled Direct Application run. Never throws; does nothing while the Order invoices switch is off.
+ */
+export async function billWaitingOrders(options: { intakeId?: string } = {}): Promise<OrderInvoiceRunReport | null> {
+  try {
+    const report = await billStorefrontOrders({ dryRun: false, intakeId: options.intakeId });
+    if (report.orders.some((o) => o.reviewReason)) {
+      const { alertOrdersInReview } = await import('./orderReviewAlert');
+      await alertOrdersInReview({ dryRun: false }).catch((e) => console.error('[order-invoice] review alert failed:', errorText(e)));
+    }
+    const made = report.orders.filter((o) => o.steps.length);
+    if (made.length) console.log(`[order-invoice] follow-up: ${made.map((o) => `${o.orderNumber || o.id}: ${o.steps.join('; ')}`).join(' | ')}`);
+    return report;
+  } catch (e) {
+    console.error('[order-invoice] follow-up failed:', errorText(e));
+    return null;
+  }
+}
+
+const followUps: Set<string> = ((globalThis as any).__orderInvoiceFollowUps ||= new Set<string>());
+
+/**
+ * An order whose invoice waits is billed again by itself, ORDER_INVOICE_FOLLOW_UP_MINUTES after the
+ * enrolment (user rule, 2026-12-20: the learner always ends with the net-fee invoice). One timer per
+ * order; a restart loses it, and the scheduled Direct Application run picks the order up instead.
+ */
+export function billOrderAgainSoon(orderId: string, attempt = 0): void {
+  const delay = orderInvoiceFollowUpDelayMs(attempt);
+  if (delay === null || (attempt === 0 && followUps.has(orderId))) return;
+  followUps.add(orderId);
+  const timer = setTimeout(async () => {
+    const report = await billWaitingOrders({ intakeId: orderId });
+    const still = report?.orders.find((o) => o.id === orderId)?.waiting === true;
+    if (still && orderInvoiceFollowUpDelayMs(attempt + 1) !== null) billOrderAgainSoon(orderId, attempt + 1);
+    else followUps.delete(orderId);
+  }, delay);
+  timer.unref?.();
 }
 
 /**

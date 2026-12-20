@@ -8,8 +8,9 @@ import { alertOrdersInReview } from '../../../lib/orderIntake/orderReviewAlert';
  * TPGateway enrolment (learner tax invoice, SWDA grant invoice, SkillsFuture Credit invoice) and the
  * two invoice emails, made with the Direct Application invoice code. Rule: lib/orderIntake/orderInvoiceRule.ts.
  *
- * The order flow bills an order itself after its enrolment; this route previews it, or moves on the
- * orders waiting for a grant or a SkillsFuture Credit claim ID (there is no scheduled job).
+ * The order flow bills an order itself after its enrolment, and tries a waiting invoice again by itself
+ * (billOrderAgainSoon, then every scheduled Direct Application run); this route previews it, or moves
+ * on the orders waiting for a grant or a SkillsFuture Credit claim ID at once.
  *
  * POST /api/external/order-invoices
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>

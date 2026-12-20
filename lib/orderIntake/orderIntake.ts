@@ -30,7 +30,7 @@ import { withDaLock } from '../daAutomationLock';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 import { orderTracker, type OrderTracker } from './orderTrackerRule';
-import { billOrderAfterEnrolment, ordersToBillSql } from './orderInvoice';
+import { billOrderAfterEnrolment, billOrderAgainSoon, ordersToBillSql } from './orderInvoice';
 import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
 import { formDataFileName, formDataWorkbook, formSummaryHtml, XLSX_MIME, type FormSubmissionSummary } from './formDataWorkbookRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
@@ -482,6 +482,10 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     if (dryRun) { report.steps.push(`Would enrol ${request.trainee_name} on TPGateway`); continue; }
     const outcome = await enrolDetailRequestOnTpg(request, null, { deferClassSettle: true });
     request.status = outcome.success ? 'enrolled' : 'failed';
+    // The enrolment ID TPGateway just gave: without it this pass counts nobody as enrolled, and the result
+    // email, the class and the trainer invitation wait for the next order (order 100043051, 2026-12-20).
+    request.enrolment_ref = outcome.request?.enrolmentRef ?? request.enrolment_ref;
+    request.last_error = outcome.success ? null : (outcome.request?.lastError ?? outcome.message);
     report.steps.push(`${request.trainee_name}: ${outcome.message}`);
   }
   // Enrolled = TPGateway's enrolment ID is on record (personalLearnerOutcome).
@@ -518,6 +522,9 @@ async function billEnrolledLearners(row: IntakeRow, settings: OrderIntakeSetting
   if (dryRun) { report.steps.push('QuickBooks invoices: made for the enrolled learners when the flow runs for real'); return null; }
   const billing = await billOrderAfterEnrolment(row, { dryRun: false, settings });
   report.steps.push(...billing.steps);
+  // An invoice that waits (SSG's grant is usually a few minutes behind the enrolment) is tried again by
+  // the TMS itself: the learner ends with the net-fee invoice, trainer on the class or not (user rule, 2026-12-20).
+  if (billing.waiting) billOrderAgainSoon(row.id);
   return billing.reviewReason;
 }
 

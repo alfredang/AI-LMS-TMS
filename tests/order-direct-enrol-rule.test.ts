@@ -9,6 +9,7 @@ import {
   orderLearnerPrefill, orderLearnerSfcAmount, orderSfcProformaDue, orderSfcStepsHtml, sfcAmountToClaim,
 } from '../lib/orderIntake/orderIntakeRule';
 import { EMAIL_TEAM_CC } from '../lib/staffTeams/staffTeamRule';
+import { personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
 
 const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const order = { sponsorship: 'self' as const, quantity: 1, buyerName: 'Tan Ah Kow', buyerEmail: 'ahkow@example.com', buyerPhone: '91234567' };
@@ -102,6 +103,17 @@ test('the flow emails the proforma before it enrols, never waits for it, and the
   const phases = read('components/training-provider/financeFlowPhases.ts');
   assert.match(phases, /id: 'p-start-order'/);
   assert.match(phases, /id: 'p-end-order'/);
+});
+
+test('the pass that enrols a learner also reports the result and settles the class', () => {
+  // 2026-12-20: order 100043051 was enrolled on TPGateway, but the pass kept the request it had read before
+  // the enrolment, saw no enrolment ID, and left the result email, the class and the trainer invitation
+  // to the next order (100043050 had waited 65 minutes the same way).
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  const loop = flow.slice(flow.indexOf('A form the submit-time enrolment never reached'), flow.indexOf('// Enrolled = TPGateway\'s enrolment ID is on record'));
+  assert.match(loop, /request\.enrolment_ref = outcome\.request\?\.enrolmentRef \?\? request\.enrolment_ref/);
+  assert.equal(personalLearnerOutcome({ status: 'enrolled', enrolment_ref: null }), 'waiting');
+  assert.equal(personalLearnerOutcome({ status: 'enrolled', enrolment_ref: 'ENR-2612-073136' }), 'enrolled');
 });
 
 test('an IBF class also needs its IBF-STS answers', () => {

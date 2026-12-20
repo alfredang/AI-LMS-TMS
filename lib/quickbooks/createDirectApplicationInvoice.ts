@@ -136,12 +136,17 @@ function courseDateValue(app: Pick<DaApplicationForInvoice, 'course_start_date' 
  * field, that product's wording wins - which is why a CASL invoice reads `Name:`
  * and a WSQ one reads `Participant Name:`.
  */
-function courseLineFields(app: DaApplicationForInvoice): LineField[] {
+function courseLineFields(app: DaApplicationForInvoice & { enrolment_id?: string | null }): LineField[] {
+  // The learner's SSG enrolment ID on every invoice (user rule, 2026-12-20), beside the grant ID on the
+  // funding line and the SkillsFuture claim ID on the credit line. Only a real SSG reference: never a
+  // placeholder, and nothing on a proforma, which is made before the enrolment.
+  const enrolmentId = String(app.enrolment_id ?? '').trim().toUpperCase();
   return [
     { key: 'name', label: 'Participant Name', value: app.trainee_name ?? '-' },
     { key: 'nric', label: 'NRIC', value: maskNric(app.trainee_id) },
     { key: 'date', label: 'Course Date', value: courseDateValue(app) },
     { key: 'run', label: 'Course Run', value: app.course_run_id ?? '-' },
+    { key: 'enrolment', label: 'Enrolment ID', value: /^ENR-/.test(enrolmentId) ? enrolmentId : '' },
   ];
 }
 
@@ -154,7 +159,7 @@ function courseLineFields(app: DaApplicationForInvoice): LineField[] {
  * the product can be corrected.
  */
 export function buildDirectApplicationCourseLine(
-  app: DaApplicationForInvoice,
+  app: DaApplicationForInvoice & { enrolment_id?: string | null },
   courseItem: Pick<QboItem, 'name' | 'description'> | null,
   family: FundingFamily
 ): string {
