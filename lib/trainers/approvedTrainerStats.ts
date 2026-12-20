@@ -3,8 +3,9 @@ import { trainingHoursClassSql } from '../trainer/trainingHoursRule';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
 import { splitTrainerList } from '../trainerInvitations';
 import {
-  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
+  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
 } from './approvedTrainerRankRule';
+import { courseBackupTrainers } from './courseLastTrainer';
 
 /**
  * A course's approved trainers with their numbers, ranked (rule: ./approvedTrainerRankRule.ts):
@@ -22,7 +23,11 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
     .catch(() => ({ rows: [] as any[] }))).rows[0]?.full_name;
   const defaultKey = trainerKey(defaultName);
   // The default trainer always leads, even when the approved list leaves them out.
-  const names = namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName);
+  // The default last trainer always closes the list, even when the approved list leaves them out.
+  const backup = (await courseBackupTrainers(courseId)).last;
+  const lastKey = trainerKey(backup?.name);
+  const lastName = lastKey && lastKey !== defaultKey ? backup!.name : undefined;
+  const names = namesWithLastTrainer(namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName), lastName);
   if (!names.length) return [];
   const stars = starredSet(course.favorite_trainers);
 
@@ -74,6 +79,7 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
     return {
       name,
       isDefault: !!defaultKey && trainerKey(name) === defaultKey,
+      isLast: !!lastName && trainerKey(name) === lastKey,
       starred: stars.has(trainerKey(name)),
       classesConducted: taught.length,
       averageScore: averageScore(taught.flatMap((id) => ratingsOfRun.get(id) || [])),

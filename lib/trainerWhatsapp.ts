@@ -217,6 +217,8 @@ export async function queueTrainerWhatsAppNotification(opts: {
   kind: TrainerWhatsAppKind;
   /** The day the invitation's links stop working, e.g. "Monday, 21 Dec 2026" (formatSgtDay). */
   expiresOn?: string;
+  /** The course's default last trainer: no expiry, reminded every 3 days until they answer. */
+  lastTrainer?: boolean;
 }): Promise<void> {
   const { courseRunUuid, trainerName, trainerEmail, kind, expiresOn } = opts;
   try {
@@ -244,7 +246,9 @@ export async function queueTrainerWhatsAppNotification(opts: {
       `${run.title} (Run ${run.course_run_id})\n` +
       `${fmtDate(run.start_date)} - ${fmtDate(run.end_date)}`;
     // The expiry date, as in the email (user rule, 2026-12-17: the link expires in 7 days).
-    const expiryLine = expiresOn ? ` The invitation expires on ${expiresOn}.` : '';
+    const expiryLine = opts.lastTrainer
+      ? ' You are the backup trainer for this course, so we will remind you every 3 days until you accept or decline.'
+      : expiresOn ? ` The invitation expires on ${expiresOn}.` : '';
     const message =
       kind === 'invitation'
         ? `Hi ${trainerName}, Tertiary Infotech Academy has just emailed you a trainer invitation for:\n\n${classLine}\n\nPlease check your email (${trainerEmail}) and click Accept or Decline.${expiryLine} Thank you!`

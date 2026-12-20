@@ -22,6 +22,14 @@
  * group and inside the rest: by average score (highest first; a trainer with no score yet comes
  * after every scored one), then by classes conducted (more first), then the order they were added.
  * Every trainer shows their score and classes conducted, whatever put them in their place.
+ *
+ * The default last trainer (user rule, 2026-12-20: "create a default last trainer role and it will
+ * be the last backup trainer in the approved list"): a course may name one backup trainer
+ * (course.last_trainer_id) who is always the LAST of the list, whatever their star or score, and is
+ * added at the end when the approved list leaves them out. They are invited only after every other
+ * approved trainer was invited, and their invitation never expires: they are reminded every 3 days
+ * until they answer (trainerInvitationTriggerRule.ts). A trainer who is both the default and the
+ * default last trainer of a course is its default trainer: first, with the usual 7 days.
  * The Trainer Assignment Subflow invites the first trainer in this order not yet invited for the
  * class. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
@@ -32,6 +40,8 @@ export interface ApprovedTrainerStats {
   name: string;
   /** The course's default trainer (course.default_trainer_id). */
   isDefault?: boolean;
+  /** The course's default last trainer (course.last_trainer_id): the backup, always invited last. */
+  isLast?: boolean;
   starred: boolean;
   classesConducted: number;
   /** 1–5, two decimals; null while no learner has rated one of their classes. */
@@ -61,10 +71,14 @@ export function capStarred(names: string[]): string[] {
   });
 }
 
+/** The default last trainer, unless the same trainer is the course's default trainer. */
+const isBackup = (t: ApprovedTrainerStats) => !!t.isLast && !t.isDefault;
+
 export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T[]): Array<T & { rank: number }> {
   return [...trainers]
     .sort((a, b) =>
       Number(!!b.isDefault) - Number(!!a.isDefault)
+      || Number(isBackup(a)) - Number(isBackup(b))
       || Number(b.starred) - Number(a.starred)
       || (b.averageScore ?? -1) - (a.averageScore ?? -1)
       || b.classesConducted - a.classesConducted
@@ -82,6 +96,25 @@ export function namesWithDefaultTrainer(approved: string[], defaultName: string 
   const key = trainerKey(defaultName);
   if (!key || approved.some((n) => trainerKey(n) === key)) return approved;
   return [String(defaultName).trim(), ...approved];
+}
+
+/**
+ * The names to rank, with the course's default last trainer added at the END when the approved list
+ * leaves them out (user rule, 2026-12-20). They are invited and must accept like every trainer.
+ */
+export function namesWithLastTrainer(approved: string[], lastName: string | null | undefined): string[] {
+  const key = trainerKey(lastName);
+  if (!key || approved.some((n) => trainerKey(n) === key)) return approved;
+  return [...approved, String(lastName).trim()];
+}
+
+/**
+ * Whether an invitation to `trainerName` is the default last trainer's invitation: they are the
+ * course's default last trainer and not its default trainer.
+ */
+export function isLastTrainerInvitation(trainerName: string | null | undefined, lastName: string | null | undefined, defaultName?: string | null): boolean {
+  const key = trainerKey(trainerName);
+  return !!key && key === trainerKey(lastName) && key !== trainerKey(defaultName);
 }
 
 /** The 1–5 answers of one Course Feedback response, for the rating questions of its form. */

@@ -28,6 +28,7 @@ import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
 import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
 import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
 import { rankedApprovedTrainerNames } from './trainers/approvedTrainerStats';
+import { ensureCourseLastTrainerSchema, isCourseLastTrainer } from './trainers/courseLastTrainer';
 import { resolveClassHasTrainerSql } from './trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
@@ -484,8 +485,14 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
   const acceptUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=accept`;
   const declineUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=decline`;
 
+  // The course's default last trainer (the backup, last of the approved list): the invitation never
+  // expires and is reminded every 3 days until they answer (user rule, 2026-12-20).
+  await ensureCourseLastTrainerSchema();
+  const lastTrainer = await isCourseLastTrainer(classRow.course_id, trainer.full_name || nextTrainerName);
+
   const replacements = buildInvitationReplacements({
     classRow,
+    lastTrainer,
     trainerName: trainer.full_name || nextTrainerName,
     companyShortName: tp.company_shortname || tp.company_name || 'Training Provider',
     companyPhone: tp.contact_tel || tp.company_tel || '',
@@ -545,9 +552,9 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
   }
 
   await pool.query(
-    `INSERT INTO trainer_invitation (course_run_id, trainer_name, trainer_email, token, status, email_subject, email_body)
-     VALUES ($1, $2, $3, $4, 'pending', $5, $6)`,
-    [courseRunUuid, nextTrainerName, trainer.email, token, subject, textBody]
+    `INSERT INTO trainer_invitation (course_run_id, trainer_name, trainer_email, token, status, email_subject, email_body, last_trainer)
+     VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)`,
+    [courseRunUuid, nextTrainerName, trainer.email, token, subject, textBody, lastTrainer]
   );
 
   console.log(`📨 Trainer invitation ${allowResend ? '(resend) ' : ''}sent to ${nextTrainerName} (${trainer.email}) for course run ${classRow.course_run_id}`);
@@ -560,6 +567,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     trainerEmail: trainer.email,
     kind: 'invitation',
     expiresOn: replacements.INVITATION_EXPIRES,
+    lastTrainer,
   }).catch(() => { /* logged inside; never blocks the invitation */ });
 
   // Re-arm the exhausted-list alert: a fresh invitation means the run is no

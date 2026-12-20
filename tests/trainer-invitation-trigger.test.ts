@@ -115,8 +115,8 @@ test('the daily expiry runs before the reminder', () => {
 test('reminder job runs daily at 10 AM; the SQL and the jobs use the rule', () => {
   assert.equal(INVITATION_REMINDER_CRON, '0 10 * * *');
   assert.match(fs.readFileSync('lib/scheduler/scheduler.ts', 'utf8'), /id: 'auto_remind_trainer_invitations'[\s\S]{0,1200}cron_expression: '0 10 \* \* \*'/);
-  assert.match(invitationExpiredSql('ti'), /::date \+ 7/);
-  assert.match(invitationDueReminderSql('ti'), /::date \+ 3/);
+  assert.match(invitationExpiredSql('ti'), />= 7\)/);
+  assert.match(invitationDueReminderSql('ti'), />= 3\n/);
   assert.match(invitationDueReminderSql('ti'), /COALESCE\(ti\.reminder_count, 0\) = 0/);
   const sweep = fs.readFileSync('pages/api/external/auto-send-trainer-invitations.ts', 'utf8');
   assert.match(sweep, /expireUnansweredInvitations\(\)/);

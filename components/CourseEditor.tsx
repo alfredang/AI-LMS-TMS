@@ -623,6 +623,10 @@ const CourseEditor: React.FC = () => {
     const [defaultTrainerName, setDefaultTrainerName] = useState<string>('');
     const [defaultTrainerBusy, setDefaultTrainerBusy] = useState(false);
     const [defaultTrainerNote, setDefaultTrainerNote] = useState<{ ok: boolean; text: string } | null>(null);
+    // Default last trainer of this course (course.last_trainer_id): the backup, always last in the
+    // approved list, invited after everyone else and reminded every 3 days until they answer
+    // (user rule, 2026-12-20). Saved immediately, like the default trainer.
+    const [lastTrainerName, setLastTrainerName] = useState<string>('');
 
     // State to track preview URL for cleanup
     const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -745,6 +749,10 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
         fetch(`/api/course/default-trainer?courseId=${encodeURIComponent(course.id)}`)
             .then(r => r.json())
             .then(json => { if (!cancelled && json?.success) setDefaultTrainerName(json.trainer?.name || ''); })
+            .catch(() => { /* leave unset */ });
+        fetch(`/api/course/last-trainer?courseId=${encodeURIComponent(course.id)}`)
+            .then(r => r.json())
+            .then(json => { if (!cancelled && json?.success) setLastTrainerName(json.trainer?.name || ''); })
             .catch(() => { /* leave unset */ });
         return () => { cancelled = true; };
     }, [role, isNewCourse, course.id]);
@@ -877,6 +885,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
         return {
             name, listIndex,
             isDefault: !!defaultTrainerName && trainerKey(defaultTrainerName) === trainerKey(name),
+            isLast: !!lastTrainerName && trainerKey(lastTrainerName) === trainerKey(name),
             starred: starredKeys.has(trainerKey(name)),
             classesConducted: st?.classesConducted ?? 0,
             averageScore: st?.averageScore ?? null,
@@ -910,6 +919,54 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
             if (res.ok && json?.success) setTrainerRanking(json.trainers || []);
         } catch { /* kept in the form; Save Course stores it */ } finally {
             setStarBusy(null);
+        }
+    };
+
+    // Set (or clear) the course's default last trainer: the backup, invited after every other
+    // approved trainer and reminded every 3 days until they accept or decline.
+    const toggleLastTrainer = async (trainerName: string) => {
+        if (!course.id || defaultTrainerBusy) return;
+        const clearing = trainerKey(lastTrainerName) === trainerKey(trainerName);
+        const email = trainerContactByName.get(trainerName)?.email || '';
+        if (!clearing && !email) {
+            setDefaultTrainerNote({ ok: false, text: `${trainerName} has no LMS account email, so cannot be the default last trainer.` });
+            return;
+        }
+        setDefaultTrainerBusy(true);
+        setDefaultTrainerNote(null);
+        try {
+            const res = await fetch('/api/course/last-trainer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ courseId: course.id, trainerEmail: clearing ? null : email, trainerId: null, applyToUpcoming: !clearing }),
+            });
+            const json = await res.json();
+            if (!res.ok || !json.success) {
+                setDefaultTrainerNote({ ok: false, text: json.error || 'Could not update the default last trainer' });
+                return;
+            }
+            const invitedCount: number = Number(json.invited) || 0;
+            setLastTrainerName(clearing ? '' : trainerName);
+            if (!clearing) {
+                const reordered = [...selectedApprovedTrainers.filter(n => n !== trainerName), trainerName];
+                setCourse(prev => ({
+                    ...prev,
+                    approvedTrainers: reordered,
+                    numOfTrainers: reordered.length,
+                    trainersList: reordered.join(' | '),
+                    trainersEmailList: buildTrainersEmailList(reordered),
+                }));
+            }
+            setDefaultTrainerNote({
+                ok: true,
+                text: clearing
+                    ? `${trainerName} is no longer the default last trainer.`
+                    : `${trainerName} is the default last trainer: the backup, invited after every other approved trainer and reminded every 3 days until they accept or decline.${invitedCount ? ` ${invitedCount} invitation${invitedCount === 1 ? '' : 's'} sent for upcoming classes that had no trainer.` : ''}`,
+            });
+        } catch {
+            setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
+        } finally {
+            setDefaultTrainerBusy(false);
         }
     };
 
@@ -2164,6 +2221,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                         <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">
                                                             {t.starred && <span className="mr-1 text-warning" title="Starred: preferred trainer">★</span>}{t.name}
                                                             {t.isDefault && <span className="ml-2 rounded-full bg-success-bg px-2 py-0.5 text-xs text-success">Default</span>}
+                                                            {t.isLast && !t.isDefault && <span className="ml-2 rounded-full bg-info-bg px-2 py-0.5 text-xs text-info">Last backup</span>}
                                                         </td>
                                                         <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
                                                         <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
@@ -2824,7 +2882,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then up to {MAX_STARRED_TRAINERS} starred trainers, then by average score (highest first). Invitations follow this order, and every trainer accepts or declines.
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then up to {MAX_STARRED_TRAINERS} starred trainers, then by average score (highest first), and the default last trainer (the backup) at the end. Invitations follow this order, and every trainer accepts or declines. The backup is reminded every 3 days until they answer.
                                     </div>
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
@@ -2839,6 +2897,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                         <th className="px-3 py-2">Telephone</th>
                                                         <th className="px-3 py-2">Email</th>
                                                         <th className="px-3 py-2" title="The one default trainer: invited first to every class of this course">Default</th>
+                                                        <th className="px-3 py-2" title="The one default last trainer: the backup, invited after every other approved trainer and reminded every 3 days until they accept or decline">Last</th>
                                                         <th className="px-2 py-2 w-10"></th>
                                                     </tr>
                                                 </thead>
@@ -2883,6 +2942,22 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                             className={`rounded-full px-2.5 py-0.5 text-xs font-medium disabled:opacity-50 ${isDefaultTrainer ? 'bg-success-bg text-success' : 'border border-default text-muted hover:text-on-surface'}`}
                                                                         >
                                                                             {isDefaultTrainer ? 'Default' : 'Set default'}
+                                                                        </button>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-3 py-2 whitespace-nowrap">
+                                                                    {!isNewCourse && course.id && !isDefaultTrainer && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => toggleLastTrainer(trainerName)}
+                                                                            disabled={defaultTrainerBusy}
+                                                                            aria-pressed={!!t.isLast}
+                                                                            title={t.isLast
+                                                                                ? 'Default last trainer: the backup, invited after every other approved trainer and reminded every 3 days until they accept or decline. Click to remove.'
+                                                                                : 'Make this the default last trainer: the backup, invited only after every other approved trainer, and reminded every 3 days until they accept or decline.'}
+                                                                            className={`rounded-full px-2.5 py-0.5 text-xs font-medium disabled:opacity-50 ${t.isLast ? 'bg-info-bg text-info' : 'border border-default text-muted hover:text-on-surface'}`}
+                                                                        >
+                                                                            {t.isLast ? 'Last backup' : 'Set last'}
                                                                         </button>
                                                                     )}
                                                                 </td>

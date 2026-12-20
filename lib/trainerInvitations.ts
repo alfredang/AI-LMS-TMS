@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { formatSgtDay, invitationAnswerBy, invitationExpiresOn, INVITATION_ANSWER_DAYS } from './trainers/trainerInvitationTriggerRule';
+import { formatSgtDay, invitationAnswerBy, invitationExpiresOn, INVITATION_ANSWER_DAYS, LAST_TRAINER_REMINDER_EVERY_DAYS } from './trainers/trainerInvitationTriggerRule';
 
 export const DEFAULT_TRAINER_INVITATION_SUBJECT = '{COMPANY_SHORT_NAME} LMS - Trainer Invitation for {COURSE_TITLE} ({COURSE_RUN_ID})';
 
@@ -193,6 +193,11 @@ export function buildInvitationReplacements(opts: {
   declineUrl: string;
   /** When the invitation was first sent (the reminder passes the original time); default now. */
   sentAt?: Date | string | null;
+  /**
+   * The course's default last trainer (the backup): the invitation has no expiry and is reminded
+   * every 3 days until they answer, so no answer-by or expiry date is stated (user rule, 2026-12-20).
+   */
+  lastTrainer?: boolean;
 }): Record<string, string> {
   const { classRow, trainerName, companyShortName, companyPhone, companyEmail, acceptUrl, declineUrl } = opts;
 
@@ -230,8 +235,9 @@ export function buildInvitationReplacements(opts: {
     END_DATE: formatDateLabel(classRow.end_date),
     DURATION: durationLabel,
     COURSE_HOURS: courseHoursLabel,
-    CONFIRM_BY: confirmByLabel,
-    INVITATION_EXPIRES: expiresLabel,
+    CONFIRM_BY: opts.lastTrainer ? 'as soon as you can' : confirmByLabel,
+    INVITATION_EXPIRES: opts.lastTrainer ? '' : expiresLabel,
+    LAST_TRAINER: opts.lastTrainer ? 'yes' : '',
     TPG_TRAINER: classRow.tpg_assigned_trainer_name || 'N/A',
     ACCEPT_URL: acceptUrl,
     DECLINE_URL: declineUrl,
@@ -390,7 +396,9 @@ export function renderInvitationHtmlEmail(template: string, replacements: Record
   // "the invitation link will expire in 7 days").
   const expiryNoteHtml = replacements.INVITATION_EXPIRES
     ? `<p style="margin:0 0 16px;font-size:13px;color:#475569;">These Accept and Decline links stop working on <strong>${replacements.INVITATION_EXPIRES}</strong>, ${INVITATION_ANSWER_DAYS} days after this invitation was sent.</p>`
-    : '';
+    : replacements.LAST_TRAINER
+      ? `<p style="margin:0 0 16px;font-size:13px;color:#475569;">You are the backup trainer for this course, so this invitation stays open: we will remind you every ${LAST_TRAINER_REMINDER_EVERY_DAYS} days until you accept or decline.</p>`
+      : '';
 
   htmlBody = htmlBody.replace(/\{PRESERVED_ACTIONS\}/g, actionButtonsHtml + expiryNoteHtml);
   htmlBody = htmlBody.replace(/\{PRESERVED_ACCEPT\}/g, acceptButtonHtml);
