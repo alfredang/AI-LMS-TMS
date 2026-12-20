@@ -32,7 +32,7 @@ import {
   sgMobileValid, sgPhoneValid, uenValid,
 } from '../forms/swdaFieldRules';
 import { NATIONALITY_OPTIONS } from '../learner/nationality';
-import { validateEnrolmentDetails, type EnrolmentDetailsInput } from '../learner/enrolmentDetailRules';
+import { SFC_MAX_CLAIM, validateEnrolmentDetails, type EnrolmentDetailsInput } from '../learner/enrolmentDetailRules';
 import { validateIbfPersonal, type IbfPersonalInfo } from '../forms/ibfFormRule';
 import { isFundedCourseCode } from '../calendar/oneWayCalendarRule';
 import { orderEscalationLabel } from './orderEscalationRule';
@@ -542,7 +542,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
-  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup';
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -550,7 +550,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
-  order_invoice_learner: 'order', order_invoice_finance: 'order',
+  order_invoice_learner: 'order', order_invoice_finance: 'order', order_sfc_proforma: 'order',
   da_enrolment_result: 'da', ca_sfec_apply_guide: 'order', ca_sfec_claim_staff: 'order',
   attendance_tally_followup: 'all',
 };
@@ -577,6 +577,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ca_sfec_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   order_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
   order_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  order_sfc_proforma: { name: 'SFC_STEPS', why: 'or the email does not tell the learner how to submit the SkillsFuture Credit claim' },
   da_enrolment_result: { name: 'RESULT', why: 'or the email does not say whether TPGateway enrolled the learner' },
   ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
   ca_sfec_claim_staff: { name: 'ITEMS', why: 'or the email does not show the claim ID and each learner\'s amount' },
@@ -687,6 +688,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'At the same time as the learner\'s invoice email: one email with the SWDA grant invoice and the SkillsFuture Credit invoice attached',
   },
+  order_sfc_proforma: {
+    title: 'Proforma invoice to the learner, for the SkillsFuture Credit claim (website order)',
+    sentTo: 'The learner of a self-sponsored website order, Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'Once per learner, when the order came with every learner detail, Yes to SkillsFuture Credit and the amount to claim: the Personal Form is skipped and the proforma (QuickBooks Estimate, PDF attached) is emailed instead. The learner is enrolled on TPGateway and joins the class at once; nothing waits for the claim',
+  },
   da_enrolment_result: {
     title: 'Enrolment result to Finance (Direct Application)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams. The Operations team is always copied',
@@ -724,6 +730,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   order_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ORDER_NUMBER', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  order_sfc_proforma: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'PROFORMA_NUMBER', 'NET_FEE', 'SFC_AMOUNT', 'SFC_STEPS', 'PROFORMA_LINK', 'MYSKILLSFUTURE_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_enrolment_result: ['SUMMARY', 'RESULT', 'LEARNER_NAME', 'APPLICATION_ID', 'ENROLMENT_ID', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'SFEC_FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_claim_staff: ['EMPLOYER_NAME', 'UEN', 'CONTACT_NAME', 'CONTACT_EMAIL', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'ITEMS', 'SCREENSHOT', 'NEXT_STEP', 'CLAIMS_LINK', 'COMPANY_NAME'],
@@ -1049,6 +1056,21 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     to: '',
     cc: '',
   },
+  order_sfc_proforma: {
+    subject: 'Your proforma invoice {PROFORMA_NUMBER} for your SkillsFuture Credit claim: {COURSE_TITLE}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you for registering for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES} (order {ORDER_NUMBER}). We have your details, so there is no form to fill in: we are enrolling you with SkillsFuture Singapore now, and your place in the class does not wait for your claim.</p>',
+      '<p>You told us you will use SkillsFuture Credit. Your proforma invoice <strong>{PROFORMA_NUMBER}</strong> is attached: net fee to pay {NET_FEE}, SkillsFuture Credit to claim {SFC_AMOUNT}.</p>',
+      '{SFC_STEPS}',
+      '<p>If anything is not right, reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
   order_invoice_learner: {
     subject: 'Your invoice {INVOICE_NUMBER}: {COURSE_TITLE}',
     body: [
@@ -1262,8 +1284,14 @@ export function orderLearnerPrefill(payload: unknown): OrderLearnerPrefill {
  * with the reason, when:
  * - the sponsorship is not known to be Self (the form asks who pays);
  * - the order is for more than one seat (the checkout describes one learner);
- * - the learner will use SkillsFuture Credit (the form's claim step: proforma, MySkillsFuture, Claim ID);
+ * - the learner will use SkillsFuture Credit but the order gives no amount to claim (the form's claim step asks);
  * - any detail is missing or would fail the form's check.
+ *
+ * SkillsFuture Credit = Yes with its amount (ai-mms checkout, `learner.usesSfc` + `learner.sfcAmount`) skips the
+ * form too (user rule, 2026-12-20: "skip to the proforma invoice subflow to send the proforma invoice to learner
+ * to apply for SFC ... regardless of the outcome of SkillsFuture Claim submission, always enrolled the learners
+ * to TPG and the class first"): `details.usesSfc` is true and `details.sfcAmount` the amount, the flow emails
+ * the proforma (lib/orderIntake/orderSfcProforma.ts) and enrols at once; nothing waits for the claim.
  * Pure.
  */
 export type OrderDirectEnrol =
@@ -1278,9 +1306,10 @@ export function orderDirectEnrol(
   const learner = payload && typeof payload === 'object' && (payload as any).learner && typeof (payload as any).learner === 'object'
     ? (payload as any).learner : null;
   if (!learner) return { direct: false, reason: 'the website sent no learner details' };
-  const sfc = String(learner.usesSfc ?? learner.skillsFutureCredit ?? '').trim().toLowerCase();
-  if (learner.usesSfc === true || learner.skillsFutureCredit === true || sfc === 'yes' || sfc === 'true') {
-    return { direct: false, reason: 'the learner will use SkillsFuture Credit, which needs the form\'s claim step' };
+  const usesSfc = orderLearnerUsesSfc(learner);
+  const sfcAmount = usesSfc ? orderLearnerSfcAmount(learner) : null;
+  if (usesSfc && sfcAmount === null) {
+    return { direct: false, reason: 'the learner will use SkillsFuture Credit but the order gives no amount to claim' };
   }
   const v = validateEnrolmentDetails({
     traineeName: learner.name ?? order.buyerName, nric: learner.nric, dateOfBirth: learner.dateOfBirth, nationality: learner.nationality,
@@ -1294,5 +1323,56 @@ export function orderDirectEnrol(
     if (!i.ok) return { direct: false, reason: `IBF-STS answers not complete: ${Object.keys(i.errors).join(', ')}` };
     ibfInfo = i.data;
   }
-  return { direct: true, details: v.data, ibfInfo };
+  return { direct: true, details: usesSfc ? { ...v.data, usesSfc: true, sfcAmount } : v.data, ibfInfo };
+}
+
+/** "Will you use SkillsFuture Credit?" as the storefront's receipt gives it (`learner.usesSfc`; true or "Yes"). */
+export function orderLearnerUsesSfc(learner: any): boolean {
+  if (!learner || typeof learner !== 'object') return false;
+  const sfc = String(learner.usesSfc ?? learner.skillsFutureCredit ?? '').trim().toLowerCase();
+  return learner.usesSfc === true || learner.skillsFutureCredit === true || sfc === 'yes' || sfc === 'true';
+}
+
+/** The SkillsFuture Credit amount the learner will claim (`learner.sfcAmount`), in dollars and cents; null when none. */
+export function orderLearnerSfcAmount(learner: any): number | null {
+  const n = Number(learner && typeof learner === 'object' ? learner.sfcAmount : NaN);
+  const amount = Math.round(n * 100) / 100;
+  return Number.isFinite(amount) && amount > 0 && amount <= SFC_MAX_CLAIM ? amount : null;
+}
+
+/**
+ * Is the proforma email owed to this learner of a website order? Only the learner whose Personal Form was
+ * skipped: they use SkillsFuture Credit, no Claim ID is on record (a learner of the form typed theirs on its
+ * claim step) and the email has not gone yet. Pure.
+ */
+export function orderSfcProformaDue(r: {
+  sponsorship_type?: string | null; uses_sfc?: boolean | null; sfc_claim_id?: string | null; sfc_proforma_sent_at?: unknown; status?: string | null;
+}): boolean {
+  return r.sponsorship_type === 'Individual' && r.uses_sfc === true && !String(r.sfc_claim_id || '').trim()
+    && !r.sfc_proforma_sent_at && r.status !== 'dismissed';
+}
+
+/** What the learner is asked to claim: the amount chosen at checkout, never more than the proforma's net fee. */
+export function sfcAmountToClaim(declared: unknown, netFee: unknown): number {
+  const d = Number(declared), n = Number(netFee);
+  const amount = Number.isFinite(d) && d > 0 ? d : (Number.isFinite(n) ? n : 0);
+  return Math.round((Number.isFinite(n) && n > 0 ? Math.min(amount, n) : amount) * 100) / 100;
+}
+
+/**
+ * {SFC_STEPS} of the proforma email (template order_sfc_proforma): how the learner of a skipped Personal Form
+ * submits the SkillsFuture Credit claim. The class place never depends on it (user rule, 2026-12-20). Pure.
+ */
+export function orderSfcStepsHtml(input: { mySkillsFutureLink: string; proformaLink?: string | null; amount: string; companyName?: string | null }): string {
+  const link = (url: string, text: string) => `<a href="${escapeHtml(url)}">${escapeHtml(text)}</a>`;
+  const steps = [
+    `Open ${link(input.mySkillsFutureLink, 'the course on MySkillsFuture')} and sign in with Singpass.`,
+    `Submit a SkillsFuture Credit claim for <strong>${escapeHtml(input.amount)}</strong>, with the attached proforma invoice as the supporting document${input.proformaLink ? ` (${link(input.proformaLink, 'download it here')} too)` : ''}.`,
+    'Reply to this email with your Claim ID. Your tax invoice then shows the claim taken off the net fee.',
+  ];
+  return [
+    '<p style="margin:14px 0 4px;"><strong>How to submit your SkillsFuture Credit claim</strong></p>',
+    `<ol style="margin:0 0 10px 18px;padding:0;">${steps.map((s) => `<li style="margin-bottom:4px;">${s}</li>`).join('')}</ol>`,
+    `<p style="margin:0 0 10px;color:#4b5563;font-size:13px;">Check that your SkillsFuture Credit balance covers the amount; this course is not eligible for the $4,000 SkillsFuture Credit (Mid-Career) top-up. Your enrolment and your place in the class do not wait for the claim: if it is not approved, you pay that amount to ${escapeHtml(input.companyName || 'us')} instead.</p>`,
+  ].join('\n');
 }

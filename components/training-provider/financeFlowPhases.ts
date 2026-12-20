@@ -16,11 +16,19 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  * SkillsFuture Credit claim (action claim, lib/ssg/sfcClaimLookup.ts) is the form's step, drawn on the Personal Subflow.
  */
 export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
-  { id: 'trigger', title: 'A proforma is needed', hint: 'The Personal Form only', nodes: [
-    { id: 'p-start', kind: 'start', who: 'Learner', title: 'SkillsFuture Credit: Yes on the form', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
-      'The SWDA Personal Form or the IBF Personal Form: a self-sponsored learner (sponsorship Individual) turns on Use SkillsFuture Credit and presses Next',
-      'A company-sponsored learner gets no proforma here',
-      'The only trigger: the proforma is for the SkillsFuture Credit claim, so no job, enrolment or Finance button makes one',
+  { id: 'trigger', title: 'A proforma is needed', hint: 'SkillsFuture Credit: Yes, on the form or at checkout', nodes: [
+    { id: 'p-from', kind: 'decision', who: 'TMS', title: 'Where did the learner say Yes?', lines: [], routes: [
+      { label: 'On the Personal Form', node: { id: 'p-start', kind: 'start', who: 'Learner', title: 'SkillsFuture Credit: Yes on the form', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
+        'The SWDA Personal Form or the IBF Personal Form: a self-sponsored learner (sponsorship Individual) turns on Use SkillsFuture Credit and presses Next',
+        'A company-sponsored learner gets no proforma here',
+      ] } },
+      { label: 'At checkout (form skipped)', node: { id: 'p-start-order', kind: 'start', who: 'Website', title: 'SkillsFuture Credit: Yes on the website order', opens: { id: 'storefront-order-personal', label: 'Open Website Registration - Personal Subflow' }, lines: [
+        'A self-sponsored order that came with every learner detail, Yes to "Will you use SkillsFuture Credit?" and the amount to claim: the Personal Form is skipped',
+        'The order flow asks for the proforma itself, before it enrols the learner; the enrolment and the class never wait for it',
+      ] } },
+    ] },
+    { id: 'p-only', kind: 'check', who: 'TMS', title: 'Only for the SkillsFuture Credit claim', lines: [
+      'These two are the only triggers: the proforma is for the SkillsFuture Credit claim, so no job, enrolment or Finance button makes one',
     ] },
   ] },
   { id: 'build', title: 'The QuickBooks Estimate', hint: 'Made and priced in QuickBooks', nodes: [
@@ -30,18 +38,25 @@ export const PROFORMA_INVOICE_PHASES: FlowPhase[] = [
       'Add GST (QuickBooks works it out); the total is the net fee to pay',
       'The tax invoice\'s format without the SkillsFuture Credit line; customer WSQ Individual, the learner on the bill-to; number PF-<date>-<code>, valid 25 days; the same learner and class keep one Estimate, brought up to date',
     ], no: {
-      title: 'Learner asked to press Next again', lines: [
+      title: 'Tried again: Next on the form, or the order\'s next pass', lines: [
         'QuickBooks not reachable or the Estimate refused: no proforma is made any other way; the error is logged',
+        'On the form the learner presses Next again; a website order tries again on its next pass (the next order, or Retry) and its learner is enrolled meanwhile',
         'A missing product does not stop it: no course product (SKU = course code) uses the default product (QBO_DEFAULT_ITEM_REF); no funding product puts the subsidy line on the course product, with a warning in the log',
       ] } },
     { id: 'p-pdf', kind: 'store', who: 'QuickBooks', title: 'Download the Estimate as PDF', lines: [
       'QuickBooks\' PDF of the Estimate is kept in the database (proforma_invoice), with a signed link',
     ] },
   ] },
-  { id: 'back', title: 'Back to the form', hint: 'The claim is the form\'s step', nodes: [
-    { id: 'p-end', kind: 'end', who: 'Learner', title: 'Proforma on the form and in Billing History', opens: { id: 'storefront-order-personal', label: 'Back to Website Registration - Personal Subflow' }, lines: [
-      'The form shows Download Proforma Invoice (PDF); the learner uses it to submit the SkillsFuture Credit claim on MySkillsFuture',
-      'A copy is listed on the learner\'s Billing History; the staff form email carries the PDF',
+  { id: 'back', title: 'To the learner', hint: 'On the form, or by email', nodes: [
+    { id: 'p-to', kind: 'decision', who: 'TMS', title: 'Who asked for it?', lines: [], routes: [
+      { label: 'The Personal Form', node: { id: 'p-end', kind: 'end', who: 'Learner', title: 'Proforma on the form and in Billing History', opens: { id: 'storefront-order-personal', label: 'Back to Website Registration - Personal Subflow' }, lines: [
+        'The form shows Download Proforma Invoice (PDF); the learner uses it to submit the SkillsFuture Credit claim on MySkillsFuture, then types the Claim ID on the form',
+        'A copy is listed on the learner\'s Billing History; the staff form email carries the PDF',
+      ] } },
+      { label: 'The website order', node: { id: 'p-end-order', kind: 'end', who: 'Learner', title: 'Proforma emailed to the learner', opens: { id: 'storefront-order-personal', label: 'Back to Website Registration - Personal Subflow' }, lines: [
+        'Template Proforma for SFC Claim (Order Enrolment Emails): the PDF attached, the amount to claim, the course on MySkillsFuture and the steps; To the learner, Cc the Finance team. Once per learner',
+        'The learner is enrolled on TPGateway and joins the class at once, whatever happens to the claim; the claim ID reaches the invoice through Finance\'s SkillsFuture Credit claim import',
+      ] } },
     ] },
   ] },
 ];

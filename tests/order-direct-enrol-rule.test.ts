@@ -4,7 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normaliseIncomingOrder, orderDirectEnrol, orderLearnerPrefill } from '../lib/orderIntake/orderIntakeRule';
+import {
+  DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_REQUIRED_VARIABLE, ORDER_EMAIL_STAFF_KEYS, normaliseIncomingOrder, orderDirectEnrol,
+  orderLearnerPrefill, orderLearnerSfcAmount, orderSfcProformaDue, orderSfcStepsHtml, sfcAmountToClaim,
+} from '../lib/orderIntake/orderIntakeRule';
+import { EMAIL_TEAM_CC } from '../lib/staffTeams/staffTeamRule';
 
 const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const order = { sponsorship: 'self' as const, quantity: 1, buyerName: 'Tan Ah Kow', buyerEmail: 'ahkow@example.com', buyerPhone: '91234567' };
@@ -32,12 +36,72 @@ test('anything missing or invalid: the form is sent', () => {
   assert.equal(orderDirectEnrol({ ...order, buyerName: 'X1' }, { learner }, { ibf: false }).direct, false, 'bad name');
 });
 
-test('the form still decides who pays, several seats and SkillsFuture Credit', () => {
+test('the form still decides who pays, several seats and a SkillsFuture Credit claim with no amount', () => {
   assert.equal(orderDirectEnrol({ ...order, sponsorship: 'unknown' }, { learner }, { ibf: false }).direct, false);
   assert.equal(orderDirectEnrol({ ...order, sponsorship: 'company' }, { learner }, { ibf: false }).direct, false);
   assert.equal(orderDirectEnrol({ ...order, quantity: 2 }, { learner }, { ibf: false }).direct, false);
   assert.equal(orderDirectEnrol(order, { learner: { ...learner, usesSfc: true } }, { ibf: false }).direct, false);
   assert.equal(orderDirectEnrol(order, { learner: { ...learner, usesSfc: 'Yes' } }, { ibf: false }).direct, false);
+  for (const sfcAmount of [0, -5, 'abc', null]) {
+    assert.equal(orderDirectEnrol(order, { learner: { ...learner, usesSfc: true, sfcAmount } }, { ibf: false }).direct, false, String(sfcAmount));
+  }
+});
+
+// User rule, 2026-12-20: "skip to the proforma invoice subflow to send the proforma invoice to learner to apply
+// for SFC ... regardless of the outcome of SkillsFuture Claim submission, always enrolled the learners to TPG
+// and the class first".
+test('SkillsFuture Credit = Yes with its amount skips the form too, and carries both to the request', () => {
+  const plan = orderDirectEnrol(order, { learner: { ...learner, usesSfc: true, sfcAmount: 250.456 } }, { ibf: false });
+  assert.equal(plan.direct, true, JSON.stringify(plan));
+  if (plan.direct) { assert.equal(plan.details.usesSfc, true); assert.equal(plan.details.sfcAmount, 250.46); }
+  assert.equal(orderLearnerSfcAmount({ sfcAmount: '120' }), 120);
+  // No: no amount is kept, whatever the receipt says.
+  const no = orderDirectEnrol(order, { learner: { ...learner, usesSfc: false, sfcAmount: 250 } }, { ibf: false });
+  if (no.direct) { assert.equal(no.details.usesSfc, false); assert.equal(no.details.sfcAmount ?? null, null); }
+});
+
+test('the proforma email is owed only to the learner of a skipped form, once', () => {
+  const r = { sponsorship_type: 'Individual', uses_sfc: true, sfc_claim_id: null, sfc_proforma_sent_at: null, status: 'submitted' };
+  assert.equal(orderSfcProformaDue(r), true);
+  assert.equal(orderSfcProformaDue({ ...r, status: 'enrolled' }), true, 'tried again after the enrolment when it could not go before');
+  assert.equal(orderSfcProformaDue({ ...r, status: 'failed' }), true);
+  assert.equal(orderSfcProformaDue({ ...r, uses_sfc: false }), false);
+  assert.equal(orderSfcProformaDue({ ...r, sfc_claim_id: '2005163226' }), false, 'the form took the claim');
+  assert.equal(orderSfcProformaDue({ ...r, sfc_proforma_sent_at: '2026-12-20' }), false);
+  assert.equal(orderSfcProformaDue({ ...r, sponsorship_type: 'Employer' }), false);
+  assert.equal(sfcAmountToClaim(500, 327), 327, 'never more than the net fee');
+  assert.equal(sfcAmountToClaim(100, 327), 100);
+  assert.equal(sfcAmountToClaim(null, 327), 327);
+});
+
+test('the proforma email is a template To the learner, Cc Finance, and tells the class does not wait', () => {
+  assert.ok(DEFAULT_ORDER_EMAIL_TEMPLATES.order_sfc_proforma.body.includes(`{${ORDER_EMAIL_REQUIRED_VARIABLE.order_sfc_proforma?.name}}`));
+  assert.ok(!ORDER_EMAIL_STAFF_KEYS.includes('order_sfc_proforma'));
+  assert.deepEqual(EMAIL_TEAM_CC.order_sfc_proforma, ['finance']);
+  const html = orderSfcStepsHtml({ mySkillsFutureLink: 'https://msf.example/c', proformaLink: 'https://tms.example/p', amount: 'S$250.00', companyName: 'Acme <Training>' });
+  assert.match(html, /S\$250\.00/);
+  assert.match(html, /https:\/\/msf\.example\/c/);
+  assert.match(html, /do not wait for the claim/);
+  assert.match(html, /Acme &lt;Training&gt;/);
+});
+
+test('the flow emails the proforma before it enrols, never waits for it, and the charts draw it', () => {
+  const flow = read('lib/orderIntake/orderIntake.ts');
+  const proformaAt = flow.indexOf('await sendOrderSfcProformas(row.id, ctx, { dryRun })');
+  assert.ok(proformaAt > 0 && proformaAt < flow.indexOf('await enrolDetailRequestOnTpg(request, null, { deferClassSettle: true });'));
+  // Its result is only reported: nothing returns or stops on it.
+  assert.match(flow, /report\.steps\.push\(\.\.\.await sendOrderSfcProformas\(/);
+  const sender = read('lib/orderIntake/orderSfcProforma.ts');
+  assert.match(sender, /createProforma\(/);
+  assert.match(sender, /sfc_proforma_sent_at IS NULL RETURNING id/);
+  assert.doesNotMatch(sender, /throw /);
+  const chart = read('components/training-provider/OrderEnrolmentFlowChart.tsx');
+  const at = chart.indexOf("{ id: 's-complete'");
+  assert.ok(chart.slice(at, at + 500).includes('opens: PROFORMA_SUBFLOW'));
+  assert.match(chart, /the enrolment never waits for the claim/);
+  const phases = read('components/training-provider/financeFlowPhases.ts');
+  assert.match(phases, /id: 'p-start-order'/);
+  assert.match(phases, /id: 'p-end-order'/);
 });
 
 test('an IBF class also needs its IBF-STS answers', () => {
@@ -58,7 +122,8 @@ test('the flow tries the direct path before the form email, and the chart draws 
 
 // 2026-12-20: the receipt exactly as ai-mms builds it (MMD_Courses_Model_TmsRegistrationFeed::receipt and
 // orderParties): a self-sponsored WSQ checkout now gives a Singapore mobile and "Will you use SkillsFuture
-// Credit?", so it is enrolled with no Personal Form; Yes keeps the form, which opens on the claim step's switch.
+// Credit?", so it is enrolled with no Personal Form; Yes with the amount to claim (sfcAmount) skips it too and gets
+// the proforma by email; Yes with no amount keeps the form, which opens on the claim step's switch.
 const receipt = (learnerOver: Record<string, unknown> = {}, phone = '+65 9123 4567', sponsorship = 'Self-Sponsored') => ({
   orderId: 48500, orderItemId: 61001, registrationNumber: '100043100', courseCode: 'TGS-2023037589',
   person: { email: 'ahkow@example.com', name: 'Tan Ah Kow', phone },
@@ -77,8 +142,9 @@ test('an ai-mms self-sponsored WSQ receipt with every detail and No to SkillsFut
   if (plan.direct) { assert.equal(plan.details.contactNumber, '91234567'); assert.equal(plan.details.traineeName, 'Tan Ah Kow'); }
 });
 
-test('Yes to SkillsFuture Credit, a landline, or a company order: the form is sent', () => {
+test('Yes to SkillsFuture Credit with no amount, a landline, or a company order: the form is sent', () => {
   assert.equal(planFor(receipt({ usesSfc: true })).direct, false);
+  assert.equal(planFor(receipt({ usesSfc: true, sfcAmount: 200 })).direct, true);
   assert.deepEqual(orderLearnerPrefill(receipt({ usesSfc: true })), { nationality: 'Singapore Citizen', nric: 'S1234567D', dateOfBirth: '1985-04-12', usesSfc: 'yes' });
   assert.equal(orderLearnerPrefill(receipt()).usesSfc, undefined);
   assert.equal(planFor(receipt({}, '6123 4567')).direct, false, 'landline');
@@ -93,4 +159,5 @@ test('ai-mms asks for the mobile and SkillsFuture Credit at step 2 and sends use
   assert.match(helper, /sgMobileValid\(\$telephone\)/);
   assert.match(helper, /mmd_learner_uses_sfc/);
   assert.match(feed, /\$learner\['usesSfc'\]/);
+  assert.match(feed, /\$learner\['sfcAmount'\]/);
 });

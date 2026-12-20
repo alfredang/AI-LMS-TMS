@@ -6,6 +6,7 @@ import {
   proformaAmounts, proformaNumber, proformaEstimateBody, proformaGrantItemName, PROFORMA_VALID_DAYS,
 } from '../lib/proforma/proformaRule';
 import { existsSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { enrolmentFormName } from '../lib/forms/ibfFormRule';
 import { validateEnrolmentDetails } from '../lib/learner/enrolmentDetailRules';
 
@@ -171,9 +172,10 @@ test('the proforma comes from QuickBooks only: no PDF drawn in the TMS, and the 
   assert.match(read('lib/orderIntake/orderIntake.ts'), /Proforma invoice \(QuickBooks Estimate\)/);
 });
 
-// User rules, 2026-12-18: the proforma is only for the SkillsFuture Credit claim, so the Personal Form is its only
+// User rules, 2026-12-18: the proforma is only for the SkillsFuture Credit claim, so the Personal Form is its
 // trigger: no 4 AM sweep, no enrolment proforma, no Finance Generate; the QuickBooks Estimate function works out the fee.
-test('the Personal Form is the only proforma trigger; the 4 AM sweep is gone', () => {
+// 2026-12-20: a website order that skips the form with SkillsFuture Credit = Yes is the one other trigger.
+test('the Personal Form and a skipped form\'s order are the only proforma triggers; the 4 AM sweep is gone', () => {
   for (const gone of [
     'pages/api/external/auto-generate-proforma-invoices.ts', 'pages/api/admin/run-auto-generate-proforma-invoices.ts',
     'pages/api/finance/invoice/generate-proforma.ts', 'pages/api/billing/proforma.ts', 'lib/services/proformaInvoiceService.ts',
@@ -182,7 +184,11 @@ test('the Personal Form is the only proforma trigger; the 4 AM sweep is gone', (
   assert.doesNotMatch(read('pages/api/admin/assign-student.ts'), /Proforma(Generation|ForEnrollment)/);
   assert.doesNotMatch(read('pages/api/external/auto-create-learners.ts'), /Proforma(Generation|ForEnrollment)/);
   assert.doesNotMatch(read('components/finance/ProFormaInvoiceView.tsx'), /generate-proforma|api\/billing\/proforma/);
-  const callers = ['pages/api/public/enrolment-request.ts'];
-  assert.match(read(callers[0]), /createProforma\(/);
+  const callers = ['pages/api/public/enrolment-request.ts', 'lib/orderIntake/orderSfcProforma.ts'];
+  for (const c of callers) assert.match(read(c), /createProforma\(/);
+  // Nobody else makes one.
+  const others = execSync("grep -rl 'createProforma(' lib pages components --include=*.ts --include=*.tsx", { encoding: 'utf8' })
+    .split('\n').filter(Boolean).filter((f) => !callers.includes(f) && f !== 'lib/proforma/proformaStore.ts');
+  assert.deepEqual(others, []);
   assert.match(read('lib/proforma/proformaEstimate.ts'), /proformaAmounts\(/);
 });

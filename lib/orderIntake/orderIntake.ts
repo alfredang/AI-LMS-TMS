@@ -18,6 +18,7 @@ import {
 import { ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
 import { formProformaFor, proformaLink, readProformaPdf } from '../proforma/proformaStore';
 import { enrolDetailRequestOnTpg } from '../learner/enrolDetailRequestOnTpg';
+import { sendOrderSfcProformas } from './orderSfcProforma';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
@@ -400,7 +401,11 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
       await setUpCompanyLearners(row, report, dryRun);
       await syncOrderCalendar(row, report, dryRun);
       await sendCompanySfecGuide(row, await emailContext(row), report, dryRun);
-    } else await syncOrderCalendar(row, report, dryRun);
+    } else {
+      await syncOrderCalendar(row, report, dryRun);
+      // A skipped form's proforma email that could not go before the enrolment is tried again here.
+      report.steps.push(...await sendOrderSfcProformas(row.id, await emailContext(row), { dryRun }));
+    }
     // Everyone is enrolled: only the QuickBooks invoices and their emails may still be owed.
     const billingReason = await billEnrolledLearners(row, settings, dryRun, report);
     if (billingReason) return stopForBilling(billingReason, {});
@@ -468,6 +473,9 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     `SELECT ${REQUEST_COLUMNS} FROM enrolment_detail_request WHERE order_intake_id = $1 ORDER BY submitted_at`, [row.id],
   )).rows;
   if (!requests.length) { report.steps.push('Waiting for the SWDA form'); return report; }
+  // A skipped form with SkillsFuture Credit = Yes: the Proforma Invoice Subflow emails the proforma for the
+  // claim. It never holds the enrolment or the class, whatever it or the claim does (user rule, 2026-12-20).
+  report.steps.push(...await sendOrderSfcProformas(row.id, ctx, { dryRun }));
   for (const request of requests) {
     // A form the submit-time enrolment never reached (a restart in between) is enrolled here.
     if (request.status !== 'submitted' || request.sponsorship_type !== 'Individual' || !settings.autoEnrol) continue;
@@ -1101,6 +1109,8 @@ export async function orderForSwdaForm(token: string, runUuid: string): Promise<
  * saves the learner's enrolment request from the order, exactly as a submitted form would be saved, and
  * marks the order Form received, so step 4 of the flow enrols the learner on TPGateway, emails the result
  * to Finance and Operations, settles the class and bills. 'form': the form is still needed.
+ * A learner who said Yes to SkillsFuture Credit at checkout, with the amount, is saved with both: step 4
+ * first emails their proforma for the claim (sendOrderSfcProformas), then enrols them at once.
  */
 async function skipFormWhenComplete(
   row: IntakeRow, ctx: { runUuid: string | null; ibf: boolean }, report: IntakeStepReport, dryRun: boolean,
@@ -1113,28 +1123,33 @@ async function skipFormWhenComplete(
     payload, { ibf: ctx.ibf });
   const form = enrolmentFormName('personal', ctx.ibf);
   if (!plan.direct) { report.steps.push(`${form} needed: ${plan.reason}`); return 'form'; }
-  if (dryRun) { report.steps.push(`Would skip the ${form}: the website sent every detail; the learner is enrolled directly`); return 'dry_run'; }
   const d = plan.details;
+  const sfcAmount = d.usesSfc && Number(d.sfcAmount) > 0 ? Number(d.sfcAmount) : null;
+  const sfcNote = sfcAmount ? `; SkillsFuture Credit S$${sfcAmount.toFixed(2)}: the proforma invoice is emailed for the claim, and the enrolment does not wait for it` : '';
+  if (dryRun) { report.steps.push(`Would skip the ${form}: the website sent every detail; the learner is enrolled directly${sfcNote}`); return 'dry_run'; }
   await ensureEnrolmentDetailRequestTable();
   const saved = await pool.query<{ id: string }>(
     `INSERT INTO enrolment_detail_request
-       (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth, sponsorship_type, nationality, uses_sfc, ibf_info, order_intake_id)
-     VALUES ($1, $2, $3, $4, $5, $6::date, 'Individual', $7, false, $8::jsonb, $9)
+       (course_run_uuid, trainee_name, nric, contact_number, email, date_of_birth, sponsorship_type, nationality, uses_sfc, ibf_info, order_intake_id, sfc_amount)
+     VALUES ($1, $2, $3, $4, $5, $6::date, 'Individual', $7, $10, $8::jsonb, $9, $11)
      ON CONFLICT (course_run_uuid, nric) DO UPDATE SET
        trainee_name = EXCLUDED.trainee_name, contact_number = EXCLUDED.contact_number, email = EXCLUDED.email,
        date_of_birth = EXCLUDED.date_of_birth, nationality = EXCLUDED.nationality,
+       -- A claim already on record (the learner's own form) keeps its SkillsFuture Credit answer and amount.
+       uses_sfc = CASE WHEN NULLIF(TRIM(COALESCE(enrolment_detail_request.sfc_claim_id, '')), '') IS NULL THEN EXCLUDED.uses_sfc ELSE enrolment_detail_request.uses_sfc END,
+       sfc_amount = CASE WHEN NULLIF(TRIM(COALESCE(enrolment_detail_request.sfc_claim_id, '')), '') IS NULL THEN EXCLUDED.sfc_amount ELSE enrolment_detail_request.sfc_amount END,
        ibf_info = COALESCE(EXCLUDED.ibf_info, enrolment_detail_request.ibf_info),
        order_intake_id = EXCLUDED.order_intake_id,
        status = CASE WHEN enrolment_detail_request.status = 'enrolled' THEN 'enrolled' ELSE 'submitted' END,
        last_error = NULL, updated_at = NOW()
      RETURNING id::text`,
     [ctx.runUuid, d.traineeName, d.nric, d.contactNumber, d.email, d.dateOfBirth, d.nationality,
-      plan.ibfInfo ? JSON.stringify(plan.ibfInfo) : null, row.id]);
+      plan.ibfInfo ? JSON.stringify(plan.ibfInfo) : null, row.id, !!sfcAmount, sfcAmount]);
   if (!saved.rows[0]) return 'form';
   await pool.query(
     `UPDATE order_intake SET state = 'form_submitted', form_kind = 'personal', form_submitted_at = COALESCE(form_submitted_at, NOW()),
             last_error = NULL, updated_at = NOW() WHERE id = $1`, [row.id]);
-  report.steps.push(`${form} skipped: the website sent every detail; ${d.traineeName} goes straight to TPGateway enrolment`);
+  report.steps.push(`${form} skipped: the website sent every detail; ${d.traineeName} goes straight to TPGateway enrolment${sfcNote}`);
   return 'saved';
 }
 

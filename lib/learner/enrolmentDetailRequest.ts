@@ -61,6 +61,9 @@ export function ensureEnrolmentDetailRequestTable(): Promise<void> {
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_status TEXT;
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_verified BOOLEAN;
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS proforma_id UUID;
+      -- A website order whose Personal Form was skipped with SkillsFuture Credit = Yes: when the proforma was
+      -- emailed to the learner for the claim (lib/orderIntake/orderSfcProforma.ts, user rule 2026-12-20).
+      ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_proforma_sent_at TIMESTAMPTZ;
       -- The IBF Personal Form's IBF-STS answers (lib/forms/ibfFormRule.ts); NULL for a WSQ class.
       ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS ibf_info JSONB;
     `).then(() => undefined).catch((err) => { ensured = null; throw err; });

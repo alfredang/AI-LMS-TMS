@@ -58,6 +58,9 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   da_enrolment_result: ['operations'],
   // A self-sponsored website order learner's invoice is copied to Finance, as a Direct Application's (user request, 2026-12-17).
   order_invoice_learner: ['finance'],
+  // The proforma emailed to a website order's learner for the SkillsFuture Credit claim (skipped Personal Form)
+  // is copied to Finance, who deduct the claim on the invoice (user rule, 2026-12-20).
+  order_sfc_proforma: ['finance'],
   // The scheduled class emails of a funded class are copied to the Operations team (user rule, 2026-12-17):
   // the learners' Class Confirmation and Welcome to TIA TMS, the trainer's Class Confirmation and Welcome.
   final_course_confirmation: ['operations'],

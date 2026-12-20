@@ -25,7 +25,9 @@ export interface FlowNode {
   /** A decision's other answer. rejoin: it carries on in the flow, at rejoinAt (a box id of the same
    *  list) or, when not given, the next box; the card names that box and the box shows where else it is
    *  reached from (user request, 2026-12-20: "for Yes/No option, it will still route to the next step"). */
-  side?: { label: string; title: string; lines: string[]; rejoin?: boolean; rejoinAt?: string };
+  side?: { label: string; title: string; lines: string[]; rejoin?: boolean; rejoinAt?: string;
+    /** A subflow this answer runs on its way (a link in the card), e.g. the proforma of a skipped Personal Form. */
+    opens?: { id: string; title: string } };
   /** Label on the connector that leaves this node downwards. */
   down?: string;
   /** The escalation checkpoint at this step (lib/orderIntake/orderEscalationRule.ts). */
@@ -41,7 +43,8 @@ export interface FlowNode {
 export const SFEC_WORKFLOW = { id: 'enhanced-sfec', title: 'Enhanced SFEC Subflow' };
 /** The same id and title as TRAINER_SUBFLOW_WORKFLOW in TrainerAssignmentFlowChart (which imports this file, so it is repeated here). */
 const TRAINER_SUBFLOW = { id: 'trainer-assignment-subflow', title: 'Trainer Assignment Subflow' };
-/** The Proforma Invoice Subflow, opened from the SWDA / IBF Personal Form's SkillsFuture Credit step (user rule, 2026-12-18). */
+/** The Proforma Invoice Subflow, opened from the SWDA / IBF Personal Form's SkillsFuture Credit step (user rule, 2026-12-18)
+ *  and from a skipped Personal Form whose learner said Yes to SkillsFuture Credit at checkout (user rule, 2026-12-20). */
 const PROFORMA_SUBFLOW = { id: 'proforma-invoice', title: 'Proforma Invoice Subflow' };
 /** The Invoice Generation Subflow (Finance), called once a self-sponsored learner is enrolled (user request, 2026-12-18). */
 const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Generation Subflow' };
@@ -99,10 +102,13 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
     label: 'Self-sponsored', hint: 'The learner pays; an order with no sponsorship choice comes here too',
     nodes: [
       { id: 's-complete', kind: 'decision', system: 'TMS', title: 'All learner details sent by the website?', down: 'No', side: {
-        label: 'Yes', title: 'Personal Form skipped: straight to the TPG Enrollment Subflow', rejoin: true, rejoinAt: 's-enrol', lines: [
-          'Checkout step 2 already gave the name as per NRIC, NRIC / FIN, date of birth, nationality, Singapore mobile and email, and No to "Will you use SkillsFuture Credit?"; each passes the form\'s own check (an IBF course: its IBF-STS answers too)',
-          'No form email: the learner\'s enrolment request is saved from the order and enrolled on TPGateway at once',
-          'Still the form when: who pays is not known, the order is for more than one learner, or the learner will use SkillsFuture Credit (the claim step is on the form)',
+        label: 'Yes', title: 'Personal Form skipped: Proforma Invoice Subflow when SkillsFuture Credit is Yes, then enrolled at once', rejoin: true, rejoinAt: 's-enrol', opens: PROFORMA_SUBFLOW, lines: [
+          'Checkout step 2 already gave the name as per NRIC, NRIC / FIN, date of birth, nationality, Singapore mobile and email, and the answer to "Will you use SkillsFuture Credit?", with the amount to claim for Yes; each passes the form\'s own check (an IBF course: its IBF-STS answers too)',
+          'No form email: the learner\'s enrolment request is saved from the order',
+          'SkillsFuture Credit No: no proforma, straight to the TPG Enrollment Subflow',
+          'SkillsFuture Credit Yes: the Proforma Invoice Subflow makes the proforma in QuickBooks and emails it to the learner (PDF, the amount to claim, the course on MySkillsFuture), Cc the Finance team, to apply for the claim. Template: Proforma for SFC Claim',
+          'Then the TPG Enrollment Subflow and the class at once: the enrolment never waits for the claim and does not depend on its outcome; a proforma that could not be made or emailed is tried again on the next pass and holds nothing back',
+          'Still the form when: who pays is not known, the order is for more than one learner, or SkillsFuture Credit is Yes with no amount to claim',
         ] } },
       { id: 's-route', kind: 'decision', system: 'TMS', title: 'WSQ course?', routes: [
         { label: 'Yes: WSQ course (most orders)', nodes: [
@@ -173,7 +179,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-invmail', kind: 'email', system: 'Email', title: 'Invoices emailed', lines: [
         'To the learner: their invoice (PDF) with the enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee, Cc the Finance team',
         'To the Finance team: one email with the grant and SkillsFuture Credit invoices attached',
-        'A learner using SkillsFuture Credit: the Claim ID typed on the form is used at once; only when none was typed do the SFC invoice and the emails wait for the claim ID (Finance\'s SkillsFuture Credit claim import); a learner without SkillsFuture Credit is not held back',
+        'A learner using SkillsFuture Credit: the Claim ID typed on the form is used at once; with none on record (a skipped form: the learner claims after the proforma email) the SFC invoice and the emails wait for the claim ID (Finance\'s SkillsFuture Credit claim import), and the learner\'s invoice already takes off the amount given at checkout; a learner without SkillsFuture Credit is not held back',
         'A wait (SSG grant not issued yet, or no claim ID) moves on only when the flow is called again: the next website order, Retry on the order, or POST /api/external/order-invoices; no scheduled job',
       ] },
     ],
@@ -616,6 +622,12 @@ const OrderEnrolmentFlowChart: React.FC<{
             <div className={`rounded-xl border border-default bg-surface-elevated px-3 py-2 transition-all duration-500 ${state === 'active' ? 'oe-flow-side-live' : ''}`}>
               <p className="text-xs font-bold text-on-surface">{node.side!.label} → {node.side!.title}</p>
               <ul className="mt-0.5 text-xs text-on-surface-secondary">{node.side!.lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+              {node.side!.opens && (
+                <button type="button" onClick={() => (onOpenWorkflow ? open(node.side!.opens!.id) : jump(node.id))}
+                  className="mt-1.5 rounded-lg border border-primary bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-hover">
+                  ⧉ Open the {node.side!.opens.title} →
+                </button>
+              )}
               {node.side!.rejoin && (
                 <p className="mt-1 text-[11px] font-semibold text-success">
                   ↩ Then on to {rejoinTo ? <>“{rejoinTo.title}”</> : 'the next step'}{node.down ? `, like the ${node.down} answer` : ''}

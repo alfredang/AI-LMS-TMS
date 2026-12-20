@@ -11,3 +11,6 @@ ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_id TEXT;
 ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_status TEXT;
 ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_claim_verified BOOLEAN;
 ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS proforma_id UUID;
+-- 2026-12-20: a website order whose Personal Form was skipped with SkillsFuture Credit = Yes gets its proforma
+-- by email (lib/orderIntake/orderSfcProforma.ts); this is when it went, so it goes once.
+ALTER TABLE enrolment_detail_request ADD COLUMN IF NOT EXISTS sfc_proforma_sent_at TIMESTAMPTZ;
