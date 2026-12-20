@@ -16,6 +16,11 @@ export interface RoutineStep { text: string; mandatory?: boolean }
 export interface RoutineStage { title: string; when: string; steps: RoutineStep[] }
 
 export const TRAINER_CLASS_ROUTINE: RoutineStage[] = [
+  // User request, 2026-12-20: encourage the trainer to create a WhatsApp group for the class and add its
+  // join link to the TMS (class page → WhatsApp Group, lib/class/whatsappGroup.ts). Encouraged, not mandatory.
+  { title: 'Before the class starts', when: 'Before day one', steps: [
+    { text: 'We encourage you to create a WhatsApp group for the class and add its join link to the TMS: WhatsApp Group on the class page. Learners then get the link and QR code to join when they check in on day one.' },
+  ] },
   { title: 'Every session', when: 'Morning and afternoon, every day', steps: [
     { text: 'Take your own SWDA e-attendance as Trainer with the Singpass app.' },
     { text: 'Check in as Trainer on the TMS: Trainer Check In on the class page, or scan the attendance QR and choose Trainer.' },

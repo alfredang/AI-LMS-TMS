@@ -452,6 +452,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       ] } },
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
       'One email per assigned trainer, with the class routine drawn as a step-by-step flow:',
+      'Before the class starts: the trainer is encouraged to create a WhatsApp group for the class and add its join link to the TMS (WhatsApp Group on the class page)',
       'Every session: take your own SWDA e-attendance as Trainer, check in as Trainer on the TMS, learners check in and sign on their phones, check every learner has both attendances',
       'End of each topic: ask the learners to do the topic quiz, then show the leaderboard',
       'Before the assessment: Course Feedback and TRAQOM (both mandatory), then the assessment briefing',

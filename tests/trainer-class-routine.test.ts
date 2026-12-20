@@ -12,10 +12,13 @@ test('the routine marks Course Feedback and TRAQOM mandatory and keeps the order
   assert.match(mandatory[0], /Course Feedback/);
   assert.match(mandatory[1], /TRAQOM/);
   const text = steps.map((s) => s.text).join(' | ');
-  for (const word of ['SWDA e-attendance as Trainer', 'Check in as Trainer', 'signs digitally on their mobile phone', 'manual attendance',
+  for (const word of ['create a WhatsApp group for the class', 'add its join link to the TMS', 'SWDA e-attendance as Trainer', 'Check in as Trainer', 'signs digitally on their mobile phone', 'manual attendance',
     'topic quiz', 'Show the leaderboard', 'Brief the learners', 'submitted all their assessments', 'Countersign', 'mark the learner Competent']) {
     assert.ok(text.includes(word), word);
   }
+  // The WhatsApp group comes first (before day one) and is encouraged, never mandatory (user request, 2026-12-20).
+  assert.match(TRAINER_CLASS_ROUTINE[0].steps[0].text, /WhatsApp group/);
+  assert.ok(!TRAINER_CLASS_ROUTINE[0].steps[0].mandatory);
   const html = renderTrainerClassRoutineHtml();
   assert.equal((html.match(/MANDATORY/g) || []).length, 2);
   assert.doesNotMatch(html, /\n/);
