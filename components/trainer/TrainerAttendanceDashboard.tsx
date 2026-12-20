@@ -1434,17 +1434,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           if (!email) continue;
           const enrolStatus: string = (enrol?.status || enrol?.enrolmentStatus || '').toLowerCase();
 
-          if (enrolStatus === 'cancelled') {
-            // Remove learner from the course run if they have an account and enrollment
-            if (course?.courseRunId) {
-              fetch('/api/admin/remove-enrollment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, courseRunId: course.courseRunId }),
-              }).catch(() => { /* silent */ });
-            }
-            continue;
-          }
+          // A Cancelled SSG enrolment only describes the TPGateway record: staff cancel and re-create
+          // them mid-class (another sponsor), so it is never a reason to take the learner off the class.
+          // Class membership is classMemberSql's call (lib/enrolment/attendedCancelRule.ts, 2026-12-20:
+          // this page used to remove the learner here, silently, even after they had attended).
+          if (enrolStatus === 'cancelled') continue;
 
           // Only process confirmed enrolments for account creation / assignment
           if (enrolStatus !== 'confirmed') continue;

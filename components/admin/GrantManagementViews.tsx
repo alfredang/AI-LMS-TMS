@@ -4480,15 +4480,16 @@ export const CancelEnrolmentView: React.FC = () => {
         }
     };
 
-    const handleSubmit = async () => {
+    const handleSubmit = async (allowAttended = false) => {
         setIsSubmitting(true);
         setError(null);
         setResult(null);
         setQbOutcome(null);
 
         try {
-            const body: { enrolmentId: string; courseRunId?: string } = { enrolmentId: enrolmentId.trim() };
+            const body: { enrolmentId: string; courseRunId?: string; allowAttended?: boolean } = { enrolmentId: enrolmentId.trim() };
             if (courseRunId.trim()) body.courseRunId = courseRunId.trim();
+            if (allowAttended) body.allowAttended = true;
 
             const response = await fetch(CANCEL_ENROLMENT_API, {
                 method: 'POST',
@@ -4497,6 +4498,16 @@ export const CancelEnrolmentView: React.FC = () => {
             });
 
             const json = await response.json();
+
+            // The learner is marked present in the class: cancelling needs its own confirmation.
+            if (response.status === 409 && json.code === 'LEARNER_ATTENDED' && !allowAttended) {
+                if (window.confirm(`${json.message}\n\nCancel this enrolment anyway?`)) {
+                    await handleSubmit(true);
+                } else {
+                    setError(json.message);
+                }
+                return;
+            }
 
             if (!response.ok || !json.success) {
                 const errMsg = typeof json.error === 'string' ? json.error : (json.error?.message ?? JSON.stringify(json.error) ?? `Error ${response.status}`);
@@ -4649,7 +4660,7 @@ export const CancelEnrolmentView: React.FC = () => {
                     </dl>
 
                     <div className="flex items-center gap-3">
-                        <Button onClick={handleSubmit} disabled={isSubmitting}>
+                        <Button onClick={() => handleSubmit()} disabled={isSubmitting}>
                             {isSubmitting ? (
                                 <div className="flex items-center">
                                     <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>

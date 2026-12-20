@@ -6,6 +6,7 @@ import { HttpClient, HTTPRequestBuilder, HttpMethod } from './utils/http-utils';
 import { searchEnrolment } from './services/enrolment-service';
 import { getTrainingPartnerIdentifiers } from '../trainingPartnerIdentifiers';
 import { inferIdType } from '../utils/id-type';
+import { guardAttendedLearner } from '../enrolment/attendedCancelGuard';
 
 /**
  * Re-point / cancel an existing SSG-TPGateway enrolment for ONE learner.
@@ -28,7 +29,9 @@ import { inferIdType } from '../utils/id-type';
 const IV = Buffer.from('SSGAPIInitVector', 'utf8');
 
 export interface EnrolmentMutateResult {
-  status: 'synced' | 'skipped_no_enrolment_id' | 'not_found' | 'error';
+  status: 'synced' | 'skipped_no_enrolment_id' | 'not_found' | 'error' | 'blocked_attended';
+  /** Set with 'blocked_attended': LEARNER_ATTENDED. */
+  code?: string;
   message: string;
   action?: 'Update' | 'Cancel';
   enrolmentRef?: string;
@@ -241,14 +244,27 @@ export async function repointEnrolmentToRunForLearner(
  * Call AFTER the local soft-remove (enrollment.enrolment_status already = 'Admin Removed').
  * Does NOT clear the local enrolment_id — the caller decides (clearing it would let a
  * future re-add re-create on SSG; keeping it preserves the cancelled ref for history).
+ *
+ * A learner marked present in the run is never cancelled (lib/enrolment/attendedCancelRule.ts):
+ * the result is 'blocked_attended' and SSG is not called, unless the caller passes
+ * `allowAttended: true` for an explicit staff override.
  */
 export async function cancelEnrolmentForLearnerOnRun(
   courseRunUuid: string,
-  learner: { userId?: string | null; email?: string | null }
+  learner: { userId?: string | null; email?: string | null },
+  opts: { allowAttended?: boolean } = {}
 ): Promise<EnrolmentMutateResult> {
   try {
     const row = await resolveLearnerEnrolmentOnRun(courseRunUuid, learner);
     if (!row) return { status: 'not_found', message: 'No enrolment found for this learner on the run', action: 'Cancel' };
+
+    const guard = await guardAttendedLearner(
+      { run: courseRunUuid, userId: learner.userId, email: learner.email, nric: row.nric, enrolmentRef: row.enrolment_id },
+      { override: opts.allowAttended === true, what: 'cancel' }
+    );
+    if (guard.blocked) {
+      return { status: 'blocked_attended', code: guard.code, message: guard.message || 'Learner attended the class', action: 'Cancel', enrolmentRef: row.enrolment_id || undefined };
+    }
 
     // Prefer the stored ref; if it's missing, reconcile against SSG truth (an enrolment created
     // on TPG outside the LMS won't have a local ref). Either way we cancel the ACTIVE one.

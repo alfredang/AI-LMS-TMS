@@ -5489,16 +5489,23 @@ export const AssignStudentView: React.FC = () => {
         }
     };
 
-    const handleUnassign = async (learner: any, run: any) => {
+    const handleUnassign = async (learner: any, run: any, allowAttended = false) => {
         setMessage(null);
         setUnassigning(learner.user_id);
         try {
             const res = await fetch('/api/admin/remove-enrollment', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: learner.email, courseRunId: run.id }),
+                body: JSON.stringify({ email: learner.email, courseRunId: run.id, allowAttended }),
             });
             const data = await res.json();
+            // The learner is marked present in this class: removing them needs its own confirmation.
+            if (res.status === 409 && data.code === 'LEARNER_ATTENDED') {
+                if (window.confirm(`${data.message}\n\nRemove this learner anyway?`)) {
+                    await handleUnassign(learner, run, true);
+                }
+                return;
+            }
             if (!res.ok) throw new Error(data.message || 'Failed to remove learner');
             setMessage({ type: 'success', text: `"${learner.full_name}" has been removed from ${run.courseTitle}.` });
             setEnrolledLearners(prev => prev.filter(l => l.user_id !== learner.user_id));

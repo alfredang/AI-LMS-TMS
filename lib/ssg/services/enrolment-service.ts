@@ -30,6 +30,8 @@ export interface EnrolmentCancelResult {
   referenceNumber?: string;
   enrolmentStatus?: string;
   error?: string;
+  /** 'LEARNER_ATTENDED' when the cancel was refused because the learner attended the class. */
+  code?: string;
 }
 
 async function getSSGContext() {
@@ -234,7 +236,17 @@ export async function searchEnrolment(payload: EnrolmentSearchPayload): Promise<
 export async function cancelEnrolment(
   referenceNumber: string,
   courseRunId: string,
+  opts: { allowAttended?: boolean } = {},
 ): Promise<EnrolmentCancelResult> {
+  // A learner marked present in the class is never cancelled without an explicit staff override
+  // (lib/enrolment/attendedCancelRule.ts). Loaded here so this file stays free of the database
+  // module for the scripts that import it.
+  if (opts.allowAttended !== true) {
+    const { guardAttendedLearner } = await import('../../enrolment/attendedCancelGuard');
+    const guard = await guardAttendedLearner({ run: courseRunId, enrolmentRef: referenceNumber }, { what: 'cancel', who: referenceNumber });
+    if (guard.blocked) return { success: false, error: guard.message, code: guard.code, referenceNumber };
+  }
+
   const ctx = await getSSGContext();
 
   const ssgPayload = {

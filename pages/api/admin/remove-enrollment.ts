@@ -2,8 +2,9 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
+import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
 
-// POST { email, courseRunId, force?, cancelOnTpg? }
+// POST { email, courseRunId, force?, cancelOnTpg?, allowAttended? }
 // Removes a learner from a course run. When cancelOnTpg is true (opt-in, confirm-gated
 // in the UI — hits REAL SSG), also cancels their TPGateway enrolment if they have one.
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -11,7 +12,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  const { email, courseRunId, force, cancelOnTpg } = req.body as { email: string; courseRunId: string; force?: boolean; cancelOnTpg?: boolean };
+  const { email, courseRunId, force, cancelOnTpg, allowAttended } = req.body as { email: string; courseRunId: string; force?: boolean; cancelOnTpg?: boolean; allowAttended?: boolean };
 
   if (!email || !courseRunId) {
     return res.status(400).json({ success: false, message: 'email and courseRunId are required' });
@@ -58,6 +59,23 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
+    // A learner marked present in the class stays on it (lib/enrolment/attendedCancelRule.ts):
+    // only a deliberate staff decision ({ allowAttended: true }, its own confirmation, separate from
+    // the submissions override) removes them.
+    const attended = await guardAttendedLearner(
+      { run: courseRunId, userId, email },
+      { override: allowAttended === true, what: 'remove', who: email }
+    );
+    if (attended.blocked) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        success: false,
+        code: attended.code,
+        presentSessions: attended.presentSessions,
+        message: attended.message,
+      });
+    }
+
     // Soft-delete: mark as Admin Removed so SSG sync does not re-add the learner
     const result = await client.query(
       `UPDATE enrollment
@@ -80,7 +98,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     let tpgEnrolment: any = { skipped: true };
     if (cancelOnTpg === true && (result.rowCount ?? 0) > 0) {
       try {
-        const r = await cancelEnrolmentForLearnerOnRun(courseRunId, { email });
+        const r = await cancelEnrolmentForLearnerOnRun(courseRunId, { email }, { allowAttended: allowAttended === true });
         if (r.status === 'synced' && r.enrolmentRef) {
           await pool.query(
             `UPDATE enrollment SET enrolment_id = NULL, updated_at = NOW()

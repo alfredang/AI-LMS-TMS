@@ -147,7 +147,7 @@ const ClassDetailView: React.FC<ClassDetailViewProps> = ({ courseRunId }) => {
   }, [enrolmentData]);
 
   // Remove learner handler
-  const handleRemoveLearner = async (email: string, force = false) => {
+  const handleRemoveLearner = async (email: string, force = false, allowAttended = false) => {
     if (!classDetail) return;
     setRemovingEmail(email);
     setRemoveMessage(null);
@@ -159,9 +159,20 @@ const ClassDetailView: React.FC<ClassDetailViewProps> = ({ courseRunId }) => {
           email,
           courseRunId: classDetail.operationalSummary.courseRunUuid,
           force,
+          allowAttended,
         }),
       });
       const data = await res.json();
+
+      // The learner is marked present in this class: removing them needs its own confirmation.
+      if (res.status === 409 && data.code === 'LEARNER_ATTENDED') {
+        if (window.confirm(`${data.message}\n\nRemove this learner anyway?`)) {
+          await handleRemoveLearner(email, force, true);
+        } else {
+          setConfirmRemove(null);
+        }
+        return;
+      }
 
       if (res.status === 409 && data.code === 'SUBMISSION_EXISTS') {
         // Show submission conflict dialog

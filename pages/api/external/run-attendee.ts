@@ -3,6 +3,7 @@ import pool from '../../../lib/db';
 import { pushEnrolmentToSsgForLearner } from '../../../lib/ssg/pushEnrolmentToSsgForLearner';
 import { cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
 import { patchRunAttendee } from '../../../lib/calendar/runAttendees';
+import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
 
 /**
  * POST /api/external/run-attendee
@@ -24,7 +25,9 @@ import { patchRunAttendee } from '../../../lib/calendar/runAttendees';
  *   action:         'add' | 'drop',
  *   sync_tpg?:      boolean,          // default true — push/cancel on SSG/TPGateway
  *   sync_calendar?: boolean,          // default true — add/remove from GCal events
- *   notes?:         string            // audit note
+ *   notes?:         string,           // audit note
+ *   force?:         boolean,          // drop only: override SUBMISSION_EXISTS (409)
+ *   allow_attended?: boolean          // drop only: override LEARNER_ATTENDED (409): the learner is marked present in the class
  * }
  *
  * Response (add — success):
@@ -92,7 +95,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const runRow = (await pool.query(
-      `SELECT id, course_id, course_run_id, class_status, end_date FROM course_run WHERE course_run_id = $1 OR id::text = $1 LIMIT 1`,
+      `SELECT id, course_id, course_run_id, class_status,
+              to_char(end_date, 'YYYY-MM-DD') AS end_ymd,
+              to_char(NOW() AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS today_ymd
+         FROM course_run WHERE course_run_id = $1 OR id::text = $1 LIMIT 1`,
       [run_id.trim()]
     )).rows[0];
     if (!runRow) return res.status(404).json({ success: false, error: `Run ${run_id} not found in LMS` });
@@ -104,15 +110,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (String(runRow.class_status || '').toLowerCase() === 'cancelled') {
         return res.status(409).json({ success: false, error: `Run ${run_id} has been cancelled and cannot accept new enrolments` });
       }
-      if (runRow.end_date && new Date(runRow.end_date) < new Date(new Date().toISOString().slice(0, 10))) {
-        return res.status(409).json({ success: false, error: `Run ${run_id} ended on ${String(runRow.end_date).slice(0,10)} — adding learners to a past run is not allowed` });
+      // Calendar days in Singapore, compared as text: a class is open for adding until the end of its
+      // last day. (A Date built from the column at the server's midnight against a UTC midnight refused
+      // every class on its last day, 2026-12-20, run 1324010.)
+      if (runRow.end_ymd && String(runRow.end_ymd) < String(runRow.today_ymd)) {
+        return res.status(409).json({ success: false, error: `Run ${run_id} ended on ${runRow.end_ymd} — adding learners to a past run is not allowed` });
       }
     }
 
     if (action === 'add') {
       return await handleAdd({ runUuid, courseId, emailNorm, syncTpg, syncCalendar, notes, res });
     } else {
-      return await handleDrop({ runUuid, emailNorm, syncTpg, syncCalendar, notes, res });
+      const force = req.body?.force === true || req.body?.force === 'true';
+      const allowAttended = req.body?.allow_attended === true || req.body?.allow_attended === 'true';
+      return await handleDrop({ runUuid, emailNorm, syncTpg, syncCalendar, notes, force, allowAttended, res });
     }
   } catch (err: any) {
     console.error('[external/run-attendee] error:', err);
@@ -197,8 +208,8 @@ async function handleAdd({
 }
 
 async function handleDrop({
-  runUuid, emailNorm, syncTpg, syncCalendar, notes, res,
-}: { runUuid: string; emailNorm: string; syncTpg: boolean; syncCalendar: boolean; notes?: string; res: NextApiResponse }) {
+  runUuid, emailNorm, syncTpg, syncCalendar, notes, force = false, allowAttended = false, res,
+}: { runUuid: string; emailNorm: string; syncTpg: boolean; syncCalendar: boolean; notes?: string; force?: boolean; allowAttended?: boolean; res: NextApiResponse }) {
   // Find the active enrollment (need enrolment_id for TPG cancel)
   const enrolRow = (await pool.query(
     `SELECT e.id, e.enrolment_id, e.user_id
@@ -216,7 +227,25 @@ async function handleDrop({
 
   // Advisory: assessment submissions guard (mirrors move-class behaviour)
   const userId = enrolRow.user_id as string | null;
-  if (userId) {
+
+  // A learner marked present in the class is not dropped or cancelled on TPGateway
+  // (lib/enrolment/attendedCancelRule.ts) unless the caller sends allow_attended: true.
+  const attended = await guardAttendedLearner(
+    { run: runUuid, userId, email: emailNorm, enrolmentRef: enrolRow.enrolment_id },
+    { override: allowAttended, what: 'remove', who: emailNorm }
+  );
+  if (attended.blocked) {
+    return res.status(409).json({
+      success: false,
+      code: attended.code,
+      email: emailNorm,
+      presentSessions: attended.presentSessions,
+      message: attended.message,
+      error: attended.message,
+    });
+  }
+
+  if (userId && !force) {
     const guard = (await pool.query(
       `SELECT
          (SELECT COUNT(*)::int FROM link_assessment_submission WHERE user_id = $1 AND course_run_id = $2) AS link_count,
@@ -241,7 +270,7 @@ async function handleDrop({
   // Step 1: SSG/TPG cancel FIRST (enrollment row still exists — enrolment_id readable)
   let tpg: any = { status: 'skipped', message: 'sync_tpg disabled' };
   if (syncTpg) {
-    tpg = await cancelEnrolmentForLearnerOnRun(runUuid, { email: emailNorm });
+    tpg = await cancelEnrolmentForLearnerOnRun(runUuid, { email: emailNorm }, { allowAttended });
     if (tpg.status === 'error') {
       return res.status(422).json({
         success: false,

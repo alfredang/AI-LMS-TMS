@@ -9,6 +9,7 @@ import { upsertSsgEnrolmentFromLocalEnrollment } from '../../../lib/services/bil
 import { cancelInvoiceJobOnEnrolmentCancelled } from '../../../lib/services/invoiceJobs';
 import { cleanupDaInvoicesForEnrolment } from '../../../lib/services/daInvoiceCleanup';
 import { syncClassAttendees, type AttendeeSyncResult } from '../../../lib/calendar/ensureClassCalendarEvent';
+import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
 
 function parseSsgResponseBody(rawData: unknown, encKey: Buffer, iv: Buffer): any {
   const rawBody = typeof rawData === 'string' ? rawData : JSON.stringify(rawData);
@@ -173,7 +174,10 @@ async function postEncryptedCancelPayload(opts: {
 /**
  * POST /api/enrolment/cancel
  * Cancel an enrolment via SSG API.
- * Body: { enrolmentId, courseRunId? }
+ * Body: { enrolmentId, courseRunId?, allowAttended? }
+ *
+ * A learner marked present in the class is not cancelled (409, code LEARNER_ATTENDED) unless
+ * `allowAttended: true` is sent: lib/enrolment/attendedCancelRule.ts.
  *
  * If courseRunId is not provided, it is resolved from the local
  * ssg_enrolments cache, then by calling SSG view-enrolment as a fallback.
@@ -186,7 +190,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { enrolmentId, courseRunId: courseRunIdInput } = req.body;
+  const { enrolmentId, courseRunId: courseRunIdInput, allowAttended } = req.body;
   if (!enrolmentId) {
     return res.status(400).json({ success: false, error: 'enrolmentId is required' });
   }
@@ -222,6 +226,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const enrolmentRef = String(enrolmentId).trim();
+
+    const attended = await guardAttendedLearner(
+      { run: String(courseRunId), enrolmentRef },
+      { override: allowAttended === true, what: 'cancel', who: enrolmentRef }
+    );
+    if (attended.blocked) {
+      return res.status(409).json({
+        success: false,
+        code: attended.code,
+        presentSessions: attended.presentSessions,
+        error: attended.message,
+        message: attended.message,
+      });
+    }
+
     const payload = {
       enrolment: {
         action: 'Cancel',

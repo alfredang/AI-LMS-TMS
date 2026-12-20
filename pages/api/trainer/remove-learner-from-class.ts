@@ -1,8 +1,9 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
 
-// DELETE { nric, courseRunId }
+// DELETE { nric, courseRunId, force?, allowAttended? }
 // Removes a learner from an entire class:
 //   - Deletes all course_attendance records across every session of the course run
 //   - Deletes the local enrollment record for this course run
@@ -12,7 +13,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { nric, courseRunId, force } = req.body as { nric: string; courseRunId: string; force?: boolean };
+  const { nric, courseRunId, force, allowAttended } = req.body as { nric: string; courseRunId: string; force?: boolean; allowAttended?: boolean };
   if (!nric || !courseRunId) {
     return res.status(400).json({ success: false, error: 'nric and courseRunId are required' });
   }
@@ -55,6 +56,22 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           error: `Cannot remove — learner has ${linkCount + legacyCount} submitted assessment file(s) for this course run. Ask an admin to override if removal is still required.`,
         });
       }
+    }
+
+    // A learner marked present in the class stays on it, with their attendance marks
+    // (lib/enrolment/attendedCancelRule.ts). Checked before anything is deleted.
+    const attended = await guardAttendedLearner(
+      { run: courseRunId, userId, nric: nric.startsWith('_uid_') ? null : nric },
+      { override: allowAttended === true, what: 'remove' }
+    );
+    if (attended.blocked) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        success: false,
+        code: attended.code,
+        presentSessions: attended.presentSessions,
+        error: attended.message,
+      });
     }
 
     // 1. Delete all attendance records for this learner across every session of the course run
