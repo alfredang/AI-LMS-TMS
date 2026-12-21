@@ -17,8 +17,8 @@
 
 import { patchRunAttendee } from './calendar/runAttendees';
 import { repointEnrolmentPreMove } from './ssg/mutateEnrolmentForLearner';
-import { reEnrolOnNewRun } from './reschedule/reEnrolOnNewRun';
-import { shouldReEnrol } from './reschedule/rescheduleRequestRule';
+import { enrolAgainAfterClassCancelled, reEnrolOnNewRun } from './reschedule/reEnrolOnNewRun';
+import { cancelledWithClassSql, runNotReadyOnTpg, shouldReEnrol } from './reschedule/rescheduleRequestRule';
 
 type QueryFn = (sql: string, params?: any[]) => Promise<{ rows: any[] }>;
 
@@ -78,6 +78,22 @@ export interface LmsReadinessResult {
   };
 }
 
+/** The learner has no active place on this class, and their enrolment was cancelled together with it. */
+async function enrolmentCancelledWithClass(runUuid: string, email: string, query: QueryFn): Promise<boolean> {
+  const mine = `e.course_run_id = $2 AND (LOWER(u.email) = LOWER($1) OR LOWER(e.email) = LOWER($1))`;
+  const r = await query(
+    `SELECT 1 FROM enrollment e
+       JOIN course_run cr ON cr.id = e.course_run_id
+       LEFT JOIN app_user u ON u.id = e.user_id
+      WHERE ${mine} AND ${cancelledWithClassSql()}
+        AND NOT EXISTS (SELECT 1 FROM enrollment a WHERE a.course_run_id = e.course_run_id AND a.user_id = e.user_id
+                          AND LOWER(COALESCE(a.enrolment_status, '')) NOT IN ('admin removed', 'cancelled', 'withdrawn'))
+      LIMIT 1`,
+    [email, runUuid]
+  );
+  return r.rows.length > 0;
+}
+
 /**
  * Run all LMS-side readiness checks for a reschedule request.
  * Returns canApprove=true only when there are zero hard blockers.
@@ -85,7 +101,9 @@ export interface LmsReadinessResult {
  */
 export async function checkLmsReadiness(
   rr: { current_run_id: string | null; target_run_id: string | null; learner_email: string },
-  query: QueryFn
+  query: QueryFn,
+  /** reEnrolIfRefused: the caller can make a new enrolment, so one cancelled with its class is not a blocker. */
+  opts: { reEnrolIfRefused?: boolean } = {}
 ): Promise<LmsReadinessResult> {
   const blockers: string[] = [];
   const warnings: string[] = [];
@@ -154,6 +172,10 @@ export async function checkLmsReadiness(
       [rr.learner_email, curUuid]
     );
     lms.current_enrolment_found = enrol.rows.length > 0;
+    if (!lms.current_enrolment_found && opts.reEnrolIfRefused && await enrolmentCancelledWithClass(curUuid, rr.learner_email, query)) {
+      lms.current_enrolment_found = true;
+      warnings.push(`Class ${rr.current_run_id} and the learner's enrolment were cancelled: a new TPGateway enrolment is made on ${rr.target_run_id}.`);
+    }
     if (!lms.current_enrolment_found) {
       blockers.push(`No active enrollment found for ${rr.learner_email} in the current run.`);
     }
@@ -273,6 +295,8 @@ export interface RescheduleFlowResult {
   tpg_note: string;
   /** TPGateway refused the move and a new enrolment was made on the new run (tpg_status 're_enrolled'). */
   re_enrol_note?: string | null;
+  /** The new course run does not take enrolments on TPGateway yet (just published): nothing changed, ask again later. */
+  pending?: boolean;
   // Step 2 — LMS
   enrollment_moved: boolean;
   enrollment_id: string | null;
@@ -329,6 +353,24 @@ export async function executeRescheduleFlow(
 
   // ── Step 1: TPG repoint ────────────────────────────────────────────────────
   // TPG is the external commit point. If it fails, nothing local changes.
+  if (!result.tpg_synced && opts.reEnrolIfRefused && await enrolmentCancelledWithClass(currentRunUuid, rr.learner_email, query)) {
+    // The class was called off and the enrolment with it: nothing to move, a new enrolment is made.
+    const again = await enrolAgainAfterClassCancelled({
+      currentRunUuid, targetRunUuid, currentRunId: rr.current_run_id, targetRunId: rr.target_run_id, email: rr.learner_email,
+    });
+    result.re_enrol_note = again.note;
+    result.tpg_note = again.note;
+    if (!again.ok) {
+      result.pending = again.pending;
+      result.error = again.note;
+      return result; // Nothing changed: the new place was taken away again
+    }
+    result.tpg_status = 're_enrolled';
+    result.tpg_enrolment_ref = again.newRef ?? null;
+    result.tpg_synced = true;
+    result.enrollment_moved = true;
+    result.enrollment_id = again.enrollmentId ?? null;
+  }
   if (!result.tpg_synced) {
     const tpgResult = await repointEnrolmentPreMove(
       currentRunUuid, targetRunUuid, { email: rr.learner_email }
@@ -336,6 +378,13 @@ export async function executeRescheduleFlow(
     result.tpg_status = tpgResult.status;
     result.tpg_enrolment_ref = tpgResult.enrolmentRef ?? null;
     result.tpg_note = tpgResult.message;
+
+    // A course run published minutes ago: neither a move nor a new enrolment is taken yet.
+    if (tpgResult.status === 'error' && runNotReadyOnTpg(tpgResult.message)) {
+      result.pending = true;
+      result.error = `TPGateway does not take enrolments on course run ${rr.target_run_id} yet (${tpgResult.message}).`;
+      return result; // Nothing changed
+    }
 
     // skipped_no_enrolment_id = learner has no TPG enrolment; LMS move should still proceed
     if (opts.reEnrolIfRefused && shouldReEnrol(tpgResult.status)) {
@@ -346,6 +395,7 @@ export async function executeRescheduleFlow(
       });
       result.re_enrol_note = again.note;
       if (!again.ok) {
+        result.pending = again.pending;
         result.error = again.note;
         return result; // The learner is back on the old class with the old enrolment
       }

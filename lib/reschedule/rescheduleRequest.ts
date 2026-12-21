@@ -6,7 +6,7 @@ import {
 } from '../calendar/ensureClassCalendarEvent';
 import { inviteTrainerForClassNow } from '../trainers/trainerInvitationTrigger';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
-import { shouldCancelOldClass } from './rescheduleRequestRule';
+import { cancelledWithClassSql, shouldCancelOldClass } from './rescheduleRequestRule';
 
 /**
  * Class Reschedule workflow, the WSQ half (user request 2026-12-20). The storefront (ai-mms
@@ -25,6 +25,8 @@ export interface LearnerClass {
 /**
  * A learner's WSQ (TGS-) classes that have not started, each with the other classes of the same
  * course they can move to: starting after today, not cancelled, with sessions, and not already theirs.
+ * A class that was cancelled together with the learner's enrolment is listed too, until they have
+ * another class of that course: they join the new class with a new enrolment.
  */
 export async function listLearnerReschedules(email: string): Promise<LearnerClass[]> {
   const mine = (await pool.query(
@@ -37,12 +39,17 @@ export async function listLearnerReschedules(email: string): Promise<LearnerClas
        JOIN course c ON c.id = cr.course_id
        LEFT JOIN app_user u ON u.id = e.user_id
       WHERE (LOWER(u.email) = LOWER($1) OR LOWER(e.email) = LOWER($1))
-        AND ${ACTIVE}
         AND c.course_code ILIKE 'TGS-%'
         AND cr.course_run_id IS NOT NULL
         AND cr.start_date::date > ${SGT_TODAY}
         AND NOT COALESCE(cr.is_deleted, false)
-        AND LOWER(COALESCE(cr.class_status::text, '')) <> 'cancelled'
+        AND ((${ACTIVE} AND LOWER(COALESCE(cr.class_status::text, '')) <> 'cancelled')
+          OR (${cancelledWithClassSql()} AND NOT EXISTS (
+                SELECT 1 FROM enrollment o JOIN course_run ocr ON ocr.id = o.course_run_id
+                 WHERE o.user_id = e.user_id AND ocr.course_id = cr.course_id AND ocr.start_date::date > ${SGT_TODAY}
+                   AND NOT COALESCE(ocr.is_deleted, false)
+                   AND LOWER(COALESCE(ocr.class_status::text, '')) <> 'cancelled'
+                   AND LOWER(COALESCE(o.enrolment_status, '')) NOT IN ('admin removed', 'cancelled', 'withdrawn'))))
       ORDER BY start_date
       LIMIT 20`,
     [email]

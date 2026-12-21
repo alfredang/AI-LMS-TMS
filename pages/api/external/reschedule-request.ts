@@ -37,6 +37,8 @@ import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
  *            lib/rescheduleHelpers.executeRescheduleFlow); when TPGateway refuses to move the
  *            enrolment, a new enrolment is made on the new course run and the old one cancelled
  *            (lib/reschedule/reEnrolOnNewRun.ts); a new enrolment TPGateway refuses too changes nothing;
+ *            a learner whose class AND enrolment were cancelled gets a new enrolment on the new run;
+ *            a course run published minutes ago takes no enrolment yet: answer { pending: true };
  *         2. the new class has no trainer → Trainer Assignment invites the next approved trainer;
  *         3. the old class has no learner left → Cancelled, its calendar events removed (so it is off
  *            the Admin Calendar and Google Calendar); Google emails nobody.
@@ -126,7 +128,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           if (got.sessions === 0 && got.error) notes.push(`Sessions of class ${rr.target_run_id} could not be read from TPGateway (${got.error}).`);
         }
       }
-      const ready = await checkLmsReadiness(rr, query);
+      const ready = await checkLmsReadiness(rr, query, { reEnrolIfRefused: true });
       const blockers = (ready.blockers || []).filter((b) => !(sessionsToRead && /no active sessions/i.test(b)));
       if (blockers.length) {
         await saveClassChangeSafely(record(), 'failed', `The learner cannot be moved: ${blockers.join('; ') || 'not ready'}`);
@@ -140,6 +142,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       console.log(`[external/reschedule-request] ${r.sourceSite || '?'}#${r.sourceId || '?'}: ${rr.current_run_id} → ${rr.target_run_id} for ${rr.learner_email}`);
       const result = await executeRescheduleFlow(rr, query, undefined, { reEnrolIfRefused: true });
       if (result.tpg_status === 're_enrolled') reEnrolNote = result.re_enrol_note ?? null;
+      if (result.pending) {
+        // The course run was published too recently: nothing changed, the website asks again every hour.
+        const note = `Course run ${rr.target_run_id} does not take enrolments on TPGateway yet: the learner is moved once it does.`;
+        await saveClassChangeSafely(record(), 'received', note);
+        return res.status(200).json({ success: true, dryRun: false, moved: false, pending: true, currentRunId, targetRunId, summary: note });
+      }
       if (result.error && (!result.tpg_synced || !result.enrollment_moved)) {
         await saveClassChangeSafely(record(), 'failed', `The move did not finish: ${result.error}`);
         return res.status(422).json({ success: false, error: result.error, blockers: [result.error], result, currentRunId, targetRunId });

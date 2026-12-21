@@ -3,6 +3,7 @@ import { resolveCourseIdByCode } from '../courseCode';
 import { fetchMagentoSchedules, sgtToday } from '../wsqScheduleSync';
 import { resolveOrderClass } from '../orderIntake/orderIntakeClass';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
+import { cancelledWithClassSql } from './rescheduleRequestRule';
 import { parseAskedDate, pickSchedule, scheduleLabel, type StorefrontSchedule } from './rescheduleTargetRule';
 
 /**
@@ -20,11 +21,15 @@ export type CurrentRun =
   | { status: 'found'; courseRunId: string; courseId: string; startDate: string; endDate: string | null }
   | { status: 'staff'; reason: string };
 
-/** The learner's class of this course that has not started. Two of them: the one starting on the date given. */
+/**
+ * The learner's class of this course that has not started. Two of them: the one starting on the date
+ * given. With none, a class that was cancelled together with their enrolment: they join the new
+ * class with a new enrolment (reEnrolOnNewRun.ts enrolAgainAfterClassCancelled).
+ */
 export async function resolveCurrentRun(email: string, courseCode: string, originalStartDate: string | null): Promise<CurrentRun> {
   const courseId = await resolveCourseIdByCode(courseCode);
   if (!courseId) return { status: 'staff', reason: `Course ${courseCode || '(no code)'} is not in the TMS.` };
-  const rows = (await pool.query<{ course_run_id: string; start_date: string; end_date: string | null }>(
+  const classes = async (which: string) => (await pool.query<{ course_run_id: string; start_date: string; end_date: string | null }>(
     `SELECT DISTINCT cr.course_run_id,
             to_char(cr.start_date::date, 'YYYY-MM-DD') AS start_date,
             to_char(cr.end_date::date, 'YYYY-MM-DD') AS end_date
@@ -32,15 +37,16 @@ export async function resolveCurrentRun(email: string, courseCode: string, origi
        JOIN course_run cr ON cr.id = e.course_run_id
        LEFT JOIN app_user u ON u.id = e.user_id
       WHERE (LOWER(u.email) = LOWER($1) OR LOWER(e.email) = LOWER($1))
-        AND ${ACTIVE}
+        AND ${which}
         AND cr.course_id = $2
         AND cr.course_run_id IS NOT NULL
         AND cr.start_date::date > (NOW() AT TIME ZONE 'Asia/Singapore')::date
         AND NOT COALESCE(cr.is_deleted, false)
-        AND LOWER(COALESCE(cr.class_status::text, '')) <> 'cancelled'
       ORDER BY start_date`,
     [email, courseId]
   )).rows;
+  let rows = await classes(`${ACTIVE} AND LOWER(COALESCE(cr.class_status::text, '')) <> 'cancelled'`);
+  if (rows.length === 0) rows = await classes(cancelledWithClassSql());
   if (rows.length === 0) return { status: 'staff', reason: `${email} has no class of ${courseCode} that has not started in the TMS.` };
   const wanted = String(originalStartDate || '').slice(0, 10);
   const pick = rows.length === 1 ? rows[0] : rows.find((r) => r.start_date === wanted);

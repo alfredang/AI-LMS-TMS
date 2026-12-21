@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { employerFromSsgRecord, rescheduleSummary, shouldCancelOldClass, shouldReEnrol } from '../lib/reschedule/rescheduleRequestRule';
+import { cancelledWithClassSql, employerFromSsgRecord, rescheduleSummary, runNotReadyOnTpg, shouldCancelOldClass, shouldReEnrol, traineeFromSsgRecord } from '../lib/reschedule/rescheduleRequestRule';
 
 // User request 2026-12-20 (Class Reschedule workflow): an old class with no learner left is
 // cancelled; the new class with no trainer starts Trainer Assignment.
@@ -38,7 +38,8 @@ test('an enrolment TPGateway refuses to move is made again on the new course run
 
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
   // The new enrolment is made before the old one is cancelled, and the cancel is guarded.
-  const re = src('../lib/reschedule/reEnrolOnNewRun.ts');
+  const whole = src('../lib/reschedule/reEnrolOnNewRun.ts');
+  const re = whole.slice(whole.indexOf('export async function reEnrolOnNewRun('));
   assert.ok(re.indexOf('pushEnrolmentToSsgForLearner(') < re.indexOf('cancelEnrolmentByRef('), 'new enrolment first');
   assert.ok(re.indexOf('guardAttendedLearner(') < re.indexOf('cancelEnrolmentByRef('), 'attended guard before the cancel');
   assert.match(re, /enrolment_id = \$2, updated_at = NOW\(\) WHERE id = \$3/, 'a refused new enrolment puts the learner back');
@@ -52,4 +53,36 @@ test('the employer of the old enrolment is carried to the new one only when comp
   assert.deepEqual(employerFromSsgRecord({ trainee: { employer } })?.uen, '201200696W');
   assert.equal(employerFromSsgRecord({ employer: { uen: '201200696W' } }), null);
   assert.equal(employerFromSsgRecord(null), null);
+});
+
+test('a class cancelled together with the enrolment is not a dead end: a new enrolment is made (user request 2026-12-21)', () => {
+  const sql = cancelledWithClassSql();
+  assert.match(sql, /e\.enrolment_status, ''\)\) = 'cancelled' AND LOWER\(COALESCE\(cr\.class_status::text, ''\)\) = 'cancelled'/);
+  assert.throws(() => cancelledWithClassSql('e; drop'));
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  const whole = src('../lib/reschedule/reEnrolOnNewRun.ts');
+  const again = whole.slice(whole.indexOf('export async function enrolAgainAfterClassCancelled('), whole.indexOf('export async function reEnrolOnNewRun('));
+  assert.doesNotMatch(again, /cancelEnrolmentByRef/, 'nothing left to cancel');
+  assert.match(again, /DELETE FROM enrollment WHERE id = \$1`, \[placeId\]/, 'a refused enrolment takes the new place away');
+  assert.match(again, /upsertSsgEnrolmentFromLocalEnrollment/, 'the new class reaches the calendars');
+  assert.match(src('../lib/reschedule/rescheduleTarget.ts'), /if \(rows\.length === 0\) rows = await classes\(cancelledWithClassSql\(\)\)/);
+  assert.match(src('../pages/api/external/reschedule-request.ts'), /checkLmsReadiness\(rr, query, \{ reEnrolIfRefused: true \}\)/);
+  assert.match(src('../components/training-provider/sharedSubflowPhases.ts'), /Class and enrolment were cancelled: new enrolment created/);
+});
+
+test('a course run published minutes ago is waited for, not failed', () => {
+  assert.equal(runNotReadyOnTpg('TGS-407 - Course run not found'), true);
+  assert.equal(runNotReadyOnTpg('TGS-403 - Please verify the particulars; TGS-407 - Course run not found'), true);
+  for (const m of ['Invalid Employer UEN', 'TGS-403 - Please verify the particulars', '', null, undefined]) assert.equal(runNotReadyOnTpg(m), false, String(m));
+  const route = readFileSync(new URL('../pages/api/external/reschedule-request.ts', import.meta.url), 'utf8');
+  assert.ok(route.indexOf('if (result.pending)') > 0 && route.indexOf('if (result.pending)') < route.indexOf('if (result.error &&'), 'pending is answered before failed');
+});
+
+test('the new enrolment uses the particulars TPGateway accepted before', () => {
+  const trainee = { fullName: 'TAN AH KOW', dateOfBirth: '1980-01-31', contactNumber: { countryCode: '65', phoneNumber: '9123 4567' } };
+  const want = { traineeName: 'TAN AH KOW', dateOfBirth: '1980-01-31', contactNumber: '91234567' };
+  assert.deepEqual(traineeFromSsgRecord({ enrolment: { trainee } }), want);
+  assert.deepEqual(traineeFromSsgRecord({ trainee: { ...trainee, dateOfBirth: '19800131' } }), want);
+  assert.deepEqual(traineeFromSsgRecord({ trainee: { fullName: ' ', dateOfBirth: 'n/a' } }), {});
+  assert.deepEqual(traineeFromSsgRecord(null), {});
 });

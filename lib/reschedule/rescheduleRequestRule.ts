@@ -32,6 +32,44 @@ export function shouldReEnrol(tpgStatus: string | null | undefined): boolean {
   return tpgStatus === 'error';
 }
 
+/**
+ * The course run was published too recently: TPGateway lists it but does not take enrolments on it
+ * for some hours (TGS-407 "Course run not found"). The learner's details are fine, so the request
+ * waits and is asked again; it is not a refusal. 2026-12-21: run 1569808, published minutes before.
+ */
+export function runNotReadyOnTpg(message: string | null | undefined): boolean {
+  return /TGS-407|course run not found/i.test(String(message ?? ''));
+}
+
+/**
+ * SQL: the learner's enrolment went with its class. Both are Cancelled, so there is no enrolment to
+ * move and a new one is made on the new class. A learner who was Withdrawn or Admin Removed, or
+ * whose enrolment alone was cancelled while the class runs, is left for staff.
+ */
+export function cancelledWithClassSql(e = 'e', cr = 'cr'): string {
+  if (!/^[a-z_]+$/i.test(e) || !/^[a-z_]+$/i.test(cr)) throw new Error('bad alias');
+  return `(LOWER(COALESCE(${e}.enrolment_status, '')) = 'cancelled' AND LOWER(COALESCE(${cr}.class_status::text, '')) = 'cancelled')`;
+}
+
+/**
+ * The learner's particulars TPGateway already accepted (raw SSG enrolment record), for the new
+ * enrolment: SSG needs a date of birth and a phone number, which a TMS account often has not got.
+ */
+export function traineeFromSsgRecord(raw: unknown): { traineeName?: string; dateOfBirth?: string; contactNumber?: string } {
+  const r: any = raw && typeof raw === 'object' ? raw : null;
+  const t = r?.enrolment?.trainee ?? r?.trainee;
+  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+  const dob = text(t?.dateOfBirth).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3').slice(0, 10);
+  const phone = t?.contactNumber;
+  const number = text(phone && typeof phone === 'object' ? phone.phoneNumber : phone).replace(/\D/g, '');
+  const name = text(t?.fullName);
+  return {
+    ...(name ? { traineeName: name } : {}),
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(dob) ? { dateOfBirth: dob } : {}),
+    ...(number ? { contactNumber: number } : {}),
+  };
+}
+
 /** The employer of an SSG enrolment on record (raw TPGateway data), for the new enrolment. Null when not complete. */
 export function employerFromSsgRecord(raw: unknown): { uen: string; contactName: string; contactEmail: string; contactNumber: string } | null {
   const r: any = raw && typeof raw === 'object' ? raw : null;
