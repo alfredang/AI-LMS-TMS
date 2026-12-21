@@ -6,6 +6,7 @@ import {
   CLASS_TRAINER_SETUP_TASK_ID, assignedTrainersSql, classTrainerSetupDueSql, cohostOk, formerCohostsSql, setupStepsDue,
   type CohostStatus, type TrainerSetupState,
 } from './classTrainerSetupRule';
+import { runStopRequested } from '../sop/workflowStop';
 
 /**
  * Sets a Confirmed class's assigned trainers up on it (rule: ./classTrainerSetupRule.ts):
@@ -378,6 +379,7 @@ export async function runClassTrainerSetup(opts: { dryRun?: boolean; courseRunId
   };
   const meetToken = runs.length ? await meetAccessToken() : null;
   for (const r of runs) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     const cls = await setUpClassTrainers(r.id, { dryRun, meetToken, skipFormerCohosts: !opts.courseRunId });
     summary.classes.push(cls);
     if (cls.status === 'error') summary.errors++;
@@ -393,7 +395,7 @@ export async function runClassTrainerSetup(opts: { dryRun?: boolean; courseRunId
     if (cls.formerCohosts) summary.formerCohosts.push(...cls.formerCohosts);
   }
   // Replaced trainers, on every class: also one with no trainer left, which is not set up above.
-  if (!opts.courseRunId) {
+  if (!opts.courseRunId && !(await runStopRequested())) {
     try {
       summary.formerCohosts = await oneAtATime(() => removeFormerCohosts({ dryRun, meetToken }));
     } catch (e) {

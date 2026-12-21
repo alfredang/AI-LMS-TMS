@@ -43,6 +43,7 @@ import {
   orderBillingGate, orderInvoiceAmounts, orderInvoiceFollowUpDelayMs, orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice,
   requestBillingGate, sfcDeductionMatchesClaim, sfcDeductionOnInvoice, waitedTooLong, type OrderBillingGate,
 } from './orderInvoiceRule';
+import { notStoppedSql } from '../sop/workflowStop';
 
 export interface OrderForBilling {
   id: string;
@@ -510,6 +511,7 @@ export async function billStorefrontOrders(options: { dryRun?: boolean; intakeId
     `SELECT oi.id::text, oi.order_number, oi.course_code, oi.form_kind, oi.cancelled_at, oi.created_at, oi.state
        FROM order_intake oi
       WHERE ${ordersToBillSql('$3')}
+        AND ${await notStoppedSql(`'order:' || oi.id::text`)}
         AND ($1::uuid IS NULL OR oi.id = $1::uuid)
       ORDER BY oi.created_at LIMIT $2`, [options.intakeId || null, limit, settings.orderInvoiceFrom])).rows;
   report.checked = rows.length;

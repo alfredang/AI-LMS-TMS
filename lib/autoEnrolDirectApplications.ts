@@ -56,6 +56,7 @@ import { calendarWritesAllowed, calendarSkipReason } from './calendar/calendarGu
 import { getLocalYMD } from './dateHelpers';
 import { addDaLearnerToCalendar } from './google-calendar/da-calendar-sync';
 import { daIdentityError, daMissingEnrolmentDetails } from './directApplicationIdentityRule';
+import { STOPPED_REASON, isStopped, runStopRequested } from './sop/workflowStop';
 
 export type AutoEnrolStatus =
   | 'pending'
@@ -1826,6 +1827,10 @@ export async function processDirectApplication(
   const { withDaLock } = await import('./daAutomationLock');
   const result = await withDaLock(pool, `application:${appId}`, async () => {
     try {
+      // Stopped on the Execution tab: nothing is sent and the row is left as it is, until Resume.
+      if (await isStopped(`da:${appId}`)) {
+        return { id: appId, applicationId: '', success: false, skipped: true, finalStatus: 'pending' as const, error: STOPPED_REASON, failedStep: 'stopped' };
+      }
       if (options?.onlyUnenrolled) {
         const existing = await pool.query('SELECT application_id, enrolment_id FROM da_application WHERE id = $1', [appId]);
         if (String(existing.rows[0]?.enrolment_id || '').trim()) {
@@ -1880,6 +1885,7 @@ export async function bulkProcessDirectApplications(
   for (let i = 0; i < appIds.length; i += BATCH_SIZE) {
     const batch = appIds.slice(i, i + BATCH_SIZE);
     for (const appId of batch) {
+      if (await runStopRequested()) return results;   // this run was stopped: the rest waits for the next one
       try {
         const result = await processDirectApplication(appId, sharedCtx, { sendInvoiceEmail: true, ...options });
         results.push(result);

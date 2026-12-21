@@ -1,6 +1,7 @@
 import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { classesNeedingSheetSync, saveAttendanceSheetsToDrive } from '../../../lib/attendance/attendanceSheetDrive';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 /**
  * External API: Save Attendance Sheets to Google Drive
@@ -23,6 +24,7 @@ export async function runAutomation(opts: { courseRunId?: string; force?: boolea
   const ids = opts.courseRunId ? [opts.courseRunId] : await classesNeedingSheetSync(opts.hours || 3);
   const summary: SheetSyncSummary = { classes: ids.length, uploaded: 0, unchanged: 0, failed: [] };
   for (const id of ids) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     try {
       const r = await saveAttendanceSheetsToDrive(id, { force: opts.force });
       summary.uploaded += r.uploaded.length;

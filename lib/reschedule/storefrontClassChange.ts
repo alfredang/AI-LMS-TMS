@@ -1,4 +1,5 @@
 import pool from '../db';
+import { isStopped } from '../sop/workflowStop';
 import {
   STOREFRONT_CLASS_CHANGE_SCHEMA_SQL,
   type ClassChangeKind,
@@ -73,6 +74,14 @@ export async function saveClassChangeSafely(rec: ClassChangeRecord | null, statu
   } catch (e) {
     console.error('[storefront-class-change] could not record the request', e instanceof Error ? e.message : e);
   }
+}
+
+/** Staff stopped this request on the Execution tab: it is recorded, and nothing is changed until Resume. */
+export async function classChangeStopped(rec: ClassChangeRecord | null): Promise<boolean> {
+  if (!rec) return false;
+  const id = (await pool.query(`SELECT id::text AS id FROM storefront_class_change WHERE kind = $1 AND source_site = $2 AND source_id = $3`,
+    [rec.kind, rec.sourceSite, rec.sourceId]).catch(() => ({ rows: [] as any[] }))).rows[0]?.id;
+  return !!id && isStopped(`change:${id}`);
 }
 
 export interface ClassChangeRow {

@@ -5,8 +5,9 @@ import { checkLmsReadiness, executeRescheduleFlow } from '@lib/rescheduleHelpers
 import { afterLearnerMoved, learnerInRun, listLearnerReschedules, loadRunFacts, moveSsgEnrolmentRecord, settleNewClassCalendar } from '@lib/reschedule/rescheduleRequest';
 import { ensureRunSessions, resolveCurrentRun, resolveTargetRun } from '@lib/reschedule/rescheduleTarget';
 import { rescheduleSummary } from '@lib/reschedule/rescheduleRequestRule';
-import { saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
+import { classChangeStopped, saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
 import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
+import { STOPPED_REASON } from '@lib/sop/workflowStop';
 
 /**
  * Class Reschedule workflow, the WSQ half (user request 2026-12-20).
@@ -74,6 +75,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // The request as the storefront sent it, with the classes found for it; saved only for a real run.
     const record = () => (dryRun ? null : rescheduleRecord({ ...r, currentRunId, targetRunId }));
     await saveClassChangeSafely(record(), 'received', null);
+    // Stopped on the Execution tab: the website asks again every hour, so Resume lets it carry on.
+    if (await classChangeStopped(record())) {
+      return res.status(200).json({ success: true, dryRun, moved: false, pending: true, summary: STOPPED_REASON });
+    }
     const query = pool.query.bind(pool);
     const notes: string[] = [];
     const refuse = async (error: string, extra: Record<string, unknown> = {}) => {

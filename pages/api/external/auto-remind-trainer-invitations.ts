@@ -22,6 +22,7 @@ import {
   renderInvitationTemplate,
   parseCcList,
 } from '../../../lib/trainerInvitations';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 /**
  * External API — Remind Pending Trainer Invitations
@@ -317,6 +318,7 @@ async function _runInner(): Promise<ReminderSummary> {
   }
 
   for (const inv of pendingRes.rows) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     // Skip anything reminded in the last 24h (manual re-run protection).
     if (inv.reminder_sent_at && Date.now() - new Date(inv.reminder_sent_at).getTime() < 24 * 60 * 60 * 1000) {
       const r: ReminderResult = {

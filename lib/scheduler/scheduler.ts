@@ -8,6 +8,7 @@
  */
 
 import { finishWorkflowExecution, startWorkflowExecution } from '../sop/workflowExecutionLog';
+import { asStoppableRun } from '../sop/workflowStop';
 import { jobResultFailure } from './jobResultRule';
 import cron, { ScheduledTask } from 'node-cron';
 import pool from '../db';
@@ -827,7 +828,9 @@ async function executeTask(task: SchedulerTask, trigger: 'schedule' | 'manual' =
     try {
 
         // Try direct handler first (no HTTP round-trip, no API key needed)
-        const directHandler = getDirectHandler(task.id);
+        const handler = getDirectHandler(task.id);
+        // Staff can stop the run on the Execution tab: its loop asks runStopRequested() before each item.
+        const directHandler = handler && (() => asStoppableRun(executionId && `run:${executionId}`, async () => handler()));
         if (directHandler) {
             console.log(`⏰ [Scheduler] "${task.name}" — calling directly (no HTTP)`);
             data = await directHandler();

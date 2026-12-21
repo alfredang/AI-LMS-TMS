@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import { sendViaGmailOAuth } from '../../../lib/gmailOauthSend';
 import { postFeedbackReview } from '../../../lib/feedback/postReview';
 import type { FeedbackFormSection, FeedbackFormField } from '../../../types';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -319,6 +320,7 @@ async function _runAutomationInner() {
     let errors = 0;
 
     for (const [runUuid, responses] of byRun) {
+      if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
       const { course_title, course_code, run_code } = responses[0];
       try {
         // Trainer recipients: canonical junction first, legacy scalars as fallback.

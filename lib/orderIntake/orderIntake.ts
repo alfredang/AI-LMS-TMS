@@ -35,6 +35,7 @@ import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibf
 import { formDataFileName, formDataWorkbook, formSummaryHtml, XLSX_MIME, type FormSubmissionSummary } from './formDataWorkbookRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { reportEnrolledOrdersToStorefront } from './storefrontEnrolled';
+import { STOPPED_REASON, isStopped, notStoppedSql } from '../sop/workflowStop';
 import type { CompanyOrderLink } from '../autoEnrolCompanyApplications';
 
 /**
@@ -387,6 +388,7 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
 
   if (!orderHandledHere(row.course_code)) return stop('skipped', null);
   if (row.cancelled_at || ['cancelled', 'skipped'].includes(row.state)) return report;
+  if (await isStopped(`order:${row.id}`)) { report.steps.push(STOPPED_REASON); return report; }
   if (!settings.enabled && !dryRun) { report.steps.push('The flow is off: nothing done'); return report; }
 
   // 1. The class.
@@ -935,6 +937,7 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
           AND (calendar_result->>'status' IS DISTINCT FROM 'verified')
           AND (state='enrolled' OR calendar_result->>'status'='retry'
             OR (course_run_uuid IS NULL AND calendar_result->>'status'='provisional'))))
+        AND ${await notStoppedSql(`'order:' || oi.id::text`)}
         ORDER BY historical_calendar_only, (state IN ('received','class_pending')) DESC, updated_at LIMIT 100`,
       [OPEN_ORDER_STATES, sgtToday(), settings.orderInvoiceEnabled, settings.orderInvoiceFrom]);
     ids = Array.from(new Set([...ids, ...open.rows.map((r) => r.id)]));
@@ -1015,6 +1018,7 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
     let result: string;
     let refused = false;
     if (request.status === 'enrolled') result = `Already enrolled on TPGateway (${request.enrolment_ref || 'ref on file'}).`;
+    else if (await isStopped(`order:${intakeId}`)) result = 'Not enrolled: staff stopped this order on the Execution tab. Press Resume there and the learner is enrolled.';
     else if (!settings.enabled) result = 'Not enrolled: the order enrolment flow is off. Enrol from E-Attendance → Enrolment Requests.';
     else if (!self) result = 'Not enrolled automatically: the learner chose Company sponsored. Verify the employment documents, then enrol from E-Attendance → Enrolment Requests.';
     else if (!settings.autoEnrol) result = 'Not enrolled automatically (auto-enrol is off). Enrol from E-Attendance → Enrolment Requests.';

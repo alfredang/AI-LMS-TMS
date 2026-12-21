@@ -10,6 +10,7 @@ import { sgtTodayYmd } from './ssgTickRule';
 import {
   attendanceTallyKey, attendanceTallyRecipients, sessionStartedBy, untalliedSessions, type SessionTally,
 } from './attendanceTallyRule';
+import { runStopRequested } from '../sop/workflowStop';
 
 /**
  * The 11 AM attendance tally follow-up (rule: lib/attendance/attendanceTallyRule.ts). Reads SSG's
@@ -75,6 +76,7 @@ export async function runAttendanceTallyFollowup(
   }
 
   for (const run of runs) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     const entry: AttendanceTallyClassResult = { courseRunId: run.course_run_id, courseTitle: run.course_title, sessions: [], result: 'tallies', to: [], cc: [] };
     summary.classes.push(entry);
 

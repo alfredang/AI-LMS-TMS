@@ -2,6 +2,7 @@ import pool from '../db';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { calendarHasLearnersSql } from '../calendar/myCalendarRule';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { notStoppedSql } from '../sop/workflowStop';
 
 /**
  * Tell the storefront (ai-mms) that a website order is enrolled, so it sets the order's status to
@@ -51,6 +52,7 @@ export async function reportEnrolledOrdersToStorefront(options: { intakeIds?: st
     `SELECT oi.id::text AS id, oi.order_number, oi.order_item_id::text AS order_item_id, cr.course_run_id::text AS course_run_id
        FROM order_intake oi JOIN course_run cr ON cr.id = oi.course_run_uuid
       WHERE oi.source = 'ai-mms' AND oi.state = 'enrolled' AND oi.cancelled_at IS NULL AND NOT oi.historical_calendar_only
+        AND ${await notStoppedSql(`'order:' || oi.id::text`)}
         AND oi.storefront_enrolled_at IS NULL AND NULLIF(TRIM(oi.order_number), '') IS NOT NULL
         AND ${calendarHasLearnersSql('cr')}
         -- A company order: only once its learners are on the class (the calendar step runs after the

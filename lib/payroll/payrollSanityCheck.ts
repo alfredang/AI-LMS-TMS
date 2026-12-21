@@ -15,6 +15,7 @@ import { runWsqPayrollClassCompleted } from './wsqPayoutCreate';
 import { runAiMmsPayrollPull } from './aiMmsPayrollPull';
 import { WSQ_PAYOUT_LOOKBACK_DAYS } from './wsqPayoutRule';
 import { wsqClassCompletedTriggerState } from './wsqClassCompletedTrigger';
+import { runStopRequested } from '../sop/workflowStop';
 
 export interface PayrollSanityPart {
   /** 'ok' = every completed class is in payroll; 'added' = the check had to add some; 'skipped' / 'failed' with the reason. */
@@ -76,7 +77,8 @@ export async function runPayrollSanityCheck(opts: { dryRun: boolean; days?: numb
 
   let nonWsq: PayrollSanityPart;
   try {
-    const r = await runAiMmsPayrollPull({ dryRun: opts.dryRun, lookbackDays: days });
+    const r = await runStopRequested() ? { status: 'skipped' as const, reason: 'stopped by staff on the Execution tab' }
+      : await runAiMmsPayrollPull({ dryRun: opts.dryRun, lookbackDays: days });
     if (r.status === 'skipped') {
       nonWsq = { status: 'skipped', reason: r.reason, missing: 0, added: 0, stillMissing: [] };
     } else {

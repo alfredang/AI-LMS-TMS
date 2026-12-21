@@ -285,7 +285,7 @@ const TrainerAssignmentFlowChart: React.FC<{
       <div className="flex flex-wrap items-center gap-2">
         {lead}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
+          <button type="button" className="btn btn-outline" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
           <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
           {trail}
         </div>

@@ -9,10 +9,15 @@
  * One rule for the colour: any failed step makes the execution Failed (red) and names the step; otherwise a
  * step still open makes it Processing; otherwise it is Completed (green). A time that no record holds is
  * null and shown as "not recorded", never guessed.
+ *
+ * Staff can stop a Processing execution (user request, 2026-12-22: "allow user to stop any processing flow.
+ * The status will then change to Stopped"). Stopping is kept per record (stopKeys), not per row on a tab, so
+ * the same application or order is Stopped in every workflow that shows it, and the code that moves it on
+ * asks first (./workflowStop.ts). What is done stays done; Resume lets it carry on.
  */
 import { SOP_FLOW_HUNG_MINUTES, SOP_FLOW_JOBS } from './sopFlowStatusRule';
 
-export type ExecutionStatus = 'completed' | 'processing' | 'failed';
+export type ExecutionStatus = 'completed' | 'processing' | 'failed' | 'stopped';
 /** waiting = not reached yet; skipped = not needed for this one (the reason is the detail). */
 export type ExecutionStepStatus = ExecutionStatus | 'waiting' | 'skipped';
 
@@ -31,9 +36,14 @@ export interface WorkflowExecution {
   finishedAt: string | null;
   durationMs: number | null;
   steps: ExecutionStep[];
+  /** What a Stop holds back, for the wording and the buttons (STOP_NOTES). */
+  stopKind?: StopKind;
+  /** Server only: the records a Stop is kept on, and (trainer) whether the class's invitations are paused. */
+  stopKeys?: string[];
+  paused?: boolean;
 }
 
-export const EXECUTION_STATUS_LABELS: Record<ExecutionStatus, string> = { completed: 'Completed', processing: 'Processing', failed: 'Failed' };
+export const EXECUTION_STATUS_LABELS: Record<ExecutionStatus, string> = { completed: 'Completed', processing: 'Processing', failed: 'Failed', stopped: 'Stopped' };
 
 /** The Direct Application pull keeps its own, richer record of every run (da_automation_run). */
 export const DA_JOB = 'auto_retrieve_enrol_direct_applications';
@@ -111,6 +121,54 @@ export function formatDuration(ms: number | null): string {
   return `${d} day${d === 1 ? '' : 's'}${h % 24 ? ` ${h % 24} h` : ''}`;
 }
 
+/* ---------- Stop and Resume ---------- */
+
+/** The records a Stop is kept on: `<kind>:<id>`. */
+export type StopKind = 'run' | 'da' | 'order' | 'form' | 'ca' | 'trainer' | 'change' | 'rec';
+export const stopKindOf = (key: string | undefined): StopKind => {
+  const kind = String(key ?? '').split(':')[0];
+  return kind in STOP_NOTES ? kind as StopKind : 'rec';
+};
+const KEEPS = 'What is already done stays as it is, and a step under way now is finished first.';
+/** What the person is told before they stop or resume: it says what really happens. */
+export const STOP_NOTES: Record<StopKind, { stop: string; resume: string }> = {
+  run: { stop: 'The job stops after the item it is on, and the rest is left out of this run. The next scheduled run starts as usual.', resume: '' },
+  da: { stop: `The TMS stops working on this Direct Application in every workflow: no enrolment, calendar, invoice or email. ${KEEPS} A cancellation on TPGateway is still followed, and the checkpoint alerts are still sent.`,
+    resume: 'It carries on with the next Direct Application run.' },
+  order: { stop: `The TMS stops working on this order in every workflow: no form, enrolment, class, invoice or email. ${KEEPS}`, resume: 'The order carries on now.' },
+  form: { stop: `The learner on this form is not enrolled on TPGateway from the TMS. ${KEEPS}`, resume: 'The form can be enrolled again.' },
+  ca: { stop: `The TMS stops working on this company application in every workflow: no enrolment, invoice or email. ${KEEPS}`, resume: 'It carries on now.' },
+  trainer: { stop: 'No other trainer is invited or reminded for this class. An invitation already sent can still be accepted.', resume: 'The next approved trainer is invited, unless an invitation is still waiting for an answer.' },
+  change: { stop: 'The TMS stops trying to carry out this request. Nothing already changed is undone.', resume: 'It carries on the next time the website sends the request (every hour while it is open).' },
+  rec: { stop: 'Nothing runs by itself for this one: it waits for a person. Stopping it only marks it Stopped.', resume: 'It is shown as Processing again.' },
+};
+
+export interface ExecutionStop { at: unknown; by?: string | null; honouredAt?: unknown }
+
+/**
+ * An execution somebody stopped. Completed work stays Completed (it was finished before the stop, or by hand
+ * after it), except a job run that ended early because of the stop. A run that ended by itself first keeps
+ * its own result.
+ */
+export function applyStop(e: WorkflowExecution, stop: ExecutionStop): WorkflowExecution {
+  const honoured = !!iso(stop.honouredAt);
+  if (e.kind === 'run' ? !(e.status === 'processing' || honoured) : e.status === 'completed') return e;
+  const who = stop.by ? `Stopped by ${stop.by}` : 'Stopped by staff';
+  const pick = (status: ExecutionStepStatus) => e.steps.findIndex((s) => s.status === status);
+  let at = pick('processing');
+  if (at < 0) at = pick('waiting');
+  if (at < 0 && e.kind === 'item') at = pick('failed');
+  const steps = e.steps.map((s, i): ExecutionStep => {
+    if (i !== at) return s;
+    const note = e.kind === 'run' && !honoured ? 'The job ends after the item it is on.' : s.detail;
+    return { name: s.name, status: 'stopped', detail: [`${who}.`, note].filter(Boolean).join('\n'), at: iso(stop.at) };
+  });
+  if (at < 0) steps.push({ name: 'The rest of the run', status: 'stopped', detail: `${who}: left out of this run.`, at: iso(stop.at) });
+  const finishedAt = (e.kind === 'run' && e.finishedAt) || iso(stop.at);
+  return { ...e, status: 'stopped', steps, finishedAt,
+    durationMs: e.startedAt && finishedAt ? Math.max(0, Date.parse(finishedAt) - Date.parse(e.startedAt)) : null };
+}
+
 /* ---------- A job's answer → its steps ---------- */
 
 const FAILED_KEY = /^(errors?|failed|failures|error_?count|failed_?count|errorcount|failedcount)$/i;
@@ -174,6 +232,8 @@ const DA_RUN_STEPS: { name: string; steps: string[] }[] = [
 export interface DaRunRow {
   status: string; fetched?: number; imported?: number; unchanged?: number; attempted?: number; enrolled?: number;
   already_enrolled?: number; cancelled?: number; errors?: { step?: string; message?: string; applicationId?: string }[] | null;
+  /** The step staff stopped the run on: it ended there, so the later steps were not reached. */
+  stopped_step?: string | null;
 }
 
 export function daRunSteps(run: DaRunRow): ExecutionStep[] {
@@ -182,13 +242,15 @@ export function daRunSteps(run: DaRunRow): ExecutionStep[] {
   const running = run.status === 'running';
   const detail = [`${run.fetched ?? 0} changed on TPGateway`, `${run.imported ?? 0} saved, ${run.unchanged ?? 0} unchanged`, `${run.cancelled ?? 0} cancelled`,
     `${run.enrolled ?? 0} enrolled of ${run.attempted ?? 0} tried, ${run.already_enrolled ?? 0} already enrolled`, 'Checked against the class guest lists'];
+  const stoppedAt = run.stopped_step ? DA_RUN_STEPS.findIndex((s) => s.steps.includes(run.stopped_step!)) : -1;
   const steps = DA_RUN_STEPS.map((s, i): ExecutionStep => {
+    if (stoppedAt >= 0 && i > stoppedAt) return { name: s.name, status: 'waiting' };
     // A step the list does not name (every pipeline step of an application) belongs to the enrolment.
     const mine = errors.filter((e) => s.steps.includes(String(e.step)) || (i === 3 && !known.has(String(e.step))));
     if (mine.length) {
       return { name: s.name, status: 'failed', detail: maskPersonalIds([...new Set(mine.map((e) => [e.applicationId, e.message].filter(Boolean).join(': ')))].join('\n').slice(0, 3000)) };
     }
-    return { name: s.name, status: running ? 'waiting' : 'completed', ...(running ? {} : { detail: detail[i] }) };
+    return { name: s.name, status: running ? 'waiting' : i === stoppedAt ? 'processing' : 'completed', ...(running ? {} : { detail: detail[i] }) };
   });
   if (running) { const at = steps.findIndex((s) => s.status === 'waiting'); if (at >= 0) steps[at] = { ...steps[at], status: 'processing' }; }
   if ((run.status === 'failed' || run.status === 'interrupted') && !steps.some((s) => s.status === 'failed')) {

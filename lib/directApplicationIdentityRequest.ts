@@ -12,6 +12,7 @@ import { renderOrderEmail, splitAddresses } from './orderIntake/orderIntakeRule'
 import {
   DA_ID_FORM_TOKEN_RE, daIdFormDue, daIdFormLink, daIdFormQrHtml, daIdFormQrUrl, type DaIdFormSkip,
 } from './directApplicationIdentityRule';
+import { notStoppedSql } from './sop/workflowStop';
 
 /**
  * A Direct Application with no NRIC / ID: email the learner the SWDA form (link + QR), and carry
@@ -81,6 +82,7 @@ export async function sendDaIdentityForms(options: { dryRun?: boolean; applicati
              OR NULLIF(TRIM(COALESCE(da.trainee_name, '')), '') IS NULL)
         AND ${enrollableDaStatusSql("LOWER(COALESCE(da.application_status, ''))")}
         AND ($1::text IS NULL OR da.application_id = $1 OR da.id::text = $1)
+        AND ${await notStoppedSql(`'da:' || da.id::text`)}
       ORDER BY da.course_start_date ASC NULLS LAST, da.created_at ASC`,
     [options.applicationId || null],
   );

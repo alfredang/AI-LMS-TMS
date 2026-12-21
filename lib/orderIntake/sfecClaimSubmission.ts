@@ -11,6 +11,7 @@ import { escapeHtml, safeFileName } from './orderIntakeRule';
 import { supportingFolder } from './companySubmission';
 import { ensureSfecClaimTables, getSfecClaim, saveSfecClaim } from '../finance/sfecClaims';
 import { normaliseSfecClaim } from '../finance/sfecClaimRule';
+import { isStopped } from '../sop/workflowStop';
 import { validateSfecClaimForm, type SfecFormLearner } from '../finance/sfecClaimFormRule';
 
 /**
@@ -174,6 +175,8 @@ export async function submitSfecClaim(token: string, input: any, screenshot: Sfe
   // 4. The invoice, then the class: in the background, so the company sees Submit Successful at once.
   const intakeId = ctx.intake.id;
   setImmediate(async () => {
+    // Stopped on the Execution tab: the claim is kept and Finance has it; the invoice waits for Resume.
+    if (await isStopped(`order:${intakeId}`)) return;
     if (invoiceNow) {
       try {
         const { createSfecClaimInvoice } = await import('../quickbooks/createCompanyApplicationSfecInvoice');

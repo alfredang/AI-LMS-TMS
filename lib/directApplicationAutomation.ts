@@ -6,6 +6,7 @@ import { applicationsToSync, directApplicationFingerprint, directApplicationSync
 import { reconcileDirectApplicationCancellation } from './directApplicationCancellation';
 import type { DaPipelineResult } from './autoEnrolDirectApplications';
 import { enrollableDaStatusSql } from './da-status';
+import { asStoppableRun, notStoppedSql, runStopRequested } from './sop/workflowStop';
 
 export const DA_AUTOMATION_TASK = 'auto_retrieve_enrol_direct_applications';
 export const DA_AUTOMATION_CRON = '0 9,12,15,18 * * *';
@@ -15,6 +16,10 @@ export interface DaAutomationRun {
   fetched: number; imported: number; attempted: number; enrolled: number;
   already_enrolled: number; deferred: number; error_count: number; errors: DaAutomationIssue[];
   unchanged: number; cancelled: number; recovery: boolean; last_update_date: string;
+  /** Staff stopped this run on the Execution tab: the rest of it was left for the next run. */
+  stopped?: boolean;
+  /** The step it was on then; the steps after it did not run. */
+  stopped_step?: string;
 }
 interface Dependencies {
   retrieve: (filters: { lastUpdateDate: string }) => Promise<{ rows: Record<string, unknown>[]; complete?: boolean; warnings?: string[] }>;
@@ -55,6 +60,12 @@ export async function runDirectApplicationAutomation(
       VALUES ($1, 'running', $2, $3)`, [report.id, report.recovery, report.last_update_date]);
     options.onStarted?.(report);
     let step = 'fetch';
+    // Asked before each application; once stopped, the later steps of this run are left out too.
+    const inRun = <T>(work: () => Promise<T>) => asStoppableRun(`run:da:${report.id}`, work);
+    const stopped = async () => {
+      if (!report.stopped && await inRun(runStopRequested)) { report.stopped = true; report.stopped_step = step; }
+      return !!report.stopped;
+    };
     try {
       // All statuses for classes starting today onward (user rule, 2026-12-21: never miss an application).
       // Until then the scope began tomorrow, so somebody who applied after the 6 PM pull for the next
@@ -73,6 +84,8 @@ export async function runDirectApplicationAutomation(
       let importComplete = true;
       const failedImports = new Set<string>();
       for (const row of rows) {
+        // The cursor stays where it was, so the next run reads the rest again.
+        if (await stopped()) { importComplete = false; break; }
         const applicationId = String(row['Application ID']).trim();
         const fingerprint = directApplicationFingerprint(row);
         const old = previousById.get(applicationId);
@@ -131,6 +144,7 @@ export async function runDirectApplicationAutomation(
         JOIN da_application_source_sync s USING (application_id)
         WHERE s.cancellation_pending AND da.course_start_date >= $1::date`, [window.today]);
       for (const row of pending.rows) {
+        if (await stopped()) break;
         try {
           const result = await (dependencies.cancel ?? reconcileDirectApplicationCancellation)(row.id);
           await pool.query(`UPDATE da_application_source_sync SET cancellation_pending = $2, cancellation_error = $3
@@ -159,10 +173,12 @@ export async function runDirectApplicationAutomation(
       const candidates = eligible.filter(row => !String(row.enrolment_id || '').trim());
       report.already_enrolled = eligible.length - candidates.length;
       report.attempted = candidates.length;
-      const results = candidates.length ? await dependencies.process(candidates.map(row => row.id)) : [];
+      const results = candidates.length && !(await stopped()) ? await inRun(() => dependencies.process(candidates.map(row => row.id))) : [];
+      await stopped();
       const resultsById = new Map(results.map(result => [result.id, result]));
       for (const row of candidates) {
         const result = resultsById.get(row.id);
+        if (!result && report.stopped) { report.deferred++; continue; }
         if (result?.skipped) {
           if (result.failedStep === 'already_enrolled') report.already_enrolled++;
           else report.deferred++;
@@ -175,7 +191,8 @@ export async function runDirectApplicationAutomation(
       // After the enrol step: every confirmed application of an upcoming class is checked against the
       // live guest list of its class's Google event, and a missing learner is added.
       step = 'calendar';
-      if (dependencies.calendar) await dependencies.calendar(window.today, complete ? null : fetchedIds, report, [...failedImports]);
+      const { calendar } = dependencies;
+      if (calendar && !report.stopped) await inRun(() => calendar(window.today, complete ? null : fetchedIds, report, [...failedImports]));
       report.status = report.errors.length ? 'completed_with_errors' : 'completed';
     } catch (error) {
       report.status = 'failed';
@@ -184,9 +201,9 @@ export async function runDirectApplicationAutomation(
     report.error_count = report.errors.length;
     await pool.query(`UPDATE da_automation_run SET completed_at = NOW(), status = $2,
       fetched = $3, imported = $4, attempted = $5, enrolled = $6, already_enrolled = $7,
-      deferred = $8, error_count = $9, errors = $10::jsonb, unchanged = $11, cancelled = $12 WHERE id = $1`,
+      deferred = $8, error_count = $9, errors = $10::jsonb, unchanged = $11, cancelled = $12, stopped_step = $13 WHERE id = $1`,
     [report.id, report.status, report.fetched, report.imported, report.attempted, report.enrolled,
-      report.already_enrolled, report.deferred, report.error_count, JSON.stringify(report.errors), report.unchanged, report.cancelled]);
+      report.already_enrolled, report.deferred, report.error_count, JSON.stringify(report.errors), report.unchanged, report.cancelled, report.stopped_step ?? null]);
     return report;
   });
 }
@@ -215,10 +232,12 @@ async function syncDirectApplicationCalendars(from: string, fetchedIds: string[]
       AND da.course_reference_number LIKE 'TGS-%' AND NULLIF(TRIM(da.trainee_email),'') IS NOT NULL
       AND ($2::text[] IS NULL OR da.application_id = ANY($2::text[]))
       AND da.application_id <> ALL($3::text[])
+      AND ${await notStoppedSql(`'da:' || da.id::text`)}
     ORDER BY da.course_start_date, da.course_run_id`, [from, fetchedIds, failedImports]);
   // One read of Google per class, however many applicants it has.
   const guests = new Map<string, Awaited<ReturnType<typeof readRunGuests>>>();
   for (const row of rows) {
+    if (await runStopRequested()) { report.stopped = true; report.stopped_step = 'calendar'; return; }
     try {
       // A class the TMS has never had is imported; a deleted or cancelled one was staff's decision.
       if (!row.class_known) await ensureDaClassInTms(String(row.course_run_id || ''));
@@ -258,6 +277,11 @@ async function syncDirectApplicationCalendars(from: string, fetchedIds: string[]
 export async function runScheduledDirectApplicationAutomation() {
   const recent = await runDirectApplicationAutomation();
   if (!recent) return null;
+  // Stopped on the Execution tab: the follow-up steps wait for the next run; the admin alerts are always sent.
+  if (recent.stopped) {
+    await escalate([recent]);
+    return recent;
+  }
   const now = new Date();
   const hour = Number(now.toLocaleString('en-GB', { timeZone: 'Asia/Singapore', hour: '2-digit', hourCycle: 'h23' }));
   const state = await pool.query('SELECT last_recovery_at FROM da_application_sync_state WHERE task_id = $1', [DA_AUTOMATION_TASK]);
@@ -308,13 +332,17 @@ export async function runScheduledDirectApplicationAutomation() {
     console.error('[da-invoice-numbers] failed:', error instanceof Error ? error.message : error);
   }
   // Escalate what the run could not finish by itself (lib/directApplicationEscalationRule.ts).
+  await escalate([recent, recovery]);
+  return recovery?.error_count ? recovery : recent;
+}
+
+async function escalate(reports: Array<DaAutomationRun | null>) {
   try {
     const { escalateDirectApplications } = await import('./directApplicationEscalation');
-    await escalateDirectApplications({ reports: [recent, recovery] });
+    await escalateDirectApplications({ reports });
   } catch (error) {
     console.error('[da-escalation] failed:', error instanceof Error ? error.message : error);
   }
-  return recovery?.error_count ? recovery : recent;
 }
 
 /** Return only after the job owns its lock and has a durable running report. */
@@ -326,7 +354,7 @@ export function requestDirectApplicationAutomation(mode: DirectApplicationSyncMo
         started = true; resolve(report);
       } });
       if (!recent) resolve(null);
-      if (recent && mode === 'recovery') await runDirectApplicationAutomation(undefined, { mode: 'recovery' });
+      if (recent && !recent.stopped && mode === 'recovery') await runDirectApplicationAutomation(undefined, { mode: 'recovery' });
     })().catch(error => {
       if (!started) reject(error);
       else console.error('Manual Direct Application sync failed:', error);

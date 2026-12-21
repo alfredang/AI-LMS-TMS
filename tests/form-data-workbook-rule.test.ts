@@ -90,7 +90,7 @@ test('a company form: the form and documents to staff first, then the enrolment,
   assert.ok(flow > bulk.indexOf('Grant materialisation polling') && flow < bulk.indexOf('generateInvoicesForApplications(uniqueIds)'));
   assert.ok(bulk.indexOf("await runOrderFlowFor(uniqueIds, 'order close-out')") > bulk.indexOf('await finaliseAutoEnrolStatus(uniqueIds);'));
   // Released or not depends on the documents and the auto-enrol switch only, never on the SFEC answer.
-  assert.match(src, /const willEnrol = coverAll && settings\.autoEnrol;/);
+  assert.match(src, /const willEnrol = coverAll && settings\.autoEnrol && !stopped;/);
   // The form: a switch, Off by default.
   assert.match(page, /plansSfec: false/);
   assert.match(page, /role="switch"/);

@@ -9,6 +9,7 @@ import {
 import { generateInvoicesForApplications } from '../../../lib/quickbooks/createCompanyApplicationInvoice';
 import { sendCompanyApplicationInvoiceEmails } from '../../../lib/quickbooks/sendCompanyApplicationInvoiceEmails';
 import { escalateCompanyInvoiceFailures } from '../../../lib/orderIntake/orderIntake';
+import { companyStopKeySql, notStoppedSql, withoutStoppedCompanyApplications } from '../../../lib/sop/workflowStop';
 
 export const config = {
   maxDuration: 300,
@@ -57,6 +58,7 @@ async function findStaleCompanyApplicationIds(limit: number): Promise<string[]> 
       FROM public.company_application
       WHERE updated_at < now() - ($1::int * interval '1 minute')
         AND ca_cancelled_at IS NULL
+        AND ${await notStoppedSql(companyStopKeySql('company_application'))}
         AND (
              LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'enroled', 'grant_found')
           OR (LOWER(COALESCE(auto_enrol_status, '')) = 'failed' AND COALESCE(enrolment_id, '') <> '')
@@ -207,7 +209,7 @@ export async function runAutomation(limit = DEFAULT_LIMIT): Promise<ResumeResult
               AND COALESCE(o.billed_manually, false) = false`,
           [ids]
         );
-        const invoiceIds = Array.from(new Set([...ids, ...classmates.rows.map((r: any) => String(r.id))]));
+        const invoiceIds = await withoutStoppedCompanyApplications(Array.from(new Set([...ids, ...classmates.rows.map((r: any) => String(r.id))])));
         const summary = await generateInvoicesForApplications(invoiceIds);
         invoice = {
           generated: summary.generated,

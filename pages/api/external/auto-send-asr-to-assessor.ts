@@ -23,6 +23,7 @@ import { buildSignedSheetPdf, loadSheetData, pdfFileName } from '../../../lib/at
 import { saveAttendanceSheetsToDrive } from '../../../lib/attendance/attendanceSheetDrive';
 import { ccWithTeams } from '../../../lib/staffTeams/staffTeamRule';
 import { loadStaffTeams } from '../../../lib/staffTeams/staffTeams';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only (same as the other scheduler routes).
 const SCHEDULER_SECRET =
@@ -158,6 +159,7 @@ async function runInner(options: RunOptions) {
     let errors = 0;
 
     for (const { id: courseRunId } of runs.rows as { id: string }[]) {
+      if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
       const details = await getClassRunDetails(courseRunId);
       const label = `${details?.runCode || courseRunId} (${details?.courseTitle || 'class'})`;
       try {

@@ -8,6 +8,7 @@ import { CertificateIssueError, issueCertificate } from '../../../lib/services/c
 import { getCertificateAttendanceThreshold } from '../../../lib/services/certificateIssuance';
 import { REGISTERED_LEARNER_JOIN_SQL } from '../../../lib/learner/registeredLearner';
 import { ensureEnrolmentDetailRequestTable } from '../../../lib/learner/enrolmentDetailRequest';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -323,6 +324,7 @@ async function _runAutomationInner(targetDate?: string) {
         let totalErrors = 0;
 
         for (const learner of rows) {
+            if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
             const percent = attendancePercent(learner.attended, learner.sessions_taken);
             const context = {
                 courseRunId: learner.course_run_id,

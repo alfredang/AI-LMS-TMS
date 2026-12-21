@@ -1,6 +1,7 @@
 import pool from '../db';
 import { pushEnrolmentToSsgForLearner } from '../ssg/pushEnrolmentToSsgForLearner';
 import { mapRequestRow, missingEmployerDetails, resolveLocalEnrolment, REQUEST_COLUMNS } from './enrolmentDetailRequest';
+import { STOPPED_REASON, isStopped } from '../sop/workflowStop';
 
 /**
  * Enrol the learner of one SWDA enrolment form (enrolment_detail_request) on TPGateway: a REAL
@@ -34,6 +35,13 @@ export async function enrolDetailRequestOnTpg(
     )).rows[0];
     return mapRequestRow(updated);
   };
+
+  // Stopped on the Execution tab (the form, or the website order it belongs to): the form is left as it is.
+  const orderId = (await pool.query(`SELECT order_intake_id::text AS id FROM enrolment_detail_request WHERE id = $1`, [reqRow.id])
+    .catch(() => ({ rows: [] as any[] }))).rows[0]?.id;
+  if (await isStopped(`form:${reqRow.id}`, ...(orderId ? [`order:${orderId}`] : []))) {
+    return { success: false, status: 'stopped', message: STOPPED_REASON, request: mapRequestRow(reqRow) };
+  }
 
   // Company-sponsored: TPGateway needs the UEN and a contact, which the learner may have left blank.
   const missing = missingEmployerDetails(reqRow);

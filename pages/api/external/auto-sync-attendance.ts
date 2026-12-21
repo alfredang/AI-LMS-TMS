@@ -2,6 +2,7 @@ import { isServiceRequest } from '@lib/auth/serviceKey';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { createSsgSyncClients, syncRunSsgAttendance } from '../../../lib/ssg/syncRunSsgAttendance';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -62,6 +63,7 @@ export async function runAutomation(mode: 'daily' | 'live' = 'daily') {
         const clients = await createSsgSyncClients('app1');
 
         for (const run of runsQuery.rows) {
+            if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
             result.courseRunsProcessed++;
             try {
                 const r = await syncRunSsgAttendance({

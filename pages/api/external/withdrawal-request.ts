@@ -1,9 +1,10 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { withServiceAuth } from '@lib/auth/withAuth';
-import { saveClassChange, saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
+import { classChangeStopped, saveClassChange, saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
 import { recordedHere, withdrawalRecord } from '@lib/reschedule/storefrontClassChangeRule';
 import { withdrawLearner } from '@lib/reschedule/withdrawalRequest';
 import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
+import { STOPPED_REASON } from '@lib/sop/workflowStop';
 
 /**
  * Class Withdrawal workflow, the WSQ half (user requests 2026-12-21).
@@ -65,6 +66,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const saved = await saveClassChange(record, 'received', null);
     console.log(`[external/withdrawal-request] ${record.sourceSite || '?'}#${record.sourceId}: ${record.courseCode || record.courseTitle} ${record.currentRunId || 'no class'} for ${record.learnerEmail}`);
+    if (await classChangeStopped(record)) return res.status(200).json({ success: true, dryRun: false, recorded: true, removed: false, summary: STOPPED_REASON, ...saved });
     if (!record.currentRunId) {
       const summary = 'No class chosen on the form: staff to withdraw the learner on Reschedule & Cancel.';
       await saveClassChangeSafely(record, 'received', summary);

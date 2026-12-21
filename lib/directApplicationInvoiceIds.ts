@@ -6,6 +6,7 @@ import {
   DA_INVOICE_ID_SYNC_DAYS, DA_INVOICE_ID_SYNC_LIMIT, DA_INVOICE_ID_SYNC_MAX_ATTEMPTS,
   invoiceLinesWithClaimId, type DaInvoiceIdSyncResult,
 } from './directApplicationInvoiceIdsRule';
+import { notStoppedSql } from './sop/workflowStop';
 
 /**
  * Adds the SkillsFuture Credit claim ID to a Direct Application's QuickBooks invoice when TPGateway
@@ -57,6 +58,7 @@ export async function syncDaInvoiceClaimIds(options: { dryRun?: boolean; days?: 
         AND LOWER(COALESCE(da.application_status, '')) NOT LIKE '%cancel%'
         AND LOWER(COALESCE(da.application_status, '')) NOT LIKE '%withdraw%'
         AND da.created_at > NOW() - ($1::int * INTERVAL '1 day')
+        AND ${await notStoppedSql(`'da:' || da.id::text`)}
         AND NOT EXISTS (
           SELECT 1 FROM da_invoice_id_sync s
            WHERE s.application_id = da.application_id AND s.claim_id = TRIM(da.skillsfuture_credit_claim_id)

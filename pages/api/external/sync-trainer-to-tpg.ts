@@ -6,6 +6,7 @@ import { TrainerType } from '../../../lib/ssg/models/course-runs';
 import type { RunTrainerEditInfo } from '../../../lib/ssg/models/edit-delete-course-run';
 import { RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
 import { editRunTrainersWithAutoAdd, ssgErrorText } from '../../../lib/ssg/tpProfileAutoAdd';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 
 /**
@@ -199,6 +200,7 @@ async function _runSyncTrainerToTpgInner() {
   let successCount = 0, errors = 0, skipped = 0;
 
   for (const run of runsResult.rows) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     try {
       await sleep(RATE_LIMIT_MS);
 

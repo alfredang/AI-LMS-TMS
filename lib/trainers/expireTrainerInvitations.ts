@@ -1,6 +1,7 @@
 import pool from '../db';
 import { invitationExpiredSql, resolveClassHasTrainerSql, TRAINER_INVITATION_TASK_ID } from './trainerInvitationTriggerRule';
 import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
+import { runStopRequested } from '../sop/workflowStop';
 
 /**
  * No answer within a week: the invitation expires and the next approved trainer is invited at once
@@ -59,6 +60,8 @@ export async function runInvitationExpiry(opts: { dryRun?: boolean } = {}) {
   const expired = await expireUnansweredInvitations();
   const results: Array<ExpiredInvitation & { next: string }> = [];
   for (const row of expired) {
+    // Stopped on the Execution tab: the Monday sweep invites the next trainer of the classes left.
+    if (await runStopRequested()) break;
     console.log(`⌛ [expireTrainerInvitations] no answer in a week: ${row.trainer_name} on run ${row.external_run_id}; inviting the next trainer`);
     try {
       const r = await inviteTrainerForClassNow(row.course_run_id, 'invitation expired after a week');

@@ -1,24 +1,27 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { EXECUTION_STATUS_LABELS, formatDuration, type ExecutionStatus, type ExecutionStep, type ExecutionStepStatus, type WorkflowExecution } from '@/lib/sop/workflowExecutionRule';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EXECUTION_STATUS_LABELS, STOP_NOTES, formatDuration, type ExecutionStatus, type ExecutionStep, type ExecutionStepStatus, type WorkflowExecution } from '@/lib/sop/workflowExecutionRule';
 
 /**
  * Execution tab of a workflow (user request, 2026-12-21: like the execution log in n8n): every execution with its
- * Status, Start Time, End Time and Duration; a row opens to its steps, green when done, red where it stopped.
+ * Status, Start Time, End Time and Duration; a row opens to its steps, green when done, red where it failed.
+ * A Processing execution has a Stop button, a stopped one Resume (user request, 2026-12-22).
  * Data: /api/admin/workflow-executions (lib/sop/workflowExecutions.ts).
  */
 const STATUS_STYLE: Record<ExecutionStatus, { chip: string; dot: string; row: string }> = {
   completed: { chip: 'bg-success-bg text-success', dot: 'bg-success', row: 'border-l-success' },
   processing: { chip: 'bg-info-bg text-info', dot: 'bg-info animate-pulse motion-reduce:animate-none', row: 'border-l-info' },
   failed: { chip: 'bg-danger-bg text-danger', dot: 'bg-danger', row: 'border-l-danger' },
+  stopped: { chip: 'bg-warning-bg text-warning', dot: 'bg-warning', row: 'border-l-warning' },
 };
 const STEP_STYLE: Record<ExecutionStepStatus, { icon: string; label: string; box: string; mark: string }> = {
   completed: { icon: '✓', label: 'Completed', box: 'border-success bg-success-bg', mark: 'bg-success text-on-primary' },
   failed: { icon: '✕', label: 'Failed', box: 'border-danger bg-danger-bg', mark: 'bg-danger text-on-primary' },
   processing: { icon: '…', label: 'Processing', box: 'border-info bg-info-bg', mark: 'bg-info text-on-primary' },
+  stopped: { icon: '■', label: 'Stopped', box: 'border-warning bg-warning-bg', mark: 'bg-warning text-on-primary' },
   waiting: { icon: '', label: 'Not reached', box: 'border-dashed border-default bg-surface', mark: 'border border-strong bg-surface' },
   skipped: { icon: '–', label: 'Not needed', box: 'border-default bg-surface-elevated', mark: 'bg-surface-hover text-on-surface-secondary' },
 };
-const FILTERS: ('all' | ExecutionStatus)[] = ['all', 'completed', 'processing', 'failed'];
+const FILTERS: ('all' | ExecutionStatus)[] = ['all', 'completed', 'processing', 'failed', 'stopped'];
 const PAGE = 50;
 const REFRESH_MS = 60_000;
 
@@ -58,6 +61,10 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [loading, setLoading] = useState(false);
+  const [changing, setChanging] = useState<string | null>(null);
+
+  const shownWorkflow = useRef(workflowId);
+  shownWorkflow.current = workflowId;
 
   const load = useCallback(async (isCurrent: () => boolean = () => true) => {
     setLoading(true);
@@ -75,6 +82,20 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
     }
   }, [workflowId]);
 
+  const change = async (e: WorkflowExecution, action: 'stop' | 'resume') => {
+    const note = STOP_NOTES[e.stopKind ?? 'rec'][action];
+    if (!window.confirm(`${action === 'stop' ? 'Stop' : 'Resume'} ${e.title}?\n\n${note}`)) return;
+    setChanging(e.id); setProblem('');
+    try {
+      const r = await fetch('/api/admin/workflow-executions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workflow: workflowId, id: e.id, action }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.success) throw new Error(d?.error || 'Unable to change the execution. Try again.');
+      if (shownWorkflow.current === workflowId) setList(d.executions);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Unable to change the execution. Try again.');
+    } finally { setChanging(null); }
+  };
+
   useEffect(() => {
     let live = true;
     setList(null); setNote(null); setOpen(null); setFilter('all'); setSearch(''); setShown(PAGE);
@@ -84,7 +105,7 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
   }, [load]);
 
   const counts = useMemo(() => {
-    const c = { all: list?.length ?? 0, completed: 0, processing: 0, failed: 0 };
+    const c = { all: list?.length ?? 0, completed: 0, processing: 0, failed: 0, stopped: 0 };
     for (const e of list ?? []) c[e.status] += 1;
     return c;
   }, [list]);
@@ -120,10 +141,20 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
                 const isOpen = open === e.id;
                 const bad = e.steps.filter((s) => s.status === 'failed');
                 const current = e.steps.find((s) => s.status === 'processing');
+                const halted = e.steps.find((s) => s.status === 'stopped');
                 return (
                   <React.Fragment key={e.id}>
                     <tr className="cursor-pointer align-top hover:bg-surface-hover" onClick={() => setOpen(isOpen ? null : e.id)}>
-                      <td className={`border-l-4 ${STATUS_STYLE[e.status].row}`}><StatusPill status={e.status} /></td>
+                      <td className={`border-l-4 ${STATUS_STYLE[e.status].row}`}>
+                        <StatusPill status={e.status} />
+                        {(e.status === 'processing' || (e.status === 'stopped' && e.kind === 'item')) && (
+                          <button type="button" className={`btn btn-outline mt-1.5 block px-2.5 py-0.5 text-xs ${e.status === 'processing' ? 'text-danger' : ''}`} disabled={changing !== null}
+                            aria-label={`${e.status === 'processing' ? 'Stop' : 'Resume'} ${e.title}`}
+                            onClick={(ev) => { ev.stopPropagation(); change(e, e.status === 'processing' ? 'stop' : 'resume'); }}>
+                            {changing === e.id ? 'Saving…' : e.status === 'processing' ? 'Stop' : 'Resume'}
+                          </button>
+                        )}
+                      </td>
                       <td>
                         <button type="button" className="text-left font-semibold text-on-surface hover:underline" aria-expanded={isOpen} onClick={(ev) => { ev.stopPropagation(); setOpen(isOpen ? null : e.id); }}>
                           <span aria-hidden="true">{isOpen ? '▾ ' : '▸ '}</span>{e.title}
@@ -138,7 +169,8 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
                         <span className="flex flex-wrap gap-1" aria-hidden="true">
                           {e.steps.map((s, i) => <span key={i} title={`${s.name}: ${STEP_STYLE[s.status].label}`} className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${STEP_STYLE[s.status].mark}`}>{STEP_STYLE[s.status].icon}</span>)}
                         </span>
-                        {bad.length > 0 ? <span className="mt-1 block text-xs font-semibold text-danger">Issue at: {bad.map((s) => s.name).join(', ')}</span>
+                        {halted ? <span className="mt-1 block text-xs font-semibold text-warning">Stopped at: {halted.name}</span>
+                          : bad.length > 0 ? <span className="mt-1 block text-xs font-semibold text-danger">Issue at: {bad.map((s) => s.name).join(', ')}</span>
                           : current ? <span className="mt-1 block text-xs text-info">Now at: {current.name}</span>
                             : <span className="mt-1 block text-xs text-success">All steps done</span>}
                       </td>

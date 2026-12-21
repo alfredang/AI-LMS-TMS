@@ -12,6 +12,7 @@ import { inviteTrainerForClassSoon } from './trainers/trainerInvitationTrigger';
 import { RUN_COURSE_CODE_SQL } from './courseCode';
 import { addCaLearnerToCalendar } from './google-calendar/ca-calendar-sync';
 import { inferTraineeIdType } from './traineeIdentity';
+import { STOPPED_REASON, isStopped, withoutStoppedCompanyApplications } from './sop/workflowStop';
 
 function isRealSsgEnrolmentId(value: unknown): value is string {
   return /^ENR-/i.test(String(value || '').trim());
@@ -892,6 +893,11 @@ export async function processCompanyApplication(
     };
   }
 
+  // Stopped on the Execution tab: nothing is sent and the row is left as it is, until Resume.
+  if (await isStopped(row.order_intake_id ? `order:${row.order_intake_id}` : `ca:${appId}`)) {
+    return { id: appId, success: false, finalStatus: 'failed', error: STOPPED_REASON };
+  }
+
   await updateCompanyRow(appId, { auto_enrol_status: 'pending', auto_enrol_error: null });
 
   let run: ResolvedRun | null = null;
@@ -1209,7 +1215,7 @@ export async function processCompanyApplication(
 export async function bulkProcessCompanyApplications(
   applicationIds: string[],
 ): Promise<void> {
-  const uniqueIds = Array.from(new Set(applicationIds.filter(Boolean)));
+  let uniqueIds = await withoutStoppedCompanyApplications(Array.from(new Set(applicationIds.filter(Boolean))));
   if (!uniqueIds.length) return;
 
   for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
@@ -1253,6 +1259,9 @@ export async function bulkProcessCompanyApplications(
           AND COALESCE(grant_ineligible, false) = false`,
       [uniqueIds]
     );
+    // Stopped while the grants were awaited: the wait ends, and nothing below runs for a stopped learner.
+    uniqueIds = await withoutStoppedCompanyApplications(uniqueIds);
+    if (!uniqueIds.length) return;
     const pendingCount = pendingRes.rows[0]?.pending_count ?? 0;
     if (pendingCount === 0) break;
 
@@ -1273,6 +1282,8 @@ export async function bulkProcessCompanyApplications(
   // and Trainer Assignment Subflows) and then sends the Enhanced SFEC how-to-claim email when the company
   // uses it (user rules, 2026-12-17 and 2026-12-19). The invoice step below comes after. Never fatal.
   await runOrderFlowFor(uniqueIds, 'order enrolment result');
+  uniqueIds = await withoutStoppedCompanyApplications(uniqueIds);
+  if (!uniqueIds.length) return;
 
   // Auto-invoice. Runs after the poll has confirmed every enroled row has
   // a grant_id (or is marked grant_ineligible), so skippedAwaitingGrants

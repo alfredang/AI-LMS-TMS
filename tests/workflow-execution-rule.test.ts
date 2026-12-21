@@ -18,7 +18,7 @@ import { DA_ESCALATION_ORDER } from '../lib/directApplicationEscalationRule';
 const src = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8');
 
 test('status: any failed step is Failed, an open step is Processing, otherwise Completed', () => {
-  assert.deepEqual(EXECUTION_STATUS_LABELS, { completed: 'Completed', processing: 'Processing', failed: 'Failed' });
+  assert.deepEqual(EXECUTION_STATUS_LABELS, { completed: 'Completed', processing: 'Processing', failed: 'Failed', stopped: 'Stopped' });
   assert.equal(executionStatus([{ name: 'a', status: 'completed' }, { name: 'b', status: 'skipped' }]), 'completed');
   assert.equal(executionStatus([{ name: 'a', status: 'completed' }, { name: 'b', status: 'processing' }]), 'processing');
   assert.equal(executionStatus([{ name: 'a', status: 'completed' }, { name: 'b', status: 'waiting' }]), 'processing');
@@ -163,7 +163,7 @@ test('the executions API is for staff and knows only the listed workflows', () =
   const api = src('pages/api/admin/workflow-executions.ts');
   assert.match(api, /export default withAuth\(handler, \{ roles: \['admin', 'developer', 'trainingProvider', 'finance'\] \}\);/);
   assert.match(api, /new Set\(Object\.values\(SOP_SIDEBAR_ITEMS\)\.flat\(\)\.map\(\(i\) => i\.id\)\)/);
-  assert.match(api, /req\.method !== 'GET'/);
+  assert.match(api, /req\.method !== 'GET' && req\.method !== 'POST'/);
 });
 
 test('the Execution tab lists Status, Start Time, End Time and Duration, and names the step with the issue', () => {

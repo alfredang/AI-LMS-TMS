@@ -34,6 +34,7 @@ import {
   bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, classGetsEmailSql,
   fundedCourseSql, isEmailAddress, lateCatchUpTaskId, lateTrainerCatchUpDue, welcomeStillUseful, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from './fundedClassEmailRule';
+import { runStopRequested } from '../sop/workflowStop';
 
 export interface FundedClassEmailClass {
   courseRunId: string;
@@ -219,6 +220,7 @@ export async function runFundedClassEmails(
   const tenantHours = await loadTenantClassHours();
   const tenantVenue = await getTenantDefaultClassVenue();
   for (const run of runs) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     const cls: FundedClassEmailClass = {
       courseRunId: run.course_run_id, title: run.title, startDate: run.start_display,
       confirmed: false, learners: 0, newRecipients: 0, sent: 0, status: 'not_confirmed',

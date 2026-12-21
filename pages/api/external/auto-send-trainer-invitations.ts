@@ -13,6 +13,7 @@ import { expireUnansweredInvitations } from '../../../lib/trainers/expireTrainer
 import {
   classHasTrainerFallbackSql, invitationExpiredSql, pendingInvitationSql, resolveClassHasTrainerSql, TRAINER_INVITATION_WINDOW_DAYS,
 } from '../../../lib/trainers/trainerInvitationTriggerRule';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 /**
  * External API — Auto Send Trainer Invitations
@@ -283,6 +284,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
   }
 
   for (const row of eligibleRes.rows) {
+    if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
     try {
       const result = await sendNextTrainerInvitationForCourseRun({
         courseRunUuid: row.id,

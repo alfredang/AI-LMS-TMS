@@ -19,6 +19,7 @@ import {
   type CompanySubmissionInput,
   supportingDocTypeLabels,
 } from './orderIntakeRule';
+import { companyStopKeySql, isStopped, notStoppedSql } from '../sop/workflowStop';
 
 /**
  * The company-sponsored enrolment form (replaces the Excel template, user rule 2026-12-15).
@@ -233,9 +234,10 @@ export async function submitCompanyForm(
   // (order_enrolment_result), then the Enhanced SFEC guide, the invoice and the class.
   const coverAll = documentsCoverEveryLearner(docCheck);
   const ctx = { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id };
-  const notReleasedReason = !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
+  const stopped = await isStopped(`order:${intake.id}`);
+  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
     : !settings.autoEnrol ? 'auto-enrol is off in Order Enrolment Emails' : '';
-  const willEnrol = coverAll && settings.autoEnrol;
+  const willEnrol = coverAll && settings.autoEnrol && !stopped;
 
   // 3. The form data and documents to staff (summary in the body, every learner in the attached Excel file).
   let email: OrderEmailResult;
@@ -349,6 +351,7 @@ export async function releaseCompanyLearners(
             auto_enrol_status = 'pending', auto_enrol_error = NULL, updated_at = now()
       WHERE id = ANY($1::uuid[]) AND auto_enrol_status = '${AWAITING_VERIFICATION}' AND ca_cancelled_at IS NULL
         AND NULLIF(TRIM(COALESCE(enrolment_id, '')), '') IS NULL
+        AND ${await notStoppedSql(companyStopKeySql('company_application'))}
       RETURNING id, order_intake_id::text`, [applicationIds, verifiedBy])).rows;
   if (released.length) {
     const ids = released.map((r) => r.id);

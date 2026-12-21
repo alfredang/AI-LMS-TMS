@@ -11,6 +11,7 @@ import {
     buildStartDatePrefix,
 } from '../../../lib/google-drive/drive-helpers';
 import { createClassFolder, ensureSummaryRecordsFolder } from '../../../lib/google-drive/assessmentRecordFolder';
+import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 /**
  * External API — Auto Create Assessment Records
@@ -170,6 +171,7 @@ async function _runAutomationInner() {
     const alreadyProcessed = new Set(alreadyProcessedRes.rows.map(r => r.course_run_id));
 
     for (const run of runs) {
+        if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
         console.log(`\n📋 Processing: "${run.course_title}" [${run.course_code}] | run: ${run.course_run_id}`);
 
         // Skip if already processed today (prevents duplicates on re-runs)

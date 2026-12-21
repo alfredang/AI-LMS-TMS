@@ -10,6 +10,7 @@ import {
   subscriberOutcome,
   subscriberUrlFrom,
 } from './reachLeadRule';
+import { runStopRequested } from '../sop/workflowStop';
 
 /**
  * Sends new Direct Application and enrolment leads to the tenant's Hostinger Reach list through
@@ -131,6 +132,7 @@ export async function syncLeadsToReach(options: ReachLeadSyncOptions = {}): Prom
   let sent = 0;
   try {
     for (const lead of rows) {
+      if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
       const skip = leadSkipReason(lead.email);
       if (skip) {
         await record(lead.email, lead.source, 'skipped', skip);

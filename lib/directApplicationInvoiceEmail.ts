@@ -25,6 +25,7 @@ import {
   daPaymentNote, formatMoney, isQuickBooksInvoiceId, memoWithTpgPayment, money, netFeeOf, usesSkillsFutureCredit,
   type DaFinanceInvoice, type DaInvoiceEmailKind, type DaInvoiceFacts,
 } from './directApplicationInvoiceEmailRule';
+import { notStoppedSql } from './sop/workflowStop';
 
 export interface DaInvoiceEmailItem {
   applicationId: string;
@@ -125,6 +126,7 @@ export async function sendDaInvoiceEmails(options: {
                 -- looks at: until 2026-12-21 the oldest 40 rows were read, sent ones too, so from the 41st
                 -- application on nobody was ever emailed their invoice.
                 AND LOWER(TRIM(COALESCE(da.application_status, ''))) <> 'cancelled'
+                AND ${await notStoppedSql(`'da:' || da.id::text`)}
                 AND (NOT EXISTS (SELECT 1 FROM da_invoice_email_log l WHERE l.application_id = da.application_id AND l.kind = 'learner' AND l.invoice_id = TRIM(da.invoice_id))
                   OR EXISTS (SELECT 1 FROM unnest(ARRAY[TRIM(da.grant_invoice_id), TRIM(da.sfc_invoice_id)]) fin
                               WHERE fin ~ '^[0-9]+$' AND NOT EXISTS (SELECT 1 FROM da_invoice_email_log l
