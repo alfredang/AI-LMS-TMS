@@ -316,11 +316,14 @@ const Header: React.FC = () => {
   };
 
   const navItems = navConfig[role];
+  // A role with more than two links (Trainer) shows their labels on wide screens only; the icons carry a tooltip.
+  const navLabelClass = navItems.length > 2 ? 'hidden xl:inline' : 'hidden lg:inline';
 
   return (
     <header className="bg-surface shadow-sm sticky top-0 z-30">
       <div className="w-full px-3 sm:px-4 lg:px-6">
-        <div className="grid grid-cols-3 items-center h-14 sm:h-16">
+        {/* The centre and the actions keep their own width; the company name gives way first (it truncates), so nothing overlaps on a narrow screen. With room to spare the two outer columns are equal and the centre sits in the middle. */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-x-2 h-14 sm:h-16">
           {/* Left Section: Logo + Company Name */}
           <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
             <img
@@ -328,7 +331,10 @@ const Header: React.FC = () => {
               alt="Company Logo"
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover flex-shrink-0"
             />
-            <span className="text-base sm:text-lg lg:text-xl font-bold text-on-surface hidden sm:block">
+            <span
+              className="text-base sm:text-lg 2xl:text-xl font-bold text-on-surface hidden sm:block truncate"
+              title={trainingProviderProfile?.companyShortname || trainingProviderProfile?.companyName || undefined}
+            >
               {trainingProviderProfile?.companyShortname || trainingProviderProfile?.companyName || 'Training Provider'}
             </span>
           </div>
@@ -389,11 +395,12 @@ const Header: React.FC = () => {
                 iosUrl={trainingProviderProfile?.mobileAppIosUrl}
                 androidUrl={trainingProviderProfile?.mobileAppAndroidUrl}
                 size="outline"
+                labelFrom="xl"
                 className="hidden md:flex !flex-nowrap !gap-1.5"
               />
             </div>
           ) : showSearchBar ? (
-            <div className="flex items-center justify-center px-2">
+            <div className="flex items-center justify-center px-2 w-[min(36rem,40vw)]">
               <button
                 onClick={() => setIsSearchOpen(true)}
                 title="Search functions (⌘K)"
@@ -406,7 +413,7 @@ const Header: React.FC = () => {
               </button>
             </div>
           ) : (
-          <nav className="flex items-center justify-center space-x-1 sm:space-x-1.5 xl:space-x-2">
+          <nav className="flex items-center justify-center space-x-0.5 sm:space-x-1 2xl:space-x-2">
             {navItems.map(item => {
               // External link (opens in new tab)
               if ('href' in item && item.href) {
@@ -416,10 +423,11 @@ const Header: React.FC = () => {
                     href={item.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-center space-x-1 px-2 sm:px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap text-on-surface hover:bg-surface-elevated hover:text-primary"
+                    title={item.label}
+                    className="flex items-center justify-center space-x-1 px-2 sm:px-2.5 2xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap text-on-surface hover:bg-surface-elevated hover:text-primary"
                   >
                     <Icon name={item.icon} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
-                    <span className="hidden lg:inline">{item.label}</span>
+                    <span className={navLabelClass}>{item.label}</span>
                   </a>
                 );
               }
@@ -474,13 +482,14 @@ const Header: React.FC = () => {
                       handleNavigation(item.view);
                     }
                   }}
-                  className={`flex items-center justify-center space-x-1 px-2 sm:px-2.5 xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${isActive
+                  title={item.label}
+                  className={`flex items-center justify-center space-x-1 px-2 sm:px-2.5 2xl:px-3 py-2 rounded-md text-xs xl:text-sm font-medium transition-colors whitespace-nowrap ${isActive
                     ? 'text-primary'
                     : 'text-on-surface hover:bg-surface-elevated hover:text-primary'
                     }`}
                 >
                   <Icon name={item.icon} className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
-                  <span className="hidden lg:inline">{item.label}</span>
+                  <span className={navLabelClass}>{item.label}</span>
                 </a>
               );
             })}
@@ -490,7 +499,8 @@ const Header: React.FC = () => {
                 iosUrl={trainingProviderProfile?.mobileAppIosUrl}
                 androidUrl={trainingProviderProfile?.mobileAppAndroidUrl}
                 size="outline"
-                className={`hidden ${role === UserRole.Trainer ? 'xl:flex' : 'md:flex'} !flex-nowrap !gap-1.5 pl-1 sm:pl-2`}
+                labelFrom={role === UserRole.Trainer ? '2xl' : 'xl'}
+                className="hidden md:flex !flex-nowrap !gap-1.5 pl-1 sm:pl-2"
               />
             )}
           </nav>

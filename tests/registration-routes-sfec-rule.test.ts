@@ -64,7 +64,7 @@ test('Enhanced SFEC: the company answers, gets four steps, and its invoice email
   assert.equal(parsePlansSfec(''), null);
   const company = {
     companyName: 'Acme Pte Ltd', uen: '201200696W', contactName: 'Jane Lim', contactDesignation: 'HR', contactPhone: '61234567',
-    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true,
+    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, documentTypes: ['cpf_contribution'], declarationVisible: true,
     learners: [{ fullName: 'Tan Mei Ling', identityType: 'NRIC', idType: 'Singapore Pink Identification Card', nric: 'S1234567D',
       dateOfBirth: '01-02-1990', email: 'mei@example.com', mobile: '91234567', qualification: 'Diploma', fundedBefore: 'No' }],
   };

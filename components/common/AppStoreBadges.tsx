@@ -18,13 +18,22 @@ const SIZES = {
 } as const;
 
 // Compact outlined pill for the header: theme tokens, one-line label.
-const OUTLINE = 'inline-flex min-h-[36px] items-center gap-2 whitespace-nowrap rounded-xl border border-strong bg-surface px-3 py-1.5 text-sm font-medium text-on-surface transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
+const OUTLINE = 'inline-flex min-h-[36px] items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-strong bg-surface py-1.5 text-sm font-medium text-on-surface transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary';
+
+// Written out in full so Tailwind keeps the classes.
+const LABEL_FROM = {
+  always: { pill: 'px-3', name: '' },
+  xl: { pill: 'px-2.5 xl:px-3', name: 'hidden xl:inline' },
+  '2xl': { pill: 'px-2.5 2xl:px-3', name: 'hidden 2xl:inline' },
+} as const;
 
 interface AppStoreBadgesProps {
   iosUrl?: string | null;
   androidUrl?: string | null;
   /** md: the stores' black badge (login screen); outline: compact outlined pill (header). */
   size?: keyof typeof SIZES | 'outline';
+  /** outline only: the pill is its logo alone below this breakpoint, so the header stays on one row. */
+  labelFrom?: keyof typeof LABEL_FROM;
   className?: string;
 }
 
@@ -43,13 +52,14 @@ const PlayLogo: React.FC<{ className: string }> = ({ className }) => (
   </svg>
 );
 
-const AppStoreBadges: React.FC<AppStoreBadgesProps> = ({ iosUrl, androidUrl, size = 'md', className = '' }) => {
+const AppStoreBadges: React.FC<AppStoreBadgesProps> = ({ iosUrl, androidUrl, size = 'md', labelFrom = 'always', className = '' }) => {
   if (!iosUrl && !androidUrl) return null;
   if (size === 'outline') {
+    const compact = LABEL_FROM[labelFrom];
     const pill = (href: string, label: string, name: string, logo: React.ReactNode) => (
-      <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} className={OUTLINE}>
+      <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} className={`${OUTLINE} ${compact.pill}`}>
         {logo}
-        <span>{name}</span>
+        <span className={compact.name}>{name}</span>
       </a>
     );
     return (

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
+import { SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
 import { enrolmentFormName, formRouteRedirect, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
@@ -16,6 +16,7 @@ interface Learner {
 interface Company {
   companyName: string; uen: string; contactName: string; contactDesignation: string; contactPhone: string; contactEmail: string;
   consentTerms: boolean; declarationTrue: boolean; declarationDocuments: boolean; consentMarketing: boolean;
+  documentTypes: string[]; declarationVisible: boolean;
   /** IBF class only: the IBF-STS section of the IBF Company Form. */
   ibfCompanyType: string; ibfDeclaration: boolean;
   /** Will the company use the Enhanced SFEC for this course? (lib/finance/sfecApplyGuideRule.ts) */
@@ -36,6 +37,7 @@ const newLearner = (): Learner => ({
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
   consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
+  documentTypes: [], declarationVisible: false,
   ibfCompanyType: '', ibfDeclaration: false, plansSfec: false,
 };
 
@@ -90,7 +92,7 @@ export default function CompanyEnrolmentPage() {
 
   const clear = (key: string) => setErrors((e) => { if (!e[key]) return e; const n = { ...e }; delete n[key]; return n; });
   const inputCls = (key: string) => `input w-full ${errors[key] ? 'border-danger' : ''}`;
-  const setC = (k: keyof Company, value: string | boolean) => { setCompany((c) => ({ ...c, [k]: value })); clear(k); };
+  const setC = (k: keyof Company, value: string | boolean | string[]) => { setCompany((c) => ({ ...c, [k]: value })); clear(k); };
   const setL = (i: number, k: keyof Learner, value: string) => {
     const v = k === 'nric' ? value.toUpperCase().trim() : value;
     setLearners((rows) => rows.map((r, n) => (n === i ? { ...r, [k]: v } : r)));
@@ -274,15 +276,23 @@ export default function CompanyEnrolmentPage() {
             PDF, images, Word, Excel or ZIP, up to {fmtSize(o.maxFileBytes)} each.
           </p>
           <div className="rounded-lg border border-default bg-surface-elevated p-3 text-sm text-on-surface">
-            <p className="font-semibold">Checklist</p>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-on-surface-secondary">
-              <li>
-                <strong className="text-on-surface">Evidence of employment for every learner</strong> (required): the latest CPF contribution statement,
-                the latest payslip, or an employment letter from the company, showing the learner is an employee of the company.
-              </li>
-              <li>Name each file with the learner&apos;s name where you can, so we can match it to the learner.</li>
-            </ul>
+            <p className="font-semibold">We require a supporting document for the grant application, for every learner.</p>
+            <p className="mt-1 text-on-surface-secondary">
+              It can be one of the following, but is not limited to. A CPF contribution supporting document would be best.
+              You can block out the numbers and other personal information.
+            </p>
           </div>
+          <fieldset className="space-y-2" aria-describedby={errors.documentTypes ? 'doc-types-err' : undefined}>
+            <legend className="text-sm font-semibold text-on-surface">Tick the supporting document(s) you are uploading *</legend>
+            {SUPPORTING_DOC_TYPES.map((t, i) => (
+              <label key={t.key} className="flex items-start gap-3 text-sm text-on-surface">
+                <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={company.documentTypes.includes(t.key)}
+                  onChange={(e) => setC('documentTypes', e.target.checked ? [...company.documentTypes, t.key] : company.documentTypes.filter((k) => k !== t.key))} />
+                <span>{t.label}{i < SUPPORTING_DOC_TYPES.length - 2 ? '; OR' : ''}</span>
+              </label>
+            ))}
+            {errors.documentTypes && <p id="doc-types-err" className="text-sm text-danger">{errors.documentTypes}</p>}
+          </fieldset>
           <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
             aria-describedby={errors.documents ? 'docs-err' : undefined}
             onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />
@@ -298,6 +308,18 @@ export default function CompanyEnrolmentPage() {
             </ul>
           )}
           <p className="text-xs text-on-surface-secondary">{totalFiles} file{totalFiles === 1 ? '' : 's'} chosen</p>
+          <div className="rounded-lg border border-default p-3">
+            <label className="flex items-start gap-3 text-sm text-on-surface">
+              <input type="checkbox" className="mt-1 h-4 w-4" checked={company.declarationVisible} onChange={(e) => setC('declarationVisible', e.target.checked)} />
+              <span>
+                Sensitive information is masked, but the following are <strong>clearly visible</strong> on the documents, for every learner: *
+                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-on-surface-secondary">
+                  {SUPPORTING_DOC_MUST_SHOW.map((m) => <li key={m}>{m}</li>)}
+                </ul>
+              </span>
+            </label>
+            {errors.declarationVisible && <p className="ml-7 mt-1 text-xs text-danger">{errors.declarationVisible}</p>}
+          </div>
         </section>
 
         {info?.ibf && (
@@ -362,7 +384,7 @@ export default function CompanyEnrolmentPage() {
           {([
             ['consentTerms', 'We consent to the collection and use of the learners\' personal data for SkillsFuture Singapore (SSG) course enrolment and training grant applications, and accept the SSG terms for funded training.', true],
             ['declarationTrue', 'We declare that the information given is true and that the learners are employees of the company.', true],
-            ['declarationDocuments', 'We declare that the supporting documents uploaded above (for example the latest CPF contribution statement) show every learner on this form as an employee of the company.', true],
+            ['declarationDocuments', 'We declare that the supporting documents uploaded above (for example the latest CPF contribution report) show every learner on this form as an employee of the company.', true],
             ['consentMarketing', 'We would like to receive course updates and promotions (optional).', false],
           ] as Array<[keyof Company, string, boolean]>).map(([key, label]) => (
             <div key={key}>

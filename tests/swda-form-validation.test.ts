@@ -66,13 +66,20 @@ test('the SWDA Personal form checks every entry', () => {
 test('the Company SWDA form needs both declarations and checks each learner', () => {
   const company = {
     companyName: 'Acme Pte Ltd', uen: '201200696W', contactName: 'Jane Lim', contactDesignation: 'HR', contactPhone: '61234567',
-    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, plansSfec: 'yes',
+    contactEmail: 'jane@acme.com', consentTerms: true, declarationTrue: true, declarationDocuments: true, documentTypes: ['cpf_contribution'], declarationVisible: true, plansSfec: 'yes',
   };
   const learner = {
     fullName: 'Tan Mei Ling', identityType: 'NRIC', idType: 'Singapore Pink Identification Card', nric: 'S1234567D', dateOfBirth: '01-02-1990',
     email: 'mei@example.com', mobile: '91234567', qualification: 'Diploma', fundedBefore: 'No',
   };
   assert.equal(validateCompanySubmission({ ...company, learners: [learner] }).ok, true);
+  // The supporting document ticks (user rule, 2026-12-21): the kind of document and the three visible facts.
+  const noTicks = validateCompanySubmission({ ...company, documentTypes: ['made-up'], declarationVisible: false, learners: [learner] });
+  assert.equal(noTicks.ok, false);
+  if (!noTicks.ok) {
+    assert.ok(noTicks.errors.documentTypes);
+    assert.ok(noTicks.errors.declarationVisible);
+  }
   const v = validateCompanySubmission({ ...company, declarationDocuments: false, learners: [learner, { ...learner, nric: 'G1234567X' }] });
   assert.equal(v.ok, false);
   if (!v.ok) {

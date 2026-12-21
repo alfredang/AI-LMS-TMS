@@ -9,7 +9,12 @@
  * learner's TPGateway enrolment is cancelled by the flow (user rule 2026-12-21); when TPGateway
  * refuses, the summary says so and staff cancel it on Admin → Reschedule & Cancel. No refund is
  * paid here: the refund alert to Finance and Operations is ai-mms's.
+ *
+ * The learner's SkillsFuture Credit claim is checked and cancelled too, and the learner told (user
+ * rule 2026-12-21; ./withdrawalSfcClaimRule.ts): what was done, and what is left for Finance, is the
+ * last part of the summary.
  */
+import { sfcLine, type WithdrawalSfcResult } from './withdrawalSfcClaimRule';
 
 export interface WithdrawalOutcome {
   runId: string;
@@ -25,6 +30,8 @@ export interface WithdrawalOutcome {
   classCancelled: boolean;
   /** Calendar events removed for a cancelled class, as text ("removed 2", "skipped: ..."). */
   classCalendar?: string | null;
+  /** The SkillsFuture Credit claim check: each claim's outcome and the learner's email (null: not checked). */
+  sfc?: WithdrawalSfcResult | null;
 }
 
 /** A learner can only be withdrawn by the form from a class that has not started. */
@@ -51,6 +58,7 @@ export function withdrawalSummary(o: WithdrawalOutcome): string {
     parts.push(`Class ${o.runId} has no learner left.`);
   }
   if (!o.alreadyRemoved) parts.push(tpgLine(o.tpg));
+  if (o.sfc) parts.push(sfcLine(o.sfc));
   return parts.join(' ');
 }
 

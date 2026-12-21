@@ -34,7 +34,9 @@ import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
  *            else created there with its sessions (answer 200 { moved: false, pending: true }: the
  *            website asks again every hour). A class with no sessions in the TMS gets them from TPGateway;
  *         1. moves the learner (TPGateway enrolment, LMS class, Google Calendar guests:
- *            lib/rescheduleHelpers.executeRescheduleFlow);
+ *            lib/rescheduleHelpers.executeRescheduleFlow); when TPGateway refuses to move the
+ *            enrolment, a new enrolment is made on the new course run and the old one cancelled
+ *            (lib/reschedule/reEnrolOnNewRun.ts); a new enrolment TPGateway refuses too changes nothing;
  *         2. the new class has no trainer → Trainer Assignment invites the next approved trainer;
  *         3. the old class has no learner left → Cancelled, its calendar events removed (so it is off
  *            the Admin Calendar and Google Calendar); Google emails nobody.
@@ -110,6 +112,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       && await learnerInRun(target.uuid, rr.learner_email) && !(await learnerInRun(current.uuid, rr.learner_email));
 
     let calendarSynced = true;
+    let reEnrolNote: string | null = null;
     if (!alreadyMoved) {
       // A class the TMS holds without its sessions gets them from TPGateway before it is checked.
       let sessionsToRead = false;
@@ -135,7 +138,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           target: { courseRunId: targetRunId, startDate: target?.startDate ?? null, endDate: target?.endDate ?? null } });
       }
       console.log(`[external/reschedule-request] ${r.sourceSite || '?'}#${r.sourceId || '?'}: ${rr.current_run_id} → ${rr.target_run_id} for ${rr.learner_email}`);
-      const result = await executeRescheduleFlow(rr, query);
+      const result = await executeRescheduleFlow(rr, query, undefined, { reEnrolIfRefused: true });
+      if (result.tpg_status === 're_enrolled') reEnrolNote = result.re_enrol_note ?? null;
       if (result.error && (!result.tpg_synced || !result.enrollment_moved)) {
         await saveClassChangeSafely(record(), 'failed', `The move did not finish: ${result.error}`);
         return res.status(422).json({ success: false, error: result.error, blockers: [result.error], result, currentRunId, targetRunId });
@@ -151,7 +155,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const after = await afterLearnerMoved(rr.current_run_id, rr.target_run_id);
-    const outcome = { currentRunId: rr.current_run_id, targetRunId: rr.target_run_id, alreadyMoved, calendarSynced, ...after };
+    const outcome = { currentRunId: rr.current_run_id, targetRunId: rr.target_run_id, alreadyMoved, calendarSynced, reEnrolNote, ...after };
     const summary = [rescheduleSummary(outcome), ...notes].join(' ');
     await saveClassChangeSafely(record(), 'completed', summary);
     const moved = await loadRunFacts(rr.target_run_id);

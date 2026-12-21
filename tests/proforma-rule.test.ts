@@ -184,7 +184,8 @@ test('the Personal Form and a skipped form\'s order are the only proforma trigge
   assert.doesNotMatch(read('pages/api/admin/assign-student.ts'), /Proforma(Generation|ForEnrollment)/);
   assert.doesNotMatch(read('pages/api/external/auto-create-learners.ts'), /Proforma(Generation|ForEnrollment)/);
   assert.doesNotMatch(read('components/finance/ProFormaInvoiceView.tsx'), /generate-proforma|api\/billing\/proforma/);
-  const callers = ['pages/api/public/enrolment-request.ts', 'lib/orderIntake/orderSfcProforma.ts'];
+  // The third is the website's SWDA Personal Form, sent to the TMS (user request, 2026-12-21): the same form, on the storefront.
+  const callers = ['pages/api/public/enrolment-request.ts', 'lib/orderIntake/orderSfcProforma.ts', 'lib/orderIntake/swdaFormSubmission.ts'];
   for (const c of callers) assert.match(read(c), /createProforma\(/);
   // Nobody else makes one.
   const others = execSync("grep -rl 'createProforma(' lib pages components --include=*.ts --include=*.tsx", { encoding: 'utf8' })

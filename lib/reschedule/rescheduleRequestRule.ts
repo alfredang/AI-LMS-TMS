@@ -20,6 +20,31 @@ export interface RescheduleOutcome {
   oldClassCancelled: boolean;
   /** Calendar events removed for a cancelled old class, as text ("removed 2", "skipped: ..."). */
   oldClassCalendar?: string | null;
+  /** TPGateway refused to move the enrolment and a new one was made: what was done, as one sentence. */
+  reEnrolNote?: string | null;
+}
+
+/**
+ * TPGateway answered and refused to move the enrolment ('error'): a new enrolment is made on the new
+ * course run. No enrolment found in the TMS ('not_found') is not a refusal: nothing to re-create.
+ */
+export function shouldReEnrol(tpgStatus: string | null | undefined): boolean {
+  return tpgStatus === 'error';
+}
+
+/** The employer of an SSG enrolment on record (raw TPGateway data), for the new enrolment. Null when not complete. */
+export function employerFromSsgRecord(raw: unknown): { uen: string; contactName: string; contactEmail: string; contactNumber: string } | null {
+  const r: any = raw && typeof raw === 'object' ? raw : null;
+  const e = r?.employer ?? r?.trainee?.employer ?? r?.enrolment?.employer ?? r?.enrolment?.trainee?.employer;
+  const uen = String(e?.uen ?? '').trim();
+  if (!uen) return null;
+  const c = e?.contact ?? {};
+  const phone = c?.contactNumber;
+  const number = String((phone && typeof phone === 'object' ? phone.phoneNumber : phone) ?? '').replace(/\D/g, '');
+  const contactName = String(c?.fullName ?? '').trim();
+  const contactEmail = String(c?.emailAddress ?? '').trim();
+  if (!contactName || !contactEmail || !number) return null;
+  return { uen, contactName, contactEmail, contactNumber: number };
 }
 
 /** An emptied old class is cancelled unless it is cancelled already or has ended. */
@@ -35,6 +60,7 @@ export function rescheduleSummary(o: RescheduleOutcome): string {
       ? `Already in class ${o.targetRunId} in the LMS.`
       : `Moved from class ${o.currentRunId} to ${o.targetRunId} in the LMS.`,
   ];
+  if (o.reEnrolNote) parts.push(o.reEnrolNote);
   if (!o.calendarSynced && !o.alreadyMoved) parts.push('Google Calendar guests not updated yet: check the class calendar.');
   if (!o.targetHasTrainer) {
     parts.push(`The new class has no trainer: Trainer Assignment ${o.trainerInvite ? `(${o.trainerInvite})` : 'started'}.`);

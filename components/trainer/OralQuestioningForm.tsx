@@ -35,6 +35,20 @@ type DraftQuestion = OralQuestion & { key: string };
 let draftSeq = 0;
 const draftKey = () => `d${++draftSeq}`;
 
+/**
+ * A text box as tall as its text, so a long comment is read without scrolling. An
+ * invisible copy of the text in the same grid cell sets the height: it follows typing,
+ * loaded answers and screen width, with no measuring and no scroll jump.
+ */
+const GrowingTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }> = ({ className = '', ...props }) => (
+  <div className="grid w-full min-w-0">
+    <div aria-hidden="true" className={`${className} col-start-1 row-start-1 min-w-0 invisible whitespace-pre-wrap break-words`}>
+      {(props.value || props.placeholder || '') + '\u200b'}
+    </div>
+    <textarea {...props} className={`${className} col-start-1 row-start-1 min-w-0 h-full resize-none overflow-hidden`} />
+  </div>
+);
+
 const kaChipClass = (ka: string) =>
   kaType(ka) === 'A' ? 'bg-info-bg text-info' : 'bg-warning-bg text-warning';
 
@@ -238,7 +252,7 @@ export const OralQuestioningForm: React.FC<Props> = ({ courseRunId, learner, onC
                         <Icon name={IconName.Delete} className="w-4 h-4" />
                       </button>
                     </div>
-                    <textarea
+                    <GrowingTextarea
                       value={d.question}
                       onChange={e => setDraft(prev => prev.map((x, j) => j === i ? { ...x, question: e.target.value } : x))}
                       className="input w-full min-h-[64px]"
@@ -302,7 +316,7 @@ export const OralQuestioningForm: React.FC<Props> = ({ courseRunId, learner, onC
                           ))}
                         </div>
                       </div>
-                      <textarea
+                      <GrowingTextarea
                         value={a?.comment ?? ''}
                         onChange={e => setAnswer(q.id, { comment: e.target.value })}
                         className="input w-full min-h-[56px] text-sm"
@@ -315,13 +329,15 @@ export const OralQuestioningForm: React.FC<Props> = ({ courseRunId, learner, onC
               </ol>
               <div>
                 <label className="text-sm font-semibold text-on-surface" htmlFor="oq-overall">Overall comment</label>
-                <textarea
-                  id="oq-overall"
-                  value={overallComment}
-                  onChange={e => setOverallComment(e.target.value)}
-                  className="input w-full min-h-[64px] mt-1 text-sm"
-                  placeholder="Optional"
-                />
+                <div className="mt-1">
+                  <GrowingTextarea
+                    id="oq-overall"
+                    value={overallComment}
+                    onChange={e => setOverallComment(e.target.value)}
+                    className="input w-full min-h-[64px] text-sm"
+                    placeholder="Optional"
+                  />
+                </div>
               </div>
             </>
           )}

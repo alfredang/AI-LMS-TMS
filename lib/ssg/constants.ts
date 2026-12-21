@@ -118,12 +118,18 @@ export enum EnrolmentStatus {
   WAITLISTED = 'Waitlisted'
 }
 
+/**
+ * `claimCancelCode` of SSG's Cancel Claim API (POST /skillsFutureCredits/claims/{claimId}). The values
+ * are SSG's own, as in its sample application (ssg-wsg/Sample-Codes, app/core/constants.py):
+ * 51 "I do not wish to use my credit", 52 "I wish to resubmit a new claim", 53 "The course has been
+ * cancelled", 54 "The course has been postponed", 55 "I was not enrolled for the course".
+ */
 export enum CancelClaimsCode {
-  NO_CREDIT_CLAIM = 'NCC',
-  RESUBMIT_CLAIM = 'RSC',
-  COURSE_CANCELLED = 'CC',
-  COURSE_POSTPONED = 'CP',
-  NOT_ENROLLED = 'NE'
+  NO_CREDIT_CLAIM = '51',
+  RESUBMIT_CLAIM = '52',
+  COURSE_CANCELLED = '53',
+  COURSE_POSTPONED = '54',
+  NOT_ENROLLED = '55'
 }
 
 export enum PermittedFileType {

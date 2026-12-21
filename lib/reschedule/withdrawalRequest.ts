@@ -7,6 +7,7 @@ import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner
 import { loadRunFacts } from './rescheduleRequest';
 import { shouldCancelOldClass } from './rescheduleRequestRule';
 import { withdrawalBlocker, type WithdrawalOutcome } from './withdrawalRequestRule';
+import { cancelWithdrawnLearnerSfcClaims } from './withdrawalSfcClaim';
 
 /**
  * Class Withdrawal workflow, the WSQ half (user request 2026-12-21; rule: withdrawalRequestRule.ts).
@@ -27,9 +28,13 @@ export type WithdrawalResult =
  * class list and the Admin Calendar), the learner leaves its Google Calendar events, and a class
  * with nobody left is Cancelled with its calendar events removed (sendUpdates none: Google emails
  * nobody). A learner marked present is never removed (lib/enrolment/attendedCancelRule.ts).
+ * Then the learner's SkillsFuture Credit claim, when the TMS holds its claim ID, is cancelled on SSG
+ * and the learner is emailed that it was (user rule 2026-12-21; ./withdrawalSfcClaim.ts).
  * Safe to repeat: a learner already off the class answers alreadyRemoved.
  */
-export async function withdrawLearner(courseRunId: string, email: string): Promise<WithdrawalResult> {
+export async function withdrawLearner(
+  courseRunId: string, email: string, form: { learnerName?: string | null; sfcClaimed?: string | null } = {},
+): Promise<WithdrawalResult> {
   const run = await loadRunFacts(courseRunId);
   const rows = run ? (await pool.query(
     `SELECT e.id::text AS id, e.user_id::text AS user_id,
@@ -101,5 +106,11 @@ export async function withdrawLearner(courseRunId: string, email: string): Promi
   } catch (e) {
     console.error('[withdrawal-request] class check failed', e);
   }
+
+  // The SkillsFuture Credit claim, last: the learner is off the class whatever SSG answers. Never throws.
+  outcome.sfc = await cancelWithdrawnLearnerSfcClaims({
+    runUuid: run.uuid, courseRunId, email, userId: rows.find((r) => r.user_id)?.user_id ?? null,
+    learnerName: form.learnerName, startDate: run.startDate, endDate: run.endDate, formSfcClaimed: form.sfcClaimed,
+  }, active.length > 0);
   return { ok: true, outcome, startDate: run.startDate, endDate: run.endDate };
 }

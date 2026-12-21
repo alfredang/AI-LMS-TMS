@@ -14,7 +14,7 @@ export interface SopSidebarItem {
   icon: string;
 }
 
-export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'general';
+export type SopSidebarCategory = 'admin' | 'wsq' | 'training' | 'finance' | 'general';
 
 /**
  * The Agentic Workflows categories, in sidebar and landing-page order, with the names they show
@@ -24,6 +24,8 @@ export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'general';
  */
 export const SOP_SIDEBAR_CATEGORIES: { id: SopSidebarCategory; title: string }[] = [
   { id: 'admin', title: 'Enrollment & Grant' },
+  // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS.
+  { id: 'wsq', title: 'WSQ Processes' },
   { id: 'training', title: 'Class Delivery' },
   { id: 'finance', title: 'Finance' },
   { id: 'general', title: 'General' },
@@ -42,6 +44,10 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
     { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
     { id: 'class-withdrawal', label: 'Withdrawal', title: 'Withdrawal Subflow', icon: '↩️' },
+  ],
+  wsq: [
+    { id: 'swda-personal-form', label: 'SWDA Personal Form', title: 'SWDA Personal Form Submission Agentic Flow', icon: '👤' },
+    { id: 'swda-company-form', label: 'SWDA Company Form', title: 'SWDA Company Form Submission Agentic Flow', icon: '🏢' },
   ],
   training: [
     { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },

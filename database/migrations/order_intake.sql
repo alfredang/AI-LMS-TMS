@@ -72,6 +72,9 @@ ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS ibf_info JS
 -- "Will the company use the Enhanced SFEC?" and when its how-to-claim email went (lib/finance/sfecApplyGuideRule.ts).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS plans_sfec BOOLEAN;
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_guide_sent_at TIMESTAMPTZ;
+-- Which supporting documents the company ticked (SUPPORTING_DOC_TYPES) and its "clearly visible" tick (user rule, 2026-12-21).
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS document_types JSONB;
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS declaration_visible BOOLEAN;
 -- Will the company use the Enhanced SFEC: the Enhanced SFEC payment option at checkout (ai-mms facts.paymentMethod 'sfec',
 -- or a mixed cart's facts.enhancedSfec tick; user rules 2026-12-19 and 2026-12-20); NULL when not given.
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enhanced_sfec BOOLEAN;

@@ -29,7 +29,7 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'withdrawal_sfc_cancelled'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
@@ -42,6 +42,7 @@ const TAB_LABEL: Record<OrderEmailKey, string> = {
   da_invoice_learner: 'Invoice to Learner', da_invoice_finance: 'Grant and SFC Invoices to Finance', workflow_stopped: 'Workflow Stopped Alert',
   ca_sfec_invoice_company: 'SFEC: Net Fee Invoice to Company', ca_sfec_invoice_finance: 'SFEC Invoice to Finance',
   da_enrolment_result: 'Enrolment Result to Finance', ca_sfec_apply_guide: 'SFEC: How to Claim (Company)', ca_sfec_claim_staff: 'SFEC: Claim to Finance',
+  withdrawal_sfc_cancelled: 'Withdrawal: SFC Claim Cancelled',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },

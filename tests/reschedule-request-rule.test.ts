@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rescheduleSummary, shouldCancelOldClass } from '../lib/reschedule/rescheduleRequestRule';
+import { employerFromSsgRecord, rescheduleSummary, shouldCancelOldClass, shouldReEnrol } from '../lib/reschedule/rescheduleRequestRule';
 
 // User request 2026-12-20 (Class Reschedule workflow): an old class with no learner left is
 // cancelled; the new class with no trainer starts Trainer Assignment.
@@ -27,4 +28,28 @@ test('the summary says what was done', () => {
 test('a repeated request reads as already moved, and a calendar miss is said', () => {
   assert.match(rescheduleSummary({ ...base, alreadyMoved: true }), /^Already in class R2/);
   assert.match(rescheduleSummary({ ...base, calendarSynced: false }), /Google Calendar guests not updated yet/);
+});
+
+test('an enrolment TPGateway refuses to move is made again on the new course run (user rule 2026-12-21)', () => {
+  assert.equal(shouldReEnrol('error'), true);
+  for (const s of ['synced', 'skipped_no_enrolment_id', 'not_found', 'blocked_attended', null, undefined]) assert.equal(shouldReEnrol(s), false, String(s));
+  const base = { currentRunId: 'R1', targetRunId: 'R2', alreadyMoved: false, calendarSynced: true, targetHasTrainer: true, oldClassHasLearners: true, oldClassCancelled: false };
+  assert.match(rescheduleSummary({ ...base, reEnrolNote: 'A new enrolment ENR-2 was made.' }), /^Moved from class R1 to R2 in the LMS\. A new enrolment ENR-2 was made\./);
+
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  // The new enrolment is made before the old one is cancelled, and the cancel is guarded.
+  const re = src('../lib/reschedule/reEnrolOnNewRun.ts');
+  assert.ok(re.indexOf('pushEnrolmentToSsgForLearner(') < re.indexOf('cancelEnrolmentByRef('), 'new enrolment first');
+  assert.ok(re.indexOf('guardAttendedLearner(') < re.indexOf('cancelEnrolmentByRef('), 'attended guard before the cancel');
+  assert.match(re, /enrolment_id = \$2, updated_at = NOW\(\) WHERE id = \$3/, 'a refused new enrolment puts the learner back');
+  assert.match(src('../pages/api/external/reschedule-request.ts'), /reEnrolIfRefused: true/);
+  assert.match(src('../components/training-provider/sharedSubflowPhases.ts'), /Enrolment cannot be moved: new enrolment created on the new course run/);
+});
+
+test('the employer of the old enrolment is carried to the new one only when complete', () => {
+  const employer = { uen: '201200696W', contact: { fullName: 'Jo Tan', emailAddress: 'jo@example.com', contactNumber: { countryCode: '65', phoneNumber: '9123 4567' } } };
+  assert.deepEqual(employerFromSsgRecord({ employer }), { uen: '201200696W', contactName: 'Jo Tan', contactEmail: 'jo@example.com', contactNumber: '91234567' });
+  assert.deepEqual(employerFromSsgRecord({ trainee: { employer } })?.uen, '201200696W');
+  assert.equal(employerFromSsgRecord({ employer: { uen: '201200696W' } }), null);
+  assert.equal(employerFromSsgRecord(null), null);
 });

@@ -61,6 +61,9 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   // The proforma emailed to a website order's learner for the SkillsFuture Credit claim (skipped Personal Form)
   // is copied to Finance, who deduct the claim on the invoice (user rule, 2026-12-20).
   order_sfc_proforma: ['finance'],
+  // The learner's email that their SkillsFuture Credit claim was cancelled after a class withdrawal is copied
+  // to Finance, who hold the claim on the invoice and decide the refund (user rule, 2026-12-21).
+  withdrawal_sfc_cancelled: ['finance'],
   // The scheduled class emails of a funded class are copied to the Operations team (user rule, 2026-12-17):
   // the learners' Class Confirmation and Welcome to TIA TMS, the trainer's Class Confirmation and Welcome.
   final_course_confirmation: ['operations'],

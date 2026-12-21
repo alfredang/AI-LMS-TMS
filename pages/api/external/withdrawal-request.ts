@@ -11,8 +11,8 @@ import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
  * TRIGGER: the storefront (ai-mms MMD_Refund_Model_Service) calls this the moment a learner submits
  * the Withdrawal Form for a WSQ (TGS-) class, and again every hour while it has had no answer.
  * ai-mms emails the Finance and Operations teams (refund needed, refund amount, class details) and
- * the learner's confirmation, and draws the flow (Agentic Workflows → Training → Withdrawal);
- * nobody is emailed from here.
+ * the learner's confirmation, and draws the flow (Agentic Workflows → Training → Withdrawal).
+ * The one email from here goes to the learner, when their SkillsFuture Credit claim was cancelled.
  *
  * POST /api/external/withdrawal-request   (x-api-key: the TMS service key)
  *   Body: dryRun   default true: check the request and save or change nothing
@@ -28,7 +28,13 @@ import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
  *            the class list and the Admin Calendar) and off its Google Calendar events
  *            (lib/reschedule/withdrawalRequest.ts);
  *         3. the class has no learner left → Cancelled, its calendar events removed (so it is off
- *            the Admin Calendar and Google Calendar); Google emails nobody.
+ *            the Admin Calendar and Google Calendar); Google emails nobody;
+ *         4. the learner's SkillsFuture Credit claim (user rule 2026-12-21): when the TMS holds a
+ *            claim ID for the learner on this class (Personal Form, Direct Application or Company
+ *            Application), the claim is read from SSG and, when it is theirs, for this course and
+ *            still open, cancelled there; the learner is then emailed that it was cancelled
+ *            (template withdrawal_sfc_cancelled, once per claim, Cc the Finance team). A claim SSG
+ *            did not cancel is said in the summary for Finance (lib/reschedule/withdrawalSfcClaim.ts).
  *         No refund is paid here (ai-mms alerts Finance). A learner marked present, or a class
  *         that has started, is never changed (422).
  *   Answer: 200 { success, recorded: true, removed: true, summary, class: { courseRunId, startDate, endDate }, … }
@@ -65,7 +71,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(200).json({ success: true, dryRun: false, recorded: true, removed: false, summary, ...saved });
     }
 
-    const result = await withdrawLearner(record.currentRunId, record.learnerEmail as string);
+    const result = await withdrawLearner(record.currentRunId, record.learnerEmail as string,
+      { learnerName: record.learnerName, sfcClaimed: record.sfcClaimed });
     if (!result.ok) {
       const why = result.blockers.join('; ');
       await saveClassChangeSafely(record, 'failed', `Not withdrawn: ${why}`);

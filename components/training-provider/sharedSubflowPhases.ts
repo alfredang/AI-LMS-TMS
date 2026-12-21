@@ -126,7 +126,8 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
  * record. Code: pages/api/external/reschedule-request.ts, lib/reschedule/rescheduleTarget.ts and
  * rescheduleTargetRule.ts (the classes of a request with no run IDs: the new class comes from the
  * website's schedule), lib/orderIntake/orderIntakeClass.ts (class found, imported or created on
- * TPGateway), lib/rescheduleHelpers.ts (checkLmsReadiness, executeRescheduleFlow),
+ * TPGateway), lib/rescheduleHelpers.ts (checkLmsReadiness, executeRescheduleFlow), lib/reschedule/reEnrolOnNewRun.ts
+ * (a new enrolment when TPGateway refuses to move the old one),
  * lib/reschedule/rescheduleRequest.ts (moveSsgEnrolmentRecord, settleNewClassCalendar,
  * afterLearnerMoved), lib/reschedule/storefrontClassChange.ts (the record). A non-WSQ (C-code)
  * class is moved by the website itself and never reaches the TMS.
@@ -159,10 +160,11 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
       'No class that month, a date the website does not sell, a date that cannot be read, or two classes that both fit',
       'Recorded as Failed with the website\'s dates; staff are emailed as above',
     ] } },
-    { id: 'r-run', kind: 'decision', who: 'SSG TPGateway', title: 'Course run on TPGateway for the new date?', lines: [
-      'In the TMS already: used. On TPGateway only: imported with its sessions',
-    ], no: { title: 'New Course Run and Sessions', lines: [
-      'The course run is created on TPGateway with its sessions, with every guard of the WSQ Schedule Sync',
+    { id: 'r-run', kind: 'decision', who: 'SSG TPGateway', title: 'New class has a course run ID?', lines: [
+      'Yes: the class is in the TMS with its course run ID, or the course run is on TPGateway only and is imported with its sessions',
+    ], no: { title: 'No course run ID: course run and sessions created on TPGateway', lines: [
+      'The TMS creates the course run on TPGateway with its sessions, automatically, with every guard of the WSQ Schedule Sync',
+      'The new course run ID is assigned to the class in the TMS, with its sessions',
       'The request stays In progress; the website asks again every hour and the learner is moved once the run is published',
     ] } },
     { id: 'r-sessions', kind: 'step', who: 'TMS', title: 'New class has its sessions', opens: { id: 'class-creation', label: 'Open Class Creation Subflow' }, lines: [
@@ -176,18 +178,30 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
       'Nothing is changed on TPGateway, the class or the calendar',
       'The website emails the request and the reason To the Finance team, Cc the Operations team; staff move the learner on Reschedule & Cancel',
     ] } },
-    { id: 'r-tpg', kind: 'step', who: 'SSG TPGateway', title: 'Enrolment moved to the new course run', lines: [
-      'A failed TPGateway step stops the move: recorded as Failed and staff are told as above',
+    { id: 'r-tpg', kind: 'decision', who: 'SSG TPGateway', title: 'TPGateway moves the enrolment to the new course run?', lines: [
+      'Yes: the same enrolment ID, now on the new course run',
       'The TMS copy of the SSG enrolment follows it, so the old class counts one learner fewer at once',
-    ] },
+    ], no: { title: 'Enrolment cannot be moved: new enrolment created on the new course run', lines: [
+      'The learner is put on the new class and enrolled again on TPGateway, on the new course run, with a new enrolment ID',
+      'Only once TPGateway has accepted the new enrolment is the old one cancelled; a learner marked present is never cancelled',
+      'TPGateway refuses the new enrolment too: the learner stays on the old class with the old enrolment, recorded as Failed, and staff are told as above',
+    ] } },
     { id: 'r-class', kind: 'step', who: 'TMS', title: 'Learner moved to the new class', lines: [
       'Off the old class and on the new one, so the Admin Calendar shows the change',
       'Guest of the new class\'s Google Calendar event, which is made with its one Meet when the class had none, and no longer of the old one; Google sends no email',
     ] },
   ] },
   { id: 'after', title: 'After the move', hint: 'A trainer for the new class, the old class tidied', nodes: [
-    { id: 'r-trainer', kind: 'step', who: 'Trainer', title: 'New class with no confirmed trainer: Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
-      'The course\'s next approved trainer is invited; a class that has its trainer is left as it is',
+    { id: 'r-trainer', kind: 'decision', who: 'TMS', title: 'New class has a confirmed trainer?', lines: [
+      'Checked as soon as the learner is on the new class: a trainer on the TMS or on TPGateway',
+    ], routes: [
+      { label: 'Yes', node: { id: 'r-trainer-kept', kind: 'step', who: 'Trainer', title: 'Trainer kept', lines: [
+        'The class has its trainer and is left as it is; nobody is invited',
+      ] } },
+      { label: 'No', node: { id: 'r-trainer-invite', kind: 'step', who: 'Trainer', title: 'No trainer: Trainer Assignment Subflow starts automatically', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
+        'The course\'s next approved trainer is invited for this class at once, by email and WhatsApp',
+        'A decline or no answer invites the next trainer, until one accepts',
+      ] } },
     ] },
     { id: 'r-old', kind: 'decision', who: 'TMS', title: 'Old class still has a learner?', lines: [], no: { title: 'Old class Cancelled', lines: [
       'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar; Google sends no email',
@@ -208,8 +222,11 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
  * website's Withdrawal Form. The website (ai-mms MMD_Refund) records the request, asks the TMS and
  * emails the learner and staff; the TMS takes the learner off the class and keeps the record. Code:
  * pages/api/external/withdrawal-request.ts, lib/reschedule/withdrawalRequest.ts (withdrawLearner),
- * withdrawalRequestRule.ts, lib/reschedule/storefrontClassChange.ts (the record). The TPGateway
- * enrolment is not cancelled by the form. A non-WSQ (C-code) class is handled by the website itself.
+ * withdrawalRequestRule.ts, lib/reschedule/storefrontClassChange.ts (the record). The flow cancels
+ * the TPGateway enrolment itself, then the learner's SkillsFuture Credit claim when the TMS holds its
+ * claim ID, and emails the learner that the claim was cancelled (user rule 2026-12-21:
+ * lib/reschedule/withdrawalSfcClaim.ts, withdrawalSfcClaimRule.ts, lib/ssg/sfcClaimCancel.ts).
+ * A non-WSQ (C-code) class is handled by the website itself.
  */
 export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
   { id: 'request', title: 'Request on the website', hint: 'A WSQ, CASL or IBF class', nodes: [
@@ -245,9 +262,36 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
       'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar',
       'It returns to its status if a learner joins it later',
     ] } },
+  ] },
+  { id: 'sfc', title: 'Cancel the SkillsFuture Credit claim', hint: 'Only a claim ID the TMS holds for this class', nodes: [
+    { id: 'w-sfc', kind: 'decision', who: 'TMS', title: 'SkillsFuture Credit claim ID on record for the learner?', lines: [
+      'Looked for on the learner\'s SWDA or IBF Personal Form, Direct Application and Company Application for this class',
+      'The learner is matched by every email of their account and by their NRIC',
+    ], no: { title: 'No claim to cancel', lines: [
+      'What happened says no claim ID is on record; the learner gets no email about a claim',
+      'The form says a claim was made but the TMS holds no claim ID: What happened asks Finance to check on TPGateway',
+      'An Enhanced SFEC claim is the company\'s: never cancelled here, Finance check it',
+    ] } },
+    { id: 'w-sfc-open', kind: 'decision', who: 'SSG TPGateway', title: 'SSG has the claim as the learner\'s, for this course and still open?', lines: [
+      'The claim is read from SSG first (View Claim Details, with the learner\'s NRIC); nothing is cancelled unread',
+    ], no: { escalate: true, title: 'Not cancelled: left for Finance', lines: [
+      'Already Cancelled, Rejected or Lapsed on SSG: nothing to cancel',
+      'Paid out, for another course, not known to SSG, SSG not readable or no NRIC on the TMS: What happened says why, and Finance cancel or refund it on TPGateway',
+    ] } },
+    { id: 'w-sfc-cancel', kind: 'decision', who: 'SSG TPGateway', title: 'SSG cancels the claim?', lines: [
+      'The TMS cancels the claim on SSG with the reason "not enrolled for the course" (code 55); it cannot be undone',
+      'Each claim is cancelled once: a repeated request never cancels it again',
+    ], no: { escalate: true, title: 'SSG refuses: Finance cancel it on TPGateway', lines: [
+      'The withdrawal stands; What happened carries SSG\'s answer',
+      'The same request sent again tries this claim once more',
+    ] } },
+    { id: 'w-sfc-mail', kind: 'step', who: 'Learner', title: 'Learner emailed: SkillsFuture Credit claim cancelled', lines: [
+      'From the TMS, To the email on the Withdrawal Form, Cc the Finance team; once per claim',
+      'It gives the claim ID and says a new claim is needed for another class',
+    ] },
     { id: 'w-done', kind: 'store', who: 'TMS', title: 'Request recorded as Completed', lines: [
-      'With one line saying what was done (What happened)',
-      'A repeated request for a learner already off the class answers the same and changes nothing',
+      'With one line saying what was done (What happened): the class, TPGateway and the SkillsFuture Credit claim',
+      'A repeated request for a learner already off the class changes nothing new; it only finishes a claim it had started on',
     ] },
   ] },
   { id: 'refund', title: 'Refund', hint: 'Decided by Finance, never by the form', nodes: [
@@ -260,6 +304,142 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
     ] },
     { id: 'w-end', kind: 'end', who: 'Website', title: 'Class Withdrawal Confirmation emailed to the learner', lines: [
       'Sent by the website once the learner is off the class',
+    ] },
+  ] },
+];
+
+/**
+ * WSQ Processes (user request, 2026-12-21): the website's SWDA Personal Form and SWDA Company Form
+ * (ai-mms /swda-personal-form/ and /swda-company-form/) are sent to the TMS the moment they are submitted
+ * and run as a website order. Code: pages/api/external/swda-form-submission.ts,
+ * lib/orderIntake/swdaFormSubmission.ts (+ Rule); the storefront side is ai-mms MMD_SwdaForm (Helper/Lms.php).
+ */
+const SWDA_FORM_ROW = [
+  'A form with the order number of a website registration (same course) continues that order',
+  'Any other form gets its own order row and reference (FORM-######), listed with the website orders: Training Provider → Templates → Order Enrolment Emails → Recent orders',
+  'The same learner or company for the same class updates the same row: safe to submit twice',
+];
+
+export const SWDA_PERSONAL_FORM_PHASES: FlowPhase[] = [
+  { id: 'form', title: 'Form on the website', hint: 'A WSQ or CASL course', nodes: [
+    { id: 'sp-start', kind: 'start', who: 'Learner', title: 'SWDA Personal Form submitted', lines: [
+      'Website: /swda-personal-form/. Course, start date, optional order number; name as in NRIC, NRIC/FIN, date of birth, nationality, mobile, email',
+      'Self or company sponsored; Will you use SkillsFuture Credit? (self sponsored only)',
+    ] },
+    { id: 'sp-post', kind: 'step', who: 'Website', title: 'The website sends the form to the TMS at once', lines: [
+      'After its own field checks (the TMS\'s rules) and the spam check; no scheduled job',
+      'The TMS checks every field again; a field it refuses is shown beside the field on the form',
+    ] },
+    { id: 'sp-row', kind: 'store', who: 'TMS', title: 'The form becomes a website order', lines: SWDA_FORM_ROW },
+  ] },
+  { id: 'class', title: 'Learner and class', hint: 'Found, never guessed', nodes: [
+    { id: 'sp-class', kind: 'decision', who: 'TMS', title: 'Class in the TMS for the course and start date?', lines: [
+      'A class that is only on TPGateway is brought into the TMS first',
+    ], no: { escalate: true, title: 'Needs attention: staff create the course run', lines: [
+      'The form waits on its order row; the Operations team is alerted (Order needs attention)',
+      'The website also emails the form to the Finance and Operations teams with the reason',
+      'Once the class exists, the flow carries on by itself',
+    ] } },
+    { id: 'sp-new', kind: 'decision', who: 'TMS', title: 'Learner not yet enrolled for this class?', lines: [
+      'Looked up on the class by NRIC/FIN',
+    ], no: { title: 'Already enrolled: nothing is done twice', lines: [
+      'The website tells the learner; the order row is marked Enrolled',
+    ] } },
+    { id: 'sp-flow', kind: 'step', who: 'TMS', title: 'Carries on as Website Registration - Personal', opens: { id: 'storefront-order-personal', label: 'Website Registration - Personal Subflow' }, lines: [
+      'The form is the order\'s Personal Form: no form request is emailed',
+      'An IBF class: the TMS emails its IBF Personal Form instead (the IBF-STS questions)',
+    ] },
+  ] },
+  { id: 'enrol', title: 'Enrolment, class and trainer', hint: 'Does not wait for the claim', nodes: [
+    { id: 'sp-tpg', kind: 'step', who: 'SSG TPGateway', title: 'Learner enrolled on TPGateway: enrolment ID saved', opens: { id: 'tpg-enrolment', label: 'TPG Enrollment Subflow' }, lines: [
+      'The result is emailed to the Finance and Operations teams; a refusal stops at Needs attention',
+    ] },
+    { id: 'sp-roster', kind: 'step', who: 'TMS', title: 'Learner added to the class', opens: { id: 'class-creation', label: 'Class Creation Subflow' }, lines: [
+      'On the class roster, the Admin Calendar and the class\'s Google Calendar event (no Google email)',
+    ] },
+    { id: 'sp-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
+      'A class with no confirmed trainer: the next approved trainer is invited at once',
+    ] },
+  ] },
+  { id: 'money', title: 'SkillsFuture Credit and invoice', hint: 'The invoice waits for the Claim ID', nodes: [
+    { id: 'sp-sfc', kind: 'decision', who: 'TMS', title: 'Use SkillsFuture Credit?', lines: [], no: { title: 'No claim: straight to the invoice', lines: [
+      'A company-sponsored learner has no SkillsFuture Credit question: the company is invoiced',
+    ] } },
+    { id: 'sp-proforma', kind: 'step', who: 'QuickBooks', title: 'Proforma invoice, for download on the website', opens: { id: 'proforma-invoice', label: 'Proforma Invoice Subflow' }, lines: [
+      'Made the moment the form is submitted; the Thank-you page shows it with the course fee, grant, GST and net fee',
+      'QuickBooks cannot make it then: the order flow emails it on its next pass',
+    ] },
+    { id: 'sp-claim', kind: 'step', who: 'Learner', title: 'Learner submits the claim and enters the Claim ID', lines: [
+      'The claim is submitted on MySkillsFuture with the proforma invoice',
+      'The Claim ID is typed on the same website page (open for a day), or replied to the proforma email',
+    ] },
+    { id: 'sp-valid', kind: 'decision', who: 'SSG TPGateway', title: 'Claim ID valid on SSG?', lines: [
+      'View Claim Details with the learner\'s NRIC: the course, the status and the amount',
+    ], no: { title: 'The learner is told on the page', lines: [
+      'A claim for another course, cancelled or rejected: the learner corrects the Claim ID',
+      'SSG not reachable: the Claim ID is recorded unverified and Finance confirm it',
+    ] } },
+    { id: 'sp-end', kind: 'end', who: 'QuickBooks', title: 'Invoice for the net fee sent to the learner', opens: { id: 'personal-invoice', label: 'Invoice Generation Subflow' }, lines: [
+      'Course fee less the grant and the SkillsFuture Credit claimed, with GST',
+    ] },
+  ] },
+];
+
+export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
+  { id: 'form', title: 'Form on the website', hint: 'A WSQ or CASL course', nodes: [
+    { id: 'sc-start', kind: 'start', who: 'Company', title: 'SWDA Company Form submitted', lines: [
+      'Website: /swda-company-form/. Course, start date, optional order number; company name, UEN, contact person',
+      'Up to 50 learners with NRIC/FIN, date of birth, qualification, mobile and email',
+      'Supporting documents with the kind ticked; Enhanced SFEC; declarations',
+    ] },
+    { id: 'sc-post', kind: 'step', who: 'Website', title: 'The website sends the form and documents to the TMS at once', lines: [
+      'After its own field and file checks (the TMS\'s rules) and the spam check; no scheduled job',
+      'The TMS checks every field again; a field it refuses is shown beside the field on the form',
+    ] },
+    { id: 'sc-row', kind: 'store', who: 'TMS', title: 'The form becomes a website order', lines: SWDA_FORM_ROW },
+    { id: 'sc-class', kind: 'decision', who: 'TMS', title: 'Class in the TMS for the course and start date?', lines: [
+      'A class that is only on TPGateway is brought into the TMS first',
+    ], no: { escalate: true, title: 'Not taken: the website emails the form to staff', lines: [
+      'The whole form and its documents go to the Finance team, Cc the Operations team, with the reason',
+      'The form\'s own order row stops at Needs attention; the documents are not kept without a class',
+      'An IBF class is not taken either: the TMS emails the company its IBF Company Form',
+    ] } },
+  ] },
+  { id: 'documents', title: 'Supporting documents', hint: 'Checked before anyone is enrolled', nodes: [
+    { id: 'sc-drive', kind: 'store', who: 'Google Drive', title: 'Documents saved to the class folder', lines: [
+      'The form carries on as Website Registration - Company: no form request is emailed',
+      'The submitted form is emailed to the Finance and Operations teams',
+    ], opens: { id: 'storefront-order-company', label: 'Website Registration - Company Subflow' } },
+    { id: 'sc-docs', kind: 'decision', who: 'TMS', title: 'Documents cover every learner?', lines: [
+      'Each learner needs a document showing the company name, the name as per NRIC and the last 4 NRIC characters',
+    ], no: { escalate: true, title: 'Staff verify the documents', lines: [
+      'The learners wait on Company Application until staff confirm the documents or ask the company for more',
+      'Once verified, the flow carries on from the next box',
+    ] } },
+  ] },
+  { id: 'enrol', title: 'Enrolment, class and trainer', hint: 'Every learner on the form', nodes: [
+    { id: 'sc-tpg', kind: 'step', who: 'SSG TPGateway', title: 'Learners enrolled on TPGateway: enrolment IDs saved', opens: { id: 'tpg-enrolment', label: 'TPG Enrollment Subflow' }, lines: [
+      'Employer sponsored, with the company\'s UEN and contact; the result is emailed to the Finance and Operations teams',
+      'A refusal stops at Needs attention with the reason',
+    ] },
+    { id: 'sc-roster', kind: 'step', who: 'TMS', title: 'Learners added to the class', opens: { id: 'class-creation', label: 'Class Creation Subflow' }, lines: [
+      'On the class roster, the Admin Calendar and the class\'s Google Calendar event (no Google email)',
+    ] },
+    { id: 'sc-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
+      'A class with no confirmed trainer: the next approved trainer is invited at once',
+    ] },
+  ] },
+  { id: 'money', title: 'Enhanced SFEC and invoice', hint: 'The net fee', nodes: [
+    { id: 'sc-sfec', kind: 'decision', who: 'TMS', title: 'Company uses the Enhanced SFEC?', lines: [
+      'The switch on the form',
+    ], no: { title: 'No: the company is invoiced the net fee', lines: [
+      'Course fees less each learner\'s grant, with GST',
+    ] } },
+    { id: 'sc-sfec-flow', kind: 'step', who: 'Company', title: 'Enhanced SFEC form and claim guide', opens: { id: 'enhanced-sfec', label: 'Enhanced SFEC Subflow' }, lines: [
+      'The company invoice is held until the claim is in, then sent at the net fee less the SFEC',
+    ] },
+    { id: 'sc-end', kind: 'end', who: 'QuickBooks', title: 'Company invoice for the net fee sent', opens: { id: 'company-invoice', label: 'Company Invoice Subflow' }, lines: [
+      'To the contact person on the form, Cc the Finance and Operations teams',
     ] },
   ] },
 ];

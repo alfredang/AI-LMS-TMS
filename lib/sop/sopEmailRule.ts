@@ -72,6 +72,15 @@ const SFEC_CLAIM_STAFF: SopEmailDef = {
   note: 'To the Finance team, Cc the Operations team (Company Setting → Teams), beside the lists set here. The claim is recorded on Finance → Claim Management → Enhanced SFEC Claim, then the invoice goes at the net fee less the SFEC', configure: ORDER_TEMPLATES,
 };
 
+/** The storefront's own email for a SWDA form the TMS did not take, or has no class for yet. */
+const SWDA_FORM_NOT_TAKEN: SopEmailDef = {
+  name: 'Form not taken by the TMS (to staff)', kind: 'alert',
+  when: 'Sent by the storefront when a SWDA form is submitted and the TMS does not take it (the order flow is off, no documents folder, an IBF class) or has no class for it yet',
+  to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },
+  note: 'The whole form with the reason, a company\'s documents attached. A personal form with no class yet also waits at Needs attention (Training Provider → Templates → Order Enrolment Emails → Recent orders)',
+  configure: 'Storefront (ai-mms) admin → Company Setting → Teams',
+};
+
 export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'storefront-order': [
     { name: 'SWDA enrolment form to the learner', kind: 'email', when: 'When a self-sponsored (or not yet known) order is received and its class is found; the learner joins the class only after the TPGateway enrolment and the result email',
@@ -134,7 +143,24 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'The company contact on the company form, with the updated invoice (PDF)' }, cc: { template: 'ca_sfec_invoice_company', field: 'cc' },
       note: 'The Finance and Operations teams (Company Setting → Teams) are always added to the Cc. Only while Company Application → Auto-send invoice email is on. It is the company\'s invoice email: the held one is not sent after it', configure: ORDER_TEMPLATES },
   ],
-  // Reschedule and Withdrawal Subflows (user request, 2026-12-21): every email is the storefront's; the TMS sends none.
+  // SWDA Personal / Company Form Submission (user request, 2026-12-21): the website's forms run the Website
+  // Registration subflows, so their emails are those subflows' (no form request email: the form is already in),
+  // plus the storefront's own email for a form the TMS did not take.
+  get 'swda-personal-form'() {
+    return [
+      ...pickSopEmails('storefront-order', ['Enrolment result to Finance', 'Invoice to the learner (website order)',
+        'Grant and SFC invoices to Finance (website order)', 'Order needs attention alert (escalation to Operations)']),
+      SWDA_FORM_NOT_TAKEN,
+    ];
+  },
+  get 'swda-company-form'() {
+    return [
+      ...this['storefront-order-company'].filter((e) => !/form to the company$/i.test(e.name)),
+      SWDA_FORM_NOT_TAKEN,
+    ];
+  },
+  // Reschedule and Withdrawal Subflows (user request, 2026-12-21): the emails are the storefront's, except the
+  // learner's "SkillsFuture Credit claim cancelled" email of a withdrawal, which the TMS sends (user rule, 2026-12-21).
   'class-reschedule': [
     { name: 'Class Reschedule Confirmation', kind: 'email', when: 'Sent by the storefront once the TMS has moved the learner',
       to: { text: 'The learner (the email on the form)' }, cc: { text: 'Storefront: the Finance team and the Operations team' },
@@ -150,6 +176,9 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Class Withdrawal Confirmation', kind: 'email', when: 'Sent by the storefront once the learner is off the class',
       to: { text: 'The learner (the email on the form)' },
       configure: 'Storefront (ai-mms) admin → System → Transactional Emails' },
+    { name: 'SkillsFuture Credit claim cancelled (to the learner)', kind: 'email', when: 'Sent by the TMS when the withdrawal cancelled the learner\'s SkillsFuture Credit claim on SSG; once per claim',
+      to: { text: 'The learner (the email on the form)' }, cc: { template: 'withdrawal_sfc_cancelled', field: 'cc' },
+      note: 'The Finance team (Company Setting → Teams) is always added to the Cc. No email when there was no claim, when it was already cancelled, or when SSG did not cancel it: What happened on Reschedule & Cancel → Learner requests says so for Finance', configure: ORDER_TEMPLATES },
   ],
   'class-processes': [
     { name: 'Class Confirmation (learners)', kind: 'email', when: '7 days before the class, daily at 10 AM',

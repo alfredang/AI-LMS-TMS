@@ -7,7 +7,7 @@ import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnro
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
@@ -25,6 +25,7 @@ export type SopCategoryId = SopSidebarCategory;
 /** The look of each SOP category card; the names and the order are SOP_SIDEBAR_CATEGORIES, shared with the sidebars. */
 const SOP_CATEGORY_LOOK: Record<SopCategoryId, { icon: string; accent: string; description: string }> = {
   admin: { icon: '🗂️', accent: 'border-t-primary', description: 'Direct Applications, website registrations (personal and company) and the Enhanced SFEC: enrolment on TPGateway and the SSG grant.' },
+  wsq: { icon: '📝', accent: 'border-t-primary', description: 'The website\'s SWDA Personal Form and SWDA Company Form: sent to the TMS, which enrols the learners, assigns the trainer and sends the invoice for the net fee.' },
   training: { icon: '🎓', accent: 'border-t-info', description: 'From a trainer for the class to the certificate: trainer assignment and ranking, pre-class emails, delivery and assessment, certificates.' },
   finance: { icon: '💰', accent: 'border-t-success', description: 'Proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
   general: { icon: '🧭', accent: 'border-t-warning', description: 'Support tickets and the SSG process steps.' },
@@ -59,6 +60,8 @@ interface Workflow {
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal',
+  // WSQ Processes (id wsq)
+  'swda-personal-form', 'swda-company-form',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
@@ -815,6 +818,69 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'swda-personal-form',
+    category: 'wsq',
+    title: 'SWDA Personal Form Submission Agentic Flow',
+    icon: '👤',
+    color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
+    description: 'A learner submits the SWDA Personal Form on the website: sent to the TMS at once → the form becomes a website order → class found, learner looked up → enrolled on TPGateway (enrolment ID) → added to the class, trainer assigned → SkillsFuture Credit: proforma invoice for download on the website, the learner submits the claim and enters the Claim ID, checked with SSG → invoice for the net fee.',
+    flowChart: 'phases',
+    phases: SWDA_PERSONAL_FORM_PHASES,
+    chartNote: 'It has no job of its own: the website calls it when the form is submitted, and it then runs as the Website Registration - Personal Subflow. It runs only while the order flow is on (Training Provider → Templates → Order Enrolment Emails). Red boxes are escalations: staff are told.',
+    updated: '21 Dec 2026',
+    steps: [
+      { title: 'SWDA Personal Form on the website, sent to the TMS at once', detail: '', type: 'action' },
+      { title: 'The form becomes a website order (its own, or the order whose number it gives)', detail: '', type: 'storage' },
+      { title: 'Class in the TMS? Learner not yet enrolled? Else Needs attention, or nothing done twice', detail: '', type: 'logic' },
+      { title: 'Enrolled on TPGateway, added to the class, trainer assigned', detail: '', type: 'action' },
+      { title: 'SkillsFuture Credit: proforma invoice on the website, Claim ID checked with SSG', detail: '', type: 'logic' },
+      { title: 'Invoice for the net fee to the learner', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/swda-form-submission', description: 'The website\'s form: kind personal, company or claim, with payload (JSON) and a company\'s documents (multipart; x-api-key). Answers accepted, reference, classFound and, for SkillsFuture Credit, the proforma invoice' },
+      { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Create Enrolment: the learner on the TPGateway course run' },
+      { method: 'GET', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'View Claim Details: the Claim ID typed on the website is checked before it is recorded' },
+      { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a form stopped at Needs attention (action: retry); its order row is under Recent orders' },
+    ],
+    dbTables: [
+      { name: 'order_intake', description: 'One row per form (source swda-form) or the website order it continues' },
+      { name: 'enrolment_detail_request', description: 'The learner\'s details, SkillsFuture Credit answer, Claim ID and TPGateway result' },
+      { name: 'proforma_invoice', description: 'The proforma invoice shown on the website, and the claim recorded on it' },
+    ],
+  },
+  {
+    id: 'swda-company-form',
+    category: 'wsq',
+    title: 'SWDA Company Form Submission Agentic Flow',
+    icon: '🏢',
+    color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
+    description: 'A company contact submits the SWDA Company Form on the website with the learners and the supporting documents: sent to the TMS at once → the form becomes a website order → supporting documents saved and checked → learners enrolled on TPGateway (enrolment IDs) → added to the class, trainer assigned → Enhanced SFEC checked → company invoice for the net fee.',
+    flowChart: 'phases',
+    phases: SWDA_COMPANY_FORM_PHASES,
+    chartNote: 'It has no job of its own: the website calls it when the form is submitted, and it then runs as the Website Registration - Company Subflow. It runs only while the order flow is on and a documents folder is set (Training Provider → Templates → Order Enrolment Emails). Red boxes are escalations: staff are told.',
+    updated: '21 Dec 2026',
+    steps: [
+      { title: 'SWDA Company Form and documents on the website, sent to the TMS at once', detail: '', type: 'action' },
+      { title: 'The form becomes a website order; class in the TMS? Else the website emails staff', detail: '', type: 'logic' },
+      { title: 'Supporting documents saved to Google Drive and checked for every learner', detail: '', type: 'logic' },
+      { title: 'Learners enrolled on TPGateway, added to the class, trainer assigned', detail: '', type: 'action' },
+      { title: 'Enhanced SFEC? The Enhanced SFEC Subflow', detail: '', type: 'logic' },
+      { title: 'Company invoice for the net fee', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/swda-form-submission', description: 'The website\'s form: kind personal, company or claim, with payload (JSON) and a company\'s documents (multipart; x-api-key). Answers accepted, reference, classFound and, for SkillsFuture Credit, the proforma invoice' },
+      { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Create Enrolment: each learner on the TPGateway course run, employer sponsored' },
+      { method: 'POST', url: 'files.create', service: 'Google Drive', description: 'The supporting documents, in the class\'s folder' },
+      { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a form stopped at Needs attention (action: retry); its order row is under Recent orders' },
+    ],
+    dbTables: [
+      { name: 'order_intake', description: 'One row per form (source swda-form) or the website order it continues' },
+      { name: 'order_intake_company_submission', description: 'The submitted form, its Drive folder, the document check and the declaration' },
+      { name: 'order_intake_document', description: 'Each supporting document with its Google Drive file' },
+      { name: 'company_application', description: 'One row per learner: waits for verification, then enrolled; enrolment ID, grant and invoice' },
+    ],
+  },
+  {
     id: 'class-reschedule',
     category: 'admin',
     title: 'Reschedule Subflow',
@@ -852,26 +918,31 @@ const WORKFLOWS: Workflow[] = [
     title: 'Withdrawal Subflow',
     icon: '↩️',
     color: 'border-rose-500 bg-rose-50 dark:bg-rose-900/10',
-    description: 'A learner of a funded class withdraws on the website\'s Withdrawal Form: request recorded → TPGateway enrolment cancelled and the learner taken off a class that has not started, off the Admin Calendar and Google Calendar → a class with nobody left is Cancelled and its calendar events removed → the website alerts Finance and Operations with the refund amount and the class details. A non-WSQ class is handled by the website itself.',
+    description: 'A learner of a funded class withdraws on the website\'s Withdrawal Form: request recorded → TPGateway enrolment cancelled and the learner taken off a class that has not started, off the Admin Calendar and Google Calendar → a class with nobody left is Cancelled and its calendar events removed → the learner\'s SkillsFuture Credit claim, when the TMS holds its claim ID, is cancelled on SSG and the learner is emailed → the website alerts Finance and Operations with the refund amount and the class details. A non-WSQ class is handled by the website itself.',
     flowChart: 'phases',
     phases: CLASS_WITHDRAWAL_PHASES,
-    chartNote: 'It has no job of its own: the website calls it when the form is submitted. The emails are the website\'s (ai-mms). The flow cancels the TPGateway enrolment itself (a refusal is reported for staff); it never pays a refund. Red boxes are escalations: staff are told.',
+    chartNote: 'It has no job of its own: the website calls it when the form is submitted. The emails are the website\'s (ai-mms), except the learner\'s SkillsFuture Credit claim cancelled email, which the TMS sends. The flow cancels the TPGateway enrolment and the SkillsFuture Credit claim itself (a refusal is reported for staff); it never pays a refund. Red boxes are escalations: staff are told.',
     updated: '21 Dec 2026',
     steps: [
       { title: 'Withdrawal Form on the website; the request is recorded', detail: '', type: 'storage' },
       { title: 'Class picked, not started, learner not marked present? If not, staff decide', detail: '', type: 'logic' },
       { title: 'TPGateway enrolment cancelled by the flow; a refusal is left for staff on Reschedule & Cancel', detail: '', type: 'action' },
       { title: 'Learner taken off the class and its calendar events; a class with nobody left is Cancelled', detail: '', type: 'action' },
+      { title: 'SkillsFuture Credit claim ID on record? Read from SSG and cancelled there; anything unclear is left for Finance', detail: '', type: 'logic' },
+      { title: 'Learner emailed that their SkillsFuture Credit claim was cancelled, by the TMS', detail: '', type: 'email' },
       { title: 'Withdrawal alert with the refund amount to Finance and Operations, by the website', detail: '', type: 'email' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/withdrawal-request', description: 'Records the request, cancels the TPGateway enrolment and takes the learner off the class; { dryRun } default true changes nothing (x-api-key)' },
+      { method: 'POST', url: '/api/external/withdrawal-request', description: 'Records the request, cancels the TPGateway enrolment, takes the learner off the class and cancels their SkillsFuture Credit claim; { dryRun } default true changes nothing (x-api-key)' },
+      { method: 'GET', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'View Claim Details: the claim is read before anything is cancelled' },
+      { method: 'POST', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'Cancel Claim, with the learner\'s NRIC and cancel code 55 (not enrolled for the course)' },
       { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Learner requests)' },
       { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'The learner removed as a guest; the events of a cancelled class (no Google email)' },
     ],
     dbTables: [
       { name: 'storefront_class_change', description: 'One row per website request: Received, Completed or Failed, with what happened; the NRIC masked' },
       { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
+      { name: 'withdrawal_sfc_cancel', description: 'One row per SkillsFuture Credit claim the flow cancelled or tried to: the outcome, and when the learner was emailed; the NRIC masked' },
       { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
     ],
   },

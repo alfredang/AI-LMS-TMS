@@ -17,6 +17,7 @@ import type { IntakeRow } from './orderIntake';
 import {
   checkoutChoiceRows, courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
+  supportingDocTypeLabels,
 } from './orderIntakeRule';
 
 /**
@@ -124,11 +125,11 @@ export async function submitCompanyForm(
   const submission = (await pool.query<{ id: string }>(
     `INSERT INTO order_intake_company_submission
        (order_intake_id, company_name, uen, contact_name, contact_designation, contact_phone, contact_email,
-        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info, plans_sfec)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14) RETURNING id`,
+        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info, plans_sfec, document_types, declaration_visible)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15::jsonb, $16) RETURNING id`,
     [intake.id, data.companyName, data.uen, data.contactName, data.contactDesignation, data.contactPhone, data.contactEmail,
       data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck),
-      ibfInfo ? JSON.stringify(ibfInfo) : null, data.plansSfec],
+      ibfInfo ? JSON.stringify(ibfInfo) : null, data.plansSfec, JSON.stringify(data.documentTypes), data.declarationVisible],
   )).rows[0];
   for (const doc of stored) {
     await pool.query(
@@ -249,6 +250,8 @@ export async function submitCompanyForm(
         ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
         ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
         ['Supporting documents', stored.length ? `${stored.length} file(s)` : 'None uploaded'],
+        ['Kind of supporting document (ticked)', supportingDocTypeLabels(data.documentTypes)],
+        ['Company name, trainee name and last 4 of NRIC visible (declared)', data.declarationVisible ? 'Yes' : 'No'],
         ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
         ['Will use the $10K Enhanced SFEC', data.plansSfec
           ? 'Yes: after the enrolment the contact is emailed how to claim it, with the Enhanced SFEC Claim form; the invoice waits for the claim ID'

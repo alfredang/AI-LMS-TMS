@@ -48,7 +48,9 @@ test('all three sidebars loop over the shared categories and list, never their o
 // User request, 2026-12-17: Admin → Enrollment & Grant, Training → Class Delivery, a General category after
 // Finance for Support Ticketing and SSG Process Steps, and Payroll under Finance.
 test('the categories, their names, their order and their flows', () => {
-  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'General']);
+  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'WSQ Processes', 'Class Delivery', 'Finance', 'General']);
+  // User request, 2026-12-21: WSQ Processes holds the website's SWDA Personal and Company Form flows.
+  assert.deepEqual(SOP_SIDEBAR_ITEMS.wsq.map((i) => i.label), ['SWDA Personal Form', 'SWDA Company Form']);
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal']);
   assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);

@@ -286,6 +286,22 @@ export async function cancelEnrolmentForLearnerOnRun(
 }
 
 /**
+ * Cancel ONE TPGateway enrolment by its reference. For the Class Reschedule re-enrolment only
+ * (lib/reschedule/reEnrolOnNewRun.ts), whose local row has already moved to the new class, so the
+ * enrolment cannot be found by class any more. The caller has called guardAttendedLearner.
+ * An enrolment already cancelled counts as cancelled. Never throws.
+ */
+export async function cancelEnrolmentByRef(ref: string, ssgRunId: string): Promise<{ ok: boolean; message: string }> {
+  try {
+    const r = await postEnrolmentDetailsAction(ref, 'Cancel', ssgRunId);
+    if (r.ok || isStaleRefError(r.message)) return { ok: true, message: 'cancelled' };
+    return { ok: false, message: r.message };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || 'Unknown error' };
+  }
+}
+
+/**
  * Re-point a learner's SSG enrolment from source run to target run,
  * calling BEFORE the local LMS move (enrollment.course_run_id still = sourceRunUuid).
  *

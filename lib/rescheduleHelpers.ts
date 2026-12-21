@@ -17,6 +17,8 @@
 
 import { patchRunAttendee } from './calendar/runAttendees';
 import { repointEnrolmentPreMove } from './ssg/mutateEnrolmentForLearner';
+import { reEnrolOnNewRun } from './reschedule/reEnrolOnNewRun';
+import { shouldReEnrol } from './reschedule/rescheduleRequestRule';
 
 type QueryFn = (sql: string, params?: any[]) => Promise<{ rows: any[] }>;
 
@@ -269,6 +271,8 @@ export interface RescheduleFlowResult {
   tpg_status: string | null;
   tpg_enrolment_ref: string | null;
   tpg_note: string;
+  /** TPGateway refused the move and a new enrolment was made on the new run (tpg_status 're_enrolled'). */
+  re_enrol_note?: string | null;
   // Step 2 — LMS
   enrollment_moved: boolean;
   enrollment_id: string | null;
@@ -295,7 +299,9 @@ export interface RescheduleFlowResult {
 export async function executeRescheduleFlow(
   rr: { current_run_id: string; target_run_id: string; learner_email: string },
   query: QueryFn,
-  previousResult?: Partial<RescheduleFlowResult>
+  previousResult?: Partial<RescheduleFlowResult>,
+  /** reEnrolIfRefused: when TPGateway refuses the move, make a new enrolment on the new run (lib/reschedule/reEnrolOnNewRun.ts). */
+  opts: { reEnrolIfRefused?: boolean } = {}
 ): Promise<RescheduleFlowResult> {
   const result: RescheduleFlowResult = {
     tpg_synced: previousResult?.tpg_synced ?? false,
@@ -332,7 +338,24 @@ export async function executeRescheduleFlow(
     result.tpg_note = tpgResult.message;
 
     // skipped_no_enrolment_id = learner has no TPG enrolment; LMS move should still proceed
-    if (tpgResult.status !== 'synced' && tpgResult.status !== 'skipped_no_enrolment_id') {
+    if (opts.reEnrolIfRefused && shouldReEnrol(tpgResult.status)) {
+      // The enrolment cannot be moved: a new one on the new run, then the old one cancelled.
+      const again = await reEnrolOnNewRun({
+        currentRunUuid, targetRunUuid, currentRunId: rr.current_run_id, targetRunId: rr.target_run_id,
+        email: rr.learner_email, oldRef: tpgResult.enrolmentRef ?? null, refusal: tpgResult.message,
+      });
+      result.re_enrol_note = again.note;
+      if (!again.ok) {
+        result.error = again.note;
+        return result; // The learner is back on the old class with the old enrolment
+      }
+      result.tpg_status = 're_enrolled';
+      result.tpg_enrolment_ref = again.newRef ?? null;
+      result.tpg_note = again.note;
+      result.tpg_synced = true;
+      result.enrollment_moved = true;
+      result.enrollment_id = again.enrollmentId ?? null;
+    } else if (tpgResult.status !== 'synced' && tpgResult.status !== 'skipped_no_enrolment_id') {
       result.error = `TPG repoint failed (${tpgResult.status}): ${tpgResult.message}`;
       return result; // Hard stop — nothing local has changed, safe to retry
     }

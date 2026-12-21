@@ -21,6 +21,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'enhanced-sfec': [],
   // Reusable subflows with no job of their own: they run inside the flow that calls them.
   'tpg-enrolment': [], 'class-creation': [],
+  // SWDA Personal / Company Form Submission: the website posts each form the moment it is submitted, no job (user request, 2026-12-21).
+  'swda-personal-form': [], 'swda-company-form': [],
   // Reschedule and Withdrawal Subflows: the website calls the TMS when its form is submitted, no job (user request, 2026-12-21).
   'class-reschedule': [], 'class-withdrawal': [],
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.

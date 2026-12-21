@@ -417,6 +417,29 @@ export interface CompanyLearnerInput {
   fundedBefore: 'Yes' | 'No';
 }
 
+/**
+ * The supporting document for the grant application (user rule, 2026-12-21). The company ticks which
+ * of these it is uploading (at least one; the list is "not limited to", so Other is a choice) and
+ * confirms the three facts SSG must be able to read after the sensitive information is masked.
+ */
+export const SUPPORTING_DOC_TYPES = [
+  { key: 'cpf90', label: 'Latest company CPF90 report' },
+  { key: 'cpf_contribution', label: 'Trainee\'s latest CPF contribution report' },
+  { key: 'payslip', label: 'Trainee\'s payslip' },
+  { key: 'employment_letter', label: 'Letter of employment indicating the trainee\'s employer UEN, company / organisation name, employment start date, current job role, and department' },
+  { key: 'other', label: 'Another document that shows the trainee is employed by the company' },
+] as const;
+export const SUPPORTING_DOC_MUST_SHOW = [
+  'Company / organisation name',
+  'Trainee\'s name (as per NRIC)',
+  'The last 4 characters of the trainee\'s NRIC',
+] as const;
+/** The ticked document kinds as words, for the staff email and the Excel. */
+export function supportingDocTypeLabels(keys: readonly string[] | null | undefined): string {
+  const short: Record<string, string> = { cpf90: 'Company CPF90 report', cpf_contribution: 'CPF contribution report', payslip: 'Payslip', employment_letter: 'Letter of employment', other: 'Other document' };
+  return (keys || []).map((k) => short[k]).filter(Boolean).join(', ') || 'Not stated';
+}
+
 export interface CompanySubmissionInput {
   companyName: string;
   uen: string;
@@ -428,6 +451,10 @@ export interface CompanySubmissionInput {
   declarationTrue: boolean;
   /** The supporting documents show every learner is employed by the company (user rule, 2026-12-17). */
   declarationDocuments: boolean;
+  /** Which supporting documents the company says it is uploading (SUPPORTING_DOC_TYPES keys). */
+  documentTypes: string[];
+  /** Company name, trainee's name and the last 4 NRIC characters are clearly visible on the documents. */
+  declarationVisible: boolean;
   consentMarketing: boolean;
   /** "Will the company use the Enhanced SFEC for this course?" (lib/finance/sfecApplyGuideRule.ts); null = not answered. */
   plansSfec: boolean | null;
@@ -476,6 +503,9 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
     consentTerms: yes(body?.consentTerms),
     declarationTrue: yes(body?.declarationTrue),
     declarationDocuments: yes(body?.declarationDocuments),
+    documentTypes: SUPPORTING_DOC_TYPES.map((t) => t.key as string)
+      .filter((k) => (Array.isArray(body?.documentTypes) ? body.documentTypes : []).includes(k)),
+    declarationVisible: yes(body?.declarationVisible),
     consentMarketing: yes(body?.consentMarketing),
     // A switch, Off by default (user rule, 2026-12-19): not answered = No.
     plansSfec: parsePlansSfec(body?.plansSfec) ?? false,
@@ -490,6 +520,8 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
   if (!data.consentTerms) errors.consentTerms = 'Consent is needed to apply for the training grant';
   if (!data.declarationTrue) errors.declarationTrue = 'Please confirm the declaration';
   if (!data.declarationDocuments) errors.declarationDocuments = 'Please confirm the supporting documents cover every learner';
+  if (!data.documentTypes.length) errors.documentTypes = 'Tick the supporting document(s) you are uploading';
+  if (!data.declarationVisible) errors.declarationVisible = 'Please confirm the company name, the trainee\'s name and the last 4 characters of the NRIC are clearly visible';
 
   const rows: any[] = Array.isArray(body?.learners) ? body.learners : [];
   if (rows.length === 0) errors.learners = 'Add at least one learner';
@@ -542,7 +574,8 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
-  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma';
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma'
+  | 'withdrawal_sfc_cancelled';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -553,6 +586,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   order_invoice_learner: 'order', order_invoice_finance: 'order', order_sfc_proforma: 'order',
   da_enrolment_result: 'da', ca_sfec_apply_guide: 'order', ca_sfec_claim_staff: 'order',
   attendance_tally_followup: 'all',
+  withdrawal_sfc_cancelled: 'order',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
@@ -582,6 +616,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
   ca_sfec_claim_staff: { name: 'ITEMS', why: 'or the email does not show the claim ID and each learner\'s amount' },
   attendance_tally_followup: { name: 'ITEMS', why: 'or the email does not show the three attendance figures' },
+  withdrawal_sfc_cancelled: { name: 'SFC_CLAIM_ID', why: 'or the learner is not told which SkillsFuture Credit claim was cancelled' },
 };
 
 export interface OrderEmailTemplate {
@@ -708,6 +743,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The Finance team of Company Setting → Teams and the To addresses below, Cc the Operations team and the Cc addresses below',
     when: 'When a company sends its Enhanced SFEC claim ID on the Enhanced SFEC Claim form (/sfec-claim/<order>): the claim ID, each learner\'s amount and the screenshot, attached. The invoice at the net fee less the SFEC follows',
   },
+  withdrawal_sfc_cancelled: {
+    title: 'SkillsFuture Credit claim cancelled, to the learner (class withdrawal)',
+    sentTo: 'The learner who withdrew (the email on the Withdrawal Form), Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'When the Withdrawal Subflow has taken a learner off a class and cancelled their SkillsFuture Credit claim on SSG: once per claim. No email when there was no claim, when it was already cancelled, or when SSG did not cancel it (Finance is told in What happened)',
+  },
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
@@ -734,6 +774,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_enrolment_result: ['SUMMARY', 'RESULT', 'LEARNER_NAME', 'APPLICATION_ID', 'ENROLMENT_ID', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'SFEC_FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_claim_staff: ['EMPLOYER_NAME', 'UEN', 'CONTACT_NAME', 'CONTACT_EMAIL', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'ITEMS', 'SCREENSHOT', 'NEXT_STEP', 'CLAIMS_LINK', 'COMPANY_NAME'],
+  withdrawal_sfc_cancelled: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFC_CLAIM_ID', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
 };
 
 /**
@@ -814,7 +855,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<ul>',
       '<li>Company name, UEN and an HR contact person</li>',
       '<li>Each learner: full name as on the ID, NRIC/FIN, date of birth, company email, mobile number and highest qualification</li>',
-      '<li>Supporting documents showing each learner is a direct employee of the sponsoring company (for example the latest CPF contribution statement or an employment letter)</li>',
+      '<li>A supporting document for the grant application for each learner: the latest company CPF90 report, the trainee\'s latest CPF contribution report (best), the trainee\'s payslip, or a letter of employment (employer UEN, company name, employment start date, job role, department). Mask sensitive information, but keep the company name, the trainee\'s name (as per NRIC) and the last 4 characters of the NRIC clearly visible</li>',
       '</ul>',
       ...formQrOptionLines('Open the company enrolment form'),
       '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
@@ -848,7 +889,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<ul>',
       '<li>Company name, UEN, the type of organisation (for IBF-STS) and an HR contact person</li>',
       '<li>Each learner: full name as on the ID, NRIC/FIN, date of birth, company email, mobile number and highest qualification</li>',
-      '<li>Supporting documents showing each learner is a direct employee of the sponsoring company (for example the latest CPF contribution statement or an employment letter)</li>',
+      '<li>A supporting document for the grant application for each learner: the latest company CPF90 report, the trainee\'s latest CPF contribution report (best), the trainee\'s payslip, or a letter of employment (employer UEN, company name, employment start date, job role, department). Mask sensitive information, but keep the company name, the trainee\'s name (as per NRIC) and the last 4 characters of the NRIC clearly visible</li>',
       '</ul>',
       ...formQrOptionLines('Open the IBF company enrolment form'),
       '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
@@ -1141,6 +1182,22 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p><strong>Next:</strong> {NEXT_STEP}</p>',
       '<p>Check the claim on the SkillsFuture Enterprise Credit portal. To correct it, open Finance → Claim Management → Enhanced SFEC Claim: {CLAIMS_LINK}</p>',
       '<p>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  withdrawal_sfc_cancelled: {
+    subject: 'Your SkillsFuture Credit claim {SFC_CLAIM_ID} has been cancelled: {COURSE_TITLE}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>As you asked on the Withdrawal Form, you have been withdrawn from <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}.</p>',
+      '<p>You had a SkillsFuture Credit claim for this course. Because you are no longer enrolled, we have cancelled it with SkillsFuture Singapore:</p>',
+      '<p><strong>SkillsFuture Credit claim ID:</strong> {SFC_CLAIM_ID}<br><strong>Status:</strong> Cancelled</p>',
+      '<p>You do not need to cancel it yourself. You can see the claim and your SkillsFuture Credit balance in your MySkillsFuture account. If you join another class later, please submit a new SkillsFuture Credit claim for that class: this claim ID can no longer be used.</p>',
+      '<p>Questions? Reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
       '</div>',
     ].join('\n'),
     to: '',
