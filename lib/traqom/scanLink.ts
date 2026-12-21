@@ -30,3 +30,6 @@ export const traqomQrCodeUrl = (link: string, size: number) =>
  * learners on phones got "invalid ID").
  */
 export const TRAQOM_ENTRY_HINT = 'Key in the last 4 characters of your NRIC/FIN in CAPITALS (e.g. 123A) and the Course Run ID with no spaces.';
+
+/** A run ID SWDA's form accepts: 6 or 7 digits, nothing else. */
+export const isSurveyRunId = (id: string) => /^\d{6,7}$/.test(id);
