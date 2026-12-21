@@ -11,9 +11,9 @@
  *   - withdrawal: recorded by POST /api/external/withdrawal-request with what the TMS did. For a
  *     class the learner picked that has not started, the learner is taken off the class and its
  *     calendar events, and a class with nobody left is Cancelled (lib/reschedule/withdrawalRequest.ts).
- *     The TPGateway enrolment is not cancelled from the form: Finance and Operations decide the
- *     refund, and staff cancel the enrolment on this page (a learner who attended is guarded,
- *     lib/enrolment/attendedCancelRule.ts).
+ *     The flow cancels the learner's TPGateway enrolment first (user rule 2026-12-21); when
+ *     TPGateway refuses, staff cancel it on this page. A learner who attended is never changed
+ *     (lib/enrolment/attendedCancelRule.ts). Finance decides any refund.
  *
  * A non-WSQ (C-code) class belongs to the storefront (lib/calendar/myCalendarRule.ts), so its
  * requests stay there and are not recorded here.

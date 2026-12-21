@@ -6,14 +6,17 @@
  *
  * The learner leaves the class (so the TMS Admin Calendar no longer lists them) and its Google
  * Calendar events; a class with nobody left is Cancelled and its calendar events removed. The
- * TPGateway enrolment is NOT cancelled here: Finance and Operations decide the refund first, and
- * staff cancel the enrolment on Admin → Reschedule & Cancel. The refund alert is ai-mms's.
+ * learner's TPGateway enrolment is cancelled by the flow (user rule 2026-12-21); when TPGateway
+ * refuses, the summary says so and staff cancel it on Admin → Reschedule & Cancel. No refund is
+ * paid here: the refund alert to Finance and Operations is ai-mms's.
  */
 
 export interface WithdrawalOutcome {
   runId: string;
   /** The learner was already off the class (a repeated request). */
   alreadyRemoved: boolean;
+  /** What the TPGateway enrolment cancel answered (lib/ssg/mutateEnrolmentForLearner.ts). */
+  tpg?: { status: string; message: string } | null;
   /** What the Google Calendar guest removal answered ("removed from 2 event(s)", "skipped: ..."). */
   calendarGuest?: string | null;
   /** The class still has a learner. */
@@ -47,6 +50,13 @@ export function withdrawalSummary(o: WithdrawalOutcome): string {
   } else if (!o.classHasLearners) {
     parts.push(`Class ${o.runId} has no learner left.`);
   }
-  if (!o.alreadyRemoved) parts.push('TPGateway enrolment not cancelled: cancel it on Reschedule & Cancel once the withdrawal is agreed.');
+  if (!o.alreadyRemoved) parts.push(tpgLine(o.tpg));
   return parts.join(' ');
+}
+
+/** The TPGateway part of the summary: done, nothing to cancel, or left for staff. */
+export function tpgLine(tpg: WithdrawalOutcome['tpg']): string {
+  if (tpg?.status === 'synced') return `TPGateway: ${tpg.message}.`;
+  if (tpg?.status === 'skipped_no_enrolment_id' || tpg?.status === 'not_found') return 'TPGateway: no enrolment to cancel.';
+  return `TPGateway enrolment NOT cancelled${tpg?.message ? ` (${tpg.message})` : ''}: cancel it on Reschedule & Cancel.`;
 }

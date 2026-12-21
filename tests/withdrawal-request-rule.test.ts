@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withdrawalBlocker, withdrawalSummary } from '../lib/reschedule/withdrawalRequestRule';
+import { tpgLine, withdrawalBlocker, withdrawalSummary } from '../lib/reschedule/withdrawalRequestRule';
 
 // User request 2026-12-21 (Class Withdrawal workflow): the learner leaves the class and the Admin
 // Calendar; a class with nobody left is cancelled and its calendar events removed.
@@ -24,8 +24,17 @@ const base = { runId: 'R1', alreadyRemoved: false, classHasLearners: true, class
 test('the summary says what was done', () => {
   const plain = withdrawalSummary({ ...base, calendarGuest: 'removed from 2 event(s)' });
   assert.match(plain, /^Removed from class R1 in the LMS \(off the Admin Calendar\)\. Google Calendar guest removed from 2 event\(s\)\./);
-  assert.match(plain, /TPGateway enrolment not cancelled/);
+  assert.match(plain, /TPGateway enrolment NOT cancelled: cancel it on Reschedule & Cancel\./);
+  const cancelled = withdrawalSummary({ ...base, tpg: { status: 'synced', message: 'Cancelled on TPGateway (ENR-1)' } });
+  assert.match(cancelled, /TPGateway: Cancelled on TPGateway \(ENR-1\)\.$/);
   const emptied = withdrawalSummary({ ...base, classHasLearners: false, classCancelled: true, classCalendar: 'removed 2' });
   assert.match(emptied, /Class R1 had no learner left and was cancelled; calendar events removed 2\./);
   assert.match(withdrawalSummary({ ...base, alreadyRemoved: true }), /^Already off class R1 in the LMS\.$/);
+});
+
+test('the flow cancels the TPGateway enrolment; a refusal is left for staff (user rule 2026-12-21)', () => {
+  assert.equal(tpgLine({ status: 'skipped_no_enrolment_id', message: 'x' }), 'TPGateway: no enrolment to cancel.');
+  assert.equal(tpgLine({ status: 'not_found', message: 'x' }), 'TPGateway: no enrolment to cancel.');
+  assert.equal(tpgLine({ status: 'error', message: 'SSG HTTP 500' }), 'TPGateway enrolment NOT cancelled (SSG HTTP 500): cancel it on Reschedule & Cancel.');
+  assert.match(withdrawalSummary({ ...base, alreadyRemoved: true, tpg: null }), /^Already off class R1 in the LMS\.$/);
 });

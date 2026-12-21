@@ -205,6 +205,10 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
       'No class picked: the record stays Received. Class started, learner not in it or marked present: recorded as Failed with the reason',
       'Nothing is changed; the website\'s alert to Finance and Operations says so, and staff handle it on Reschedule & Cancel',
     ] } },
+    { id: 'w-tpg', kind: 'step', who: 'TMS', title: 'TPGateway enrolment cancelled', lines: [
+      'The flow cancels the learner\'s TPGateway enrolment itself; none on TPGateway: nothing to cancel',
+      'TPGateway refuses: the withdrawal goes on and What happened says so; staff cancel it on Reschedule & Cancel',
+    ] },
     { id: 'w-class', kind: 'step', who: 'TMS', title: 'Learner taken off the class', lines: [
       'The enrolment becomes Admin Removed: off the class list and the Admin Calendar',
       'Removed as a guest of the class\'s Google Calendar events; Google sends no email',
@@ -218,14 +222,13 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
       'A repeated request for a learner already off the class answers the same and changes nothing',
     ] },
   ] },
-  { id: 'refund', title: 'Refund and TPGateway', hint: 'Decided by staff, never by the form', nodes: [
+  { id: 'refund', title: 'Refund', hint: 'Decided by Finance, never by the form', nodes: [
     { id: 'w-alert', kind: 'step', who: 'Finance', title: 'Withdrawal alert to Finance and Operations', lines: [
       'Sent by the website for every withdrawal, To the Finance team, Cc the Operations team',
       'Refund needed or not, the amount to refund, the net amount paid, SkillsFuture Credit claimed, the order and its payment option, the class and its dates, and what was done',
     ] },
-    { id: 'w-tpg', kind: 'step', who: 'Admin', title: 'Staff cancel the TPGateway enrolment', lines: [
-      'On Admin → Reschedule & Cancel, once the withdrawal is agreed; the form never cancels it',
-      'Finance pays any refund outside the TMS; no invoice or order is changed by the form',
+    { id: 'w-refund', kind: 'step', who: 'Finance', title: 'Finance pays any refund', lines: [
+      'Outside the TMS; no invoice or order is changed by the form',
     ] },
     { id: 'w-end', kind: 'end', who: 'Website', title: 'Class Withdrawal Confirmation emailed to the learner', lines: [
       'Sent by the website once the learner is off the class',

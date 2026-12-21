@@ -3,6 +3,7 @@ import { ensureClassAutoCancelTable } from '../class/autoCancelEmptyClasses';
 import { removeClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
 import { patchRunAttendee } from '../calendar/runAttendees';
 import { guardAttendedLearner } from '../enrolment/attendedCancelGuard';
+import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner';
 import { loadRunFacts } from './rescheduleRequest';
 import { shouldCancelOldClass } from './rescheduleRequestRule';
 import { withdrawalBlocker, type WithdrawalOutcome } from './withdrawalRequestRule';
@@ -21,7 +22,8 @@ export type WithdrawalResult =
   | { ok: true; outcome: WithdrawalOutcome; startDate: string | null; endDate: string | null };
 
 /**
- * Take the learner off a class that has not started: the enrolment becomes Admin Removed (off the
+ * Take the learner off a class that has not started: their TPGateway enrolment is cancelled (user
+ * rule 2026-12-21: the flow does it, not staff), the enrolment becomes Admin Removed (off the
  * class list and the Admin Calendar), the learner leaves its Google Calendar events, and a class
  * with nobody left is Cancelled with its calendar events removed (sendUpdates none: Google emails
  * nobody). A learner marked present is never removed (lib/enrolment/attendedCancelRule.ts).
@@ -41,11 +43,16 @@ export async function withdrawLearner(courseRunId: string, email: string): Promi
   const blocker = withdrawalBlocker({ found: !!run, startDate: run?.startDate ?? null, today, inClass: active.length > 0, everInClass: rows.length > 0 });
   if (blocker || !run) return { ok: false, blockers: [blocker || 'The class was not found in the LMS'] };
 
-  const outcome: WithdrawalOutcome = { runId: courseRunId, alreadyRemoved: active.length === 0, calendarGuest: null, classHasLearners: true, classCancelled: false, classCalendar: null };
+  const outcome: WithdrawalOutcome = { runId: courseRunId, alreadyRemoved: active.length === 0, tpg: null, calendarGuest: null, classHasLearners: true, classCancelled: false, classCalendar: null };
 
   if (active.length > 0) {
     const attended = await guardAttendedLearner({ run: run.uuid, userId: active[0].user_id, email }, { what: 'remove', who: email });
     if (attended.blocked) return { ok: false, blockers: [attended.message || 'The learner attended the class'] };
+
+    // TPGateway first, while the enrolment is still active. Never throws; a failure does not stop
+    // the withdrawal, it is reported (summary + the website's alert) for staff to finish by hand.
+    const tpg = await cancelEnrolmentForLearnerOnRun(run.uuid, { userId: active[0].user_id, email });
+    outcome.tpg = { status: tpg.status, message: tpg.message };
 
     await pool.query(
       `UPDATE enrollment SET enrolment_status = 'Admin Removed', updated_at = NOW() WHERE id::text = ANY($1::text[])`,

@@ -22,13 +22,14 @@ import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
  *   Does: 1. keeps the request in storefront_class_change (the NRIC masked to its last 4
  *            characters) for Admin → Reschedule & Cancel → Website requests: the record of every
  *            WSQ withdrawal;
- *         2. with a currentRunId: takes the learner off that class (enrolment Admin Removed, so off
+ *         2. with a currentRunId: cancels the learner's TPGateway enrolment (user rule 2026-12-21; a
+ *            refusal is reported in the summary and staff cancel it on Reschedule & Cancel), then
+ *            takes the learner off that class (enrolment Admin Removed, so off
  *            the class list and the Admin Calendar) and off its Google Calendar events
  *            (lib/reschedule/withdrawalRequest.ts);
  *         3. the class has no learner left → Cancelled, its calendar events removed (so it is off
  *            the Admin Calendar and Google Calendar); Google emails nobody.
- *         The TPGateway enrolment is not cancelled: staff cancel it on Reschedule & Cancel once
- *         Finance and Operations have agreed the withdrawal. A learner marked present, or a class
+ *         No refund is paid here (ai-mms alerts Finance). A learner marked present, or a class
  *         that has started, is never changed (422).
  *   Answer: 200 { success, recorded: true, removed: true, summary, class: { courseRunId, startDate, endDate }, … }
  *           200 { success, recorded: true, removed: false, summary } without a currentRunId
