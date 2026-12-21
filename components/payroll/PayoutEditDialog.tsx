@@ -23,6 +23,9 @@ export interface PayoutRow {
   /** Payroll declined to link this class to a trainer account (non-WSQ only). */
   trainer_unlinked?: boolean;
   trainer_name?: string | null;
+  /** The trainer's email and contact number (account email; trainer profile phone). */
+  trainer_email?: string | null;
+  trainer_contact?: string | null;
   num_learners: number;
   course_fee: number | string;
   tier_percent: number | string;

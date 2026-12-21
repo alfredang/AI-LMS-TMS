@@ -107,10 +107,29 @@ export type PayrollClassKind = 'wsq' | 'non_wsq';
 export const PAYROLL_RECORD_FIELDS: Record<PayrollClassKind, string[]> = {
   wsq: [
     'Course title', 'Course code', 'Course run ID', 'Start date', 'End date',
-    'SSG enrolment', 'SSG e-attendance', 'Manual attendance', 'Trainer', 'Estimated payout',
+    'SSG enrolment', 'SSG e-attendance', 'Manual attendance', 'Trainer', 'Trainer email', 'Trainer contact', 'Estimated payout',
   ],
   non_wsq: [
     'Course title', 'Course code', 'Course run ID', 'Start date', 'End date',
-    'Attendees', 'Trainer', 'Estimated payout',
+    'Attendees', 'Trainer', 'Trainer email', 'Trainer contact', 'Estimated payout',
   ],
 };
+
+/**
+ * Order of the payroll table: the latest class first, by end date and then start date
+ * (user request, 2026-12-21: "sort from latest to oldest"). A row with no date goes last.
+ */
+export function comparePayrollRowsLatestFirst(
+  a: { end_date?: string | null; start_date?: string | null },
+  b: { end_date?: string | null; start_date?: string | null },
+): number {
+  for (const k of ['end_date', 'start_date'] as const) {
+    const x = String(a[k] || '').slice(0, 10);
+    const y = String(b[k] || '').slice(0, 10);
+    if (x === y) continue;
+    if (!x) return 1;
+    if (!y) return -1;
+    return y.localeCompare(x);
+  }
+  return 0;
+}

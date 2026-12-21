@@ -311,7 +311,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
         'A trainer taken off the class: their Pending row is hidden',
       ] } },
     { id: 'y-row', kind: 'step', who: 'TMS', title: 'Add the WSQ class to the payroll records (Pending)', lines: [
-      'Record: course title, course code, course run ID, start date, end date, SSG enrolment, SSG e-attendance, manual attendance, trainer, estimated payout',
+      'Record: course title, course code, course run ID, start date, end date, SSG enrolment, SSG e-attendance, manual attendance, trainer (name, email, contact), estimated payout',
       'One row per class and trainer, bill number TX + class start date + a 2-digit number; a pair already in payroll is never made again',
       'Pax = learners with a Confirmed SSG enrolment who took e-attendance',
       'Estimated payout = course fee × pax × tier % (Company Settings payroll tiers; default 1 pax 70%, 2 pax 60%, 3–4 pax 50%, 5+ pax 40%)',
@@ -325,7 +325,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
       'A class the TMS did not accept is sent again',
     ] },
     { id: 'y-row-mms', kind: 'step', who: 'TMS', title: 'Add the non-WSQ class to the payroll records (Pending)', lines: [
-      'Record: course title, course code, course run ID (the ai-mms class code), start date, end date, attendees, trainer, estimated payout',
+      'Record: course title, course code, course run ID (the ai-mms class code), start date, end date, attendees, trainer (name, email, contact), estimated payout',
       'Attendees = learners marked present on ai-mms; estimated payout = website list price × attendees × tier %',
       'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
       'Trainer matched by name to a trainer account; an unmatched trainer is still created, flagged',
@@ -348,7 +348,7 @@ export const PAYROLL_PHASES: FlowPhase[] = [
       'Same rules, with no 7-day limit; a class already in payroll is skipped',
     ] },
     { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
-      'Payroll → Payout List: WSQ and non-WSQ classes in one table; classes that ended in one calendar month (Month mode, the default) or a range of months',
+      'Payroll → Payout List: WSQ and non-WSQ classes in one table, the latest class first; classes that ended in one calendar month (Month mode, the default) or a range of months',
       'Opening it also adds any completed WSQ class of those months that has no row',
       'There is no manual add. A non-WSQ row is edited in place on the Payout List',
     ] },

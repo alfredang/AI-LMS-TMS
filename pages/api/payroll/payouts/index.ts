@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { actualPaxSql, runHasLmsSessionsSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
 import pool from '@lib/db';
+import { comparePayrollRowsLatestFirst } from '@lib/payroll/wsqPayoutRule';
 import { createWsqPayoutRows, loadPayrollTiers } from '@lib/payroll/wsqPayoutCreate';
 import { requireRole } from '@lib/auth/requireRole';
 import { requirePayrollEnabled } from '@lib/payroll/requireEnabled';
@@ -152,6 +153,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         tp.end_date_override::text  AS end_date_override,
         tp.trainer_id,
         COALESCE(crt.trainer_name, au.full_name, '') AS trainer_name,
+        COALESCE(NULLIF(TRIM(crt.trainer_email), ''), au.email) AS trainer_email,
         tp.num_learners,
         tp.course_fee,
         tp.tier_percent,
@@ -350,14 +352,38 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       source: 'wsq' as const,
       review_scores: reviewScores.get(r.course_run_id) || [],
     }));
-    const payouts = [...wsqRows, ...manualRows].sort((a, b) => {
-      const ae = a.end_date || '';
-      const be = b.end_date || '';
-      if (ae && be) return be.localeCompare(ae);
-      if (ae) return -1;
-      if (be) return 1;
-      return 0;
+    // Trainer contact for every row (user request, 2026-12-21: name, email and contact on the
+    // payroll table): the account's email and the trainer profile's phone, else the learner
+    // profile's. A non-WSQ trainer with no account has neither.
+    const trainerIds = [...new Set([...wsqRows, ...manualRows].map((r) => r.trainer_id).filter(Boolean))] as string[];
+    const contacts = new Map<string, { email: string | null; tel: string | null }>();
+    if (trainerIds.length) {
+      try {
+        const c = await pool.query(
+          `SELECT au.id, au.email,
+                  COALESCE(NULLIF(TRIM(tp.tel), ''), NULLIF(TRIM(lp.tel), '')) AS tel
+             FROM app_user au
+             LEFT JOIN trainer_profile tp ON tp.user_id = au.id
+             LEFT JOIN learner_profile lp ON lp.user_id = au.id
+            WHERE au.id = ANY($1::uuid[])`,
+          [trainerIds],
+        );
+        for (const r of c.rows) contacts.set(r.id, { email: r.email || null, tel: r.tel || null });
+      } catch (e) {
+        console.warn('payroll/payouts: trainer contact lookup failed', e);
+      }
+    }
+    const withContact = [...wsqRows, ...manualRows].map((r) => {
+      const c = r.trainer_id ? contacts.get(r.trainer_id) : undefined;
+      return {
+        ...r,
+        trainer_email: (r as { trainer_email?: string | null }).trainer_email || c?.email || null,
+        trainer_contact: c?.tel || null,
+      };
     });
+
+    // Latest class first: by end date, then start date (undated rows last).
+    const payouts = withContact.sort((a, b) => comparePayrollRowsLatestFirst(a, b));
 
     return res.status(200).json({
       success: true,

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   CLASS_COMPLETED_GRACE_MINUTES, CLASS_DAY_END_FALLBACK, PAYROLL_RECORD_FIELDS, PAYROLL_SANITY_JOB_ID,
-  REPLACED_PAYROLL_JOB_IDS, classTriggerDelayMs, wsqClassCompleted, wsqClassCompletedAtSql, wsqClassCompletedSql,
+  REPLACED_PAYROLL_JOB_IDS, classTriggerDelayMs, comparePayrollRowsLatestFirst, wsqClassCompleted, wsqClassCompletedAtSql, wsqClassCompletedSql,
 } from '../lib/payroll/wsqPayoutRule';
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 
@@ -65,7 +65,7 @@ test('the class trigger sleeps until the next class ends, between a minute and a
 });
 
 test('each kind of class has its record fields', () => {
-  for (const f of ['Course title', 'Course code', 'Course run ID', 'Start date', 'End date', 'Trainer', 'Estimated payout']) {
+  for (const f of ['Course title', 'Course code', 'Course run ID', 'Start date', 'End date', 'Trainer', 'Trainer email', 'Trainer contact', 'Estimated payout']) {
     assert.ok(PAYROLL_RECORD_FIELDS.wsq.includes(f), `wsq: ${f}`);
     assert.ok(PAYROLL_RECORD_FIELDS.non_wsq.includes(f), `non-wsq: ${f}`);
   }
@@ -118,4 +118,21 @@ test('the chart draws both triggers and the sanity check', () => {
   assert.match(chart, /it is sent to the TMS/);
   assert.match(chart, /payroll_sanity_check/);
   for (const id of REPLACED_PAYROLL_JOB_IDS) assert.doesNotMatch(chart, new RegExp(`job ${id}`));
+});
+
+test('the payroll table lists the latest class first, with the trainer email and contact', () => {
+  const rows = [
+    { id: 'a', end_date: '2026-12-01', start_date: '2026-12-01' },
+    { id: 'b', end_date: null, start_date: null },
+    { id: 'c', end_date: '2026-12-20', start_date: '2026-12-19' },
+    { id: 'd', end_date: '2026-12-20', start_date: '2026-12-20' },
+  ];
+  assert.deepEqual([...rows].sort(comparePayrollRowsLatestFirst).map((r) => r.id), ['d', 'c', 'a', 'b']);
+  const list = read('pages/api/payroll/payouts/index.ts');
+  assert.match(list, /comparePayrollRowsLatestFirst\(a, b\)/);
+  assert.match(list, /trainer_email:/);
+  assert.match(list, /trainer_contact:/);
+  const view = read('components/payroll/PayoutListView.tsx');
+  assert.match(view, />Trainer Email</);
+  assert.match(view, />Trainer Contact</);
 });

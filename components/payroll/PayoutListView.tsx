@@ -450,7 +450,7 @@ const PayoutListView: React.FC = () => {
         if (to && sd > to) return false;
       }
       if (!q) return true;
-      return [r.trainer_name, r.course_title, r.course_code, r.course_run_code, r.bill_no]
+      return [r.trainer_name, r.trainer_email, r.trainer_contact, r.course_title, r.course_code, r.course_run_code, r.bill_no]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
@@ -964,6 +964,8 @@ const PayoutListView: React.FC = () => {
                 <th className="px-3 py-2 whitespace-nowrap">Course Code</th>
                 <th className="px-3 py-2 whitespace-nowrap">Run ID</th>
                 <th className="px-3 py-2 whitespace-nowrap">Trainer</th>
+                <th className="px-3 py-2 whitespace-nowrap">Trainer Email</th>
+                <th className="px-3 py-2 whitespace-nowrap">Trainer Contact</th>
                 <th className="px-3 py-2 whitespace-nowrap">Start Date</th>
                 <th className="px-3 py-2 whitespace-nowrap">End Date</th>
                 <th className="px-2 py-2 whitespace-nowrap text-right w-14" title="WSQ: SSG-enrolled learners who took e-attendance. Non-WSQ: attendees marked present on the storefront (ai-mms)"># Pax</th>
@@ -982,10 +984,10 @@ const PayoutListView: React.FC = () => {
             )}
           </thead>
           <tbody>
-            {loading && <LoadingRow colSpan={groupByTrainer ? 5 : 18} label="Loading payouts…" />}
+            {loading && <LoadingRow colSpan={groupByTrainer ? 5 : 20} label="Loading payouts…" />}
             {!loading && totalItems === 0 && (
               <tr>
-                <td colSpan={groupByTrainer ? 5 : 18} className="px-3 py-12 text-center">
+                <td colSpan={groupByTrainer ? 5 : 20} className="px-3 py-12 text-center">
 
                   <div className="flex flex-col items-center gap-2 text-on-surface-secondary">
                     <Icon name={IconName.DollarSign} className="w-10 h-10 opacity-30" />
@@ -1036,6 +1038,12 @@ const PayoutListView: React.FC = () => {
                   </td>
                   <td className="px-3 py-2.5 max-w-[9rem] truncate uppercase" title={r.trainer_name || ''}>
                     {r.trainer_name || '-'}
+                  </td>
+                  <td className="px-3 py-2.5 max-w-[12rem] truncate text-on-surface-secondary" title={r.trainer_email || ''}>
+                    {r.trainer_email || '-'}
+                  </td>
+                  <td className="px-3 py-2.5 whitespace-nowrap text-on-surface-secondary">
+                    {r.trainer_contact || '-'}
                   </td>
                   {(() => {
                     const label = r.class_dates
