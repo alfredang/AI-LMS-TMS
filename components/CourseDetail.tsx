@@ -3524,7 +3524,7 @@ export const CourseDetail: React.FC = () => {
                                                             <Icon name={IconName.ClipboardCheck} className="w-4 h-4 text-white flex-shrink-0" />
                                                             <span className="text-sm font-semibold text-white">Course Feedback</span>
                                                         </div>
-                                                        <div className="flex flex-col items-center p-5 bg-surface flex-1 justify-between gap-3">
+                                                        <div className="flex flex-col items-center p-5 bg-surface flex-1 gap-3">
                                                             <div className="flex flex-col items-center gap-3 w-full">
                                                                 <div className="bg-white p-3 rounded-xl border border-default shadow-sm cursor-zoom-in" onClick={() => setIsQrZoomed(true)}>
                                                                     <img
@@ -3536,7 +3536,7 @@ export const CourseDetail: React.FC = () => {
                                                                 <p className="text-sm text-on-surface-secondary text-center">Scan to share your feedback</p>
                                                             </div>
                                                             <div className="w-full flex flex-col gap-2">
-                                                                <p className="text-xs text-on-surface-secondary break-all px-1">{certDeliveryLink}</p>
+                                                                <p className="text-xs text-on-surface-secondary text-center truncate px-1" title={certDeliveryLink}>{certDeliveryLink}</p>
                                                                 <div className="flex gap-2">
                                                                     <a
                                                                         href={certDeliveryLink}
@@ -3567,7 +3567,7 @@ export const CourseDetail: React.FC = () => {
                                                             <Icon name={IconName.Edit} className="w-4 h-4 text-white flex-shrink-0" />
                                                             <span className="text-sm font-semibold text-white">TRAQOM Survey</span>
                                                         </div>
-                                                        <div className="flex flex-col items-center p-5 bg-surface flex-1 justify-between gap-3">
+                                                        <div className="flex flex-col items-center p-5 bg-surface flex-1 gap-3">
                                                             <div className="flex flex-col items-center gap-3 w-full">
                                                                 <div className="bg-white p-3 rounded-xl border border-default shadow-sm cursor-zoom-in" onClick={() => setIsQrZoomed(true)}>
                                                                     <img
@@ -3579,7 +3579,7 @@ export const CourseDetail: React.FC = () => {
                                                                 <p className="text-sm text-on-surface-secondary text-center">Your feedback helps us improve</p>
                                                             </div>
                                                             <div className="w-full flex flex-col gap-2">
-                                                                <p className="text-xs text-on-surface-secondary break-all px-1">{TRAQOM_SURVEY_URL}</p>
+                                                                <p className="text-xs text-on-surface-secondary text-center truncate px-1" title={TRAQOM_SURVEY_URL}>{TRAQOM_SURVEY_URL}</p>
                                                                 <div className="flex gap-2">
                                                                     <a
                                                                         href={traqomSurveyLink}
