@@ -1,9 +1,9 @@
 import pool from '../db';
 import { confirmTrainerOnCalendar } from '../calendar/confirmTrainerOnCalendar';
-import { ensureMeetCohost } from '../calendar/meetCohost';
+import { ensureMeetCohost, removeMeetCohost, type RemoveCohostResult } from '../calendar/meetCohost';
 import { meetAccessToken } from '../calendar/meetRecording';
 import {
-  CLASS_TRAINER_SETUP_TASK_ID, assignedTrainersSql, classTrainerSetupDueSql, cohostOk, setupStepsDue,
+  CLASS_TRAINER_SETUP_TASK_ID, assignedTrainersSql, classTrainerSetupDueSql, cohostOk, formerCohostsSql, setupStepsDue,
   type CohostStatus, type TrainerSetupState,
 } from './classTrainerSetupRule';
 
@@ -12,6 +12,7 @@ import {
  * TMS account on the class (portal My Classes + Trainer Calendar), guest on the class's Google
  * Calendar events with an invitation, co-host of its Google Meet. What is done is recorded
  * per trainer in `class_trainer_setup`, so the hourly job only retries what is missing.
+ * A trainer who is replaced or taken off the class stops being co-host (removeFormerCohosts).
  */
 
 export type AccountStatus = 'ok' | 'linked' | 'created' | 'would_create' | 'would_link' | 'error';
@@ -28,13 +29,24 @@ export interface TrainerSetupOutcome {
 
 export interface ClassTrainerSetupClass {
   courseRunId: string;
+  /** course_run.id; absent when the class was not found. */
+  runUuid?: string;
   title: string;
   startDate: string;
   status: 'done' | 'not_due' | 'no_trainer' | 'error';
   /** Late trainer catch-up emails (lateTrainerCatchUpEmails) after a trainer's first set-up on the class. */
   lateCatchUp?: string;
   trainers: TrainerSetupOutcome[];
+  /** Replaced trainers taken off the class's Google Meet co-hosts. */
+  formerCohosts?: FormerCohostOutcome[];
   error?: string;
+}
+
+export interface FormerCohostOutcome {
+  courseRunId: string;
+  email: string;
+  result: RemoveCohostResult['status'];
+  message?: string;
 }
 
 export interface ClassTrainerSetupSummary {
@@ -46,6 +58,11 @@ export interface ClassTrainerSetupSummary {
   cohostsAdded: number;
   /** Rooms where the co-host could not be set, by reason (scope_missing, api_unavailable …). */
   cohostBlocked: Record<string, number>;
+  /** Replaced trainers taken off a class's Google Meet co-hosts. */
+  cohostsRemoved: number;
+  /** Replaced trainers Google did not let us take off; tried again at the next run. */
+  cohostRemovalsFailed: number;
+  formerCohosts: FormerCohostOutcome[];
   errors: number;
 }
 
@@ -165,10 +182,72 @@ export interface SetUpClassTrainersOptions {
   meetToken?: string | null;
   /** The caller already put this trainer on the calendar with an invitation (trainer invitation accept). */
   calendarDoneFor?: string;
+  /** The hourly job checks the replaced trainers of every class in one pass at its end. */
+  skipFormerCohosts?: boolean;
 }
 
-/** Sets up every assigned trainer of one class. Does nothing unless the class is Confirmed and not ended. */
-export async function setUpClassTrainers(runUuid: string, opts: SetUpClassTrainersOptions = {}): Promise<ClassTrainerSetupClass> {
+/**
+ * One set-up at a time, so a co-host being taken off never crosses with the same trainer being
+ * put back (a removal and an assignment seconds apart, the hourly job). On globalThis because
+ * the API routes and the scheduler are separate bundles in the one app process.
+ */
+function oneAtATime<T>(fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as { __classTrainerSetupTail?: Promise<unknown> };
+  const run = (g.__classTrainerSetupTail || Promise.resolve()).then(fn, fn);
+  g.__classTrainerSetupTail = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * Takes the trainers who are no longer on their class off its Google Meet co-hosts (user rule,
+ * 2026-12-22; formerCohostsSql says who): one class, or every class that has not ended. The
+ * record becomes `removed` and its calendar step is due again, so a trainer who comes back to
+ * the class is set up again. A removal Google refused keeps its record and is retried hourly.
+ */
+export async function removeFormerCohosts(opts: { runUuid?: string; dryRun?: boolean; meetToken?: string | null } = {}): Promise<FormerCohostOutcome[]> {
+  await ensureClassTrainerSetupTable();
+  const rows = (await pool.query(formerCohostsSql(), [opts.runUuid || null])).rows as Array<{ run_uuid: string; course_run_id: string; email: string; meet_code: string }>;
+  if (!rows.length) return [];
+  const token = opts.meetToken || await meetAccessToken();
+  const out: FormerCohostOutcome[] = [];
+  for (const r of rows) {
+    const res = await removeMeetCohost(r.meet_code, r.email, { dryRun: opts.dryRun, token });
+    out.push({ courseRunId: r.course_run_id, email: r.email, result: res.status, ...(res.message ? { message: res.message } : {}) });
+    if (opts.dryRun || res.status === 'would_remove') continue;
+    const off = res.status !== 'failed';
+    await pool.query(
+      `UPDATE class_trainer_setup
+          SET cohost_status = CASE WHEN $3 THEN 'removed' ELSE cohost_status END,
+              calendar_status = CASE WHEN $3 THEN NULL ELSE calendar_status END,
+              cohost_at = CASE WHEN $3 THEN NOW() ELSE cohost_at END,
+              cohost_message = $4, updated_at = NOW()
+        WHERE course_run_uuid = $1 AND LOWER(TRIM(trainer_email)) = $2`,
+      [r.run_uuid, r.email, off, off ? 'No longer a trainer of this class' : `Could not be taken off as co-host: ${res.message}`],
+    );
+    console.log(`[classTrainerSetup] run=${r.course_run_id} former co-host ${r.email}: ${res.status}${res.message ? ` (${res.message})` : ''}`);
+  }
+  return out;
+}
+
+/**
+ * Sets up every assigned trainer of one class (only while it is Confirmed and not ended), then
+ * takes its replaced trainers off the Google Meet co-hosts, so the room is never left without one.
+ */
+export function setUpClassTrainers(runUuid: string, opts: SetUpClassTrainersOptions = {}): Promise<ClassTrainerSetupClass> {
+  return oneAtATime(async () => {
+    const out = await setUpAssignedTrainers(runUuid, opts);
+    if (!out.runUuid || opts.skipFormerCohosts) return out;
+    try {
+      out.formerCohosts = await removeFormerCohosts({ runUuid: out.runUuid, dryRun: opts.dryRun, meetToken: opts.meetToken });
+    } catch (e) {
+      out.status = 'error';
+      out.error = `Former co-hosts: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    return out;
+  });
+}
+
+async function setUpAssignedTrainers(runUuid: string, opts: SetUpClassTrainersOptions): Promise<ClassTrainerSetupClass> {
   await ensureClassTrainerSetupTable();
   const dryRun = !!opts.dryRun;
   const run = (await pool.query(
@@ -180,7 +259,7 @@ export async function setUpClassTrainers(runUuid: string, opts: SetUpClassTraine
     [runUuid],
   )).rows[0];
   if (!run) return { courseRunId: runUuid, title: '', startDate: '', status: 'error', trainers: [], error: 'course run not found' };
-  const out: ClassTrainerSetupClass = { courseRunId: run.course_run_id, title: run.title, startDate: run.start_display, status: 'done', trainers: [] };
+  const out: ClassTrainerSetupClass = { courseRunId: run.course_run_id, runUuid: run.id, title: run.title, startDate: run.start_display, status: 'done', trainers: [] };
   if (!run.due) { out.status = 'not_due'; return out; }
 
   const trainers = (await pool.query(assignedTrainersSql(), [run.id])).rows as Array<{ email: string; name: string | null; user_id: string | null }>;
@@ -295,11 +374,11 @@ export async function runClassTrainerSetup(opts: { dryRun?: boolean; courseRunId
       )).rows as Array<{ id: string }>;
 
   const summary: ClassTrainerSetupSummary = {
-    dryRun, classes: [], accountsCreated: 0, accountsLinked: 0, calendarAdded: 0, cohostsAdded: 0, cohostBlocked: {}, errors: 0,
+    dryRun, classes: [], accountsCreated: 0, accountsLinked: 0, calendarAdded: 0, cohostsAdded: 0, cohostBlocked: {}, cohostsRemoved: 0, cohostRemovalsFailed: 0, formerCohosts: [], errors: 0,
   };
   const meetToken = runs.length ? await meetAccessToken() : null;
   for (const r of runs) {
-    const cls = await setUpClassTrainers(r.id, { dryRun, meetToken });
+    const cls = await setUpClassTrainers(r.id, { dryRun, meetToken, skipFormerCohosts: !opts.courseRunId });
     summary.classes.push(cls);
     if (cls.status === 'error') summary.errors++;
     for (const t of cls.trainers) {
@@ -311,12 +390,25 @@ export async function runClassTrainerSetup(opts: { dryRun?: boolean; courseRunId
         summary.cohostBlocked[t.cohost] = (summary.cohostBlocked[t.cohost] || 0) + 1;
       }
     }
+    if (cls.formerCohosts) summary.formerCohosts.push(...cls.formerCohosts);
   }
+  // Replaced trainers, on every class: also one with no trainer left, which is not set up above.
+  if (!opts.courseRunId) {
+    try {
+      summary.formerCohosts = await oneAtATime(() => removeFormerCohosts({ dryRun, meetToken }));
+    } catch (e) {
+      summary.errors++;
+      console.warn('[classTrainerSetup] former co-hosts failed:', e instanceof Error ? e.message : e);
+    }
+  }
+  summary.cohostsRemoved = summary.formerCohosts.filter(f => f.result === 'removed' || f.result === 'would_remove').length;
+  summary.cohostRemovalsFailed = summary.formerCohosts.filter(f => f.result === 'failed').length;
   return summary;
 }
 
 /**
- * Right after a trainer is assigned: sets the class's trainers up in the background when the
+ * Right after a trainer is assigned, replaced or taken off: sets the class's trainers up, and
+ * takes a replaced one off the Google Meet co-hosts, in the background when the
  * job is on for this tenant (Scheduler → Set Up Trainers on Confirmed Classes). The hourly job
  * catches anything this misses (a class confirmed later, a Google failure).
  */

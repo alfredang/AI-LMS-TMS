@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
 
 /**
  * External API — Unassign Trainer from Course Run
@@ -48,6 +49,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       `DELETE FROM course_run_trainer WHERE course_run_id = $1`,
       [result.rows[0].id]
     );
+    // The removed trainer stops being co-host of the class's Google Meet (background).
+    setUpClassTrainersSoon(result.rows[0].id);
 
     return res.status(200).json({
       success: true,

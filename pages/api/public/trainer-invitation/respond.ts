@@ -372,6 +372,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           cleanupErr
         );
       }
+      // A trainer who had been on the class stops being co-host of its Google Meet (background).
+      setUpClassTrainersSoon(invitation.course_run_id);
 
       // 4. Take the declined trainer off the class's Google Calendar event(s).
       //    They may have been added earlier (nightly LMS→Calendar sync, manual

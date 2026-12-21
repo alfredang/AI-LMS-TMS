@@ -120,6 +120,7 @@ const TAIL: TaNode[] = [
   { id: 'setup', kind: 'process', system: 'Google Calendar', title: 'Trainer set up on the class', lines: [
     'The trainer\'s TMS account on the class: My Classes and the Trainer Calendar',
     'The trainer\'s email is added to every class day on Google Calendar with no Google notice, and they co-host the class\'s Google Meet',
+    'A trainer who is replaced or taken off the class stops being co-host of its Google Meet, once the new trainer is added',
   ] },
   { id: 'late', kind: 'decision', system: 'TMS', title: 'Joined within 3 days of the class?', down: 'Yes', side: { label: 'No', title: 'The daily jobs send the emails', lines: [
     '7 days before: Trainer Class Confirmation (10 AM); 3 days before: Trainer Welcome to TIA TMS (7 AM and 10 AM)',

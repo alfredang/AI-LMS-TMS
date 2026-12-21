@@ -1,5 +1,6 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { findTrainerClashes, trainerClashMessage } from '../../../lib/trainers/trainerClashRule';
+import { setUpClassTrainersSoon } from '@lib/trainers/classTrainerSetup';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureTpgTrainerColumns } from '@/lib/trainerInvitations';
@@ -224,6 +225,9 @@ async function handler(
         });
       }
     }
+
+    // Account on the class, calendar guest and Google Meet co-host, in the background.
+    setUpClassTrainersSoon(courseRunUuid);
 
     console.log('✅ Successfully added trainer to course run (multi-trainer)');
 

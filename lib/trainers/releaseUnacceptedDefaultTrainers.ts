@@ -3,6 +3,7 @@ import { clearTrainerOnTpgForRun, pushTrainerToTpgForRun } from '../ssg/pushTrai
 import { patchRunAttendee } from '../calendar/runAttendees';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
+import { removeFormerCohosts } from './classTrainerSetup';
 import { defaultTrainerAcceptedSql, releaseDecision, type TpgAction } from './defaultTrainerAcceptRule';
 
 /**
@@ -138,7 +139,11 @@ export async function releaseUnacceptedDefaultTrainers(opts: ReleaseOptions = {}
         const t = await pushTrainerToTpgForRun(r.run_uuid);
         tpgResult = `push_other:${t.status}`;
       }
-      await pool.query(`DELETE FROM class_trainer_setup WHERE course_run_uuid = $1::uuid AND LOWER(trainer_email) = $2`, [r.run_uuid, r.trainer_email])
+      // Off the class's Google Meet co-hosts, while the record still says they are one; a removal
+      // Google refused keeps its record, so the hourly set-up job tries again.
+      await removeFormerCohosts({ runUuid: r.run_uuid }).catch(() => []);
+      await pool.query(`DELETE FROM class_trainer_setup WHERE course_run_uuid = $1::uuid AND LOWER(trainer_email) = $2
+                           AND COALESCE(cohost_status, '') NOT IN ('added', 'cohost')`, [r.run_uuid, r.trainer_email])
         .catch(() => undefined); // table exists only where the set-up job has run
       // 3. Google Calendar guest list, no notice to anyone.
       const cal = await patchRunAttendee(r.run_uuid, r.trainer_email, 'remove').catch((e) => ({ status: 'error', reason: e?.message } as any));

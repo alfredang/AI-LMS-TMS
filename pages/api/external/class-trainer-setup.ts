@@ -11,7 +11,8 @@ import { runClassTrainerSetup, type ClassTrainerSetupSummary } from '../../../li
  * For every Confirmed class that has not ended, each trainer assigned on the TMS gets: their
  * TMS account on the class (created when missing; the class shows in My Classes and on My
  * Calendar), a guest place with an invitation on every Google Calendar event of the class, and
- * co-host of the class's Google Meet. Rule: lib/trainers/classTrainerSetupRule.ts.
+ * co-host of the class's Google Meet. A trainer who was replaced or taken off a class is
+ * removed from its Google Meet co-hosts, after the new one is added. Rule: lib/trainers/classTrainerSetupRule.ts.
  *
  * POST /api/external/class-trainer-setup
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
@@ -22,7 +23,7 @@ import { runClassTrainerSetup, type ClassTrainerSetupSummary } from '../../../li
 export async function runAutomation(): Promise<ClassTrainerSetupSummary> {
   const summary = await runClassTrainerSetup();
   if (summary.errors > 0) {
-    throw new Error(`Set up trainers on confirmed classes: ${summary.errors} class(es) failed (${summary.calendarAdded} calendar, ${summary.cohostsAdded} co-host, ${summary.accountsCreated} account(s) created)`);
+    throw new Error(`Set up trainers on confirmed classes: ${summary.errors} class(es) failed (${summary.calendarAdded} calendar, ${summary.cohostsAdded} co-host, ${summary.cohostsRemoved} former co-host removed, ${summary.accountsCreated} account(s) created)`);
   }
   return summary;
 }

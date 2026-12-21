@@ -2,7 +2,7 @@ import { calendarWritesAllowed } from './calendarGuard';
 import { meetCode } from './meetLinkRule';
 import { meetAccessToken } from './meetRecording';
 import {
-  classifyCohostError, isCohostMember, needsModeration, type CohostResult,
+  classifyCohostError, cohostMemberName, isCohostMember, needsModeration, type CohostResult,
 } from '../trainers/classTrainerSetupRule';
 
 /**
@@ -18,6 +18,9 @@ import {
  * Adding a member needs the `meetings.space.created` scope, reading the room and moderation
  * `meetings.space.settings` (MEET_SCOPES), on the app's service account (domain-wide
  * delegation) or else on the stored Google sign-in. Never throws.
+ *
+ * removeMeetCohost takes a replaced trainer off the room again (`spaces.members.delete`, same
+ * scope). They can still join with the link, as any guest can.
  */
 
 const MEET_API = 'https://meet.googleapis.com';
@@ -25,10 +28,31 @@ const MEET_API = 'https://meet.googleapis.com';
 async function meetFetch(token: string, path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: unknown }> {
   const r = await fetch(`${MEET_API}/${path}`, {
     ...init,
+    signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
   const body = await r.json().catch(() => null);
   return { ok: r.ok, status: r.status, body };
+}
+
+/** The room's members, from the first API version that serves them; `version` null = refused (status, body). */
+async function listMembers(token: string, name: string): Promise<{ version: 'v2' | 'v2beta' | null; status: number; body: unknown }> {
+  let last: { status: number; body: unknown } = { status: 0, body: null };
+  for (const v of ['v2', 'v2beta'] as const) {
+    const members: unknown[] = [];
+    let page = '';
+    let r: { ok: boolean; status: number; body: unknown };
+    do {
+      r = await meetFetch(token, `${v}/${name}/members?pageSize=100${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`);
+      const b = r.body as { members?: unknown[]; nextPageToken?: string } | null;
+      members.push(...(b?.members || []));
+      page = r.ok ? b?.nextPageToken || '' : '';
+    } while (page);
+    if (r.ok) return { version: v, status: r.status, body: { members } };
+    last = { status: r.status, body: r.body };
+    if (r.status !== 404 && r.status !== 501) break; // a real refusal, not a missing version
+  }
+  return { version: null, ...last };
 }
 
 export interface EnsureCohostOptions {
@@ -52,20 +76,10 @@ export async function ensureMeetCohost(meetLink: string | null | undefined, trai
     const name = (got.body as { name?: string } | null)?.name; // "spaces/<id>"
     if (!name) return { status: 'error', meetLink: link, message: 'Google Meet returned no space name' };
 
-    // Find the API version that serves the members resource.
-    let version: 'v2' | 'v2beta' | null = null;
-    let lastFail: { status: number; body: unknown } | null = null;
-    for (const v of ['v2', 'v2beta'] as const) {
-      const listed = await meetFetch(token, `${v}/${name}/members?pageSize=100`);
-      if (listed.ok) {
-        if (isCohostMember(listed.body, email)) return { status: 'cohost', meetLink: link };
-        version = v;
-        break;
-      }
-      lastFail = { status: listed.status, body: listed.body };
-      if (listed.status !== 404 && listed.status !== 501) break; // a real refusal, not a missing version
-    }
-    if (!version) return { meetLink: link, ...classifyCohostError(lastFail?.status || 0, lastFail?.body) };
+    const listed = await listMembers(token, name);
+    if (!listed.version) return { meetLink: link, ...classifyCohostError(listed.status, listed.body) };
+    const version = listed.version;
+    if (isCohostMember(listed.body, email)) return { status: 'cohost', meetLink: link };
 
     // Same guard as calendar writes: a dev machine holds the production Google token.
     if (opts?.dryRun || !calendarWritesAllowed()) return { status: 'would_add', meetLink: link };
@@ -89,5 +103,38 @@ export async function ensureMeetCohost(meetLink: string | null | undefined, trai
     return { status: 'added', meetLink: link };
   } catch (e) {
     return { status: 'error', meetLink: link, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export interface RemoveCohostResult {
+  /** `not_cohost`: already off the room (or the room is gone); `failed`: Google refused, `message` says why. */
+  status: 'removed' | 'not_cohost' | 'would_remove' | 'failed';
+  message?: string;
+}
+
+/** Takes a trainer who is no longer on the class off the room's co-hosts. Never throws. */
+export async function removeMeetCohost(code: string, trainerEmail: string, opts?: EnsureCohostOptions): Promise<RemoveCohostResult> {
+  const failed = (status: number, body: unknown): RemoveCohostResult => {
+    const c = classifyCohostError(status, body);
+    return c.status === 'not_found' ? { status: 'not_cohost', message: c.message } : { status: 'failed', message: c.message };
+  };
+  try {
+    const token = opts?.token || await meetAccessToken();
+    if (!token) return { status: 'failed', message: 'No Google access token (Google sign-in in Company Settings)' };
+    const got = await meetFetch(token, `v2/spaces/${code}`);
+    if (!got.ok) return failed(got.status, got.body);
+    const name = (got.body as { name?: string } | null)?.name;
+    if (!name) return { status: 'failed', message: 'Google Meet returned no space name' };
+    const listed = await listMembers(token, name);
+    if (!listed.version) return failed(listed.status, listed.body);
+    const member = cohostMemberName(listed.body, trainerEmail);
+    if (!member) return { status: 'not_cohost' };
+    if (opts?.dryRun || !calendarWritesAllowed()) return { status: 'would_remove' };
+    const del = await meetFetch(token, `${listed.version}/${member}`, { method: 'DELETE' });
+    if (del.ok) return { status: 'removed' };
+    if (del.status === 404) return { status: 'not_cohost' }; // taken off meanwhile
+    return failed(del.status, del.body);
+  } catch (e) {
+    return { status: 'failed', message: e instanceof Error ? e.message : String(e) };
   }
 }

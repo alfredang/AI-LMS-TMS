@@ -3,6 +3,7 @@ import { TrainerClashError } from '../../../lib/trainers/trainerClashRule';
 import pool from '../../../lib/db';
 import { clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { assignTrainerToRun } from '../../../lib/trainers/assignTrainerToRun';
+import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
 import { patchRunAttendee } from '../../../lib/calendar/runAttendees';
 
 /**
@@ -166,6 +167,9 @@ async function handleUnassign({
   if (syncCalendar) {
     calendar = await patchRunAttendee(runUuid, emailNorm, 'remove');
   }
+
+  // Step 4: they stop being co-host of the class's Google Meet (background).
+  setUpClassTrainersSoon(runUuid);
 
   return res.status(200).json({ success: true, tpg, lms, calendar });
 }

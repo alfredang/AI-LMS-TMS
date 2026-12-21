@@ -128,7 +128,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'PUT', url: '/api/training-provider/trainer-invitation-email-template', description: 'The invitation template, its CC and the exhausted-alert recipients' },
       { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
       { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'Adds the trainer as a guest on every class day, without a Google notice' },
-      { method: 'POST', url: 'spaces.members', service: 'Google Meet', description: 'Makes the trainer co-host of the class\'s Meet' },
+      { method: 'POST', url: 'spaces.members', service: 'Google Meet', description: 'Makes the trainer co-host of the class\'s Meet, and takes a replaced trainer off it' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
     ],
     emailTemplates: [
@@ -144,7 +144,7 @@ const WORKFLOWS: Workflow[] = [
       { name: 'default_trainer_release', description: 'Each default trainer taken off a class they never accepted, and the invitation sent instead' },
       { name: 'course_run', description: 'The class: status (Confirmed only with a learner and a trainer, held by database triggers), invitations paused, when the no-trainer alert was sent' },
       { name: 'auto_send_trainer_invitation_log', description: 'What each sweep and reminder run did, class by class' },
-      { name: 'class_trainer_setup', description: 'Per trainer and class: account, silent calendar guest (no Google email) and Meet co-host done' },
+      { name: 'class_trainer_setup', description: 'Per trainer and class: account, silent calendar guest (no Google email) and Meet co-host done, or removed when they were replaced' },
       { name: 'staff_team_member', description: 'The Training and Operations teams the no-trainer alert goes to' },
     ],
   },

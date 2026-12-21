@@ -3,6 +3,7 @@ import { getSSGCredentialsService } from '../ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../ssg/api/course-api';
 import { classifySsgError } from '../../pages/api/external/sync-trainer-to-tpg';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
+import { setUpClassTrainersSoon } from '../trainers/classTrainerSetup';
 
 /**
  * "Unconfirm" a class: the assigned trainer fell through, so reset the run to a
@@ -120,6 +121,8 @@ export async function unconfirmClass(
 
   // --- step 5: calendar keeps the event, drops the (now-removed) trainer ---
   triggerClassCalendarSync(cr.id);
+  // ... and the trainer stops being co-host of its Google Meet (background).
+  setUpClassTrainersSoon(cr.id);
 
   return out;
 }

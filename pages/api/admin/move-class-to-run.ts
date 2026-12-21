@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
 import { ensureClassCalendarEvent, syncClassAttendees, removeClassCalendarEvents } from '../../../lib/calendar/ensureClassCalendarEvent';
 import { pushTrainerToTpgForRun, clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { repointEnrolmentToRunForLearner, cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
@@ -345,6 +346,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } catch (e: any) {
       invitation = { status: 'error', message: e?.message || String(e) };
     }
+
+    // Trainers follow the move on Google Meet too: co-host of the new class, no longer of the old (background).
+    setUpClassTrainersSoon(targetRunId);
+    setUpClassTrainersSoon(sourceRunId);
 
     return res.status(200).json({
       success: true,

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  assignedTrainersSql, classTrainerSetupDueSql, classifyCohostError, cohostOk, isCohostMember, needsModeration, setupStepsDue,
+  assignedTrainersSql, classTrainerSetupDueSql, classifyCohostError, cohostMemberName, cohostOk, formerCohostsSql, isCohostMember, needsModeration, setupStepsDue,
 } from '../lib/trainers/classTrainerSetupRule';
 import { MEET_SCOPES } from '../lib/calendar/meetRecordingRule';
 import { GOOGLE_OAUTH_SCOPES } from '../lib/googleOauthRenew';
@@ -86,4 +86,47 @@ test('co-hosts ask Google for the scope that adds members, on both credentials',
   // The Meet token prefers the service account, like Drive and Slides.
   const src = readFileSync(new URL('../lib/calendar/meetRecording.ts', import.meta.url), 'utf8');
   assert.match(src, /getGoogleAccessToken\(pool, MEET_SCOPES\)/);
+});
+
+// Rule 2026-12-22: a replaced trainer stops being co-host, the new trainer becomes one.
+test('a replaced trainer is found among the co-hosts by email and role', () => {
+  const members = { members: [
+    { name: 'spaces/a/members/1', email: 'Old@Example.com', role: 'COHOST' },
+    { name: 'spaces/a/members/2', email: 'guest@example.com' },
+  ] };
+  assert.equal(cohostMemberName(members, 'old@example.com'), 'spaces/a/members/1');
+  assert.equal(cohostMemberName(members, 'guest@example.com'), null);
+  assert.equal(cohostMemberName(null, 'old@example.com'), null);
+});
+
+test('a trainer taken off as co-host is due again when they come back to the class', () => {
+  const s = setupStepsDue({ calendar_status: null, cohost_status: 'removed', cohost_meet_code: 'ckx-tyih-akn' }, MEET);
+  assert.equal(s.cohost, true);
+  assert.equal(s.calendar, true);
+  assert.equal(cohostOk('removed'), false);
+});
+
+test('only co-hosts the TMS set up are removed, on classes that have not ended', () => {
+  const sql = formerCohostsSql();
+  assert.match(sql, /FROM class_trainer_setup s/);
+  assert.match(sql, /s\.cohost_status IN \('added', 'cohost'\)/);
+  assert.match(sql, /COALESCE\(cr\.end_date, cr\.start_date\) >= /);
+  assert.match(sql, /'\\s\+'/); // the regex reaches Postgres with its backslash
+});
+
+test('the new trainer is added before the replaced one is removed', () => {
+  const src = readFileSync(new URL('../lib/trainers/classTrainerSetup.ts', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('export function setUpClassTrainers('));
+  assert.ok(body.indexOf('setUpAssignedTrainers(runUuid, opts)') < body.indexOf('removeFormerCohosts('));
+});
+
+test('every path that assigns, replaces or removes a trainer runs the set-up', () => {
+  for (const f of [
+    'lib/trainers/assignTrainerToRun.ts', 'lib/class/unconfirmClass.ts',
+    'pages/api/admin/update-trainer-info.ts', 'pages/api/admin/remove-trainer.ts', 'pages/api/admin/move-class-to-run.ts',
+    'pages/api/external/assign-trainer.ts', 'pages/api/external/unassign-trainer.ts', 'pages/api/external/move-class.ts',
+    'pages/api/public/trainer-invitation/respond.ts',
+  ]) {
+    assert.match(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /setUpClassTrainersSoon\(/, f);
+  }
 });

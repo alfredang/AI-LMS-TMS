@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
+import { setUpClassTrainersSoon } from '@lib/trainers/classTrainerSetup';
 
 /**
  * Keep class_status in step with reality, synchronously — mirrors the derive that classes-by-date
@@ -102,6 +103,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Skippable (syncCalendar:false) so callers that manage the calendar explicitly
     // (e.g. the attendee reconcile panel) aren't overridden by a full auto-resync.
     if (req.body?.syncCalendar !== false) triggerClassCalendarSync(courseRunUuid);
+
+    // The removed trainer stops being co-host of the class's Google Meet (background).
+    setUpClassTrainersSoon(courseRunUuid);
 
     return res.status(200).json({ success: true, message: 'Trainer removed successfully' });
   } catch (error) {

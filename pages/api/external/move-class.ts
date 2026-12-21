@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
 import { ensureClassCalendarEvent, syncClassAttendees, removeClassCalendarEvents } from '../../../lib/calendar/ensureClassCalendarEvent';
 import { pushTrainerToTpgForRun, clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { repointEnrolmentToRunForLearner, cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
@@ -320,6 +321,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         calendar.error = e?.message || String(e);
       }
     }
+
+    // Trainers follow the move on Google Meet too: co-host of the new class, no longer of the old (background).
+    setUpClassTrainersSoon(targetUuid);
+    setUpClassTrainersSoon(sourceUuid);
 
     return res.status(200).json({
       success: true,
