@@ -1,11 +1,16 @@
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
+import type { QueryResultRow } from 'pg';
 import pool from '../../../lib/db';
 import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
 import { cancelEnrolmentForLearnerOnRun } from '@lib/ssg/mutateEnrolmentForLearner';
 import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
 import { deriveClassStatus, runHasLearnersSql } from '@lib/class/confirmedClassRule';
+import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
+import { UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql, upcomingLearnerCountsSql } from '@lib/class/upcomingClassLearners';
+import { queryWithoutJit } from '@lib/dbSchemaGuard';
+import { parseUpcomingColumnFilters, upcomingColumnResults } from '@lib/class/upcomingClassColumns';
 
 interface UpcomingClass {
   id: string;
@@ -30,6 +35,8 @@ interface UpcomingClass {
   latestInvitationStatus: string;
   latestInvitationTrainer: string;
   numOfTrainee: number;
+  enrolledLearners: number;
+  provisionalLearners: number;
   trainersList?: string;
   invitationOutcome?: {
     state: 'accepted' | 'pending' | 'exhausted' | 'open' | 'none';
@@ -220,9 +227,22 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    const hasInvitationTable = (
-      await pool.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'trainer_invitation' LIMIT 1`)
-    ).rows.length > 0;
+    await ensureClassMembershipTables();
+    const { rows: [tables] } = await pool.query<{
+      invitations: boolean;
+      orderIntake: boolean;
+      legacyReceipts: boolean;
+      personalOrderLinks: boolean;
+      companyOrderLinks: boolean;
+    }>(`SELECT to_regclass('public.trainer_invitation') IS NOT NULL AS invitations,
+              to_regclass('public.order_intake') IS NOT NULL AS "orderIntake",
+              to_regclass('public.mms_calendar_receipt') IS NOT NULL AS "legacyReceipts",
+              EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.enrolment_detail_request')
+                         AND attname = 'order_intake_id' AND NOT attisdropped) AS "personalOrderLinks",
+              EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.company_application')
+                         AND attname = 'order_intake_id' AND NOT attisdropped) AS "companyOrderLinks"`);
+    const hasInvitationTable = tables.invitations;
+
     // TPG column shows ONLY tpg_assigned_trainer_* (no fallback to assigned_trainer_*).
     // Rows without SSG-synced trainer data will render empty/N/A.
     const tpgNameExpr = `cr.tpg_assigned_trainer_name`;
@@ -247,6 +267,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const pageNum = parseInt(page as string, 10) || 0;
     const limitNum = parseInt(limit as string, 10) || 20;
     const offset = pageNum * limitNum;
+    const columnFilters = parseUpcomingColumnFilters(req.query.columnFilters);
 
     let thresholdDays = 30;
     const parsedRequestThreshold = parseInt(String(requestedThresholdDays || ''), 10);
@@ -397,18 +418,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       else filters.push(needsAttentionSql);
     }
 
-    if (classStatus === 'Confirmed' || classStatus === 'Pending' || classStatus === 'Cancelled') {
+    if (!columnFilters?.classStatus && (classStatus === 'Confirmed' || classStatus === 'Pending' || classStatus === 'Cancelled')) {
       filters.push(`cr.class_status = $${paramIndex}`);
       params.push(classStatus);
       paramIndex++;
-    } else if (classStatus === 'ActiveOnly') {
+    } else if (!columnFilters?.classStatus && classStatus === 'ActiveOnly') {
       // Default Upcoming Classes status view: hide cancelled runs.
       // Learner presence is controlled separately by learnerFilter.
       filters.push(`cr.class_status IN ('Confirmed', 'Pending')`);
     }
 
     const classType = req.query.classType;
-    if (classType === 'Physical' || classType === 'Virtual' || classType === 'Hybrid' || classType === 'External') {
+    if (!columnFilters?.classType && (classType === 'Physical' || classType === 'Virtual' || classType === 'Hybrid' || classType === 'External')) {
       filters.push(`COALESCE(cr.class_type, 'Physical') = $${paramIndex}`);
       params.push(classType);
       paramIndex++;
@@ -433,26 +454,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       paramIndex++;
     }
 
-    const whereClause = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const learnerConditions = ['true'];
+    if (!columnFilters?.learners && learnerFilter === 'withLearners') learnerConditions.push('learners.enrolled + learners.provisional > 0');
+    if (!columnFilters?.learners && learnerFilter === 'noLearners') learnerConditions.push('learners.enrolled + learners.provisional = 0');
 
-    // Learner filter: 'noLearners' shows only 0-learner runs,
-    // 'withLearners' requires ≥1, default 'all' shows everything.
-    const havingClause = learnerFilter === 'noLearners'
-      ? 'HAVING COUNT(e.id) = 0'
-      : learnerFilter === 'withLearners'
-        ? 'HAVING COUNT(e.id) >= 1'
-        : '';
-    const hasHaving = havingClause !== '';
-
-    const baseQuery = `
-      FROM course_run cr
-      JOIN course c ON cr.course_id = c.id
-      LEFT JOIN enrollment e ON e.course_run_id = cr.id
-      ${whereClause}
-    `;
-
-    const mainResult = await pool.query(
-      `
+    // The column-filter view needs every candidate to resolve the displayed trainer and invitation before paging.
+    const result = await queryWithoutJit(pool, `
+      WITH candidate_runs AS MATERIALIZED (
+        SELECT cr.id, cr.course_run_id, cr.start_date
+        FROM course_run cr JOIN course c ON cr.course_id = c.id
+        WHERE ${filters.join(' AND ')}
+      ), ${UPCOMING_SSG_ENROLMENTS_CTE}, ${upcomingBookingsCteSql(tables)}, matching_classes AS MATERIALIZED (
         SELECT
           cr.id,
           cr.course_run_id,
@@ -483,146 +495,47 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           ${tpgEmailExpr} AS assigned_trainer_tpg_email,
           cr.tpg_sync_status,
           cr.assigned_trainer_name AS legacy_assigned_trainer_name,
-          COUNT(e.id) AS num_of_trainee,
-          ${runHasLearnersSql('cr')} AS has_learners,
-          (COALESCE(cr.end_date, cr.start_date) < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS has_ended
-        ${baseQuery}
-        GROUP BY
-          cr.id,
-          cr.course_run_id,
-          c.title,
-          c.id,
-          c.course_type,
-          c.trainers_list,
-          cr.class_status,
-          cr.digital_attendance_id,
-          cr.start_date,
-          cr.end_date,
-          cr.registration_opening_date,
-          cr.registration_closing_date,
-          cr.class_type,
-          cr.virtual_meeting_link,
-          cr.virtual_meeting_host_link,
-          cr.virtual_meeting_provider,
-          cr.virtual_meeting_external_id,
-          cr.virtual_meeting_status,
-          cr.virtual_meeting_synced_at,
-          ${tpgNameExpr},
-          ${tpgEmailExpr},
-          cr.tpg_sync_status,
-          cr.assigned_trainer_name
-        ${havingClause}
-        ORDER BY cr.start_date ASC NULLS LAST, cr.end_date ASC NULLS LAST
-        LIMIT $${paramIndex} OFFSET $${paramIndex + 1}
-      `,
-      [...params, limitNum, offset]
-    );
+          learners.roster_count AS num_of_trainee,
+          learners.enrolled AS enrolled_learners,
+          learners.provisional AS provisional_learners,
+          (COALESCE(cr.end_date, cr.start_date) < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS has_ended,
+          ${lmsAssignedSql} AS lms_assigned,
+          ${tpgAssignedSql} AS tpg_assigned,
+          ${needsAttentionSql} AS needs_attention,
+          ${noLmsSql} AS no_lms,
+          ${noTpgSql} AS no_tpg,
+          ${exhaustedSql} AS exhausted
+        FROM course_run cr
+        JOIN candidate_runs candidate ON candidate.id = cr.id
+        JOIN course c ON cr.course_id = c.id
+        ${upcomingLearnerCountsSql(tables)}
+        WHERE ${learnerConditions.join(' AND ')}
+      ), page_rows AS (
+        SELECT m.*, (m.num_of_trainee > 0 OR ${runHasLearnersSql('m')}) AS has_learners FROM matching_classes m
+        ORDER BY start_date ASC NULLS LAST, end_date ASC NULLS LAST, id
+        ${columnFilters ? '' : `LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`}
+      )
+      SELECT COALESCE((SELECT json_agg(p ORDER BY p.start_date, p.end_date, p.id) FROM page_rows p), '[]'::json) AS classes,
+             COUNT(*) AS total_classes,
+             COUNT(*) FILTER (WHERE lms_assigned) AS total_confirmed_classes,
+             COUNT(*) FILTER (WHERE NOT lms_assigned) AS total_pending_classes,
+             COUNT(*) FILTER (WHERE COALESCE(assigned_trainer_tpg, '') <> '') AS total_assigned_tpg_classes,
+             COUNT(*) FILTER (WHERE lms_assigned) AS total_assigned_local_classes,
+             COUNT(*) FILTER (WHERE needs_attention) AS c,
+             COUNT(*) FILTER (WHERE no_lms) AS no_lms,
+             COUNT(*) FILTER (WHERE no_lms AND tpg_assigned) AS no_lms_with_tpg,
+             COUNT(*) FILTER (WHERE no_tpg) AS no_tpg,
+             COUNT(*) FILTER (WHERE exhausted) AS exhausted
+        FROM matching_classes
+    `, columnFilters ? params : [...params, limitNum, offset]);
+    const [stats] = result.rows;
+    const rows: Array<QueryResultRow & {
+      id: string;
+      num_of_trainee: number;
+      enrolled_learners: number;
+      provisional_learners: number;
+    }> = stats.classes;
 
-    const countResult = await pool.query(
-      hasHaving
-        ? `SELECT COUNT(*) AS total_count FROM (
-             SELECT cr.id FROM course_run cr
-             JOIN course c ON cr.course_id = c.id
-             LEFT JOIN enrollment e ON e.course_run_id = cr.id
-             ${whereClause}
-             GROUP BY cr.id
-             ${havingClause}
-           ) sub`
-        : `SELECT COUNT(DISTINCT cr.id) AS total_count
-           FROM course_run cr
-           JOIN course c ON cr.course_id = c.id
-           ${whereClause}`,
-      params
-    );
-
-    const statsResult = await pool.query(
-      hasHaving
-        ? `
-          SELECT
-            COUNT(*) AS total_classes,
-            COUNT(*) FILTER (
-              WHERE EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = sub.id)
-            ) AS total_confirmed_classes,
-            COUNT(*) FILTER (
-              WHERE NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = sub.id)
-            ) AS total_pending_classes,
-            COUNT(*) FILTER (
-              WHERE COALESCE(sub.tpg_name, '') <> ''
-            ) AS total_assigned_tpg_classes,
-            COUNT(*) FILTER (
-              WHERE EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = sub.id)
-            ) AS total_assigned_local_classes
-          FROM (
-            SELECT cr.id, ${tpgNameExpr} AS tpg_name
-            FROM course_run cr
-            JOIN course c ON cr.course_id = c.id
-            LEFT JOIN enrollment e ON e.course_run_id = cr.id
-            ${whereClause}
-            GROUP BY cr.id, ${tpgNameExpr}
-            ${havingClause}
-          ) sub
-        `
-        : `
-          SELECT
-            COUNT(DISTINCT cr.id) AS total_classes,
-            COUNT(DISTINCT cr.id) FILTER (
-              WHERE EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id)
-            ) AS total_confirmed_classes,
-            COUNT(DISTINCT cr.id) FILTER (
-              WHERE NOT EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id)
-            ) AS total_pending_classes,
-            COUNT(DISTINCT cr.id) FILTER (
-              WHERE COALESCE(${tpgNameExpr}, '') <> ''
-            ) AS total_assigned_tpg_classes,
-            COUNT(DISTINCT cr.id) FILTER (
-              WHERE EXISTS (SELECT 1 FROM course_run_trainer crt WHERE crt.course_run_id = cr.id)
-            ) AS total_assigned_local_classes
-          FROM course_run cr
-          JOIN course c ON cr.course_id = c.id
-          ${whereClause}
-        `,
-      params
-    );
-
-    // Persistent "needs attention" count over the SAME base filters (so the
-    // badge shows a total even when the attentionFilter toggle is OFF). When
-    // the toggle is ON, whereClause already carries the predicate — the extra
-    // AND is harmless (idempotent).
-    const attentionCountResult = await pool.query(
-      hasHaving
-        ? `SELECT
-             COUNT(*) FILTER (WHERE sub.attn) AS c,
-             COUNT(*) FILTER (WHERE sub.no_lms) AS no_lms,
-             COUNT(*) FILTER (WHERE sub.no_lms AND sub.has_tpg) AS no_lms_with_tpg,
-             COUNT(*) FILTER (WHERE sub.no_tpg) AS no_tpg,
-             COUNT(*) FILTER (WHERE sub.exhausted) AS exhausted
-           FROM (
-             SELECT cr.id,
-                    ${needsAttentionSql} AS attn,
-                    ${noLmsSql} AS no_lms,
-                    ${tpgAssignedSql} AS has_tpg,
-                    ${noTpgSql} AS no_tpg,
-                    ${exhaustedSql} AS exhausted
-             FROM course_run cr
-             JOIN course c ON cr.course_id = c.id
-             LEFT JOIN enrollment e ON e.course_run_id = cr.id
-             ${whereClause}
-             GROUP BY cr.id
-             ${havingClause}
-           ) sub`
-        : `SELECT
-             COUNT(DISTINCT cr.id) FILTER (WHERE ${needsAttentionSql}) AS c,
-             COUNT(DISTINCT cr.id) FILTER (WHERE ${noLmsSql}) AS no_lms,
-             COUNT(DISTINCT cr.id) FILTER (WHERE ${noLmsSql} AND ${tpgAssignedSql}) AS no_lms_with_tpg,
-             COUNT(DISTINCT cr.id) FILTER (WHERE ${noTpgSql}) AS no_tpg,
-             COUNT(DISTINCT cr.id) FILTER (WHERE ${exhaustedSql}) AS exhausted
-           FROM course_run cr
-           JOIN course c ON cr.course_id = c.id
-           ${whereClause}`,
-      params
-    );
-
-    const rows = mainResult.rows;
     const courseRunIds = rows.map((row) => row.id);
 
     const localTrainerMap = new Map<string, { names: string[]; emails: string[] }>();
@@ -705,7 +618,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    const upcomingClasses: UpcomingClass[] = rows.map((row) => {
+    const projectedClasses: UpcomingClass[] = rows.map((row) => {
       const trainerPool = splitTrainerList(row.trainers_list);
       const normalizedTrainerPool = trainerPool.map((n) => normalizeTrainerName(n));
       const localTrainerData = localTrainerMap.get(row.id) || { names: [], emails: [] };
@@ -914,11 +827,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ended: row.has_ended === true,
       });
 
-      // Persist to DB if status changed (skipped automatically when already Cancelled)
-      if (row.class_status !== derivedStatus) {
-        pool.query(`UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`, [derivedStatus, row.id]).catch(() => {});
-      }
-
       return {
         id: row.id,
         courseRunId: row.course_run_id,
@@ -941,7 +849,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         nextAvailableTrainerEmail,
         latestInvitationStatus,
         latestInvitationTrainer,
-        numOfTrainee: parseInt(row.num_of_trainee || '0', 10),
+        numOfTrainee: row.num_of_trainee,
+        enrolledLearners: row.enrolled_learners,
+        provisionalLearners: row.provisional_learners,
         hasLearners,
         trainersList: row.trainers_list || '',
         trainerInvitations: perTrainerInvitation,
@@ -964,15 +874,26 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       };
     });
 
-    // Fetch mode_of_training and attendance scores for all course runs
-    if (courseRunIds.length > 0) {
+    const filtered = columnFilters ? upcomingColumnResults(projectedClasses, columnFilters) : null;
+    const upcomingClasses = filtered ? filtered.matching.slice(offset, offset + limitNum) : projectedClasses;
+    const pageRunIds = upcomingClasses.map((row) => row.id);
+    const sourceRows = new Map(rows.map(row => [row.id, row]));
+    for (const run of upcomingClasses) {
+      // As before, only persist status for classes shown on the page.
+      if (sourceRows.get(run.id)?.class_status !== run.classStatus) {
+        pool.query(`UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`, [run.classStatus, run.id]).catch(() => {});
+      }
+    }
+
+    // Fetch mode_of_training and attendance scores for the displayed runs.
+    if (pageRunIds.length > 0) {
       // Mode of training from first session
       const modeResult = await pool.query(`
         SELECT DISTINCT ON (course_run_id) course_run_id, mode_of_training
         FROM course_session
         WHERE course_run_id = ANY($1::uuid[]) AND deleted = false
         ORDER BY course_run_id, COALESCE(start_date, '9999-12-31') ASC, session_number ASC
-      `, [courseRunIds]);
+      `, [pageRunIds]);
       const modeMap = new Map(modeResult.rows.map((r: any) => [r.course_run_id, r.mode_of_training || '']));
 
       // Attendance scores: average of is_present across all sessions per course run
@@ -984,7 +905,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         JOIN course_session cs ON ca.session_id = cs.id
         WHERE cs.course_run_id = ANY($1::uuid[]) AND cs.deleted = false
         GROUP BY cs.course_run_id
-      `, [courseRunIds]);
+      `, [pageRunIds]);
       const attendanceMap = new Map(attendanceResult.rows.map((r: any) => [r.course_run_id, parseInt(r.avg_score, 10)]));
 
       for (const cls of upcomingClasses) {
@@ -993,27 +914,44 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    const stats = statsResult.rows[0] || {};
-    const totalCount = parseInt(countResult.rows[0]?.total_count || '0', 10);
+    const totalCount = filtered ? filtered.matching.length : Number(stats.total_classes);
+    const columnStats = filtered && Object.keys(columnFilters ?? {}).length > 0 ? filtered.matching.reduce((totals, run) => {
+      const row = sourceRows.get(run.id);
+      if (row?.lms_assigned) totals.totalConfirmedClasses++;
+      if (row?.assigned_trainer_tpg) totals.totalAssignedTpgClasses++;
+      if (row?.needs_attention) totals.totalNeedsAttention++;
+      if (row?.no_lms) totals.attentionNoLms++;
+      if (row?.no_lms && row?.tpg_assigned) totals.attentionNoLmsWithTpg++;
+      if (row?.no_tpg) totals.attentionNoTpg++;
+      if (row?.exhausted) totals.attentionExhausted++;
+      return totals;
+    }, { totalConfirmedClasses: 0, totalAssignedTpgClasses: 0, totalNeedsAttention: 0,
+      attentionNoLms: 0, attentionNoLmsWithTpg: 0, attentionNoTpg: 0, attentionExhausted: 0 }) : null;
 
     res.status(200).json({
       success: true,
       data: {
         classes: upcomingClasses,
+        columns: filtered?.columns,
         totalCount,
         currentPage: pageNum,
         totalPages: Math.ceil(totalCount / limitNum),
-        stats: {
+        stats: columnStats ? {
+          ...columnStats,
+          totalClasses: totalCount,
+          totalPendingClasses: totalCount - columnStats.totalConfirmedClasses,
+          totalAssignedLocalClasses: columnStats.totalConfirmedClasses,
+        } : {
           totalClasses: parseInt(stats.total_classes || '0', 10),
           totalConfirmedClasses: parseInt(stats.total_confirmed_classes || '0', 10),
           totalPendingClasses: parseInt(stats.total_pending_classes || '0', 10),
           totalAssignedTpgClasses: parseInt(stats.total_assigned_tpg_classes || '0', 10),
           totalAssignedLocalClasses: parseInt(stats.total_assigned_local_classes || '0', 10),
-          totalNeedsAttention: parseInt(attentionCountResult.rows[0]?.c || '0', 10),
-          attentionNoLms: parseInt(attentionCountResult.rows[0]?.no_lms || '0', 10),
-          attentionNoLmsWithTpg: parseInt(attentionCountResult.rows[0]?.no_lms_with_tpg || '0', 10),
-          attentionNoTpg: parseInt(attentionCountResult.rows[0]?.no_tpg || '0', 10),
-          attentionExhausted: parseInt(attentionCountResult.rows[0]?.exhausted || '0', 10),
+          totalNeedsAttention: Number(stats.c),
+          attentionNoLms: Number(stats.no_lms),
+          attentionNoLmsWithTpg: Number(stats.no_lms_with_tpg),
+          attentionNoTpg: Number(stats.no_tpg),
+          attentionExhausted: Number(stats.exhausted),
         }
       }
     });
