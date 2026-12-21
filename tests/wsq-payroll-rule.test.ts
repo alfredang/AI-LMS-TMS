@@ -136,3 +136,12 @@ test('the payroll table lists the latest class first, with the trainer email and
   assert.match(view, />Trainer Email</);
   assert.match(view, />Trainer Contact</);
 });
+
+test('Payroll can add an ad-hoc non-WSQ class that is not in ai-mms by hand', () => {
+  // User rule, 2026-12-22: the button was removed on 2026-12-19 when ai-mms classes became
+  // automatic, which left ad-hoc classes with no way into payroll.
+  const view = read('components/payroll/PayoutListView.tsx');
+  assert.match(view, /onClick=\{\(\) => setCreatingManual\(true\)\}/);
+  assert.match(view, /Add Non-WSQ Class\s*<\/button>/);
+  assert.match(read('components/payroll/ManualClassDialog.tsx'), /'\/api\/payroll\/manual-classes'/);
+});

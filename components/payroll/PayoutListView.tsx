@@ -652,7 +652,7 @@ const PayoutListView: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-primary to-primary/60 flex items-center justify-center text-white shadow-lg shadow-primary/20 flex-shrink-0">
             <Icon name={IconName.DollarSign} className="w-6 h-6" />
@@ -661,10 +661,19 @@ const PayoutListView: React.FC = () => {
             <h1 className="text-2xl font-bold leading-tight">Trainer Payouts</h1>
             <p className="text-sm text-on-surface-secondary mt-0.5">
               Set each trainer&apos;s actual payout and mark it as paid. WSQ and non-WSQ
-              classes appear automatically.
+              classes appear automatically; add an ad-hoc class that is not in ai-mms by hand.
             </p>
           </div>
         </div>
+        {/* Ad-hoc non-WSQ classes never reach ai-mms, so this is their only way into payroll. */}
+        <button
+          type="button"
+          onClick={() => setCreatingManual(true)}
+          className="btn btn-primary flex-shrink-0"
+        >
+          <Icon name={IconName.Plus} className="w-4 h-4" />
+          Add Non-WSQ Class
+        </button>
       </div>
 
       <AiMmsAttendancePanel onApplied={() => load(true)} />
@@ -994,7 +1003,7 @@ const PayoutListView: React.FC = () => {
                     {rows.length === 0 ? (
                       <>
                         <p className="text-sm font-medium">No classes in this window</p>
-                        <p className="text-xs">WSQ payouts appear automatically once a class is confirmed and has ended. Non-WSQ classes come from ai-mms once they have ended.</p>
+                        <p className="text-xs">WSQ payouts appear automatically once a class is confirmed and has ended. Non-WSQ classes come from ai-mms once they have ended. Use “Add Non-WSQ Class” for an ad-hoc class that is not in ai-mms.</p>
                       </>
                     ) : (
                       <>
