@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Pool } from 'pg';
-import { loadStorefrontCalendarBookings, provisionalStorefrontBookings, type StorefrontBookingRow } from '../lib/calendar/provisionalStorefrontBookings';
+import { loadStorefrontCalendarBookings, matchScheduledStorefrontBookings, provisionalStorefrontBookings, type StorefrontBookingRow } from '../lib/calendar/provisionalStorefrontBookings';
 
 const booking: StorefrontBookingRow = {
   runUuid: null, courseCode: 'TGS-2024045221', title: 'Robot Operating System',
@@ -43,4 +43,26 @@ test('booking queries exclude cancellations and keep buyer contacts out of feed 
   assert.doesNotMatch(queries[1].sql, /course_run_uuid IS NULL|buyer_name|buyer_email/);
   await loadStorefrontCalendarBookings(db, '2026-12-28', '2027-01-04', true);
   assert.match(queries[3].sql, /buyer_email AS "buyerEmail"/);
+  assert.doesNotMatch(queries[1].sql, /FROM course_run/);
+  assert.match(queries[3].sql, /cr\.start_date = booking\.start_date/);
+  assert.match(queries[3].sql, /cr\.class_status = 'Cancelled'/);
+});
+
+test('booking groups preserve an explicit cancelled run link without guessing between runs', () => {
+  const linked = { ...booking, runUuid: 'cancelled-run', cancelledRunId: '1361263' };
+  const [group] = provisionalStorefrontBookings([linked, { ...booking, runUuid: null }], []);
+  assert.deepEqual([...group.linkedRuns], [['cancelled-run', '1361263']]);
+  const [ambiguous] = provisionalStorefrontBookings([linked, { ...booking, runUuid: 'another-run' }], []);
+  assert.deepEqual([...ambiguous.linkedRuns], [['cancelled-run', '1361263'], ['another-run', null]]);
+});
+
+test('a booking without an enrolled learner uses its linked scheduled run or a unique class match', () => {
+  const scheduled = { ...booking, runUuid: 'run-1' };
+  const duplicate = { ...scheduled, runUuid: 'run-2' };
+  const unlinked = provisionalStorefrontBookings([booking], []);
+  const linked = provisionalStorefrontBookings([{ ...booking, runUuid: 'run-2' }], []);
+  assert.equal(matchScheduledStorefrontBookings(unlinked, [scheduled, scheduled]).byRun.get('run-1')?.[0].count, 1);
+  assert.equal(matchScheduledStorefrontBookings(unlinked, [scheduled, duplicate]).unmatched.length, 1);
+  assert.equal(matchScheduledStorefrontBookings(linked, [scheduled, duplicate]).byRun.get('run-2')?.[0].count, 1);
+  assert.equal(matchScheduledStorefrontBookings(linked, [scheduled]).unmatched.length, 1);
 });

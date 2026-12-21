@@ -25,17 +25,48 @@ export interface StorefrontBookingRow {
   endDate: string;
   buyerName: string | null;
   buyerEmail: string | null;
+  cancelledRunId?: string | null;
 }
 
 interface ProvisionalBooking {
   key: string;
   classKeys: Set<string>;
+  linkedRuns: Map<string, string | null>;
   courseCode: string;
   title: string;
   startDate: string;
   endDate: string;
   count: number;
   contacts: Map<string, { name: string; email: string }>;
+}
+
+/** A booking can use its linked run, or a unique scheduled match by code, title and start date. */
+export function matchScheduledStorefrontBookings(bookings: ProvisionalBooking[], scheduled: CalendarClassIdentity[]) {
+  const runsByKey = new Map<string, Set<string>>();
+  for (const run of scheduled) {
+    if (!run.runUuid) continue;
+    for (const key of calendarBookingKeys(run)) {
+      const candidates = runsByKey.get(key) ?? new Set<string>();
+      candidates.add(run.runUuid);
+      runsByKey.set(key, candidates);
+    }
+  }
+
+  const byRun = new Map<string, ProvisionalBooking[]>();
+  const unmatched: ProvisionalBooking[] = [];
+  for (const booking of bookings) {
+    const linkedKeys = [...booking.classKeys].filter(key => key.startsWith('run:'));
+    const candidates = new Set((linkedKeys.length ? linkedKeys : [booking.key]).flatMap(key => [...(runsByKey.get(key) ?? [])]));
+    const [runUuid] = candidates;
+    if (candidates.size !== 1) {
+      unmatched.push(booking);
+      continue;
+    }
+    const matches = byRun.get(runUuid) ?? [];
+    matches.push(booking);
+    byRun.set(runUuid, matches);
+  }
+  return { byRun, unmatched };
 }
 
 /** A scheduled class represents the booking. Otherwise keep one all-day span per booking class. */
@@ -46,11 +77,12 @@ export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], sche
     const key = bookingClassKey(row.courseCode, row.title, row.startDate);
     let group = groups.get(key);
     if (!group) {
-      group = { key, classKeys: new Set(), courseCode: row.courseCode, title: row.title,
+      group = { key, classKeys: new Set(), linkedRuns: new Map(), courseCode: row.courseCode, title: row.title,
         startDate: row.startDate, endDate: row.endDate, count: 0, contacts: new Map() };
       groups.set(key, group);
     }
     for (const classKey of calendarBookingKeys(row)) group.classKeys.add(classKey);
+    if (row.runUuid) group.linkedRuns.set(row.runUuid, row.cancelledRunId ?? null);
     if (row.endDate > group.endDate) group.endDate = row.endDate;
     group.count++;
     const email = row.buyerEmail?.trim();
@@ -73,8 +105,15 @@ export async function loadStorefrontCalendarBookings(
            start_date::text AS "startDate",
            GREATEST(start_date, end_date)::text AS "endDate",
            ${includeContacts ? 'buyer_name' : 'NULL::text'} AS "buyerName",
-           ${includeContacts ? 'buyer_email' : 'NULL::text'} AS "buyerEmail"
-      FROM order_intake
+           ${includeContacts ? 'buyer_email' : 'NULL::text'} AS "buyerEmail",
+           ${includeContacts ? `(SELECT cr.course_run_id
+                                  FROM course_run cr JOIN course c ON c.id = cr.course_id
+                                 WHERE cr.id = booking.course_run_uuid AND cr.start_date = booking.start_date
+                                   AND cr.class_status = 'Cancelled' AND NOT COALESCE(cr.is_deleted, false)
+                                   AND cr.course_run_id NOT LIKE 'STAGED-%'
+                                   AND UPPER(BTRIM(booking.course_code)) IN (UPPER(BTRIM(c.course_code)), UPPER(BTRIM(c.new_course_code))))`
+             : 'NULL::text'} AS "cancelledRunId"
+      FROM order_intake booking
      WHERE cancelled_at IS NULL AND state <> 'cancelled'
        AND UPPER(BTRIM(course_code)) LIKE 'TGS-%'
        AND start_date < $2::date AND GREATEST(start_date, end_date) >= $1::date

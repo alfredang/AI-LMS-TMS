@@ -128,7 +128,7 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
  * rescheduleTargetRule.ts (the classes of a request with no run IDs: the new class comes from the
  * website's schedule), lib/orderIntake/orderIntakeClass.ts (class found, imported or created on
  * TPGateway), lib/rescheduleHelpers.ts (checkLmsReadiness, executeRescheduleFlow), lib/reschedule/reEnrolOnNewRun.ts
- * (a new enrolment when TPGateway refuses to move the old one),
+ * (a new enrolment when TPGateway refuses to move the old one, or when the class and the enrolment were cancelled),
  * lib/reschedule/rescheduleRequest.ts (moveSsgEnrolmentRecord, settleNewClassCalendar,
  * afterLearnerMoved), lib/reschedule/storefrontClassChange.ts (the record). A non-WSQ (C-code)
  * class is moved by the website itself and never reaches the TMS.
@@ -151,6 +151,7 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
   { id: 'classes', title: 'The two classes', hint: 'Only for a request that names a date, not a class', nodes: [
     { id: 'r-current', kind: 'decision', who: 'TMS', title: 'Class to leave found?', lines: [
       'The learner\'s own class of the course that has not started; with two, the one starting on the original date given',
+      'With none: a class that was cancelled together with the learner\'s enrolment',
     ], no: { escalate: true, title: 'Not moved: recorded as Failed with the reason', lines: [
       'The website emails the request and the reason To the Finance team, Cc the Operations team; staff move the learner on Reschedule & Cancel',
     ] } },
@@ -174,10 +175,23 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
   ] },
   { id: 'move', title: 'Move the learner', hint: 'TPGateway, class and calendar', nodes: [
     { id: 'r-ready', kind: 'decision', who: 'TMS', title: 'Can the learner be moved?', lines: [
-      'The learner is in the class, both classes are in the TMS and the new class can take them',
+      'The learner is in the class, or was until the class was cancelled; both classes are in the TMS and the new class can take them',
     ], no: { escalate: true, title: 'Not moved: recorded as Failed with the reason', lines: [
       'Nothing is changed on TPGateway, the class or the calendar',
       'The website emails the request and the reason To the Finance team, Cc the Operations team; staff move the learner on Reschedule & Cancel',
+    ] } },
+    { id: 'r-open', kind: 'decision', who: 'SSG TPGateway', title: 'New course run takes enrolments yet?', lines: [
+      'A course run published today can answer "Course run not found" for some hours',
+    ], no: { title: 'Not yet: the request stays In progress', lines: [
+      'Nothing is changed; the website asks again every hour, up to 24 times, and the learner is moved once TPGateway takes the enrolment',
+    ] } },
+    { id: 'r-live', kind: 'decision', who: 'TMS', title: 'Learner still has an active enrolment?', lines: [
+      'Yes: it is moved in the next step',
+    ], no: { title: 'Class and enrolment were cancelled: new enrolment created on the new course run', lines: [
+      'There is nothing to move or cancel: the learner is put on the new class and enrolled on TPGateway with a new enrolment ID',
+      'Name, date of birth, phone and employer come from the cancelled SSG enrolment',
+      'Finance checks what the learner paid for the cancelled enrolment',
+      'Then on to Learner moved to the new class',
     ] } },
     { id: 'r-tpg', kind: 'decision', who: 'SSG TPGateway', title: 'TPGateway moves the enrolment to the new course run?', lines: [
       'Yes: the same enrolment ID, now on the new course run',

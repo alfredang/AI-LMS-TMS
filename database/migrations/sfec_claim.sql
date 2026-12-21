@@ -46,3 +46,5 @@ ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_at TIMESTAMPTZ;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_result JSONB;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS finance_emailed_at TIMESTAMPTZ;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS company_emailed_at TIMESTAMPTZ;
+ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_drive_file_id TEXT;
+ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_drive_web_view_link TEXT;

@@ -13,7 +13,7 @@
  * Staff only: never sent from QuickBooks. Idempotent by DocNumber. With dryRun nothing is written.
  */
 import pool from '../db';
-import { getSfecClaim, recordSfecInvoice, type StoredSfecClaim } from '../finance/sfecClaims';
+import { ensureSfecClaimTables, getSfecClaim, recordSfecInvoice, recordSfecInvoiceDrive, type StoredSfecClaim } from '../finance/sfecClaims';
 import { sendSfecInvoiceEmails, type SfecEmailResult } from '../finance/sfecInvoiceEmail';
 import {
   SFEC_INVOICE_TERM_NAME, SFEC_LINE_FALLBACK_HEADING, planSfecDeduction, sfecBillableTrainees, sfecInvoiceBlocker,
@@ -23,8 +23,9 @@ import type { SfecClaimTrainee } from '../finance/sfecClaimRule';
 import { appendPipelineWarning } from '../companyApplicationsTable';
 import {
   qboCreateInvoice, qboCreateInvoiceRetryingDuplicateDocNumber, qboFindCustomerByName, qboFindInvoiceByDocNumber,
-  qboFindItemByName, qboFindTermByName, qboResolveOosTaxCodeRef, qboSparseUpdateInvoice,
+  qboFetchInvoicePdf, qboFindItemByName, qboFindTermByName, qboResolveOosTaxCodeRef, qboSparseUpdateInvoice,
 } from '../services/qboInvoiceService';
+import { driveFileExists, replaceDriveFileContent, uploadInvoicePdfToDrive } from '../services/invoiceDriveUpload';
 import { buildPurchaseOrderInvoiceFields } from './directApplicationInvoiceFields';
 import { buildInvoiceLineText } from './invoiceLineText';
 
@@ -69,6 +70,45 @@ async function mainInvoiceByEnrolment(enrolmentIds: string[]): Promise<Map<strin
   const map = new Map<string, string>();
   for (const r of rows) if (r.doc_number) map.set(r.enrolment_id, r.doc_number);
   return map;
+}
+
+/**
+ * Keeps the SFEC invoice's PDF in the Drive invoices folder, next to the company invoices. Kept once:
+ * a PDF already there is left alone. Never throws, so a Drive failure cannot stop the invoice or its emails.
+ */
+async function saveSfecInvoiceOnDrive(claimId: string, invoiceId: string, docNumber: string): Promise<void> {
+  try {
+    const { rows } = await pool.query(`SELECT sfec_invoice_drive_file_id FROM sfec_claim WHERE claim_id = $1`, [claimId]);
+    const have = String(rows[0]?.sfec_invoice_drive_file_id || '').trim();
+    if (have && await driveFileExists(have)) return;
+    const pdf = await qboFetchInvoicePdf(undefined, invoiceId);
+    const drive = await uploadInvoicePdfToDrive({ pdf, fileName: `SFEC_Invoice_${docNumber}.pdf` });
+    await recordSfecInvoiceDrive(claimId, drive);
+  } catch (err) {
+    console.warn(`[ca-sfec-invoice] ${claimId}: could not save the invoice PDF to Drive (non-fatal):`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * After the SFEC line is taken off a company tax invoice, its Drive copy still shows the old amount. Writes the
+ * current PDF over the same Drive file, so its link stays the same. A missing Drive file is left for the invoice
+ * sweep, which re-uploads it from QuickBooks. Never throws.
+ */
+async function refreshCompanyInvoiceOnDrive(docNumber: string, invoiceId: string): Promise<void> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT invoice_drive_file_id FROM public.company_application
+        WHERE invoice_doc_number = $1 AND NULLIF(invoice_drive_file_id, '') IS NOT NULL`, [docNumber]);
+    if (!rows.length) return;
+    const pdf = await qboFetchInvoicePdf(undefined, invoiceId);
+    for (const r of rows) {
+      const fileId = String(r.invoice_drive_file_id);
+      if (!(await driveFileExists(fileId))) continue;
+      await replaceDriveFileContent({ fileId, pdf });
+    }
+  } catch (err) {
+    console.warn(`[ca-sfec-invoice] ${docNumber}: could not refresh the tax invoice PDF on Drive (non-fatal):`, err instanceof Error ? err.message : err);
+  }
 }
 
 export async function createSfecClaimInvoice(claimId: string, opts: { dryRun?: boolean } = {}): Promise<SfecInvoiceResult> {
@@ -157,7 +197,10 @@ export async function createSfecClaimInvoice(claimId: string, opts: { dryRun?: b
           entry.action = plan.action === 'skip' ? 'skipped' : 'none'; entry.note = plan.reason;
         } else {
           entry.action = plan.action === 'add' ? 'added' : 'replaced'; entry.newTotal = plan.newTotal;
-          if (!dryRun) await qboSparseUpdateInvoice(undefined, invoice.id, invoice.syncToken, { Line: plan.lines });
+          if (!dryRun) {
+            await qboSparseUpdateInvoice(undefined, invoice.id, invoice.syncToken, { Line: plan.lines });
+            await refreshCompanyInvoiceOnDrive(main, invoice.id);
+          }
         }
       }
     } catch (err) {
@@ -166,7 +209,10 @@ export async function createSfecClaimInvoice(claimId: string, opts: { dryRun?: b
     result.mainInvoices.push(entry);
   }
 
-  if (!dryRun && result.invoiceId) await recordSfecInvoice(claim.claimId, { invoiceId: result.invoiceId, docNumber: result.docNumber }, result);
+  if (!dryRun && result.invoiceId) {
+    await recordSfecInvoice(claim.claimId, { invoiceId: result.invoiceId, docNumber: result.docNumber }, result);
+    await saveSfecInvoiceOnDrive(claim.claimId, result.invoiceId, result.docNumber);
+  }
   // Then the emails, each once per claim: the SFEC invoice to Finance, the net-fee invoice to the company.
   result.emails = await sendSfecInvoiceEmails(claim, result, { dryRun }).catch((err) => [
     { kind: 'finance' as const, result: 'failed', detail: err instanceof Error ? err.message : String(err) },
@@ -181,13 +227,19 @@ export async function createSfecClaimInvoice(claimId: string, opts: { dryRun?: b
 export async function processSfecInvoicesForGroup(rows: { id?: string | null }[]): Promise<void> {
   const ids = rows.map((r) => String(r?.id || '')).filter(Boolean);
   if (!ids.length) return;
-  let pending: { claim_id: string; application_id: string }[] = [];
+  let pending: { claim_id: string; application_id: string; sfec_invoice_id: string | null; sfec_invoice_doc_number: string | null }[] = [];
   try {
+    await ensureSfecClaimTables();
+    // Also a claim whose invoice exists but whose PDF is not on Drive yet. Those get the Drive save ONLY, never
+    // the invoice step again: that step can change the company's tax invoice in QuickBooks.
     const res = await pool.query(
-      `SELECT DISTINCT ON (c.claim_id) c.claim_id, ca.id::text AS application_id
+      `SELECT DISTINCT ON (c.claim_id) c.claim_id, ca.id::text AS application_id,
+              c.sfec_invoice_id, c.sfec_invoice_doc_number
          FROM public.company_application ca
          JOIN sfec_claim c ON c.claim_id = ca.skillsfuture_credit_claim_id
-        WHERE ca.id::text = ANY($1::text[]) AND c.sfec_invoice_id IS NULL AND c.claim_status <> 'Withdrawn'`, [ids]);
+        WHERE ca.id::text = ANY($1::text[])
+          AND (c.sfec_invoice_id IS NULL OR c.sfec_invoice_drive_file_id IS NULL)
+          AND c.claim_status <> 'Withdrawn'`, [ids]);
     pending = res.rows;
   } catch (err: any) {
     if (err?.code !== '42P01' && err?.code !== '42703') console.warn('[ca-sfec-invoice] Could not read SFEC claims (non-fatal):', err?.message || err);
@@ -195,6 +247,11 @@ export async function processSfecInvoicesForGroup(rows: { id?: string | null }[]
   }
   for (const p of pending) {
     try {
+      if (p.sfec_invoice_id) {
+        // The invoice exists: only its PDF is saved to Drive (reads QuickBooks, writes Drive, changes no invoice).
+        await saveSfecInvoiceOnDrive(p.claim_id, p.sfec_invoice_id, p.sfec_invoice_doc_number || p.claim_id);
+        continue;
+      }
       const made = await createSfecClaimInvoice(p.claim_id);
       console.log(`[ca-sfec-invoice] ${p.claim_id}: invoice ${made.docNumber} ${made.reusedExisting ? 'reused' : 'created'} ($${made.amount.toFixed(2)})`);
     } catch (err) {

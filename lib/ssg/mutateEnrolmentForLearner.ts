@@ -128,7 +128,9 @@ export async function createEnrolmentOnSsg(
   const statusNum = Number(parsed?.status ?? r.status);
   const hasError = parsed?.error && (parsed.error.code || parsed.error.message || (parsed.error.details && parsed.error.details.length > 0));
   if (hasError || (statusNum && statusNum >= 400)) {
-    const msg = parsed?.error?.details?.[0]?.message || parsed?.error?.message || `SSG status ${statusNum}`;
+    // Every reason: "Course run not found" can come after another one, and it is the one that says to wait.
+    const reasons = (Array.isArray(parsed?.error?.details) ? parsed.error.details : []).map((d: any) => d?.message).filter(Boolean);
+    const msg = reasons.join('; ') || parsed?.error?.message || `SSG status ${statusNum}`;
     return { ok: false, status: statusNum, message: msg };
   }
 

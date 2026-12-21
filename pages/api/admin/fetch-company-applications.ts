@@ -3,6 +3,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureCompanyApplicationsTable } from '../../../lib/companyApplicationsTable';
 import { normalizeTraineeIdentityFields } from '../../../lib/traineeIdentity';
+import { ensureSfecClaimTables } from '../../../lib/finance/sfecClaims';
 
 const DB_TO_COLUMN: Record<string, string> = {
   course_title: 'Course Title*',
@@ -52,6 +53,8 @@ const DB_TO_COLUMN: Record<string, string> = {
   grant_invoice_doc_number: 'Grant Invoice Doc Number',
   grant_invoice_drive_file_id: 'Grant Invoice Drive File ID',
   grant_invoice_drive_web_view_link: 'Grant Invoice Drive Link',
+  sfec_invoice_doc_number: 'SFEC Invoice Doc Number',
+  sfec_invoice_drive_web_view_link: 'SFEC Invoice Drive Link',
   supporting_doc_drive_file_id: 'Supporting Doc Drive File ID',
   supporting_doc_drive_web_view_link: 'Supporting Doc Drive Link',
   supporting_doc_uploaded_at: 'Supporting Doc Uploaded At',
@@ -65,6 +68,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     await ensureCompanyApplicationsTable();
+    await ensureSfecClaimTables();
     const result = await pool.query(`
       SELECT
         ca.id, ca.course_title, ca.course_start_date, ca.trainee_identity_type, ca.trainee_full_name,
@@ -82,6 +86,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ca.invoice_sent_at, ca.invoice_sent_to,
         ca.grant_invoice_id, ca.grant_invoice_doc_number,
         ca.grant_invoice_drive_file_id, ca.grant_invoice_drive_web_view_link,
+        sfec.sfec_invoice_doc_number, sfec.sfec_invoice_drive_web_view_link,
         ca.supporting_doc_drive_file_id, ca.supporting_doc_drive_web_view_link,
         ca.supporting_doc_uploaded_at, ca.supporting_doc_verification_status,
         ca.supporting_doc_verified_at, ca.supporting_doc_verified_by,
@@ -172,6 +177,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         FROM public.ssg_grants
         GROUP BY LOWER(TRIM(enrollment_id))
       ) sg ON sg.enrolment_key = LOWER(TRIM(ca.enrolment_id))
+      -- The Enhanced SFEC invoice of the learner's claim (one per claim, shared by its learners).
+      LEFT JOIN LATERAL (
+        SELECT sc.sfec_invoice_doc_number, sc.sfec_invoice_drive_web_view_link
+          FROM public.sfec_claim sc
+         WHERE sc.claim_id = ca.skillsfuture_credit_claim_id AND sc.sfec_invoice_id IS NOT NULL
+         LIMIT 1
+      ) sfec ON TRUE
       WHERE ca.ca_cancelled_at IS NULL
       ORDER BY ca.created_at DESC
     `);

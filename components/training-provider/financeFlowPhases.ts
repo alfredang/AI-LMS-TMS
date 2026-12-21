@@ -136,7 +136,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
     { id: 'i-store', kind: 'store', who: 'Google Drive', title: 'PDFs saved, invoices recorded', lines: [
       'Each Direct Application invoice PDF is saved to Google Drive; the QuickBooks ID and number of all three invoices are kept on the application (da_application), beside its enrolment ID, grant ID and SkillsFuture claim ID',
       'Finance → All Course Runs shows the grant invoice number (GRN Ref) and the SkillsFuture Credit invoice number (SFC Ref) beside the learner\'s invoice',
-      'A website order\'s invoice PDFs are not saved to Google Drive: the TMS fetches them from QuickBooks when needed (/api/billing/invoice-pdf)',
+      'Company invoices and Enhanced SFEC invoices are saved to Google Drive; a self-sponsored website order\'s invoice PDFs are not: the TMS fetches them from QuickBooks when needed (/api/billing/invoice-pdf)',
       'The invoice is recorded for the learner\'s Billing History (invoice_jobs)',
       'A website order: the grant invoice number is recorded beside the net fee invoice (invoice_jobs.grn_doc_number), so Finance → All Course Runs shows the enrolment ID, the grant IDs and both invoice numbers',
     ] },

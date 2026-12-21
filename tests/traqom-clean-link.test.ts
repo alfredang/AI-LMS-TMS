@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { TRAQOM_QR_IMAGE, TRAQOM_SURVEY_URL, isSurveyRunId, traqomQrCodeUrl } from '../lib/traqom/scanLink';
+
+const scanPage = readFileSync('pages/traqom/[runId].tsx', 'utf8');
+const classPage = readFileSync('components/CourseDetail.tsx', 'utf8');
+
+test("the survey link is SWDA's official one, with nothing added", () => {
+  assert.equal(TRAQOM_SURVEY_URL, 'https://go.gov.sg/swdatrainingsurvey');
+  assert.ok(existsSync(`public${TRAQOM_QR_IMAGE}`));
+});
+
+test("the class's QR code and Open Link go through the scan page, so TQ is tracked", () => {
+  assert.match(classPage, /traqomSurveyLink = traqomRunUuid \? `\$\{origin\}\$\{traqomScanPath\(traqomRunUuid\)\}` : TRAQOM_SURVEY_URL/);
+  assert.match(classPage, /traqomQrCodeUrl\(traqomSurveyLink, size\)/);
+  const link = 'https://lms.example/traqom/abc';
+  assert.equal(new URL(traqomQrCodeUrl(link, 200)).searchParams.get('data'), link);
+});
+
+test('the scan page records the scan, then opens the survey link unchanged: no cookie, no Referer', () => {
+  assert.match(scanPage, /\/api\/public\/traqom-scan/);
+  assert.match(scanPage, /window\.location\.replace\(TRAQOM_SURVEY_URL\)/);
+  assert.match(scanPage, /name="referrer" content="no-referrer"/);
+  assert.doesNotMatch(scanPage, /document\.cookie|setItem\(/);
+});
+
+test('one tap copies the Course Run ID and opens the survey; an ID the survey refuses is never offered', () => {
+  assert.match(scanPage, /await copyText\(courseRunId\);[\s\S]*window\.location\.assign\(TRAQOM_SURVEY_URL\)/);
+  assert.ok(isSurveyRunId('1324010') && isSurveyRunId('123456'));
+  for (const bad of ['', '1324010 ', 'TGS-2026061312', '12345678']) assert.equal(isSurveyRunId(bad), false);
+});
