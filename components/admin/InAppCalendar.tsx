@@ -312,8 +312,8 @@ const InAppCalendar: React.FC = () => {
   const calendarRows = useMemo<ClassDayEvent[]>(() => rawEvents.flatMap((r) => {
     const status = adminCalendarStatus({
       classStatus: r.classStatus,
-      hasLearners: r.hasLearners ?? (r.numLearners || 0) > 0,
-      hasTrainer: assignedTrainersOf(r.taggedTrainers).length > 0,
+      hasLearners: Boolean(r.provisionalBookingCount) || (r.hasLearners ?? (r.numLearners || 0) > 0),
+      hasTrainer: !r.provisionalBookingCount && assignedTrainersOf(r.taggedTrainers).length > 0,
       ended: r.classEnded === true,
     });
     return status ? [{ ...r, storedStatus: r.classStatus, classStatus: status }] : [];
@@ -372,7 +372,9 @@ const InAppCalendar: React.FC = () => {
             title: classEventTitle(r.courseRunId, r.courseTitle, r.provisionalBookingCount ? ' (provisional booking)' : ' (no sessions)'),
             start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
-            classNames: ['tms-ev', 'fc-nosession'],
+            classNames: r.provisionalBookingCount
+              ? classEventClassNames(r.classStatus, 'fc-nosession')
+              : ['tms-ev', 'fc-nosession'],
             extendedProps: { kind: 'runDay', ...r, subtitle },
           } as EventInput;
         }
@@ -383,6 +385,7 @@ const InAppCalendar: React.FC = () => {
           start: t ? `${r.sessionDate}T${t}` : r.sessionDate,
           end: te ? `${r.sessionDate}T${te}` : undefined,
           allDay: !t,
+          ...(r.provisionalBookingCount ? { editable: false } : {}),
           classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : '', clashWith ? 'tms-ev-clash' : ''),
           extendedProps: { kind: 'runDay', ...r, subtitle, clashNote, dayLabel: classDayLabel(r.dayNumber, r.allSessionDates?.length) },
         } as EventInput;
@@ -443,7 +446,7 @@ const InAppCalendar: React.FC = () => {
         message: [
           `${ev.provisionalBookingCount} storefront ${ev.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`,
           `Course code ${ev.courseCode}`,
-          'Course run ID pending',
+          ev.courseRunId ? `Course run ID ${ev.courseRunId}` : 'Course run ID pending',
           ...(ev.provisionalBookingContacts || []).map(contact => `${contact.name} · ${contact.email}`),
         ].join('\n'),
         confirmText: 'Close', cancelText: '' });
@@ -863,8 +866,9 @@ const InAppCalendar: React.FC = () => {
         .fc-tms .fc-gcal-unmatched { outline: 2px dashed rgb(var(--c-danger)); outline-offset: 1px; }
         .fc-tms .fc-gcal-unmatched .fc-event-title { font-weight: 600; }
 
-        /* No-session run block (dashed grey all-day marker). */
-        .fc-tms .tms-ev.fc-nosession { border-style: dashed !important; border-color: rgb(var(--c-muted)) !important; color: rgb(var(--c-muted)) !important;
+        /* All-day entries use a dashed border. Pending bookings keep the shared status colour. */
+        .fc-tms .tms-ev.fc-nosession { border-style: dashed !important; }
+        .fc-tms .tms-ev.fc-nosession:not(.tms-ev-pending) { border-color: rgb(var(--c-muted)) !important; color: rgb(var(--c-muted)) !important;
           background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.10), rgb(var(--c-muted) / 0.10) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-nosession .fc-event-title { font-style: italic; }
       `}</style>

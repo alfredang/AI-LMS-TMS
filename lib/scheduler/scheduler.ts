@@ -366,7 +366,7 @@ async function seedDefaults() {
         {
             id: 'sync_course_run_sessions',
             name: 'Sync Course Run Sessions (gap-fill)',
-            description: 'For each active/upcoming course run that has people (≥1 learner or a trainer) but NO local sessions, pulls its sessions from SSG into local course_session so it appears on the in-app calendar. Per-run viewing also syncs on demand; this catches runs nobody opened. Runs daily at 2:30 AM SGT.',
+            description: 'Pulls missing SSG sessions for active or upcoming runs with a learner, trainer or linked storefront booking. Booking-only runs are filled in TMS without refreshing Google Calendar. Runs daily at 2:30 AM SGT.',
             cron_expression: '30 2 * * *', // 2:30 AM SGT daily
             api_endpoint: '/api/external/sync-course-run-sessions',
         },

@@ -11,7 +11,7 @@ import { ensureClassMembershipTables } from '@/lib/enrolment/classMembershipTabl
 import { ensureCalendarIndexesSoon } from '@/lib/calendar/calendarIndexes';
 import { ensureColumns, queryWithoutJit } from '@/lib/dbSchemaGuard';
 import { createTtlCache } from '@/lib/cache/ttlCache';
-import { calendarBookingKeys, loadStorefrontCalendarBookings, provisionalStorefrontBookings } from '@/lib/calendar/provisionalStorefrontBookings';
+import { calendarBookingKeys, loadStorefrontCalendarBookings, matchScheduledStorefrontBookings, provisionalStorefrontBookings } from '@/lib/calendar/provisionalStorefrontBookings';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -57,6 +57,8 @@ interface CalendarEvent {
   acceptedTrainers: string[]; // trainers who ACCEPTED their invite (legacy; superseded by taggedTrainers)
   taggedTrainers: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags (calendar model)
   noSessions?: boolean; // true = run has NO scheduled sessions (rendered as an all-day block on its start date)
+  provisionalBookingCount?: number;
+  provisionalBookingContacts?: { name: string; email: string }[];
   invitationPaused: boolean;
   invitationRepliesBlocked: boolean;
   trainerInvitations: Record<string, Array<{ status: string; sent_at: string; responded_at: string | null }>>;
@@ -242,6 +244,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         c.course_code,
         c.new_course_code,
         cr.start_date::text AS class_start_date,
+        cr.is_deleted,
         c.trainers_list,
         cr.class_status,
         cr.class_type,
@@ -656,15 +659,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       };
     });
 
-    const provisional = req.query.includeProvisional === '1'
+    const scheduledIdentity = (row: any) => ({
+      runUuid: row.course_run_uuid, courseCode: row.course_code, renewalCode: row.new_course_code,
+      title: row.course_title || '', startDate: row.class_start_date,
+    });
+    const includeProvisional = req.query.includeProvisional === '1';
+    const bookings = includeProvisional
       ? provisionalStorefrontBookings(
-        await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true),
-        rows.filter(row => row.has_learners && row.class_status !== 'Cancelled').map(row => ({
-          runUuid: row.course_run_uuid, courseCode: row.course_code, renewalCode: row.new_course_code,
-          title: row.course_title || '', startDate: row.class_start_date,
-        })),
+        await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true), [],
       )
       : [];
+    const scheduled = bookings.length ? rows.filter(row => !row.is_deleted && row.class_status !== 'Cancelled' &&
+      row.course_run_id && !row.course_run_id.startsWith('STAGED-') && (row.has_learners || !row.class_ended)) : [];
+    const { byRun, unmatched: provisional } = matchScheduledStorefrontBookings(
+      bookings, scheduled.map(scheduledIdentity),
+    );
+    for (const event of events) {
+      const runBookings = byRun.get(event.courseRunUuid);
+      if (event.hasLearners || !runBookings) continue;
+      event.provisionalBookingCount = runBookings.reduce((total, booking) => total + booking.count, 0);
+      event.provisionalBookingContacts = [...new Map(runBookings.flatMap(booking => [...booking.contacts])).values()];
+    }
     const provisionalKeys = new Set(provisional.flatMap(booking => [...booking.classKeys]));
 
     // Runs with NO LOCAL sessions but that have PEOPLE (≥1 learner or a trainer) → emit as

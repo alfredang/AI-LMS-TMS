@@ -38,6 +38,35 @@ interface ProvisionalBooking {
   contacts: Map<string, { name: string; email: string }>;
 }
 
+/** A booking can use its linked run, or a unique scheduled match by code, title and start date. */
+export function matchScheduledStorefrontBookings(bookings: ProvisionalBooking[], scheduled: CalendarClassIdentity[]) {
+  const runsByKey = new Map<string, Set<string>>();
+  for (const run of scheduled) {
+    if (!run.runUuid) continue;
+    for (const key of calendarBookingKeys(run)) {
+      const candidates = runsByKey.get(key) ?? new Set<string>();
+      candidates.add(run.runUuid);
+      runsByKey.set(key, candidates);
+    }
+  }
+
+  const byRun = new Map<string, ProvisionalBooking[]>();
+  const unmatched: ProvisionalBooking[] = [];
+  for (const booking of bookings) {
+    const linkedKeys = [...booking.classKeys].filter(key => key.startsWith('run:'));
+    const candidates = new Set((linkedKeys.length ? linkedKeys : [booking.key]).flatMap(key => [...(runsByKey.get(key) ?? [])]));
+    const [runUuid] = candidates;
+    if (candidates.size !== 1) {
+      unmatched.push(booking);
+      continue;
+    }
+    const matches = byRun.get(runUuid) ?? [];
+    matches.push(booking);
+    byRun.set(runUuid, matches);
+  }
+  return { byRun, unmatched };
+}
+
 /** A scheduled class represents the booking. Otherwise keep one all-day span per booking class. */
 export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], scheduled: CalendarClassIdentity[]): ProvisionalBooking[] {
   const scheduledKeys = new Set(scheduled.flatMap(calendarBookingKeys));
