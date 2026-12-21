@@ -50,7 +50,9 @@ ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_doc_number TEXT;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_at TIMESTAMPTZ;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_result JSONB;
 ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS finance_emailed_at TIMESTAMPTZ;
-ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS company_emailed_at TIMESTAMPTZ;`;
+ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS company_emailed_at TIMESTAMPTZ;
+ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_drive_file_id TEXT;
+ALTER TABLE sfec_claim ADD COLUMN IF NOT EXISTS sfec_invoice_drive_web_view_link TEXT;`;
 
 let ensured: Promise<void> | null = null;
 export function ensureSfecClaimTables(): Promise<void> {
@@ -65,6 +67,9 @@ export interface StoredSfecClaim extends SfecClaim {
   sfecInvoiceId: string | null;
   sfecInvoiceDocNumber: string | null;
   sfecInvoiceAt: string | null;
+  /** The Enhanced SFEC invoice's PDF in the Drive invoices folder, once saved. */
+  sfecInvoiceDriveFileId: string | null;
+  sfecInvoiceDriveWebViewLink: string | null;
   financeEmailedAt: string | null;
   companyEmailedAt: string | null;
   createdBy: string | null;
@@ -76,7 +81,7 @@ export interface StoredSfecClaim extends SfecClaim {
 const CLAIM_SELECT = `SELECT c.id, c.claim_id, c.scheme, c.course_run_id, c.course_code, c.course_title,
     to_char(c.course_start_date, 'YYYY-MM-DD') AS course_start_date, to_char(c.course_end_date, 'YYYY-MM-DD') AS course_end_date,
     c.employer_name, c.employer_uen, c.offset_amount, c.available_for_payout, c.amount_disbursed, c.claim_status,
-    to_char(c.lapse_date, 'YYYY-MM-DD') AS lapse_date, c.invoice_ref, c.notes, c.sfec_invoice_id, c.sfec_invoice_doc_number, c.sfec_invoice_at, c.finance_emailed_at, c.company_emailed_at, c.created_by, c.updated_by, c.created_at, c.updated_at,
+    to_char(c.lapse_date, 'YYYY-MM-DD') AS lapse_date, c.invoice_ref, c.notes, c.sfec_invoice_id, c.sfec_invoice_doc_number, c.sfec_invoice_at, c.sfec_invoice_drive_file_id, c.sfec_invoice_drive_web_view_link, c.finance_emailed_at, c.company_emailed_at, c.created_by, c.updated_by, c.created_at, c.updated_at,
     COALESCE((SELECT json_agg(json_build_object(
         'enrolmentId', t.enrolment_id, 'traineeName', t.trainee_name, 'traineeNric', t.trainee_nric,
         'claimAmount', t.claim_amount, 'claimStatus', t.claim_status, 'reason', t.reason) ORDER BY t.position, t.created_at)
@@ -90,6 +95,7 @@ function toClaim(r: any): StoredSfecClaim {
     offsetAmount: Number(r.offset_amount), availableForPayout: Number(r.available_for_payout), amountDisbursed: Number(r.amount_disbursed),
     claimStatus: r.claim_status, lapseDate: r.lapse_date, invoiceRef: r.invoice_ref, notes: r.notes,
     sfecInvoiceId: r.sfec_invoice_id || null, sfecInvoiceDocNumber: r.sfec_invoice_doc_number || null, sfecInvoiceAt: r.sfec_invoice_at || null,
+    sfecInvoiceDriveFileId: r.sfec_invoice_drive_file_id || null, sfecInvoiceDriveWebViewLink: r.sfec_invoice_drive_web_view_link || null,
     financeEmailedAt: r.finance_emailed_at || null, companyEmailedAt: r.company_emailed_at || null,
     createdBy: r.created_by, updatedBy: r.updated_by, createdAt: r.created_at, updatedAt: r.updated_at,
     trainees: (r.trainees || []).map((t: any): SfecClaimTrainee => ({ ...t, claimAmount: Number(t.claimAmount) })),
@@ -209,6 +215,13 @@ export async function getSfecClaim(claimId: string): Promise<StoredSfecClaim | n
   await ensureSfecClaimTables();
   const { rows } = await pool.query(`${CLAIM_SELECT} WHERE c.claim_id = $1`, [String(claimId || '').trim().toUpperCase()]);
   return rows[0] ? toClaim(rows[0]) : null;
+}
+
+/** Where the Enhanced SFEC invoice PDF is kept in Drive. */
+export async function recordSfecInvoiceDrive(claimId: string, drive: { fileId: string; webViewLink: string }): Promise<void> {
+  await pool.query(
+    `UPDATE sfec_claim SET sfec_invoice_drive_file_id = $2, sfec_invoice_drive_web_view_link = $3, updated_at = NOW() WHERE claim_id = $1`,
+    [claimId, drive.fileId, drive.webViewLink]);
 }
 
 export async function recordSfecInvoice(claimId: string, invoice: { invoiceId: string; docNumber: string }, result: unknown): Promise<void> {

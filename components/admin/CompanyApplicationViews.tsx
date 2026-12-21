@@ -64,6 +64,7 @@ export const COMPANY_APPLICATION_COLUMNS = [
   'Invoice Doc Number',
   'Tax Invoice',
   'Grant Invoice',
+  'SFEC Invoice',
   'Doc Verified',
   'Email',
 ];
@@ -130,6 +131,7 @@ const COLUMN_DISPLAY_LABELS: Record<string, string> = {
   'Email': 'Email',
   'Tax Invoice': 'Tax Invoice',
   'Grant Invoice': 'Grant Invoice',
+  'SFEC Invoice': 'SFEC Invoice',
   'Doc Verified': 'Doc Verified',
 };
 
@@ -226,6 +228,7 @@ const COLUMN_GROUPS: Array<{ label: string; columns: string[]; className: string
       'Invoice Doc Number',
       'Tax Invoice',
       'Grant Invoice',
+      'SFEC Invoice',
       'Doc Verified',
       'Email',
     ],
@@ -5373,6 +5376,30 @@ export const ViewCompanyApplicationView: React.FC = () => {
                             )}
                             {isChecking ? 'Checking...' : 'View'}
                           </button>
+                        </td>
+                      );
+                    }
+                    if (column === 'SFEC Invoice') {
+                      // One Enhanced SFEC invoice per claim, shared by the learners on it, so it is not merged.
+                      const sfecNumber = (row['SFEC Invoice Doc Number'] || '').trim();
+                      const sfecLink = (row['SFEC Invoice Drive Link'] || '').trim();
+                      if (!sfecNumber) {
+                        return (
+                          <td key={column} className="px-2 py-1.5 whitespace-nowrap align-middle">
+                            <span className="text-muted">-</span>
+                          </td>
+                        );
+                      }
+                      const sfecChip = 'inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-info-bg text-info';
+                      return (
+                        <td key={column} className="px-2 py-1.5 whitespace-nowrap align-middle">
+                          {sfecLink ? (
+                            <a href={sfecLink} target="_blank" rel="noopener noreferrer" className={`${sfecChip} hover:opacity-80 transition-opacity`} title="Open the Enhanced SFEC invoice">
+                              {sfecNumber}
+                            </a>
+                          ) : (
+                            <span className={sfecChip} title="The Enhanced SFEC invoice is not saved to Drive yet">{sfecNumber}</span>
+                          )}
                         </td>
                       );
                     }
