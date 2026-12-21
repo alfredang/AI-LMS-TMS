@@ -2,7 +2,9 @@ import pool from '../db';
 import { normalizeRole } from '../auth/requireRole';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../class/classVenue';
+import { dateInSingapore } from '../mmsSync/contract';
 import { adminCalendarClassShownSql, adminCalendarStatus, calendarTrainerNamesSql, classEndedSql } from './myCalendarRule';
+import { calendarBookingKeys, loadStorefrontCalendarBookings, provisionalStorefrontBookings } from './provisionalStorefrontBookings';
 import {
   CALENDAR_FEED_DAYS_AHEAD, CALENDAR_FEED_DAYS_BACK, CALENDAR_FEED_ROLES, feedPath,
   type CalendarFeedMode, type FeedClassDay,
@@ -44,14 +46,18 @@ const compactToIso = (c: string): string => (c && c.length === 8 ? `${c.slice(0,
  */
 export async function adminCalendarFeedDays(): Promise<FeedClassDay[]> {
   await ensureClassMembershipTables();
-  const result = await pool.query(
+  const now = Date.now();
+  const dateOffset = (days: number) => dateInSingapore(new Date(now + days * 86400000).toISOString());
+  const from = dateOffset(-CALENDAR_FEED_DAYS_BACK);
+  const until = dateOffset(CALENDAR_FEED_DAYS_AHEAD + 1);
+  const [bookings, result] = await Promise.all([loadStorefrontCalendarBookings(pool, from, until), pool.query(
     `
     WITH win AS (
-      SELECT ((NOW() AT TIME ZONE 'Asia/Singapore')::date - $1::int) AS d_from,
-             ((NOW() AT TIME ZONE 'Asia/Singapore')::date + $2::int) AS d_to
+      SELECT $1::date AS d_from, ($2::date - 1) AS d_to
     ),
     runs AS (
-      SELECT cr.id, cr.course_run_id, cr.class_status, cr.start_date, c.title AS course_title, c.course_code,
+      SELECT cr.id, cr.course_run_id, cr.class_status, cr.start_date::text AS start_date,
+             c.title AS course_title, c.course_code, c.new_course_code,
              COALESCE(NULLIF(BTRIM(cr.class_type), ''), 'Physical') AS class_type,
              cr.virtual_meeting_link,
              ${calendarTrainerNamesSql('cr')} AS trainer_names,
@@ -85,10 +91,18 @@ export async function adminCalendarFeedDays(): Promise<FeedClassDay[]> {
      -- a class with no sessions yet shows on its start date unless it is Cancelled, as on the Admin Calendar
      WHERE (k.session_date IS NULL AND COALESCE(r.class_status::text, '') <> 'Cancelled')
         OR (k.session_date >= to_char(win.d_from, 'YYYYMMDD') AND k.session_date <= to_char(win.d_to, 'YYYYMMDD'))
-     ORDER BY COALESCE(k.session_date, to_char(r.start_date, 'YYYYMMDD')) ASC, k.start_time ASC NULLS FIRST, r.course_run_id ASC
+     ORDER BY COALESCE(k.session_date, to_char(r.start_date::date, 'YYYYMMDD')) ASC, k.start_time ASC NULLS FIRST, r.course_run_id ASC
     `,
-    [CALENDAR_FEED_DAYS_BACK, CALENDAR_FEED_DAYS_AHEAD]
-  );
+    [from, until]
+  )]);
+
+  const classIdentity = (row: (typeof result.rows)[number]) => ({
+    runUuid: row.id, courseCode: row.course_code, renewalCode: row.new_course_code,
+    title: row.course_title || '', startDate: row.start_date,
+  });
+  const scheduled = result.rows.filter(row => row.session_date && row.class_status !== 'Cancelled').map(classIdentity);
+  const provisional = provisionalStorefrontBookings(bookings, scheduled);
+  const provisionalKeys = new Set(provisional.flatMap(booking => [...booking.classKeys]));
 
   const tenantVenue = result.rows.length > 0 ? await getTenantDefaultClassVenue() : '';
   const days: FeedClassDay[] = [];
@@ -100,16 +114,13 @@ export async function adminCalendarFeedDays(): Promise<FeedClassDay[]> {
     if (!status) continue;
     const noSessions = !row.session_date;
     // No sessions and shown red (Cancelled, or ended with no trainer): nothing to put on a calendar.
-    if (noSessions && status === 'Cancelled') continue;
-    const startDate = row.start_date instanceof Date
-      ? `${row.start_date.getFullYear()}-${String(row.start_date.getMonth() + 1).padStart(2, '0')}-${String(row.start_date.getDate()).padStart(2, '0')}`
-      : String(row.start_date || '').slice(0, 10);
+    if (noSessions && (status === 'Cancelled' || calendarBookingKeys(classIdentity(row)).some(key => provisionalKeys.has(key)))) continue;
     days.push({
       runUuid: row.id,
       runId: String(row.course_run_id || ''),
       title: row.course_title || '',
       courseCode: row.course_code || '',
-      date: noSessions ? startDate : compactToIso(row.session_date),
+      date: noSessions ? row.start_date : compactToIso(row.session_date),
       startTime: noSessions ? '' : (row.start_time || ''),
       endTime: noSessions ? '' : (row.end_time || ''),
       dayNumber: Number(row.day_number) || 1,
@@ -119,6 +130,14 @@ export async function adminCalendarFeedDays(): Promise<FeedClassDay[]> {
       venue: /virtual/i.test(row.class_type) ? 'Online' : (formatClassVenue(row, tenantVenue) || ''),
       trainer,
       meetLink: row.virtual_meeting_link || '',
+    });
+  }
+  for (const booking of provisional) {
+    days.push({
+      runUuid: booking.key, runId: '', title: booking.title, courseCode: booking.courseCode,
+      date: booking.startDate, endDate: booking.endDate, provisionalBooking: true,
+      startTime: '', endTime: '', dayNumber: 1, totalDays: 1, status: 'Pending',
+      mode: '', venue: '', trainer: '', meetLink: '',
     });
   }
   return days;

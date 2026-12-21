@@ -11,7 +11,7 @@ import { ensureClassMembershipTables } from '@/lib/enrolment/classMembershipTabl
 import { ensureCalendarIndexesSoon } from '@/lib/calendar/calendarIndexes';
 import { ensureColumns, queryWithoutJit } from '@/lib/dbSchemaGuard';
 import { createTtlCache } from '@/lib/cache/ttlCache';
-import { bookingClassKey } from '@/lib/calendar/mmsCalendarResolution';
+import { calendarBookingKeys, loadStorefrontCalendarBookings, provisionalStorefrontBookings } from '@/lib/calendar/provisionalStorefrontBookings';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -240,6 +240,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         cr.course_run_id,
         c.title AS course_title,
         c.course_code,
+        c.new_course_code,
+        cr.start_date::text AS class_start_date,
         c.trainers_list,
         cr.class_status,
         cr.class_type,
@@ -587,6 +589,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         cr.course_run_id,
         c.title AS course_title,
         c.course_code,
+        c.new_course_code,
         cr.class_status,
         cr.class_type,
         cr.start_date::text AS start_date,
@@ -653,6 +656,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       };
     });
 
+    const provisional = req.query.includeProvisional === '1'
+      ? provisionalStorefrontBookings(
+        await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true),
+        rows.filter(row => row.has_learners && row.class_status !== 'Cancelled').map(row => ({
+          runUuid: row.course_run_uuid, courseCode: row.course_code, renewalCode: row.new_course_code,
+          title: row.course_title || '', startDate: row.class_start_date,
+        })),
+      )
+      : [];
+    const provisionalKeys = new Set(provisional.flatMap(booking => [...booking.classKeys]));
+
     // Runs with NO LOCAL sessions but that have PEOPLE (≥1 learner or a trainer) → emit as
     // all-day "no sessions" blocks on their start date. We scope to people-bearing runs because
     // most no-local-session runs are empty stubs OR have their sessions only in SSG (not synced
@@ -660,7 +674,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // these by default (Scheduling facet). Bounded.
     const noSessionRows = ongoingResult.rows.filter((r: any) =>
       parseInt(r.total_sessions || '0', 10) === 0 &&
-      (parseInt(r.num_learners || '0', 10) > 0 || (r.tpg_assigned_trainer_name || '').trim() || (r.legacy_assigned_trainer_name || '').trim())
+      (parseInt(r.num_learners || '0', 10) > 0 || (r.tpg_assigned_trainer_name || '').trim() || (r.legacy_assigned_trainer_name || '').trim()) &&
+      (!provisionalKeys.size || !calendarBookingKeys({ runUuid: r.course_run_uuid, courseCode: r.course_code,
+        renewalCode: r.new_course_code, title: r.course_title || '', startDate: r.start_date }).some(key => provisionalKeys.has(key)))
     ).slice(0, 100);
     const noSessionEvents = await Promise.all(noSessionRows.map(async (row: any) => {
       const tagged = await collectRunTaggedTrainers(row.course_run_uuid);
@@ -683,37 +699,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }));
     events.push(...noSessionEvents);
 
-    // Pending storefront bookings share one all-day entry until TMS has a class to show.
-    // Keep the order contact on this Admin-only read, outside the learner and trainer views.
-    const provisional = new Map<string, { courseRunUuid: string; courseRunId: string; courseTitle: string; courseCode: string;
-      classStatus: string; sessionDate: string; endDate: string; startTime: string; endTime: string; dayNumber: number;
-      allSessionDates: string[]; numLearners: number; hasLearners: boolean; noSessions: boolean;
-      provisionalLearners: { name: string; email: string }[] }>();
-    if (req.query.includeProvisional === '1' && (await pool.query("SELECT to_regclass('public.order_intake') AS present")).rows[0]?.present) {
-      const bookings = (await pool.query(`SELECT course_code, COALESCE(NULLIF(course_title,''), course_code) AS title,
-        start_date::text, GREATEST(start_date, COALESCE(end_date,start_date))::text AS end_date, buyer_name, buyer_email
-        FROM order_intake WHERE course_run_uuid IS NULL AND cancelled_at IS NULL
-          AND state NOT IN ('skipped','cancelled') AND course_code LIKE 'TGS-%' AND NULLIF(buyer_email,'') IS NOT NULL
-          AND start_date < $2::date AND COALESCE(end_date,start_date) >= $1::date
-        ORDER BY start_date, order_item_id`, [monthStart, monthEnd])).rows;
-      for (const row of bookings) {
-        const key = bookingClassKey(row.course_code, row.title, row.start_date);
-        const existing = provisional.get(key) || { courseRunUuid: key, courseRunId: '', courseTitle: row.title, courseCode: row.course_code,
-          classStatus: 'Pending', sessionDate: row.start_date, endDate: row.end_date, startTime: '', endTime: '',
-          dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true, provisionalLearners: [] };
-        if (!existing.provisionalLearners.some(contact => contact.email.toLowerCase() === row.buyer_email.toLowerCase())) {
-          existing.provisionalLearners.push({ name: row.buyer_name || row.buyer_email, email: row.buyer_email });
-          existing.numLearners++;
-        }
-        provisional.set(key, existing);
-      }
-    }
+    const provisionalEvents = provisional.map(booking => ({
+      courseRunUuid: booking.key, courseRunId: '', courseTitle: booking.title, courseCode: booking.courseCode,
+      classStatus: 'Pending', sessionDate: booking.startDate, endDate: booking.endDate, startTime: '', endTime: '',
+      dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true,
+      provisionalBookingCount: booking.count, provisionalBookingContacts: [...booking.contacts.values()],
+    }));
 
     return res.status(200).json({
       success: true,
       data: {
-        events: [...events, ...provisional.values()],
-        totalCount: events.length + provisional.size,
+        events: [...events, ...provisionalEvents],
+        totalCount: events.length + provisionalEvents.length,
         ongoingEvents,
       },
     });

@@ -1,0 +1,84 @@
+import type { Pool } from 'pg';
+import { bookingClassKey } from './mmsCalendarResolution';
+
+export interface CalendarClassIdentity {
+  runUuid: string | null;
+  courseCode: string;
+  renewalCode?: string | null;
+  title: string;
+  startDate: string;
+}
+
+export function calendarBookingKeys({ runUuid, courseCode, renewalCode, title, startDate }: CalendarClassIdentity): string[] {
+  const codes = new Set([courseCode?.trim().toUpperCase(), renewalCode?.trim().toUpperCase()]);
+  return [...codes].filter((code): code is string => !!code).flatMap(code => [
+    bookingClassKey(code, title, startDate),
+    ...(runUuid ? [`run:${runUuid}:${code}:${startDate}`] : []),
+  ]);
+}
+
+export interface StorefrontBookingRow {
+  runUuid: string | null;
+  courseCode: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  buyerName: string | null;
+  buyerEmail: string | null;
+}
+
+interface ProvisionalBooking {
+  key: string;
+  classKeys: Set<string>;
+  courseCode: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  count: number;
+  contacts: Map<string, { name: string; email: string }>;
+}
+
+/** A scheduled class represents the booking. Otherwise keep one all-day span per booking class. */
+export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], scheduled: CalendarClassIdentity[]): ProvisionalBooking[] {
+  const scheduledKeys = new Set(scheduled.flatMap(calendarBookingKeys));
+  const groups = new Map<string, ProvisionalBooking>();
+  for (const row of rows) {
+    const key = bookingClassKey(row.courseCode, row.title, row.startDate);
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, classKeys: new Set(), courseCode: row.courseCode, title: row.title,
+        startDate: row.startDate, endDate: row.endDate, count: 0, contacts: new Map() };
+      groups.set(key, group);
+    }
+    for (const classKey of calendarBookingKeys(row)) group.classKeys.add(classKey);
+    if (row.endDate > group.endDate) group.endDate = row.endDate;
+    group.count++;
+    const email = row.buyerEmail?.trim();
+    if (email && !group.contacts.has(email.toLowerCase())) {
+      group.contacts.set(email.toLowerCase(), { name: row.buyerName?.trim() || email, email });
+    }
+  }
+  return [...groups.values()].filter(group => ![...group.classKeys].some(key => scheduledKeys.has(key)));
+}
+
+/** Read storefront orders already received by TMS, including those linked to a run. */
+export async function loadStorefrontCalendarBookings(
+  db: Pick<Pool, 'query'>, from: string, until: string, includeContacts = false,
+): Promise<StorefrontBookingRow[]> {
+  const exists = await db.query<{ present: boolean }>("SELECT to_regclass('public.order_intake') IS NOT NULL AS present");
+  if (!exists.rows[0]?.present) return [];
+  const { rows } = await db.query<StorefrontBookingRow>(`
+    SELECT course_run_uuid AS "runUuid", UPPER(BTRIM(course_code)) AS "courseCode",
+           COALESCE(NULLIF(BTRIM(course_title), ''), course_code) AS title,
+           start_date::text AS "startDate",
+           GREATEST(start_date, end_date)::text AS "endDate",
+           ${includeContacts ? 'buyer_name' : 'NULL::text'} AS "buyerName",
+           ${includeContacts ? 'buyer_email' : 'NULL::text'} AS "buyerEmail"
+      FROM order_intake
+     WHERE cancelled_at IS NULL AND state <> 'cancelled'
+       AND UPPER(BTRIM(course_code)) LIKE 'TGS-%'
+       AND start_date < $2::date AND GREATEST(start_date, end_date) >= $1::date
+     ORDER BY start_date, order_item_id
+  `, [from, until]);
+  return rows;
+}

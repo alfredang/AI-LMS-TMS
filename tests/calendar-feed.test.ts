@@ -74,3 +74,14 @@ test('the feed carries no learner details', () => {
   const text = buildClassCalendarIcs({ calendarName: 'c', host: 'h', days: [day()] });
   assert.doesNotMatch(text, /ATTENDEE|ORGANIZER|NRIC|Learner/i);
 });
+
+test('a provisional booking is one tentative all-day span with a blank run ID', () => {
+  const text = buildClassCalendarIcs({ calendarName: 'c', host: 'h', days: [day({
+    runId: '', startTime: '', endTime: '', endDate: '2026-12-31', status: 'Pending', provisionalBooking: true,
+  })] }).replace(/\r\n /g, '');
+  assert.equal((text.match(/BEGIN:VEVENT/g) || []).length, 1);
+  assert.match(text, /DTSTART;VALUE=DATE:20261229\r\nDTEND;VALUE=DATE:20270101/);
+  assert.match(text, /SUMMARY:Advanced Prompt Engineering \(provisional booking\)/);
+  assert.match(text, /DESCRIPTION:Course run ID: \\nCourse code: /);
+  assert.match(text, /STATUS:TENTATIVE/);
+});
