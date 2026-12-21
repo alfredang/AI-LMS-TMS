@@ -1254,7 +1254,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const workflow = filteredWorkflows.find(w => w.id === selectedWorkflow);
   const category = SOP_CATEGORIES.find(c => c.id === selectedCategory);
 
-  // Landing: the three SOP categories
+  // Landing: the SOP categories, three cards per row
   if (!workflow && !category) {
     return (
       <div className="space-y-6">
@@ -1264,7 +1264,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
             How each process works in this system, step by step, and what runs it automatically. Pick a category.
           </p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           {SOP_CATEGORIES.map(c => {
             const items = filteredWorkflows.filter(w => w.category === c.id);
             if (items.length === 0) return null;
