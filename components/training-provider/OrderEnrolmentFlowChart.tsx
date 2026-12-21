@@ -236,7 +236,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
           'An Admin or Training Provider clicks Enrol all learners on the review page (or verifies each learner in Check Supporting Document)',
         ] } },
       { id: 'c-enrol', kind: 'process', system: 'TPGateway', title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW, lines: [
-        'Each released learner is enrolled on the course run, in the background: the company sees Submit Successful at once',
+        'Each released learner is enrolled on the course run, in the background: the company sees "Thank you. We have received your form." at once',
         'With or without the Enhanced SFEC: it never holds back the enrolment',
         'Each enrolment ID and SSG grant ID is saved on the learner\'s company application',
         'Enrolment data to Finance (To) and Operations (Cc) once the grants are in: Enrolment Result to Finance, also as an Excel file',
@@ -316,6 +316,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
       'Billed to SWDA, numbered by the claim ID, PO# = the company invoice, term 25 Days SFC',
       'Made at once when the company invoice exists; otherwise with the company invoices, after the grants',
       'Never made twice for one claim',
+      'Its PDF is saved to the Google Drive invoices folder as SFEC_Invoice_<claim ID>.pdf; a PDF already there is kept, and a claim with an invoice but no Drive copy gets only the Drive save',
     ] },
     { id: 'f-ok', kind: 'decision', system: 'QuickBooks', title: 'Company invoice can take the SFEC?', down: 'Yes', side: {
       label: 'No', title: 'Company invoice not changed; company not emailed', rejoin: true, rejoinAt: 'f-fin', lines: [
@@ -326,6 +327,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
     { id: 'f-deduct', kind: 'process', system: 'QuickBooks', title: 'SFEC deducted on the company invoice', lines: [
       'The claim amount as one negative Out of Scope line on the company invoice, citing the claim ID, like a personal learner\'s SkillsFuture Credit',
       'The company invoice is now at the net fee: course fee, less the grant, less the SFEC; the GST stays',
+      'The company invoice\'s Google Drive PDF is overwritten with the updated invoice, keeping its link; an old copy stays only in Drive\'s version history',
     ] },
     { id: 'f-fin', kind: 'email', system: 'Email', title: 'SFEC invoice emailed to Finance', lines: [
       'Template: SFEC Invoice to Finance; while its To is empty, To the Finance team', 'Once per claim, whether or not the company invoice took the SFEC',
