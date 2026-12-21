@@ -51,7 +51,7 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // payroll record (a timer for a TMS class, ai-mms's push for a non-WSQ class), with no Scheduler job; the one
   // job is the daily check that every completed class is in payroll.
   payroll: ['payroll_sanity_check'],
-  // Reach Subscriber Subflow (user request, 2026-12-21): the TMS half is this hourly job; the website and n8n send their own leads.
+  // Upload Reach Subscribers Subflow (user request, 2026-12-21): the TMS half is this hourly job; the website and n8n send their own leads.
   'reach-subscriber': ['sync_leads_to_reach'],
 };
 

@@ -59,14 +59,14 @@ test('every lead source is in the query, each address once, never re-sent', () =
   assert.match(REACH_LEAD_CANDIDATES_SQL, /account_status = 'active'/);
 });
 
-// User request, 2026-12-21: Marketing → Reach Subscriber Subflow, called by every enrolment flow.
-test('the Reach Subscriber Subflow is drawn, runs on the hourly job and is opened from each enrolment flow', () => {
+// User request, 2026-12-21: Marketing → Upload Reach Subscribers Subflow, called by every enrolment flow.
+test('the Upload Reach Subscribers Subflow is drawn, runs on the hourly job and is opened from each enrolment flow', () => {
   const read = (f: string) => readFileSync(join(__dirname, '..', 'components/training-provider', f), 'utf8');
   assert.deepEqual(SOP_FLOW_JOBS['reach-subscriber'], ['sync_leads_to_reach']);
   const shared = read('sharedSubflowPhases.ts');
   for (const id of ['sp-reach', 'sc-reach']) assert.match(shared, new RegExp(`id: '${id}'[^\\n]*opens: \\{ id: 'reach-subscriber'`));
   for (const f of ['DirectApplicationFlowChart.tsx', 'OrderEnrolmentFlowChart.tsx']) {
-    assert.match(read(f), /title: 'Reach Subscriber Subflow', opens: REACH_SUBFLOW/, f);
+    assert.match(read(f), /title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW/, f);
   }
   for (const id of ['s-reach', 'c-reach']) assert.match(read('OrderEnrolmentFlowChart.tsx'), new RegExp(`id: '${id}', kind: 'process'`), id);
   const chart = shared.slice(shared.indexOf('export const REACH_SUBSCRIBER_PHASES'));

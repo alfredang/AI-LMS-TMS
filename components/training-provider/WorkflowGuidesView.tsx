@@ -949,7 +949,7 @@ const WORKFLOWS: Workflow[] = [
   {
     id: 'reach-subscriber',
     category: 'marketing',
-    title: 'Reach Subscriber Subflow',
+    title: 'Upload Reach Subscribers Subflow',
     icon: '📣',
     color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
     description: 'Reusable: puts every lead\'s email on the site\'s newsletter list on Hostinger Reach. Direct Applications, SWDA and IBF forms and new learners from the TMS every hour; website orders and enquiry forms from the website; enquiry emails from n8n → government, role and invalid addresses left out → added with the site\'s tag and where it came from. Someone who unsubscribed stays unsubscribed.',

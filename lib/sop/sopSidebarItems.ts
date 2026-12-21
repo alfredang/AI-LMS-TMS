@@ -68,7 +68,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'payroll', label: 'Payroll', title: 'Trainer Payroll Agentic Flow', icon: '💵' },
   ],
   marketing: [
-    { id: 'reach-subscriber', label: 'Reach Subscriber', title: 'Reach Subscriber Subflow', icon: '📣' },
+    { id: 'reach-subscriber', label: 'Upload Subscribers', title: 'Upload Reach Subscribers Subflow', icon: '📣' },
   ],
   general: [
     { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Agentic Flow', icon: '🎫' },

@@ -54,8 +54,8 @@ test('the categories, their names, their order and their flows', () => {
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal']);
   assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);
   assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'SWDA Company Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
-  // User request, 2026-12-21: a Marketing category with the Reach Subscriber Subflow.
-  assert.deepEqual(labels('marketing'), ['Reach Subscriber']);
+  // User request, 2026-12-21: a Marketing category with the Upload Reach Subscribers Subflow.
+  assert.deepEqual(labels('marketing'), ['Upload Subscribers']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
 });
 

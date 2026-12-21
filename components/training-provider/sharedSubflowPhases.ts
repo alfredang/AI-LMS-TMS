@@ -13,7 +13,7 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  *   Class Delivery:     Class Creation Subflow (here), Trainer Assignment Subflow, Trainer Ranking
  *                       Subflow, Class Evaluation Subflow, Certificate Subflow
  *   Finance:            Proforma Invoice Subflow, Invoice Generation Subflow, Company Invoice Subflow
- *   Marketing:          Reach Subscriber Subflow (here)
+ *   Marketing:          Upload Reach Subscribers Subflow (here)
  */
 
 /**
@@ -375,7 +375,7 @@ export const SWDA_PERSONAL_FORM_PHASES: FlowPhase[] = [
     { id: 'sp-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
       'A class with no confirmed trainer: the next approved trainer is invited at once',
     ] },
-    { id: 'sp-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Reach Subscriber Subflow' }, lines: [
+    { id: 'sp-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Upload Reach Subscribers Subflow' }, lines: [
       'The learner\'s email, within the hour of the form, on Hostinger Reach; no step waits for it',
     ] },
   ] },
@@ -446,7 +446,7 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
     { id: 'sc-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
       'A class with no confirmed trainer: the next approved trainer is invited at once',
     ] },
-    { id: 'sc-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Reach Subscriber Subflow' }, lines: [
+    { id: 'sc-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Upload Reach Subscribers Subflow' }, lines: [
       'The learners\' emails and the contact person, within the hour of the form, on Hostinger Reach; no step waits for it',
     ] },
   ] },
@@ -466,7 +466,7 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Marketing: Reach Subscriber Subflow (user request, 2026-12-21: "Create a Reach Subscriber Subflow to push
+ * Marketing: Upload Reach Subscribers Subflow (user request, 2026-12-21: "Create a Reach Subscriber Subflow to push
  * the lead email to the Reach subscriber"): every lead's email onto the site's newsletter list on Hostinger
  * Reach. Three senders, one list. Code: the TMS half is job sync_leads_to_reach
  * (lib/marketing/reachLeadRule.ts, reachLeadSync.ts) through the storefront's POST /courses/api_subscriber;

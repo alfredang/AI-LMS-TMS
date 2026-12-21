@@ -53,7 +53,7 @@ const TPG_SUBFLOW = { id: 'tpg-enrolment', title: 'TPG Enrollment Subflow' };
 const CLASS_SUBFLOW = { id: 'class-creation', title: 'Class Creation Subflow' };
 const COMPANY_INVOICE_SUBFLOW = { id: 'company-invoice', title: 'Company Invoice Subflow' };
 /** The newsletter list on Hostinger Reach (user request, 2026-12-21). */
-const REACH_SUBFLOW = { id: 'reach-subscriber', title: 'Reach Subscriber Subflow' };
+const REACH_SUBFLOW = { id: 'reach-subscriber', title: 'Upload Reach Subscribers Subflow' };
 /** After the class is settled: a class with no confirmed trainer runs the Trainer Assignment Subflow. */
 const trainerSteps = (p: string, next: string): FlowNode[] => [
   { id: `${p}-trainer`, kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', down: 'No', side: {
@@ -188,7 +188,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'On the learner\'s invoice: the enrolment ID on the course line, the grant ID on the subsidy line and, when there is one, the SkillsFuture Credit claim ID on the credit line',
         'A wait (SSG grant not issued yet, or no claim ID) is tried again by the TMS itself: 5, 15 and 45 minutes after the enrolment, then with every Direct Application run (9 AM, noon, 3 PM, 6 PM); also on the next website order, Retry on the order, or POST /api/external/order-invoices',
       ] },
-      { id: 's-reach', kind: 'process', system: 'TMS', title: 'Reach Subscriber Subflow', opens: REACH_SUBFLOW, lines: [
+      { id: 's-reach', kind: 'process', system: 'TMS', title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW, lines: [
         'The buyer\'s and the learner\'s emails are added to the newsletter list on Hostinger Reach within the hour of the order and the form',
         'It runs beside this flow: no step waits for it. Someone who unsubscribed stays unsubscribed',
       ] },
@@ -274,7 +274,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Enhanced SFEC payment option: held until the claim is in; then the Enhanced SFEC Subflow emails it once, at the net fee less the SFEC',
         'Grant invoices are not emailed: they are billed to SSG',
       ] },
-      { id: 'c-reach', kind: 'process', system: 'TMS', title: 'Reach Subscriber Subflow', opens: REACH_SUBFLOW, lines: [
+      { id: 'c-reach', kind: 'process', system: 'TMS', title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW, lines: [
         'The buyer\'s, the contact person\'s and the learners\' emails are added to the newsletter list on Hostinger Reach within the hour of the order and the form',
         'It runs beside this flow: no step waits for it. Someone who unsubscribed stays unsubscribed',
       ] },

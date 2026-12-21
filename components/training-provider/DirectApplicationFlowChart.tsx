@@ -37,7 +37,7 @@ const INVOICE_SUBFLOW = { id: 'personal-invoice', title: 'Invoice Generation Sub
 const TPG_SUBFLOW = { id: 'tpg-enrolment', title: 'TPG Enrollment Subflow' };
 const CLASS_SUBFLOW = { id: 'class-creation', title: 'Class Creation Subflow' };
 /** The newsletter list on Hostinger Reach (user request, 2026-12-21). */
-const REACH_SUBFLOW = { id: 'reach-subscriber', title: 'Reach Subscriber Subflow' };
+const REACH_SUBFLOW = { id: 'reach-subscriber', title: 'Upload Reach Subscribers Subflow' };
 
 const FLOW: FlowNode[] = [
   { kind: 'start', system: 'TPGateway', title: 'Learner applies', lines: ['Direct Application on MySkillsFuture / TPGateway'] },
@@ -158,7 +158,7 @@ const FLOW: FlowNode[] = [
     'Each invoice is emailed once; applications saved before the switch was turned on are never emailed',
     'Switch and wording: Training Provider → Order Enrolment Emails (Invoice to Learner, Grant and SFC Invoices to Finance)',
   ] },
-  { kind: 'process', system: 'TMS', title: 'Reach Subscriber Subflow', opens: REACH_SUBFLOW, lines: [
+  { kind: 'process', system: 'TMS', title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW, lines: [
     'The learner\'s email, and the employer\'s contact when there is one, is added to the newsletter list on Hostinger Reach',
     'By the hourly job, from the moment the application is saved: it waits for no step above, and no step waits for it',
     'Each address is sent once; someone who unsubscribed stays unsubscribed',
