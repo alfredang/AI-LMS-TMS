@@ -33,8 +33,8 @@ export async function saveClassChange(
     `INSERT INTO storefront_class_change
        (kind, source_site, source_id, learner_name, learner_email, learner_phone, nric_masked,
         course_code, course_title, current_run_id, target_run_id, order_ref, net_amount_paid,
-        sfc_claimed, refund_amount, reason, status, result_note, submitted_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        sfc_claimed, refund_amount, reason, status, result_note, submitted_at, original_date, requested_date)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
      ON CONFLICT (kind, source_site, source_id) DO UPDATE SET
        learner_name = COALESCE(EXCLUDED.learner_name, storefront_class_change.learner_name),
        learner_email = COALESCE(EXCLUDED.learner_email, storefront_class_change.learner_email),
@@ -49,6 +49,8 @@ export async function saveClassChange(
        sfc_claimed = COALESCE(EXCLUDED.sfc_claimed, storefront_class_change.sfc_claimed),
        refund_amount = COALESCE(EXCLUDED.refund_amount, storefront_class_change.refund_amount),
        reason = COALESCE(EXCLUDED.reason, storefront_class_change.reason),
+       original_date = COALESCE(EXCLUDED.original_date, storefront_class_change.original_date),
+       requested_date = COALESCE(EXCLUDED.requested_date, storefront_class_change.requested_date),
        status = CASE WHEN storefront_class_change.status = 'completed' THEN 'completed' ELSE EXCLUDED.status END,
        result_note = CASE WHEN storefront_class_change.status = 'completed' AND EXCLUDED.status <> 'completed'
                           THEN storefront_class_change.result_note
@@ -58,7 +60,7 @@ export async function saveClassChange(
      RETURNING id::text AS id, (xmax = 0) AS created`,
     [rec.kind, rec.sourceSite, rec.sourceId, rec.learnerName, rec.learnerEmail, rec.learnerPhone, rec.nricMasked,
       rec.courseCode, rec.courseTitle, rec.currentRunId, rec.targetRunId, rec.orderRef, rec.netAmountPaid,
-      rec.sfcClaimed, rec.refundAmount, rec.reason, status, note ? note.slice(0, 2000) : null, rec.submittedAt],
+      rec.sfcClaimed, rec.refundAmount, rec.reason, status, note ? note.slice(0, 2000) : null, rec.submittedAt, rec.originalDate, rec.requestedDate],
   );
   return { id: r.rows[0].id, created: !!r.rows[0].created };
 }
@@ -93,6 +95,8 @@ export interface ClassChangeRow {
   sfcClaimed: string | null;
   refundAmount: string | null;
   reason: string | null;
+  originalDate: string | null;
+  requestedDate: string | null;
   status: ClassChangeStatus;
   resultNote: string | null;
   attempts: number;
@@ -113,7 +117,7 @@ export async function listClassChanges(opts: { kind?: ClassChangeKind | null; li
             s.nric_masked, s.course_code, COALESCE(s.course_title, cur.title) AS course_title,
             s.current_run_id, to_char(cur.start_date::date, 'YYYY-MM-DD') AS current_start,
             s.target_run_id, to_char(tgt.start_date::date, 'YYYY-MM-DD') AS target_start,
-            s.order_ref, s.net_amount_paid, s.sfc_claimed, s.refund_amount, s.reason,
+            s.order_ref, s.net_amount_paid, s.sfc_claimed, s.refund_amount, s.reason, s.original_date, s.requested_date,
             s.status, s.result_note, s.attempts, s.submitted_at, s.received_at, s.updated_at
        FROM storefront_class_change s
        ${runJoin('cur', 'current_run_id')}
@@ -131,7 +135,7 @@ export async function listClassChanges(opts: { kind?: ClassChangeKind | null; li
     currentRunId: r.current_run_id, currentStart: r.current_start,
     targetRunId: r.target_run_id, targetStart: r.target_start,
     orderRef: r.order_ref, netAmountPaid: r.net_amount_paid, sfcClaimed: r.sfc_claimed,
-    refundAmount: r.refund_amount, reason: r.reason, status: r.status, resultNote: r.result_note,
+    refundAmount: r.refund_amount, reason: r.reason, originalDate: r.original_date, requestedDate: r.requested_date, status: r.status, resultNote: r.result_note,
     attempts: Number(r.attempts) || 1, submittedAt: iso(r.submitted_at),
     receivedAt: iso(r.received_at) as string, updatedAt: iso(r.updated_at) as string,
   }));

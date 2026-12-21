@@ -2,7 +2,8 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
 import { withServiceAuth } from '@lib/auth/withAuth';
 import { checkLmsReadiness, executeRescheduleFlow } from '@lib/rescheduleHelpers';
-import { afterLearnerMoved, learnerInRun, listLearnerReschedules, loadRunFacts } from '@lib/reschedule/rescheduleRequest';
+import { afterLearnerMoved, learnerInRun, listLearnerReschedules, loadRunFacts, moveSsgEnrolmentRecord, settleNewClassCalendar } from '@lib/reschedule/rescheduleRequest';
+import { ensureRunSessions, resolveCurrentRun, resolveTargetRun } from '@lib/reschedule/rescheduleTarget';
 import { rescheduleSummary } from '@lib/reschedule/rescheduleRequestRule';
 import { saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
 import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
@@ -23,8 +24,16 @@ import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
  *
  * POST /api/external/reschedule-request
  *   Body: dryRun   default true: check the request and change nothing
- *         request  { sourceSite, sourceId, learnerEmail, currentRunId, targetRunId } (SSG course run IDs)
- *   Does: 1. moves the learner (TPGateway enrolment, LMS class, Google Calendar guests:
+ *         request  { sourceSite, sourceId, learnerEmail, currentRunId, targetRunId } (SSG course run IDs),
+ *                  or, for a request the learner typed by hand (user rule 2026-12-21: every WSQ
+ *                  request starts the flow here), { ..., courseCode, originalStartDate, newStartDate }
+ *                  with no run IDs: newStartDate is what the learner typed ("april", "12 Apr 2027")
+ *   Does: 0. no run IDs: the class left is the learner's class of the course that has not started;
+ *            the class joined is the one the WEBSITE's schedule sells for the date asked
+ *            (lib/reschedule/rescheduleTargetRule.ts), found in the TMS, else imported from TPGateway,
+ *            else created there with its sessions (answer 200 { moved: false, pending: true }: the
+ *            website asks again every hour). A class with no sessions in the TMS gets them from TPGateway;
+ *         1. moves the learner (TPGateway enrolment, LMS class, Google Calendar guests:
  *            lib/rescheduleHelpers.executeRescheduleFlow);
  *         2. the new class has no trainer → Trainer Assignment invites the next approved trainer;
  *         3. the old class has no learner left → Cancelled, its calendar events removed (so it is off
@@ -34,7 +43,7 @@ import { rescheduleRecord } from '@lib/reschedule/storefrontClassChangeRule';
  *               or the TPGateway step failed)
  *   Safe to repeat: a learner already in the target class answers 200 with alreadyMoved.
  *   Recorded: every real request (not a dry run) is kept in storefront_class_change with what
- *   happened, and listed on Admin → Reschedule & Cancel → Website requests
+ *   happened, and listed on Admin → Reschedule & Cancel → Learner requests
  *   (lib/reschedule/storefrontClassChangeRule.ts). A record that cannot be kept never stops the move.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -49,20 +58,51 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(405).json({ success: false, error: 'Method not allowed' });
     }
     const body = req.body || {};
-    const r = body.request || {};
-    const rr = {
-      current_run_id: String(r.currentRunId || '').trim(),
-      target_run_id: String(r.targetRunId || '').trim(),
-      learner_email: String(r.learnerEmail || '').trim(),
-    };
-    if (!rr.current_run_id || !rr.target_run_id || !rr.learner_email) {
-      return res.status(400).json({ success: false, error: 'request.learnerEmail, request.currentRunId and request.targetRunId are required' });
+    const r = { ...(body.request || {}) };
+    const email = String(r.learnerEmail || '').trim();
+    const courseCode = String(r.courseCode || '').trim();
+    let currentRunId = String(r.currentRunId || '').trim();
+    let targetRunId = String(r.targetRunId || '').trim();
+    if (!email || (!(currentRunId && targetRunId) && !courseCode)) {
+      return res.status(400).json({ success: false, error: 'request.learnerEmail is required, with request.currentRunId and request.targetRunId, or request.courseCode and request.newStartDate' });
     }
     const dryRun = body.dryRun !== false;
-    // The request as the storefront sent it; saved only for a real run.
-    const record = dryRun ? null : rescheduleRecord(r);
-    await saveClassChangeSafely(record, 'received', null);
+    // The request as the storefront sent it, with the classes found for it; saved only for a real run.
+    const record = () => (dryRun ? null : rescheduleRecord({ ...r, currentRunId, targetRunId }));
+    await saveClassChangeSafely(record(), 'received', null);
     const query = pool.query.bind(pool);
+    const notes: string[] = [];
+    const refuse = async (error: string, extra: Record<string, unknown> = {}) => {
+      await saveClassChangeSafely(record(), 'failed', `The learner cannot be moved: ${error}`);
+      return res.status(422).json({ success: false, error: 'The learner cannot be moved', blockers: [error], ...extra });
+    };
+
+    // A request typed by hand names a date, not a class: the class left is the learner's own class
+    // of the course, the class joined is the one the website sells for the date asked.
+    if (!currentRunId) {
+      const mine = await resolveCurrentRun(email, courseCode, String(r.originalStartDate || '').trim() || null);
+      if (mine.status === 'staff') return refuse(mine.reason);
+      currentRunId = mine.courseRunId;
+    }
+    if (!targetRunId) {
+      const cur = await loadRunFacts(currentRunId);
+      if (!cur || !cur.startDate) return refuse(`Class ${currentRunId} is not in the TMS.`);
+      const courseId = (await pool.query(`SELECT course_id::text AS id FROM course_run WHERE id = $1`, [cur.uuid])).rows[0]?.id as string;
+      const next = await resolveTargetRun({
+        courseCode, current: { courseId, startDate: cur.startDate, endDate: cur.endDate },
+        newStartDate: String(r.newStartDate || '').trim() || null, dryRun,
+      });
+      if (next.status === 'staff') return refuse(next.reason, { currentRunId });
+      if (next.status === 'planned') return res.status(200).json({ success: true, dryRun: true, moved: false, currentRunId, summary: next.note });
+      if (next.status === 'pending') {
+        // The website asks again every hour; the move follows once the course run is on TPGateway.
+        await saveClassChangeSafely(record(), 'received', next.note);
+        return res.status(200).json({ success: true, dryRun, moved: false, pending: true, currentRunId, summary: next.note });
+      }
+      targetRunId = next.courseRunId;
+      notes.push(next.note);
+    }
+    const rr = { current_run_id: currentRunId, target_run_id: targetRunId, learner_email: email };
 
     const [current, target] = await Promise.all([loadRunFacts(rr.current_run_id), loadRunFacts(rr.target_run_id)]);
     // A repeated request (the storefront had no answer the first time): already in the target class.
@@ -71,31 +111,54 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     let calendarSynced = true;
     if (!alreadyMoved) {
-      const ready = await checkLmsReadiness(rr, query);
-      if (!ready.canApprove) {
-        await saveClassChangeSafely(record, 'failed', `The learner cannot be moved: ${(ready.blockers || []).join('; ') || 'not ready'}`);
-        return res.status(422).json({ success: false, error: 'The learner cannot be moved', blockers: ready.blockers, warnings: ready.warnings });
+      // A class the TMS holds without its sessions gets them from TPGateway before it is checked.
+      let sessionsToRead = false;
+      if (target) {
+        if (dryRun) {
+          sessionsToRead = Number((await pool.query(
+            `SELECT COUNT(*)::int AS n FROM course_session s WHERE s.course_run_id = $1 AND s.deleted = false AND s.start_date ~ '^[0-9]{8}$'`,
+            [target.uuid])).rows[0]?.n ?? 0) === 0;
+        } else {
+          const got = await ensureRunSessions(target.uuid);
+          if (got.sessions === 0 && got.error) notes.push(`Sessions of class ${rr.target_run_id} could not be read from TPGateway (${got.error}).`);
+        }
       }
-      if (dryRun) return res.status(200).json({ success: true, dryRun: true, moved: false, warnings: ready.warnings });
+      const ready = await checkLmsReadiness(rr, query);
+      const blockers = (ready.blockers || []).filter((b) => !(sessionsToRead && /no active sessions/i.test(b)));
+      if (blockers.length) {
+        await saveClassChangeSafely(record(), 'failed', `The learner cannot be moved: ${blockers.join('; ') || 'not ready'}`);
+        return res.status(422).json({ success: false, error: 'The learner cannot be moved', blockers, warnings: ready.warnings, currentRunId, targetRunId });
+      }
+      if (dryRun) {
+        const warnings = [...(ready.warnings || []), ...(sessionsToRead ? [`Class ${rr.target_run_id} has no sessions in the TMS: they would be read from TPGateway first.`] : [])];
+        return res.status(200).json({ success: true, dryRun: true, moved: false, currentRunId, targetRunId, summary: notes.join(' ') || undefined, warnings,
+          target: { courseRunId: targetRunId, startDate: target?.startDate ?? null, endDate: target?.endDate ?? null } });
+      }
       console.log(`[external/reschedule-request] ${r.sourceSite || '?'}#${r.sourceId || '?'}: ${rr.current_run_id} → ${rr.target_run_id} for ${rr.learner_email}`);
       const result = await executeRescheduleFlow(rr, query);
       if (result.error && (!result.tpg_synced || !result.enrollment_moved)) {
-        await saveClassChangeSafely(record, 'failed', `The move did not finish: ${result.error}`);
-        return res.status(422).json({ success: false, error: result.error, blockers: [result.error], result });
+        await saveClassChangeSafely(record(), 'failed', `The move did not finish: ${result.error}`);
+        return res.status(422).json({ success: false, error: result.error, blockers: [result.error], result, currentRunId, targetRunId });
       }
+      // The TMS copy of the SSG enrolment follows it, so the old class can be seen as empty and the
+      // new class is on the Admin Calendar.
+      if (result.tpg_status === 'synced') await moveSsgEnrolmentRecord(result.tpg_enrolment_ref, rr.current_run_id, rr.target_run_id);
       calendarSynced = result.calendar_synced;
+      // The new class had no Google event yet: Class Creation Subflow, then the learner is its guest.
+      if (!calendarSynced && target) calendarSynced = (await settleNewClassCalendar(target.uuid)).ok;
     } else if (dryRun) {
-      return res.status(200).json({ success: true, dryRun: true, moved: true, alreadyMoved: true });
+      return res.status(200).json({ success: true, dryRun: true, moved: true, alreadyMoved: true, currentRunId, targetRunId });
     }
 
     const after = await afterLearnerMoved(rr.current_run_id, rr.target_run_id);
     const outcome = { currentRunId: rr.current_run_id, targetRunId: rr.target_run_id, alreadyMoved, calendarSynced, ...after };
-    const summary = rescheduleSummary(outcome);
-    await saveClassChangeSafely(record, 'completed', summary);
+    const summary = [rescheduleSummary(outcome), ...notes].join(' ');
+    await saveClassChangeSafely(record(), 'completed', summary);
+    const moved = await loadRunFacts(rr.target_run_id);
     return res.status(200).json({
       success: true, dryRun: false, moved: true, ...outcome,
       summary,
-      target: { courseRunId: rr.target_run_id, startDate: target?.startDate ?? null, endDate: target?.endDate ?? null },
+      target: { courseRunId: rr.target_run_id, startDate: moved?.startDate ?? target?.startDate ?? null, endDate: moved?.endDate ?? target?.endDate ?? null },
     });
   } catch (err: any) {
     console.error('external/reschedule-request failed', err);

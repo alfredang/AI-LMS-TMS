@@ -4,10 +4,12 @@
  * The storefront (ai-mms) has two learner forms: Class Reschedule Request (MMD_Reschedule) and
  * the Withdrawal Form (MMD_Refund). Every request for a funded class that reaches the TMS is
  * kept in `storefront_class_change`, one row per form submission, and listed on Admin →
- * Reschedule & Cancel → Website requests:
+ * Reschedule & Cancel → Learner requests:
  *
  *   - reschedule: recorded by POST /api/external/reschedule-request with what the TMS did
- *     (moved, or why it could not move the learner). A repeated request updates its row.
+ *     (moved, or why it could not move the learner). A repeated request updates its row. Every
+ *     WSQ request is sent, also one the learner typed by hand with no class picked (user rule
+ *     2026-12-21): its row keeps the date asked as typed and the classes the TMS found for it.
  *   - withdrawal: recorded by POST /api/external/withdrawal-request with what the TMS did. For a
  *     class the learner picked that has not started, the learner is taken off the class and its
  *     calendar events, and a class with nobody left is Cancelled (lib/reschedule/withdrawalRequest.ts).
@@ -52,7 +54,9 @@ export const STOREFRONT_CLASS_CHANGE_SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS st
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (kind, source_site, source_id)
 );
-CREATE INDEX IF NOT EXISTS storefront_class_change_received_idx ON storefront_class_change (received_at DESC);`;
+CREATE INDEX IF NOT EXISTS storefront_class_change_received_idx ON storefront_class_change (received_at DESC);
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS original_date TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS requested_date TEXT;`;
 
 export interface ClassChangeRecord {
   kind: ClassChangeKind;
@@ -71,6 +75,9 @@ export interface ClassChangeRecord {
   sfcClaimed: string | null;
   refundAmount: string | null;
   reason: string | null;
+  /** Reschedule: the start date of the class left and the new date asked, as the learner gave them ("april"). */
+  originalDate: string | null;
+  requestedDate: string | null;
   submittedAt: string | null;
 }
 
@@ -115,6 +122,7 @@ function base(kind: ClassChangeKind, r: Record<string, unknown>): ClassChangeRec
     currentRunId: text(r.currentRunId, 40),
     targetRunId: text(r.targetRunId, 40),
     orderRef: null, netAmountPaid: null, sfcClaimed: null, refundAmount: null, reason: null,
+    originalDate: text(r.originalStartDate, 60), requestedDate: text(r.newStartDate, 120),
     submittedAt: isoOrNull(r.submittedAt),
   };
 }

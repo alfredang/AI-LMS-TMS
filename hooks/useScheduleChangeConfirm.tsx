@@ -91,11 +91,8 @@ export function useScheduleChangeConfirm() {
           )}
           {state.args.showSync !== false && (
             <div>
-              <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 cursor-pointer select-none">
-                <input type="checkbox" checked={state.sync} onChange={(e) => setState((s) => s && { ...s, sync: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-                Sync Google Calendar
-              </label>
-              {state.args.calendarImpact && <p className="text-xs text-gray-500 dark:text-gray-400 ml-6">{state.args.calendarImpact(state.sync)}</p>}
+              {/* No switch (user rule, 2026-12-21): a change made on the TMS always updates Google Calendar. */}
+              {state.args.calendarImpact && <p className="text-xs text-gray-500 dark:text-gray-400">📅 {state.args.calendarImpact(state.sync)}</p>}
             </div>
           )}
           <div>

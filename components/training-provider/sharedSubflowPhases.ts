@@ -119,27 +119,54 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Reschedule Subflow (user request, 2026-12-21): a learner of a funded class asks on the website to
- * move to another date. The website (ai-mms MMD_Reschedule) records the request, asks the TMS and
- * emails the learner and staff; the TMS moves the learner and keeps the record. Code:
- * pages/api/external/reschedule-request.ts, lib/rescheduleHelpers.ts (checkLmsReadiness,
- * executeRescheduleFlow), lib/reschedule/rescheduleRequest.ts (afterLearnerMoved),
- * lib/reschedule/storefrontClassChange.ts (the record). A non-WSQ (C-code) class is moved by the
- * website itself and never reaches the TMS.
+ * Reschedule Subflow (user requests, 2026-12-21): a learner of a funded class asks on the website to
+ * move to another date. The website (ai-mms MMD_Reschedule) records the request, sends EVERY WSQ
+ * request to the TMS (also one the learner typed by hand, with a date and no class picked) and
+ * emails the learner and staff; the TMS finds the two classes, moves the learner and keeps the
+ * record. Code: pages/api/external/reschedule-request.ts, lib/reschedule/rescheduleTarget.ts and
+ * rescheduleTargetRule.ts (the classes of a request with no run IDs: the new class comes from the
+ * website's schedule), lib/orderIntake/orderIntakeClass.ts (class found, imported or created on
+ * TPGateway), lib/rescheduleHelpers.ts (checkLmsReadiness, executeRescheduleFlow),
+ * lib/reschedule/rescheduleRequest.ts (moveSsgEnrolmentRecord, settleNewClassCalendar,
+ * afterLearnerMoved), lib/reschedule/storefrontClassChange.ts (the record). A non-WSQ (C-code)
+ * class is moved by the website itself and never reaches the TMS.
  */
 export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
   { id: 'request', title: 'Request on the website', hint: 'A WSQ, CASL or IBF class that has not started', nodes: [
     { id: 'r-start', kind: 'start', who: 'Learner', title: 'Class Reschedule Request form', lines: [
-      'The learner signs in with a code emailed to them, picks one of their classes that has not started and a new date',
-      'The form lists only the classes and dates the TMS gives it',
+      'The learner signs in with a code emailed to them, then picks one of their classes that has not started and a new date',
+      'Or types the course, the original start date and the new date by hand ("April")',
     ] },
-    { id: 'r-post', kind: 'step', who: 'Website', title: 'The website sends the request to the TMS at once', lines: [
-      'The request is saved on the website first, then sent; no scheduled job on the TMS',
-      'No answer from the TMS: the website sends it again every hour, up to 24 times',
+    { id: 'r-post', kind: 'step', who: 'Website', title: 'The website sends every WSQ request to the TMS at once', lines: [
+      'The request is saved on the website first, then sent, whether a class was picked or the date was typed; no scheduled job on the TMS',
+      'No answer from the TMS, or the new course run is still being created: the website sends it again every hour, up to 24 times',
     ] },
     { id: 'r-record', kind: 'store', who: 'TMS', title: 'Request recorded as Received', lines: [
-      'One record per request: learner, course, the class left and the class joined',
-      'Listed on Admin → Reschedule & Cancel → Website requests',
+      'One record per request: learner, course, the class left, the class joined and the new date as the learner asked it',
+      'Listed on Admin → Reschedule & Cancel → Learner requests',
+    ] },
+  ] },
+  { id: 'classes', title: 'The two classes', hint: 'Only for a request that names a date, not a class', nodes: [
+    { id: 'r-current', kind: 'decision', who: 'TMS', title: 'Class to leave found?', lines: [
+      'The learner\'s own class of the course that has not started; with two, the one starting on the original date given',
+    ], no: { escalate: true, title: 'Not moved: recorded as Failed with the reason', lines: [
+      'The website emails the request and the reason To the Finance team, Cc the Operations team; staff move the learner on Reschedule & Cancel',
+    ] } },
+    { id: 'r-schedule', kind: 'decision', who: 'Website', title: 'New date on the website\'s schedule?', lines: [
+      'The TMS reads the dates the website sells for the course, never its own list of runs',
+      'An exact date: the class starting on it. A month: the class in that month; with two, the same kind as the class left (weekend or weekday)',
+    ], no: { escalate: true, title: 'Not moved: staff choose the class', lines: [
+      'No class that month, a date the website does not sell, a date that cannot be read, or two classes that both fit',
+      'Recorded as Failed with the website\'s dates; staff are emailed as above',
+    ] } },
+    { id: 'r-run', kind: 'decision', who: 'SSG TPGateway', title: 'Course run on TPGateway for the new date?', lines: [
+      'In the TMS already: used. On TPGateway only: imported with its sessions',
+    ], no: { title: 'New Course Run and Sessions', lines: [
+      'The course run is created on TPGateway with its sessions, with every guard of the WSQ Schedule Sync',
+      'The request stays In progress; the website asks again every hour and the learner is moved once the run is published',
+    ] } },
+    { id: 'r-sessions', kind: 'step', who: 'TMS', title: 'New class has its sessions', opens: { id: 'class-creation', label: 'Open Class Creation Subflow' }, lines: [
+      'A class the TMS holds with no sessions gets them from TPGateway: they give the class its days on the calendars',
     ] },
   ] },
   { id: 'move', title: 'Move the learner', hint: 'TPGateway, class and calendar', nodes: [
@@ -151,18 +178,19 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
     ] } },
     { id: 'r-tpg', kind: 'step', who: 'SSG TPGateway', title: 'Enrolment moved to the new course run', lines: [
       'A failed TPGateway step stops the move: recorded as Failed and staff are told as above',
+      'The TMS copy of the SSG enrolment follows it, so the old class counts one learner fewer at once',
     ] },
     { id: 'r-class', kind: 'step', who: 'TMS', title: 'Learner moved to the new class', lines: [
       'Off the old class and on the new one, so the Admin Calendar shows the change',
-      'Guest of the new class\'s Google Calendar events and no longer of the old ones; Google sends no email',
+      'Guest of the new class\'s Google Calendar event, which is made with its one Meet when the class had none, and no longer of the old one; Google sends no email',
     ] },
   ] },
-  { id: 'after', title: 'The two classes', hint: 'A trainer for the new class, the old class tidied', nodes: [
+  { id: 'after', title: 'After the move', hint: 'A trainer for the new class, the old class tidied', nodes: [
     { id: 'r-trainer', kind: 'step', who: 'Trainer', title: 'New class with no confirmed trainer: Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
       'The course\'s next approved trainer is invited; a class that has its trainer is left as it is',
     ] },
     { id: 'r-old', kind: 'decision', who: 'TMS', title: 'Old class still has a learner?', lines: [], no: { title: 'Old class Cancelled', lines: [
-      'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar',
+      'Its Google Calendar events are removed, so it is off the Admin Calendar and Google Calendar; Google sends no email',
       'It returns to its status if a learner joins it later',
     ] } },
     { id: 'r-done', kind: 'store', who: 'TMS', title: 'Request recorded as Completed', lines: [
@@ -170,7 +198,7 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
       'A repeated request for a learner already moved answers the same and changes nothing',
     ] },
     { id: 'r-end', kind: 'end', who: 'Website', title: 'Class Reschedule Confirmation emailed to the learner', lines: [
-      'Sent by the website, Cc the Finance team and the Operations team',
+      'Sent by the website with the old and the new class dates, Cc the Finance team and the Operations team',
     ] },
   ] },
 ];
@@ -195,7 +223,7 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
     ] },
     { id: 'w-record', kind: 'store', who: 'TMS', title: 'Request recorded as Received', lines: [
       'One record per request: learner, course, class, order number, amounts and reason; the NRIC is kept masked',
-      'Listed on Admin → Reschedule & Cancel → Website requests',
+      'Listed on Admin → Reschedule & Cancel → Learner requests',
     ] },
   ] },
   { id: 'remove', title: 'Take the learner off the class', hint: 'Only a class that has not started', nodes: [

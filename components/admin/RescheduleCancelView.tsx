@@ -133,9 +133,10 @@ const RescheduleCancelView: React.FC = () => {
 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [sessionsByRun, setSessionsByRun] = useState<Record<string, SessionsState>>({});
-  // Sync defaults ON so this page stays the control point without admins
-  // remembering to tick it; Notify stays OFF since it sends real emails.
-  const [syncCalendar, setSyncCalendar] = useState(true);
+  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
+  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
+  // Notify stays OFF by default since it sends real emails.
+  const syncCalendar = true;
   const [notifyAttendees, setNotifyAttendees] = useState(false);
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<EditDraft | null>(null);
@@ -385,28 +386,24 @@ const RescheduleCancelView: React.FC = () => {
     <div>
       <div className="mb-3">
         <h2 className="text-3xl font-bold dark:text-white">Reschedule &amp; Cancel</h2>
-        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class. Website requests lists every reschedule and withdrawal learners submitted on the website.</p>
+        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class. Every change here also updates the class on the Admin Calendar and its Google Calendar event. Learner requests is the record of every reschedule and withdrawal a learner asked for on the website's forms, with what was done.</p>
       </div>
 
-      {/* Classes: staff changes. Website requests: what learners asked for on the website forms. */}
+      {/* Classes: staff changes. Learner requests: what learners asked for on the website forms. */}
       <div className="tabs mb-4">
         <button type="button" onClick={() => setPageTab('classes')} className={`tab ${pageTab === 'classes' ? 'tab-active' : ''}`}>Classes</button>
-        <button type="button" onClick={() => setPageTab('requests')} className={`tab ${pageTab === 'requests' ? 'tab-active' : ''}`}>Website requests</button>
+        <button type="button" onClick={() => setPageTab('requests')} className={`tab ${pageTab === 'requests' ? 'tab-active' : ''}`}>Learner requests</button>
       </div>
 
       {pageTab === 'requests' && <StorefrontClassChangesPanel />}
 
       <div className={pageTab === 'classes' ? '' : 'hidden'}>
-      {/* Calendar sync + notify opt-ins */}
+      {/* Notify opt-in. Google Calendar always follows a change made here: no switch. */}
       <div className="mb-4 rounded-md border border-default bg-surface-elevated p-3 text-sm space-y-2">
         <p className="text-xs text-muted -mb-1 flex items-center gap-1">
           Page defaults
-          <HelpTip>Every reschedule, cancel and move on this page uses these settings — you can still change either one when you confirm an action.</HelpTip>
+          <HelpTip>Every reschedule, cancel and move on this page uses this setting; you can still change it when you confirm an action. The class's Google Calendar event always follows a change made here.</HelpTip>
         </p>
-        <label className="flex items-center gap-2 cursor-pointer select-none text-on-surface-secondary">
-          <input type="checkbox" checked={syncCalendar} onChange={(e) => setSyncCalendar(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
-          <span><strong>Sync Google Calendar</strong> — also move or remove the matching Google Calendar event when a change is applied. Off by default.</span>
-        </label>
         <label className="flex items-center gap-2 cursor-pointer select-none text-on-surface-secondary">
           <input type="checkbox" checked={notifyAttendees} onChange={(e) => setNotifyAttendees(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
           <span><strong>Notify attendees by email</strong> — open each confirmation with the email ready to send to the learners and trainer(s). Off by default; never automatic.</span>

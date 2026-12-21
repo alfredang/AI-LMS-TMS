@@ -3,7 +3,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { listClassChanges } from '@lib/reschedule/storefrontClassChange';
 
 /**
- * Admin → Reschedule & Cancel → Website requests (lib/reschedule/storefrontClassChangeRule.ts).
+ * Admin → Reschedule & Cancel → Learner requests (lib/reschedule/storefrontClassChangeRule.ts).
  *
  * GET  /api/admin/storefront-class-changes?kind=reschedule|withdrawal&limit=200
  *      → { success, requests: [...] } newest first.

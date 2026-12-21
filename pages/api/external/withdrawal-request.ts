@@ -20,7 +20,7 @@ import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
  *                    courseTitle, courseCode, currentRunId? (SSG course run ID), orderRef,
  *                    netAmountPaid, skillsfutureClaimed, refundAmount, reason, submittedAt }
  *   Does: 1. keeps the request in storefront_class_change (the NRIC masked to its last 4
- *            characters) for Admin → Reschedule & Cancel → Website requests: the record of every
+ *            characters) for Admin → Reschedule & Cancel → Learner requests: the record of every
  *            WSQ withdrawal;
  *         2. with a currentRunId: cancels the learner's TPGateway enrolment (user rule 2026-12-21; a
  *            refusal is reported in the summary and staff cancel it on Reschedule & Cancel), then

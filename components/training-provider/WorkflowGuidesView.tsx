@@ -820,7 +820,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Reschedule Subflow',
     icon: '🔀',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
-    description: 'A learner of a funded class asks on the website\'s Class Reschedule Request form to move to another date: request recorded → enrolment moved on TPGateway → learner moved to the new class on the Admin Calendar and Google Calendar → a new class with no trainer starts Trainer Assignment → an old class with nobody left is Cancelled and its calendar events removed → the website emails the confirmation to the learner, Cc Finance and Operations. A non-WSQ class is moved by the website itself.',
+    description: 'A learner of a funded class asks on the website\'s Class Reschedule Request form to move to another date: every request is sent to the TMS and recorded, whether a class was picked or the date was typed → for a typed date the new class is the one the website sells for it, found in the TMS, imported from TPGateway or created there with its sessions → enrolment moved on TPGateway → learner moved to the new class on the Admin Calendar and Google Calendar → a new class with no trainer starts Trainer Assignment → an old class with nobody left is Cancelled and its calendar events removed → the website emails the confirmation to the learner, Cc Finance and Operations. A non-WSQ class is moved by the website itself.',
     flowChart: 'phases',
     phases: CLASS_RESCHEDULE_PHASES,
     chartNote: 'It has no job of its own: the website calls it when the form is submitted. The emails are the website\'s (ai-mms). Red boxes are escalations: staff are told.',
@@ -834,8 +834,8 @@ const WORKFLOWS: Workflow[] = [
     ],
     endpoints: [
       { method: 'GET', url: '/api/external/reschedule-request?learnerEmail=', description: 'The learner\'s funded classes that have not started and the dates each can move to (x-api-key)' },
-      { method: 'POST', url: '/api/external/reschedule-request', description: 'Moves the learner; { dryRun } default true checks and changes nothing (x-api-key)' },
-      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Website requests)' },
+      { method: 'POST', url: '/api/external/reschedule-request', description: 'Moves the learner, by course run IDs or by course code and the date asked; { dryRun } default true checks and changes nothing (x-api-key)' },
+      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Learner requests)' },
       { method: 'POST', url: 'Enrolment update', service: 'SSG TPGateway', description: 'Moves the enrolment to the new course run' },
       { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'Guests of the two classes; the events of a cancelled class (no Google email)' },
     ],
@@ -866,7 +866,7 @@ const WORKFLOWS: Workflow[] = [
     ],
     endpoints: [
       { method: 'POST', url: '/api/external/withdrawal-request', description: 'Records the request, cancels the TPGateway enrolment and takes the learner off the class; { dryRun } default true changes nothing (x-api-key)' },
-      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Website requests)' },
+      { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Learner requests)' },
       { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'The learner removed as a guest; the events of a cancelled class (no Google email)' },
     ],
     dbTables: [

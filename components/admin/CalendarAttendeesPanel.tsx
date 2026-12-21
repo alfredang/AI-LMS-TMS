@@ -91,7 +91,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   // Immediate (standalone) mode has no host Sync toggle, so the panel owns one — inheriting the parent
   // setting (calendarSync prop) by default but overridable here, mirroring the staged confirm's checkbox.
   // In staged mode the confirm's own Sync toggle governs (via the calendarSync prop), so this is unused.
-  const [localSync, setLocalSync] = useState(calendarSync);
+  const localSync = calendarSync;
   const effectiveCalendarSync = staged ? calendarSync : localSync;
 
   const load = useCallback(async () => {
@@ -149,7 +149,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const openReconcile = () => {
     const d: Record<string, DraftState> = {};
     for (const p of people) d[rowKey(p)] = { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
-    setDraft(d); setMsg(null); setConfirming(null); setLocalSync(calendarSync); setMode('reconcile');
+    setDraft(d); setMsg(null); setConfirming(null); setMode('reconcile');
   };
 
   // Add someone who isn't already on the run. Inserts a roster row (isLearner/isTrainer=false so the
@@ -392,13 +392,6 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
           </p>
           {/* Immediate mode: own Sync toggle (inherits the page setting, overridable) so the Calendar column
               behaves consistently with the staged confirm flows. Staged mode is governed by the confirm above. */}
-          {!staged && writesEnabled && (
-            <label className="flex items-center gap-2 text-[11px] text-on-surface-secondary mb-2 cursor-pointer select-none">
-              <input type="checkbox" checked={localSync} onChange={(e) => setLocalSync(e.target.checked)} className="h-3.5 w-3.5 rounded border-strong text-primary focus:ring-blue-500" />
-              <span><strong>Sync Google Calendar</strong> — apply Calendar-column changes to the Google event(s). Inherits the page setting; off = Calendar column disabled.</span>
-            </label>
-          )}
-          {staged && !effectiveCalendarSync && <p className="text-[11px] text-muted mb-2">Calendar column is off — turn on <strong>Sync Google Calendar</strong> above to adjust who&apos;s on the Google Calendar.</p>}
           {effectiveCalendarSync && noCalEvent && <p className="text-[11px] text-warning mb-2">No Google Calendar event for this class yet — use <strong>Create missing calendar events</strong> above first, then adjust the Calendar column.</p>}
           {!writesEnabled && <p className="text-[11px] text-warning mb-2">Editing is turned off here — view only.</p>}
           {people.length === 0 ? (

@@ -37,7 +37,7 @@ export function withdrawalBlocker(input: { found: boolean; startDate: string | n
   return null;
 }
 
-/** One line for the storefront's Withdrawal Requests grid and the TMS Website requests page (What happened). */
+/** One line for the storefront's Withdrawal Requests grid and the TMS Learner requests page (What happened). */
 export function withdrawalSummary(o: WithdrawalOutcome): string {
   const parts = [
     o.alreadyRemoved

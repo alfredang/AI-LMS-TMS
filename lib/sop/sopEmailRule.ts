@@ -141,7 +141,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       configure: 'Storefront (ai-mms) admin → System → Transactional Emails (wording); Company Setting → Teams (lists)' },
     { name: 'Reschedule not done (to staff)', kind: 'alert', when: 'Sent by the storefront when the TMS could not move the learner, or has not answered',
       to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },
-      note: 'The request stays on Admin → Reschedule & Cancel → Website requests with the reason', configure: 'Storefront (ai-mms) admin → Company Setting → Teams' },
+      note: 'The request stays on Admin → Reschedule & Cancel → Learner requests with the reason', configure: 'Storefront (ai-mms) admin → Company Setting → Teams' },
   ],
   'class-withdrawal': [
     { name: 'Withdrawal alert (refund and class details)', kind: 'alert', when: 'Sent by the storefront for every withdrawal request, whether or not the learner was taken off the class',

@@ -3,7 +3,7 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import { classChangeStatusLabel, type ClassChangeKind, type ClassChangeStatus } from '@/lib/reschedule/storefrontClassChangeRule';
 
 /**
- * Admin → Reschedule & Cancel → Website requests: every Class Reschedule Request and Withdrawal
+ * Admin → Reschedule & Cancel → Learner requests: every Class Reschedule Request and Withdrawal
  * Form a learner submitted on the website for a funded class, with what happened
  * (lib/reschedule/storefrontClassChangeRule.ts; data from /api/admin/storefront-class-changes).
  */
@@ -13,7 +13,7 @@ interface RequestRow {
   courseCode: string | null; courseTitle: string | null;
   currentRunId: string | null; currentStart: string | null; targetRunId: string | null; targetStart: string | null;
   orderRef: string | null; netAmountPaid: string | null; sfcClaimed: string | null; refundAmount: string | null;
-  reason: string | null; status: ClassChangeStatus; resultNote: string | null; attempts: number;
+  reason: string | null; originalDate: string | null; requestedDate: string | null; status: ClassChangeStatus; resultNote: string | null; attempts: number;
   submittedAt: string | null; receivedAt: string;
 }
 
@@ -62,10 +62,10 @@ const StorefrontClassChangesPanel: React.FC = () => {
     <div className="card">
       <div className="card-header flex-wrap">
         <div>
-          <h3 className="text-base font-semibold text-on-surface">Website requests</h3>
+          <h3 className="text-base font-semibold text-on-surface">Learner requests</h3>
           <p className="text-xs text-muted mt-0.5">
-            Every Class Reschedule Request and Withdrawal Form submitted on the website for a WSQ, CASL or IBF class.
-            Both are carried out at once: a reschedule moves the learner, a withdrawal takes the learner off the class. The TPGateway enrolment of a withdrawn learner is not cancelled by the form: cancel it on the Classes tab once the refund is agreed.
+            The record of every Class Reschedule Request and Withdrawal Form a learner submitted on the website for a WSQ, CASL or IBF class, with what was done.
+            Both are carried out at once. A reschedule moves the learner to the class the website sells for the date asked, on TPGateway, the Admin Calendar and Google Calendar. A withdrawal cancels the TPGateway enrolment and takes the learner off the class. A request that could not be carried out shows the reason: finish it on the Classes tab.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -95,7 +95,7 @@ const StorefrontClassChangesPanel: React.FC = () => {
           </thead>
           <tbody>
             {!loading && rows.length === 0 && (
-              <tr><td colSpan={7} className="text-center text-muted py-8">No website request recorded yet.</td></tr>
+              <tr><td colSpan={7} className="text-center text-muted py-8">No learner request recorded yet.</td></tr>
             )}
             {rows.map((r) => (
               <tr key={r.id} className="align-top">
@@ -119,8 +119,9 @@ const StorefrontClassChangesPanel: React.FC = () => {
                 <td className="text-xs text-on-surface-secondary">
                   {r.kind === 'reschedule' ? (
                     <>
-                      <div>From run {r.currentRunId || 'not given'}{r.currentStart ? ` (${fmtDay(r.currentStart)})` : ''}</div>
-                      <div>To run {r.targetRunId || 'not given'}{r.targetStart ? ` (${fmtDay(r.targetStart)})` : ''}</div>
+                      <div>From run {r.currentRunId || 'not found'}{r.currentStart ? ` (${fmtDay(r.currentStart)})` : r.originalDate ? ` (${r.originalDate})` : ''}</div>
+                      <div>To run {r.targetRunId || 'not found'}{r.targetStart ? ` (${fmtDay(r.targetStart)})` : ''}</div>
+                      {r.requestedDate && <div className="text-muted">New date asked: {r.requestedDate}</div>}
                       {r.attempts > 1 && <div className="text-muted">Sent {r.attempts} times</div>}
                     </>
                   ) : (

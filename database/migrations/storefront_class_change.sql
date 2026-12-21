@@ -28,3 +28,5 @@ CREATE TABLE IF NOT EXISTS storefront_class_change (
   UNIQUE (kind, source_site, source_id)
 );
 CREATE INDEX IF NOT EXISTS storefront_class_change_received_idx ON storefront_class_change (received_at DESC);
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS original_date TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS requested_date TEXT;

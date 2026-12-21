@@ -55,7 +55,10 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
   const [people, setPeople] = useState<MovePerson[]>([]);
   const [draft, setDraft] = useState<Record<string, DraftRow>>({});
   const [trainers, setTrainers] = useState<{ trainer_name: string; email?: string; has_nric?: boolean }[]>([]);
-  const [syncCalendar, setSyncCalendar] = useState(defaultSyncCalendar);
+  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
+  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
+  void defaultSyncCalendar;
+  const syncCalendar = true;
   const [syncTrainerTpg, setSyncTrainerTpg] = useState(true);
   const [syncEnrolmentTpg, setSyncEnrolmentTpg] = useState(false);  // opt-in, default OFF — hits real SSG
   const [notifyAttendees, setNotifyAttendees] = useState(!!defaultNotify);
@@ -342,11 +345,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
 
               {/* Sync options — set these first; they enable the matching columns in the table below. */}
               <div className="space-y-2 rounded-md border border-default p-3">
-                <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer select-none">
-                  <input type="checkbox" checked={syncCalendar} onChange={(e) => setSyncCalendar(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
-                  <span>Also update Google Calendar</span>
-                  <HelpTip>Moves attendees to the new run&apos;s events, and removes this run&apos;s events if it&apos;s left empty. Enables the <strong>Calendar</strong> column below.</HelpTip>
-                </label>
+                <p className="text-sm text-on-surface-secondary">Google Calendar is updated with the move: attendees go to the new run&apos;s events, and this run&apos;s events are removed if it is left empty. Google emails nobody.</p>
                 <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer select-none">
                   <input type="checkbox" checked={syncTrainerTpg} onChange={(e) => setSyncTrainerTpg(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
                   <span>Update the <strong>official</strong> trainer on TPGateway</span>

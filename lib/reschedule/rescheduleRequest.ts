@@ -1,7 +1,9 @@
 import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { ensureClassAutoCancelTable } from '../class/autoCancelEmptyClasses';
-import { removeClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
+import {
+  ensureClassCalendarEvent, removeClassCalendarEvents, storeClassMeetIfMissing, syncClassAttendees, syncExistingCalendarCourseInfo,
+} from '../calendar/ensureClassCalendarEvent';
 import { inviteTrainerForClassNow } from '../trainers/trainerInvitationTrigger';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
 import { shouldCancelOldClass } from './rescheduleRequestRule';
@@ -103,6 +105,49 @@ export async function learnerInRun(runUuid: string, email: string): Promise<bool
     [runUuid, email]
   );
   return r.rows.length > 0;
+}
+
+/**
+ * The learner's SSG enrolment record follows the move. TPGateway now holds the enrolment under the
+ * new course run; the TMS copy (ssg_enrolment_record) is what says a funded class has a learner
+ * (runHasLearnersSql, calendarHasLearnersSql), so without this the old class never looks empty and
+ * the new class is not on the Admin Calendar until the next SSG sync. Never throws.
+ */
+export async function moveSsgEnrolmentRecord(enrolmentRef: string | null, currentRunId: string, targetRunId: string): Promise<number> {
+  if (!enrolmentRef) return 0;
+  try {
+    const r = await pool.query(
+      `UPDATE ssg_enrolment_record r
+          SET course_run_id = $3,
+              start_date = COALESCE((SELECT cr.start_date::date FROM course_run cr WHERE cr.course_run_id = $3
+                                      ORDER BY COALESCE(cr.is_deleted, false) LIMIT 1), r.start_date),
+              updated_at = NOW()
+        WHERE r.enrolment_reference = $1 AND r.course_run_id = $2`,
+      [enrolmentRef, currentRunId, targetRunId]
+    );
+    return r.rowCount ?? 0;
+  } catch (e) {
+    console.error('[reschedule-request] SSG enrolment record not moved', e);
+    return 0;
+  }
+}
+
+/**
+ * Class Creation Subflow for the new class, awaited: its ONE Google event (later days as repeat
+ * dates) with ONE Meet room, its guests, then the course-info pass. Every write is sendUpdates
+ * none: Google emails nobody. Returns true when the learner is a guest of the class's events.
+ */
+export async function settleNewClassCalendar(targetRunUuid: string): Promise<{ ok: boolean; note: string }> {
+  try {
+    const applied = await ensureClassCalendarEvent(targetRunUuid);
+    if (applied.status !== 'ok') return { ok: false, note: `Google event not made: ${applied.reason || applied.status}` };
+    if (applied.meetLink) await storeClassMeetIfMissing(targetRunUuid, applied.meetLink);
+    const guests = await syncClassAttendees(targetRunUuid);
+    await syncExistingCalendarCourseInfo({ courseRunId: targetRunUuid }).catch(() => undefined);
+    return { ok: guests.status === 'ok' && guests.errors === 0, note: guests.status === 'ok' ? `guests added ${guests.added}` : `guests not updated: ${guests.reason || guests.status}` };
+  } catch (e) {
+    return { ok: false, note: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /**

@@ -189,7 +189,9 @@ const InAppCalendar: React.FC = () => {
   // stays the control point without admins remembering to tick it. The page-level
   // "Notify attendees" default was removed (user request, 2026-12-16): no email is
   // prepared unless the admin asks for one inside a confirmation.
-  const [syncCalendar, setSyncCalendar] = useState(true);
+  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
+  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
+  const syncCalendar = true;
   const notifyAttendees = false;
   // This admin's signed calendar feed (lib/calendar/calendarFeedRule.ts), behind the
   // add-to-calendar buttons; null = not available (no server secret) → buttons hidden.
@@ -920,11 +922,6 @@ const InAppCalendar: React.FC = () => {
           </button>
         )}
 
-            <label
-              className="flex items-center gap-1.5 text-xs text-on-surface-secondary cursor-pointer select-none whitespace-nowrap"
-              title="Default for each reschedule/cancel. When on, changes also update the matching Google Calendar event. You can change this for each action.">
-              <input type="checkbox" checked={syncCalendar} onChange={(e) => setSyncCalendar(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary" /> Sync Google Calendar
-            </label>
           </div>
         </div>
 
@@ -1021,7 +1018,7 @@ const InAppCalendar: React.FC = () => {
         <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows <strong>every class that has a learner</strong> (a class with no learner is not shown): <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
       </p>
       <p className="text-xs text-muted leading-relaxed">
-        <span className="font-medium text-muted">Sync Google Calendar</span>: also move/remove the matching Google Calendar event when you apply a change (off = SSG/LMS only); it only acts on your explicit confirmation.{' '}
+        <span className="font-medium text-muted">Google Calendar</span>: every change you apply here also moves or removes the class&apos;s Google Calendar event (one way, TMS to Google; Google emails nobody).{' '}
         <span className="font-medium text-muted">Add all to Google Calendar / Apple or Outlook / Copy ICS link</span>: every class is created here first; these add this calendar to your own calendar app, which then follows it (one way; your link is personal, do not share it).
       </p>
 
