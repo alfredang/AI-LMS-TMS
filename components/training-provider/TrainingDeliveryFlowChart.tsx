@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
  * assessment, ASR, the roster ticks before Competent. Change it with the process.
  */
 export type Who = 'Trainer' | 'Learner' | 'Developer' | 'Admin' | 'TMS' | 'Google Drive'
-  | 'Finance' | 'Payroll' | 'Company' | 'QuickBooks' | 'SSG TPGateway' | 'Website';
+  | 'Finance' | 'Payroll' | 'Company' | 'QuickBooks' | 'SSG TPGateway' | 'Website' | 'Reach';
 /** The No branch of a decision diamond: what happens instead, and whether staff are alerted (escalate). */
 export interface FlowBranch { title: string; lines: string[]; escalate?: boolean }
 export interface FlowNode {
@@ -300,6 +300,7 @@ const WHO_CHIP: Record<Who, string> = {
   Admin: 'bg-surface-elevated text-on-surface-secondary', TMS: 'bg-success-bg text-success', 'Google Drive': 'bg-success-bg text-success',
   Finance: 'bg-danger-bg text-danger', Payroll: 'bg-danger-bg text-danger', Company: 'bg-warning-bg text-warning',
   QuickBooks: 'bg-primary/10 text-primary', 'SSG TPGateway': 'bg-primary/10 text-primary', Website: 'bg-primary/10 text-primary',
+  Reach: 'bg-info-bg text-info',
 };
 /** Legend groups, in order: a group shows only when the chart has a box for one of its roles. */
 const WHO_LEGEND: { label: string; who: Who[] }[] = [
@@ -308,6 +309,7 @@ const WHO_LEGEND: { label: string; who: Who[] }[] = [
   { label: 'Finance / Payroll', who: ['Finance', 'Payroll'] },
   { label: 'QuickBooks / SSG TPGateway', who: ['QuickBooks', 'SSG TPGateway'] },
   { label: 'Website', who: ['Website'] },
+  { label: 'Hostinger Reach', who: ['Reach'] },
   { label: 'TMS / Google Drive', who: ['TMS', 'Google Drive'] },
   { label: 'Admin / Developer', who: ['Admin', 'Developer'] },
 ];

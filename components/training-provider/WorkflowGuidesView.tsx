@@ -7,7 +7,7 @@ import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnro
 import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
@@ -25,9 +25,9 @@ export type SopCategoryId = SopSidebarCategory;
 /** The look of each SOP category card; the names and the order are SOP_SIDEBAR_CATEGORIES, shared with the sidebars. */
 const SOP_CATEGORY_LOOK: Record<SopCategoryId, { icon: string; accent: string; description: string }> = {
   admin: { icon: '🗂️', accent: 'border-t-primary', description: 'Direct Applications, website registrations (personal and company) and the Enhanced SFEC: enrolment on TPGateway and the SSG grant.' },
-  wsq: { icon: '📝', accent: 'border-t-primary', description: 'The website\'s SWDA Personal Form and SWDA Company Form: sent to the TMS, which enrols the learners, assigns the trainer and sends the invoice for the net fee.' },
   training: { icon: '🎓', accent: 'border-t-info', description: 'From a trainer for the class to the certificate: trainer assignment and ranking, pre-class emails, delivery and assessment, certificates.' },
-  finance: { icon: '💰', accent: 'border-t-success', description: 'Proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
+  finance: { icon: '💰', accent: 'border-t-success', description: 'The website\'s SWDA Personal Form and SWDA Company Form (enrolment, class and invoice from one form), proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
+  marketing: { icon: '📣', accent: 'border-t-primary', description: 'The newsletter list on Hostinger Reach: every enrolment, website order and enquiry added as a subscriber.' },
   general: { icon: '🧭', accent: 'border-t-warning', description: 'Support tickets and the SSG process steps.' },
 };
 const SOP_CATEGORIES = SOP_SIDEBAR_CATEGORIES.map(c => ({ ...c, ...SOP_CATEGORY_LOOK[c.id] }));
@@ -60,12 +60,12 @@ interface Workflow {
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal',
-  // WSQ Processes (id wsq)
-  'swda-personal-form', 'swda-company-form',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
-  'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
+  'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
+  // Marketing
+  'reach-subscriber',
   // General
   'support-ticketing', 'ssg-process-steps',
 ];
@@ -819,7 +819,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'swda-personal-form',
-    category: 'wsq',
+    category: 'finance',
     title: 'SWDA Personal Form Submission Agentic Flow',
     icon: '👤',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
@@ -850,7 +850,7 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'swda-company-form',
-    category: 'wsq',
+    category: 'finance',
     title: 'SWDA Company Form Submission Agentic Flow',
     icon: '🏢',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
@@ -944,6 +944,34 @@ const WORKFLOWS: Workflow[] = [
       { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
       { name: 'withdrawal_sfc_cancel', description: 'One row per SkillsFuture Credit claim the flow cancelled or tried to: the outcome, and when the learner was emailed; the NRIC masked' },
       { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
+    ],
+  },
+  {
+    id: 'reach-subscriber',
+    category: 'marketing',
+    title: 'Reach Subscriber Subflow',
+    icon: '📣',
+    color: 'border-violet-500 bg-violet-50 dark:bg-violet-900/10',
+    description: 'Reusable: puts every lead\'s email on the site\'s newsletter list on Hostinger Reach. Direct Applications, SWDA and IBF forms and new learners from the TMS every hour; website orders and enquiry forms from the website; enquiry emails from n8n → government, role and invalid addresses left out → added with the site\'s tag and where it came from. Someone who unsubscribed stays unsubscribed.',
+    flowChart: 'phases',
+    phases: REACH_SUBSCRIBER_PHASES,
+    chartNote: 'The TMS part is the job Add Direct Application and Enrolment Leads to Reach (Scheduler, hourly); its key is in Company Settings → Integrations → Hostinger Reach. The website and n8n send their own leads. It runs beside the enrolment flows: none of them waits for it.',
+    updated: '21 Dec 2026',
+    steps: [
+      { title: 'A new email: Direct Application, website registration, form, enquiry or learner account', detail: '', type: 'logic' },
+      { title: 'Sent by the TMS (hourly), the website or n8n', detail: '', type: 'action' },
+      { title: 'gov.sg, role, no-reply and invalid addresses are left out', detail: '', type: 'logic' },
+      { title: 'Added to Hostinger Reach with the site\'s tag and its source', detail: '', type: 'storage' },
+      { title: 'Not accepted: tried again at the next hourly run', detail: '', type: 'warning' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/sync-leads-to-reach', description: 'The TMS half, run hourly by its job; { dryRun } default true lists the leads and sends nothing (x-api-key)' },
+      { method: 'POST', url: '/courses/api_subscriber', service: 'Storefront', description: 'Adds one address to the site\'s Reach list: email, name, source (X-API-Key)' },
+      { method: 'POST', url: '/api/reach/v1/profiles/{profile}/contacts', service: 'Hostinger Reach', description: 'The contact, with its tags; called by the website and n8n, never by the TMS' },
+    ],
+    dbTables: [
+      { name: 'reach_synced_email', description: 'Every address the TMS has sent: source, added / skipped / rejected, and when' },
+      { name: 'da_application, enrolment_detail_request, company_application, order_intake_company_submission, app_user', description: 'Where the TMS finds the new leads' },
     ],
   },
   {
@@ -1070,8 +1098,12 @@ const validSopId = (raw?: string | null): string | null => {
   const id = sopAlias(raw);
   return id && WORKFLOWS.some(w => w.id === id) ? id : null;
 };
-const validSopCategory = (raw?: string | null): SopCategoryId | null =>
-  raw && SOP_CATEGORIES.some(c => c.id === raw) ? (raw as SopCategoryId) : null;
+/** A category that was renamed or merged: its old `?sopCategory=` links open the one that holds its flows now. */
+const SOP_CATEGORY_ALIASES: Record<string, SopCategoryId> = { wsq: 'finance' };
+const validSopCategory = (raw?: string | null): SopCategoryId | null => {
+  const id = (raw && SOP_CATEGORY_ALIASES[raw]) || raw;
+  return id && SOP_CATEGORIES.some(c => c.id === id) ? (id as SopCategoryId) : null;
+};
 /** The SOP id in the page URL, if any. */
 export const sopIdInUrl = (): string | null => {
   if (typeof window === 'undefined') return null;
@@ -1317,7 +1349,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
             How each process works in this system, step by step, and what runs it automatically. Pick a category.
           </p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-6">
           {SOP_CATEGORIES.map(c => {
             const items = filteredWorkflows.filter(w => w.category === c.id);
             if (items.length === 0) return null;

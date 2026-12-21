@@ -48,13 +48,14 @@ test('all three sidebars loop over the shared categories and list, never their o
 // User request, 2026-12-17: Admin → Enrollment & Grant, Training → Class Delivery, a General category after
 // Finance for Support Ticketing and SSG Process Steps, and Payroll under Finance.
 test('the categories, their names, their order and their flows', () => {
-  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'WSQ Processes', 'Class Delivery', 'Finance', 'General']);
-  // User request, 2026-12-21: WSQ Processes holds the website's SWDA Personal and Company Form flows.
-  assert.deepEqual(SOP_SIDEBAR_ITEMS.wsq.map((i) => i.label), ['SWDA Personal Form', 'SWDA Company Form']);
+  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'Marketing', 'General']);
+  // User request, 2026-12-21: Finance opens with the website's SWDA Personal and Company Form flows.
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal']);
   assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'Evaluation Subflow', 'Certificate Subflow']);
-  assert.deepEqual(labels('finance'), ['Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
+  assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'SWDA Company Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
+  // User request, 2026-12-21: a Marketing category with the Reach Subscriber Subflow.
+  assert.deepEqual(labels('marketing'), ['Reach Subscriber']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
 });
 

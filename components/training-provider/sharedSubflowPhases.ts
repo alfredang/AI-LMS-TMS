@@ -13,6 +13,7 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  *   Class Delivery:     Class Creation Subflow (here), Trainer Assignment Subflow, Trainer Ranking
  *                       Subflow, Class Evaluation Subflow, Certificate Subflow
  *   Finance:            Proforma Invoice Subflow, Invoice Generation Subflow, Company Invoice Subflow
+ *   Marketing:          Reach Subscriber Subflow (here)
  */
 
 /**
@@ -309,7 +310,7 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
 ];
 
 /**
- * WSQ Processes (user request, 2026-12-21): the website's SWDA Personal Form and SWDA Company Form
+ * Finance (user request, 2026-12-21; first a WSQ Processes category, moved the same day): the website's SWDA Personal Form and SWDA Company Form
  * (ai-mms /swda-personal-form/ and /swda-company-form/) are sent to the TMS the moment they are submitted
  * and run as a website order. Code: pages/api/external/swda-form-submission.ts,
  * lib/orderIntake/swdaFormSubmission.ts (+ Rule); the storefront side is ai-mms MMD_SwdaForm (Helper/Lms.php).
@@ -359,6 +360,9 @@ export const SWDA_PERSONAL_FORM_PHASES: FlowPhase[] = [
     ] },
     { id: 'sp-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
       'A class with no confirmed trainer: the next approved trainer is invited at once',
+    ] },
+    { id: 'sp-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Reach Subscriber Subflow' }, lines: [
+      'The learner\'s email, within the hour of the form, on Hostinger Reach; no step waits for it',
     ] },
   ] },
   { id: 'money', title: 'SkillsFuture Credit and invoice', hint: 'The invoice waits for the Claim ID', nodes: [
@@ -428,6 +432,9 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
     { id: 'sc-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
       'A class with no confirmed trainer: the next approved trainer is invited at once',
     ] },
+    { id: 'sc-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Reach Subscriber Subflow' }, lines: [
+      'The learners\' emails and the contact person, within the hour of the form, on Hostinger Reach; no step waits for it',
+    ] },
   ] },
   { id: 'money', title: 'Enhanced SFEC and invoice', hint: 'The net fee', nodes: [
     { id: 'sc-sfec', kind: 'decision', who: 'TMS', title: 'Company uses the Enhanced SFEC?', lines: [
@@ -440,6 +447,64 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
     ] },
     { id: 'sc-end', kind: 'end', who: 'QuickBooks', title: 'Company invoice for the net fee sent', opens: { id: 'company-invoice', label: 'Company Invoice Subflow' }, lines: [
       'To the contact person on the form, Cc the Finance and Operations teams',
+    ] },
+  ] },
+];
+
+/**
+ * Marketing: Reach Subscriber Subflow (user request, 2026-12-21: "Create a Reach Subscriber Subflow to push
+ * the lead email to the Reach subscriber"): every lead's email onto the site's newsletter list on Hostinger
+ * Reach. Three senders, one list. Code: the TMS half is job sync_leads_to_reach
+ * (lib/marketing/reachLeadRule.ts, reachLeadSync.ts) through the storefront's POST /courses/api_subscriber;
+ * the website half is ai-mms MMD_Marketing (Helper/Reach.php mirrorLead, Model/Cron/Reach.php syncOrders and
+ * cleanupJunk); enquiry emails are the n8n email classifier flows. MailerLite is no longer used by any of them.
+ */
+export const REACH_SUBSCRIBER_PHASES: FlowPhase[] = [
+  { id: 'lead', title: 'A lead comes in', hint: 'Enrolments, orders and enquiries', nodes: [
+    { id: 'rs-start', kind: 'start', who: 'Learner', title: 'A new email address', lines: [
+      'Direct Application: the learner, and the employer\'s contact',
+      'Website registration: the buyer, then the learners and company contact on the SWDA or IBF form',
+      'Enquiries: the website\'s contact and enquiry forms, and emails to the company mailbox',
+      'A new learner account on the TMS',
+    ] },
+  ] },
+  { id: 'send', title: 'Sent by the system that has it', hint: 'Three senders, one list', nodes: [
+    { id: 'rs-tms', kind: 'step', who: 'TMS', title: 'TMS: Direct Applications, forms and new learners', lines: [
+      'Every hour at :35 (Scheduler → Add Direct Application and Enrolment Leads to Reach)',
+      'Each address is sent once, one every 1.5 seconds and at most 200 a run, to stay under Reach\'s limit',
+      'Sent through the website\'s subscriber API: the TMS never holds the Reach token',
+    ] },
+    { id: 'rs-web', kind: 'step', who: 'Website', title: 'Website: orders and enquiry forms', lines: [
+      'Order emails every hour; an enquiry or contact form as soon as it is submitted',
+    ] },
+    { id: 'rs-n8n', kind: 'step', who: 'Website', title: 'n8n: enquiry emails', lines: [
+      'The email auto-reply flows add the sender as they answer the email',
+    ] },
+  ] },
+  { id: 'check', title: 'Checks', hint: 'Who is never added', nodes: [
+    { id: 'rs-allowed', kind: 'decision', who: 'Website', title: 'Address allowed?', lines: [
+      'A valid address that belongs to a person',
+    ], no: { title: 'Not added to the newsletter', lines: [
+      'Government (gov.sg), role and no-reply mailboxes, and invalid addresses',
+      'One that n8n added directly is unsubscribed by the website\'s daily clean-up',
+    ] } },
+    { id: 'rs-known', kind: 'decision', who: 'Reach', title: 'New to Reach?', lines: [], no: { title: 'Kept as it is', lines: [
+      'Reach never overwrites a contact it has: someone who unsubscribed stays unsubscribed',
+    ] } },
+  ] },
+  { id: 'list', title: 'On the newsletter list', hint: 'Hostinger Reach', nodes: [
+    { id: 'rs-add', kind: 'store', who: 'Reach', title: 'Contact added with its tags', lines: [
+      'The site\'s own tag, which puts it on that site\'s newsletter list',
+      'Where it came from: src-da, src-enrolment, src-company, src-lms, src-order, src-lead or src-enquiry',
+    ] },
+    { id: 'rs-ok', kind: 'decision', who: 'TMS', title: 'Did Reach accept it?', lines: [
+      'The TMS records the address, so it is never sent twice',
+    ], no: { escalate: true, title: 'Tried again at the next hourly run', lines: [
+      'Three failed calls in a row end the run; the rest wait for the next hour',
+      'The API key refused or not set up on the website: the job fails and this workflow shows Stopped',
+    ] } },
+    { id: 'rs-end', kind: 'end', who: 'Reach', title: 'Gets the site\'s next newsletter', lines: [
+      'Every newsletter carries an unsubscribe link; Reach takes the person off the list at once',
     ] },
   ] },
 ];

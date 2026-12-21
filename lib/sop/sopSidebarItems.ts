@@ -14,7 +14,7 @@ export interface SopSidebarItem {
   icon: string;
 }
 
-export type SopSidebarCategory = 'admin' | 'wsq' | 'training' | 'finance' | 'general';
+export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'marketing' | 'general';
 
 /**
  * The Agentic Workflows categories, in sidebar and landing-page order, with the names they show
@@ -24,10 +24,10 @@ export type SopSidebarCategory = 'admin' | 'wsq' | 'training' | 'finance' | 'gen
  */
 export const SOP_SIDEBAR_CATEGORIES: { id: SopSidebarCategory; title: string }[] = [
   { id: 'admin', title: 'Enrollment & Grant' },
-  // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS.
-  { id: 'wsq', title: 'WSQ Processes' },
   { id: 'training', title: 'Class Delivery' },
   { id: 'finance', title: 'Finance' },
+  // User request, 2026-12-21: the newsletter list on Hostinger Reach.
+  { id: 'marketing', title: 'Marketing' },
   { id: 'general', title: 'General' },
 ];
 
@@ -45,10 +45,6 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
     { id: 'class-withdrawal', label: 'Withdrawal', title: 'Withdrawal Subflow', icon: '↩️' },
   ],
-  wsq: [
-    { id: 'swda-personal-form', label: 'SWDA Personal Form', title: 'SWDA Personal Form Submission Agentic Flow', icon: '👤' },
-    { id: 'swda-company-form', label: 'SWDA Company Form', title: 'SWDA Company Form Submission Agentic Flow', icon: '🏢' },
-  ],
   training: [
     { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },
     { id: 'trainer-invitation', label: 'Trainer Assignment', title: 'Trainer Assignment Agentic Flow', icon: '📨' },
@@ -60,12 +56,19 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'certificate', label: 'Certificate Subflow', title: 'Certificate Subflow', icon: '🎓' },
   ],
   finance: [
+    // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS,
+    // sit under Finance (they were a WSQ Processes category for a few hours): each ends in its invoice.
+    { id: 'swda-personal-form', label: 'SWDA Personal Form', title: 'SWDA Personal Form Submission Agentic Flow', icon: '👤' },
+    { id: 'swda-company-form', label: 'SWDA Company Form', title: 'SWDA Company Form Submission Agentic Flow', icon: '🏢' },
     { id: 'proforma-invoice', label: 'Proforma Subflow', title: 'Proforma Invoice Subflow', icon: '🧾' },
     { id: 'personal-invoice', label: 'Invoice Subflow', title: 'Invoice Generation Subflow', icon: '📄' },
     { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Subflow', icon: '🏢' },
     { id: 'receipt', label: 'Receipt', title: 'Receipt Agentic Flow', icon: '🧾' },
     { id: 'billing-history', label: 'Billing History', title: 'Billing History Agentic Flow', icon: '💰' },
     { id: 'payroll', label: 'Payroll', title: 'Trainer Payroll Agentic Flow', icon: '💵' },
+  ],
+  marketing: [
+    { id: 'reach-subscriber', label: 'Reach Subscriber', title: 'Reach Subscriber Subflow', icon: '📣' },
   ],
   general: [
     { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Agentic Flow', icon: '🎫' },

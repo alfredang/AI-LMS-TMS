@@ -10,7 +10,7 @@ import { SOP_EMAILS } from '../lib/sop/sopEmailRule';
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 
 // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form are sent to the TMS and
-// run as a website order (WSQ Processes → SWDA Personal / Company Form Submission).
+// run as a website order (Finance → SWDA Personal / Company Form Submission).
 
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
@@ -70,8 +70,11 @@ test('the endpoint is service-key only and takes the three kinds', () => {
   for (const kind of ['personal', 'company', 'claim']) assert.ok(src.includes(`'${kind}'`), kind);
 });
 
-test('WSQ Processes holds the two flows, each with a status entry, its emails and its chart', () => {
-  assert.deepEqual(SOP_SIDEBAR_ITEMS.wsq.map((i) => i.id), ['swda-personal-form', 'swda-company-form']);
+// User request, 2026-12-21 (later the same day): the two flows sit under Finance, first in its list;
+// there is no WSQ Processes category in the TMS (the storefront keeps one).
+test('Finance holds the two flows, each with a status entry, its emails and its chart', () => {
+  assert.deepEqual(SOP_SIDEBAR_ITEMS.finance.slice(0, 2).map((i) => i.id), ['swda-personal-form', 'swda-company-form']);
+  assert.ok(!('wsq' in SOP_SIDEBAR_ITEMS), 'no WSQ Processes category');
   const view = read('components/training-provider/WorkflowGuidesView.tsx');
   for (const id of ['swda-personal-form', 'swda-company-form']) {
     assert.deepEqual(SOP_FLOW_JOBS[id], [], `${id}: the website calls it, no job`);
@@ -79,7 +82,7 @@ test('WSQ Processes holds the two flows, each with a status entry, its emails an
     assert.ok(names.includes('Form not taken by the TMS (to staff)'), id);
     assert.ok(names.includes('Order needs attention alert (escalation to Operations)'), id);
     assert.ok(!names.some((n) => /form to the (learner|company)$/i.test(n)), `${id}: no form request email, the form is already in`);
-    assert.ok(view.includes(`    id: '${id}',`), id);
+    assert.ok(view.includes(`    id: '${id}',\n    category: 'finance',`), `${id} is a Finance workflow`);
   }
   assert.ok(SOP_EMAILS['swda-personal-form'].some((e) => e.name === 'Invoice to the learner (website order)'));
   assert.ok(SOP_EMAILS['swda-company-form'].some((e) => e.name === 'Invoice to the company'));

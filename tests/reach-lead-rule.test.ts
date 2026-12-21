@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 import {
   REACH_LEAD_CANDIDATES_SQL, REACH_LEAD_DEFAULT_DAYS, REACH_LEAD_MAX_PER_RUN, REACH_LEAD_PACE_MS, REACH_LEAD_START,
   clampLeadDays, leadSkipReason, leadWindowStart, subscriberOutcome, subscriberUrlFrom, validSubscriberUrl,
@@ -54,4 +57,18 @@ test('every lead source is in the query, each address once, never re-sent', () =
   assert.match(REACH_LEAD_CANDIDATES_SQL, /NOT EXISTS \(SELECT 1 FROM reach_synced_email/);
   assert.match(REACH_LEAD_CANDIDATES_SQL, /status <> 'dismissed'/);
   assert.match(REACH_LEAD_CANDIDATES_SQL, /account_status = 'active'/);
+});
+
+// User request, 2026-12-21: Marketing → Reach Subscriber Subflow, called by every enrolment flow.
+test('the Reach Subscriber Subflow is drawn, runs on the hourly job and is opened from each enrolment flow', () => {
+  const read = (f: string) => readFileSync(join(__dirname, '..', 'components/training-provider', f), 'utf8');
+  assert.deepEqual(SOP_FLOW_JOBS['reach-subscriber'], ['sync_leads_to_reach']);
+  const shared = read('sharedSubflowPhases.ts');
+  for (const id of ['sp-reach', 'sc-reach']) assert.match(shared, new RegExp(`id: '${id}'[^\\n]*opens: \\{ id: 'reach-subscriber'`));
+  for (const f of ['DirectApplicationFlowChart.tsx', 'OrderEnrolmentFlowChart.tsx']) {
+    assert.match(read(f), /title: 'Reach Subscriber Subflow', opens: REACH_SUBFLOW/, f);
+  }
+  for (const id of ['s-reach', 'c-reach']) assert.match(read('OrderEnrolmentFlowChart.tsx'), new RegExp(`id: '${id}', kind: 'process'`), id);
+  const chart = shared.slice(shared.indexOf('export const REACH_SUBSCRIBER_PHASES'));
+  for (const tag of ['src-da', 'src-enrolment', 'src-company', 'src-lms', 'src-order', 'src-enquiry']) assert.ok(chart.includes(tag), tag);
 });

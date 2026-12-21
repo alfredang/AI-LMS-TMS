@@ -276,6 +276,8 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'billing-history': [],
   // Trainer Payroll Agentic Flow: no email is sent (user request, 2026-12-17: Finance charts draw the code as it is).
   payroll: [],
+  // Reach Subscriber Subflow: adds an address to the newsletter list and emails nobody.
+  'reach-subscriber': [],
 };
 
 /** Split a stored list: commas, semicolons or new lines; trimmed, lower-cased, no duplicates. */
