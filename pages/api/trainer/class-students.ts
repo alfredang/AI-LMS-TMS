@@ -6,6 +6,7 @@ import { assessmentDocumentSql } from '@lib/assessment/assessmentDocumentRule';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { feedbackSubmittedKeys } from '@lib/feedback/feedbackMatch';
 import { classDuplicateGroups } from '@lib/account/autoMergeDuplicateLearners';
+import { oralGradedKeys } from '@lib/assessment/oralQuestioning';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { Pool } from 'pg';
 
@@ -164,7 +165,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     OR e.assessment_status IN ('Competent', 'Passed')
               )
         `;
-        const [resData, subsData, methodsData, asrData, feedbackData] = await Promise.all([
+        const [resData, subsData, methodsData, asrData, feedbackData, oralGraded] = await Promise.all([
             pool.query(query, [courseRunId]),
             pool.query(
                 `SELECT user_id,
@@ -204,6 +205,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                  WHERE course_run_id = $1`,
                 [courseRunId]
             ).catch(() => ({ rows: [] as { user_id: string | null; learner_email: string | null; learner_name: string | null }[] })),
+            // Oral Questioning graded online by the assessor (lib/assessment/oralQuestioning.ts):
+            // a submitted form ticks OQ like an uploaded submission ticks WA / PP.
+            oralGradedKeys(courseRunId).catch(err => {
+                console.warn('oral questioning lookup failed:', err?.message);
+                return { userIds: new Set<string>(), enrolmentIds: new Set<string>() };
+            }),
         ]);
         const asrByUser: Record<string, { learner: boolean; trainer: boolean }> = {};
         asrData.rows.forEach(row => {
@@ -264,7 +271,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             is_competent: s.competent_status === 'Competent' || s.competent_status === 'Passed',
             traqom_completed: s.traqom_completed === true,
             feedback_submitted: feedbackDone.has(s.enrolment_id),
-            submitted_assessments: (s.user_id && submittedByUser[s.user_id]) || [],
+            submitted_assessments: METHOD_ORDER.filter(m =>
+                ((s.user_id && submittedByUser[s.user_id]) || []).includes(m)
+                || (m === 'oralQuestioning'
+                    && ((!!s.user_id && oralGraded.userIds.has(s.user_id)) || oralGraded.enrolmentIds.has(s.enrolment_id)))),
             submission_count: (s.user_id && submissionMetaByUser[s.user_id]?.count) || 0,
             document_count: (s.user_id && submissionMetaByUser[s.user_id]?.documents) || 0,
             assessor_signed: !!(s.user_id && submissionMetaByUser[s.user_id]?.signed),

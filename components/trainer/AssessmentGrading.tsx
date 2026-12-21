@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { OralQuestioningForm, OralLearnerRef } from './OralQuestioningForm';
 import { useRouter } from 'next/router';
 import { useLms } from '../../contexts/LmsContext';
 import { Icon, IconName } from '../ui/Icon';
@@ -160,6 +161,7 @@ const AssessmentGrading: React.FC = () => {
   const [signingStudent, setSigningStudent] = useState<Record<string, boolean>>({});
   // Learner whose SIGN (or TS) tick was interrupted by the dialog; resumes once saved.
   const [pendingSign, setPendingSign] = useState<{ student: StudentData; index: number; target?: 'asr' } | null>(null);
+  const [oralLearner, setOralLearner] = useState<OralLearnerRef | null>(null);
   const [signResult, setSignResult] = useState<{ name: string; lines: string[]; ok: boolean } | null>(null);
   const [showSignDemo, setShowSignDemo] = useState(false);
 
@@ -1189,6 +1191,32 @@ const AssessmentGrading: React.FC = () => {
                           {assessmentMethods.map(m => {
                             const info = METHOD_INFO[m] || { abbr: m, label: m };
                             const submitted = student.submitted_assessments?.includes(m);
+                            if (m === 'oralQuestioning') {
+                              // OQ is graded online: the tick opens the assessor's Oral Questioning form.
+                              return (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => setOralLearner({
+                                    name: student.student_name,
+                                    enrolmentIds: student.enrolment_ids?.length ? student.enrolment_ids : [student.enrolment_id],
+                                  })}
+                                  title={`${info.label}: ${submitted ? 'Graded — click to view or edit the form' : 'Not graded yet — click to open the Oral Questioning form'}`}
+                                  className="flex items-center gap-1 w-10 cursor-pointer select-none hover:underline"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={!!submitted}
+                                    readOnly
+                                    tabIndex={-1}
+                                    className="w-3.5 h-3.5 rounded border-strong accent-green-600 pointer-events-none"
+                                  />
+                                  <span className={`text-[10px] font-semibold ${submitted ? 'text-success' : 'text-primary'}`}>
+                                    {info.abbr}
+                                  </span>
+                                </button>
+                              );
+                            }
                             return (
                               <label
                                 key={m}
@@ -1440,6 +1468,14 @@ const AssessmentGrading: React.FC = () => {
       )}
 
       {/* Assessor sign-off demo video */}
+      {oralLearner && selectedCourseRunId && (
+        <OralQuestioningForm
+          courseRunId={selectedCourseRunId}
+          learner={oralLearner}
+          onClose={() => setOralLearner(null)}
+          onSubmitted={() => fetchStudents(true)}
+        />
+      )}
       {showSignDemo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" onClick={() => setShowSignDemo(false)}>
           <div className="relative bg-surface rounded-2xl shadow-2xl p-4 w-full max-w-4xl mx-4" onClick={e => e.stopPropagation()}>

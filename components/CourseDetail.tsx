@@ -26,6 +26,7 @@ import QuizTakerModal from './QuizTakerModal';
 import EmbeddedVideo from './EmbeddedVideo';
 import QuizQrOverlay, { MyQuizQrOverlay } from './QuizQrOverlay';
 import { AssessmentWordDownloadButton } from './learner/AssessmentWordDownloadButton';
+import { OralQuestioningClassPanel } from './trainer/OralQuestioningForm';
 import { AssessmentUploadZone, AssessmentUploadState, UploadSuccessAlert, runAssessmentUpload } from './learner/AssessmentUploadZone';
 import { TRAQOM_SURVEY_URL, traqomScanPath } from '../lib/traqom/scanLink';
 
@@ -1015,11 +1016,14 @@ const AssessmentsSection: React.FC<{
                 return (order.indexOf(a) === -1 ? 99 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 99 : order.indexOf(b));
             })
             .map(([methodKey, config]) => {
-                if (!config.enabled || !config.link) return null;
+                const isPrivileged = userRole === UserRole.Trainer || userRole === UserRole.Admin || userRole === UserRole.Developer || userRole === UserRole.TrainingProvider;
+                // Oral Questioning is graded online by the assessor (OralQuestioningClassPanel),
+                // so trainers see it even when the course has no question paper link.
+                const oralOnline = methodKey === 'oralQuestioning' && isPrivileged && !!courseRunId;
+                if (!config.enabled || (!config.link && !oralOnline)) return null;
                 if (hasLegacyAssessmentLink(methodKey)) return null;
                 const label = ASSESSMENT_METHOD_LABELS[methodKey as AssessmentMethodKey] || methodKey;
                 const isPublished = methodPublishState[methodKey] === true;
-                const isPrivileged = userRole === UserRole.Trainer || userRole === UserRole.Admin || userRole === UserRole.Developer || userRole === UserRole.TrainingProvider;
 
                 // Learners can only see published methods
                 if (userRole === UserRole.Learner && !isPublished) return null;
@@ -1036,6 +1040,7 @@ const AssessmentsSection: React.FC<{
                             )}
                         </div>
 
+                        {config.link && (<>
                         <div className="flex items-center gap-3 mb-3">
                             <a
                                 href={config.link}
@@ -1060,6 +1065,8 @@ const AssessmentsSection: React.FC<{
                             )}
                         </div>
                         <AssessmentWordDownloadButton link={config.link} className="mb-3" />
+                        </>)}
+                        {oralOnline && <OralQuestioningClassPanel courseRunId={courseRunId!} />}
 
                         {/* Learner file submission */}
                         {userRole === UserRole.Learner && isPublished && (() => {
