@@ -10,7 +10,7 @@ import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
  * Body: { companyApplicationId: uuid }
  *
  * Removes the uploaded supporting doc for a company_application row:
- *   - Best-effort delete of the Drive file (failures logged, not fatal — the
+ *   - Best-effort move of the Drive file to the bin (failures logged, not fatal — the
  *     row reference is cleared either way so the admin can re-upload).
  *   - Clears supporting_doc_drive_file_id / web_view_link / uploaded_at.
  *   - Resets verification status / verified_at / verified_by to NULL.
@@ -54,7 +54,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (fileId && !companyUpload) {
       try {
         const drive = await getDriveClient();
-        await drive.files.delete({ fileId });
+        // Moved to the Drive bin (recoverable for 30 days), never deleted outright.
+        await drive.files.update({ fileId, requestBody: { trashed: true } });
         driveDeleted = true;
       } catch (err) {
         // Drive failure (file already deleted, permission issue, etc.) is
