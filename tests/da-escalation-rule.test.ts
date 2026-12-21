@@ -6,7 +6,7 @@ import {
 } from '../lib/directApplicationEscalationRule';
 
 test('every decision point has a question, a title and an admin action', () => {
-  assert.equal(DA_ESCALATION_ORDER.length, 9);
+  assert.equal(DA_ESCALATION_ORDER.length, 14);
   for (const kind of DA_ESCALATION_ORDER) {
     const p = DA_ESCALATION_POINTS[kind];
     assert.ok(p.decision.endsWith('?'), kind);

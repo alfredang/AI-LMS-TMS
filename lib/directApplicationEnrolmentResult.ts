@@ -11,7 +11,7 @@ import { getTrainingPartnerIdentifiers } from './trainingPartnerIdentifiers';
 import { loadStaffTeams, staffTeamEmails } from './staffTeams/staffTeams';
 import { ccWithTeams, EMAIL_TEAM_TO_FALLBACK } from './staffTeams/staffTeamRule';
 import {
-  daEnrolmentOutcome, daEnrolmentResultHtml, daEnrolmentResultKey, daEnrolmentSummary, type DaEnrolmentOutcome,
+  daEnrolmentOutcome, daEnrolmentResultHtml, daEnrolmentResultKey, daEnrolmentSummary, type DaEnrolmentFunding, type DaEnrolmentOutcome,
 } from './directApplicationEnrolmentResultRule';
 
 export interface DaEnrolmentResultEmail { email: string; to: string[]; cc: string[] }
@@ -28,7 +28,8 @@ export async function reportDaEnrolmentResult(
     if (!outcome) return out;
     const da = (await pool.query(
       `SELECT application_id, trainee_name, course_title, course_run_id::text AS course_run_id,
-              course_start_date::text AS start_date, course_end_date::text AS end_date
+              course_start_date::text AS start_date, course_end_date::text AS end_date,
+              skillsfuture_credit::float8 AS sfc, skillsfuture_credit_claim_id AS claim_id, grant_id
          FROM da_application WHERE id = $1 LIMIT 1`, [appId])).rows[0];
     if (!da?.application_id) return out;
     const key = daEnrolmentResultKey(da.application_id, outcome);
@@ -40,6 +41,15 @@ export async function reportDaEnrolmentResult(
       return out;
     }
 
+    let grants: DaEnrolmentFunding['grants'] = [];
+    if (outcome.kind === 'enrolled') {
+      grants = (await pool.query<DaEnrolmentFunding['grants'][number]>(
+        `SELECT DISTINCT ON (grant_id) grant_id AS id, funding_scheme_code AS scheme, status,
+                (CASE WHEN COALESCE(approved_grant_amount, 0) > 0 THEN approved_grant_amount ELSE estimated_grant_amount END)::float8 AS amount
+           FROM ssg_grants WHERE LOWER(TRIM(enrollment_id)) = LOWER(TRIM($1)) AND NULLIF(TRIM(grant_id), '') IS NOT NULL
+          ORDER BY grant_id`, [outcome.enrolmentId]).catch(() => ({ rows: [] }))).rows;
+      if (!grants.length && String(da.grant_id || '').trim()) grants = [{ id: String(da.grant_id).trim() }];
+    }
     const template = (await loadOrderEmailTemplates()).da_enrolment_result;
     const own = splitAddresses(template.to).valid;
     out.to = own.length ? own : await staffTeamEmails(EMAIL_TEAM_TO_FALLBACK.da_enrolment_result);
@@ -49,7 +59,7 @@ export async function reportDaEnrolmentResult(
     const site = (process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
     const mail = renderOrderEmail(template, {
       SUMMARY: daEnrolmentSummary(outcome),
-      RESULT: daEnrolmentResultHtml(outcome),
+      RESULT: daEnrolmentResultHtml(outcome, { grants, skillsFutureCredit: da.sfc, claimId: da.claim_id }),
       LEARNER_NAME: da.trainee_name || '(name not recorded)',
       APPLICATION_ID: da.application_id,
       ENROLMENT_ID: outcome.kind === 'enrolled' ? outcome.enrolmentId : 'none',

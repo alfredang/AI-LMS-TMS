@@ -155,7 +155,7 @@ test('direct application automation (disposable Postgres; no live services)', { 
       const stored = await db.query('SELECT status,error_count FROM da_automation_run WHERE id=$1', [staleId]);
       assert.equal(stored.rows[0].status, 'interrupted'); assert.equal(stored.rows[0].error_count, 1);
     });
-    await t.test('source sync and manual preview enforce tomorrow onward, including existing cancellations', async () => {
+    await t.test('source sync and manual preview enforce today onward, including existing cancellations', async () => {
       const { retrieveDirectApplications } = await import('../pages/api/admin/retrieve-da-applications');
       const row = makeRow('Confirmed', '2020-01-01'); await insert(row, 'ENR-PAST');
       const calls: any[] = [];
@@ -169,20 +169,20 @@ test('direct application automation (disposable Postgres; no live services)', { 
           return { meta: { total: 3 }, data: { courseApplications: [
             { applicationId: row['Application ID'], applicationStatus: 'Cancelled', modifiedOn: '2026-10-12T08:00:00+08:00', run: { current: { startDate: '20200101' } } },
             { applicationId: 'TODAY-TEST', applicationStatus: 'Confirmed', run: { current: { startDate: window.today.replace(/-/g, '') } } },
-            { applicationId: 'TOMORROW-TEST', applicationStatus: 'Cancelled', modifiedOn: '2026-10-12T08:00:00+08:00', run: { current: { startDate: window.tomorrow.replace(/-/g, '') } } },
+            { applicationId: 'TODAY-TEST', applicationStatus: 'Cancelled', modifiedOn: '2026-10-12T08:00:00+08:00', run: { current: { startDate: window.today.replace(/-/g, '') } } },
           ] } };
         } })) as any,
       };
       const synced = await retrieveDirectApplications({ lastUpdateDate: '2026-10-11' }, { syncExisting: true }, dependencies);
       const { directApplicationSyncWindow } = await import('../lib/directApplicationSync');
-      const tomorrow = directApplicationSyncWindow({}).tomorrow;
+      const today = directApplicationSyncWindow({}).today;
       assert.equal(calls[0].lastUpdateDate, 20261011);
-      assert.equal(calls[0].runStartDate.from, Number(tomorrow.replace(/-/g, '')));
+      assert.equal(calls[0].runStartDate.from, Number(today.replace(/-/g, '')));
       assert.equal(calls[0].applicationStatus, undefined); assert.equal(synced.rows.length, 1);
       assert.equal(synced.rows[0]['Application Status'], 'Cancelled');
       assert.equal(synced.rows[0]['TPG Modified On'], '2026-10-12T08:00:00+08:00');
       const preview = await retrieveDirectApplications({}, {}, dependencies);
-      assert.equal(preview.rows.length, 1); assert.equal(preview.rows[0]['Application ID'], 'TOMORROW-TEST');
+      assert.equal(preview.rows.length, 1); assert.equal(preview.rows[0]['Application ID'], 'TODAY-TEST');
       assert.equal(calls[1].runStartDate.from, calls[0].runStartDate.from);
     });
     await t.test('unchanged overlaps skip imports; an existing payment/status/profile change updates without enrolling again', async () => {

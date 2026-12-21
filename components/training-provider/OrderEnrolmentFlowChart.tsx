@@ -862,39 +862,6 @@ const OrderEnrolmentFlowChart: React.FC<{
   );
 };
 
-/** The escalation checkpoints of a Website Course Registration flow, shown on the Email Alerts tab (user request, 2026-12-17). */
-export const OrderEscalationCheckpoints: React.FC<{ variant?: Variant }> = ({ variant = 'main' }) => (
-  <div className="card border-l-4 border-danger p-4 text-sm">
-    <p className="font-bold text-on-surface">✉ Escalation checkpoints ({VIEW_CHECKPOINTS[variant].length})</p>
-    <p className="mt-0.5 text-on-surface-secondary">
-      When the flow cannot go on by itself, the order stops at <span className="font-semibold text-danger">Needs attention</span> with
-      the reason and its checkpoint number, and staff are emailed (template Needs Attention Alert). The order stays stopped until
-      staff fix the cause and press Retry on it: Training Provider → Templates → Order Enrolment Emails → Recent orders.
-    </p>
-    <div className="mt-3 overflow-x-auto">
-      <table className="table w-full text-xs">
-        <thead>
-          <tr><th className="text-left">No.</th><th className="text-left">Checkpoint</th><th className="text-left">Alert sent when</th><th className="text-left">What staff do</th><th className="text-left">Who is emailed</th></tr>
-        </thead>
-        <tbody>
-          {VIEW_CHECKPOINTS[variant].map((kind) => {
-            const point = ORDER_ESCALATION_POINTS[kind];
-            return (
-              <tr key={kind} className="align-top">
-                <td><span className="rounded bg-danger-bg px-1.5 py-0.5 font-bold text-danger">{point.no}</span></td>
-                <td className="font-semibold text-on-surface">{point.decision}</td>
-                <td className="text-on-surface-secondary">{point.title}</td>
-                <td className="text-on-surface-secondary">{point.action}</td>
-                <td className="text-on-surface-secondary">{point.emailed === 'storefront' ? 'The storefront\'s escalation list (ai-mms Agentic Workflows → Registration)' : 'The Needs Attention Alert template\'s To and Cc (else the Scheduler Escalation Recipients), Cc the Operations team'}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  </div>
-);
-
 /** The chart styles, shared with the other vertical SOP charts (TrainerAssignmentFlowChart). */
 export const OeFlowStyles: React.FC = () => (
   <style jsx global>{`

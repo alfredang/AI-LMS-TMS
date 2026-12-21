@@ -1,14 +1,16 @@
-import { FlowStatusChip } from './SopEmailsPanel';
+import { FlowStatusChip } from './FlowStatusChip';
 import { useConnectorReach } from './useConnectorReach';
 import React, { useEffect, useMemo, useState } from 'react';
 import { DA_ESCALATION_POINTS, splitRecipients, type DaEscalationKind } from '@lib/directApplicationEscalationRule';
 
 /**
- * Animated flow chart of the Direct Application automation, as the code runs it (2026-12-15):
+ * Animated flow chart of the Direct Application automation, as the code runs it (order of 2026-12-21):
  *   TPGateway Instant Confirm → Fetch & Enrol job (lib/directApplicationAutomation.ts) →
- *   SSG enrolment → TMS class on the Admin Calendar → Google event built from that class →
- *   QuickBooks invoice (lib/autoEnrolDirectApplications.ts), with the escalation decision
- *   points of lib/directApplicationEscalationRule.ts. Change this chart with that code.
+ *   SSG enrolment → grant → Admin Calendar → Google Calendar (always, enrolled or not) →
+ *   enrolment, grant and SkillsFuture Credit to Finance and Operations → trainer → Google Meet →
+ *   SkillsFuture Credit → co-host → QuickBooks invoices → net fee invoice to the learner
+ *   (lib/autoEnrolDirectApplications.ts), with the 14 alert points of
+ *   lib/directApplicationEscalationRule.ts, each on its decision. Change this chart with that code.
  */
 
 type Kind = 'start' | 'external' | 'timer' | 'process' | 'decision' | 'end';
@@ -47,7 +49,7 @@ const FLOW: FlowNode[] = [
   ] },
   { kind: 'timer', system: 'TMS', title: 'Fetch & Enrol Direct Applications', lines: [
     'Every day at 9:00 · 12:00 · 15:00 · 18:00 SGT',
-    'Reads TPGateway changes since the last pull (1-day overlap), classes from tomorrow on',
+    'Reads TPGateway changes since the last pull (1-day overlap), classes from today on',
     'Weekly 180-day recovery scan after the 6 PM pull',
     'Sync now (Retrieve Direct Application) runs the pull, the cancellation check and the enrolment only; the SWDA forms, the claim-ID sync, the invoice emails and the escalation run only after the scheduled runs',
   ] },
@@ -60,7 +62,7 @@ const FLOW: FlowNode[] = [
   ] },
   { kind: 'decision', system: 'TMS', title: 'Saved?', escalate: 'import_failed' },
   { kind: 'process', system: 'TMS', title: 'Check for cancellations', lines: [
-    'Every saved application for a class from tomorrow on is compared with its status on TPGateway',
+    'Every saved application for a class from today on is compared with its status on TPGateway',
     'A cancellation made on TPGateway is followed in the TMS; no second cancel request is sent',
   ] },
   { kind: 'decision', system: 'TPGateway', title: 'Cancelled on TPGateway?', side: {
@@ -94,15 +96,25 @@ const FLOW: FlowNode[] = [
   } },
   { kind: 'process', system: 'SSG', title: 'TPG Enrollment Subflow', opens: TPG_SUBFLOW, lines: [
     'The learner is enrolled on the course run through the SSG enrolment API, retried while SSG catches up with the confirmation; a duplicate adopts the existing enrolment',
-    'The enrolment ID (ENR-…) and the SSG grant are saved; the SkillsFuture Credit claim ID and TPGateway\'s payment status are read again at every pull',
-    'The result, enrolled or refused, is emailed To the Finance team, Cc the Operations team, once for each new result',
+    'The enrolment ID (ENR-…) is saved; the SkillsFuture Credit claim ID and TPGateway\'s payment status are read again at every pull',
   ] },
-  { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused' },
+  { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused', auto: {
+    title: 'The learner still goes on both calendars',
+    lines: [
+      'Whatever the enrolment, the grant or the invoice does, a confirmed applicant is on the class on the Admin Calendar and a guest of its Google Calendar event',
+      'The refusal is emailed To the Finance team, Cc the Operations team, and the enrolment is tried again at the next run',
+    ],
+    then: 'SSG refused the enrolment',
+  } },
+  { kind: 'process', system: 'SSG', title: 'Apply for the grant', lines: [
+    'SSG works out the grant with the enrolment; the TMS reads the grant IDs (baseline and enhanced), their scheme, amount and status, and saves them',
+    'Read again at every run and by the hourly grant sync until SSG has issued it',
+  ] },
+  { kind: 'decision', system: 'SSG', title: 'Grant issued by SSG?', escalate: 'grant_missing' },
   { kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
-    'The class is looked up in the TMS by the application\'s course run ID; a class that exists gets the new learner, never a second class',
+    'Add to the Admin Calendar: the class is looked up in the TMS by the application\'s course run ID; a class that exists gets the new learner, never a second class',
     'The learner is on the class, which shows on the Admin Calendar: green with a trainer, orange without',
-    'One Google Calendar event and one Google Meet for the class (auto-recording on, saved as the Virtual Class Link); the learner is added as a guest with no Google email',
-    'One way: the Admin Calendar writes Google Calendar, nothing is read back. Needs Auto-add learner to calendar and Sync Google Calendar on',
+    'A confirmed applicant who is not enrolled yet (details missing, or refused by SSG) is counted on the class too, so the class is never cancelled as empty',
   ] },
   { kind: 'decision', system: 'Admin Calendar', title: 'Class in TMS?', escalate: 'class_missing', auto: {
     title: 'Class created from TPGateway',
@@ -110,27 +122,53 @@ const FLOW: FlowNode[] = [
       'The class is created in the TMS with the application\'s course run ID (the Import Course Run routine)',
       'Its sessions are read from TPGateway, so it has its days on the calendars',
     ],
-    then: 'The class could not be created (course not in the TMS, run cancelled on TPGateway); the flow does not stop: the admin is alerted and the invoices are still made',
+    then: 'The class could not be created (course not in the TMS, run cancelled on TPGateway), or it is cancelled in the TMS; the flow does not stop: the admin is alerted and the invoices are still made',
   } },
+  { kind: 'process', system: 'Google Calendar', title: 'Add to Google Calendar', lines: [
+    'The learner\'s email is added as a guest of the class\'s own Google Calendar event, every class day, with no Google email',
+    'One way: the Admin Calendar writes Google Calendar, nothing is read back. Needs Auto-add learner to calendar and Sync Google Calendar on',
+    'Every run compares every confirmed application of an upcoming class with the live guest list of its event, once per class, and adds anyone missing: the stored tick is never trusted',
+    'An event somebody cancelled on Google Calendar while the class is live in the TMS is made again',
+  ] },
   { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
+  { kind: 'process', system: 'TMS', title: 'Email Finance and Operations', lines: [
+    '✉ The enrolment result, To the Finance team, Cc the Operations team, once for each new result, before any invoice is made',
+    'It carries the enrolment ID, each SSG grant ID with its scheme, amount and status ("Not issued by SSG yet" when there is none), and the SkillsFuture Credit amount and claim ID',
+    'A refused enrolment, or one waiting for the learner\'s details, is emailed the same way',
+  ] },
   { kind: 'decision', system: 'TMS', title: 'Confirmed trainer on the class?', side: {
     label: 'Yes', title: 'No invitation is sent', lines: [
       'The class already has a trainer on it (any trainer on the TMS class), or an invitation is waiting for an answer',
-      'The flow carries on with the invoices',
+      'The flow carries on with the Google Meet',
     ] } },
   { kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
-    'Starts at once, only while Scheduler → Auto Send Trainer Invitations is switched on (off: no invitation is sent), for a class with learners and no trainer on it',
+    'Assign the trainer: starts at once, only while Scheduler → Auto Send Trainer Invitations is switched on (off: no invitation is sent), for a class with learners and no trainer on it',
     'The course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order: the course\'s default trainer first, then up to 3 starred trainers, then the highest average score',
     'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
     'Also every Monday 10 AM for classes in the next 3 weeks; an unanswered invitation gets a reminder',
   ] },
+  { kind: 'decision', system: 'TMS', title: 'Trainer on the class 7 days before it starts?', escalate: 'trainer_missing' },
+  { kind: 'process', system: 'Google Calendar', title: 'Create the Google Meet', lines: [
+    'The class has one Google Meet, the same on every class day, made with its Google Calendar event',
+    'Auto-recording is switched on, and the link is saved on the class as its Virtual Class Link',
+  ] },
+  { kind: 'decision', system: 'Google Calendar', title: 'Google Meet on the class?', escalate: 'meet_missing' },
+  { kind: 'process', system: 'TPGateway', title: 'Check SkillsFuture Credit', lines: [
+    'The SkillsFuture Credit amount on the application, and the claim ID once the learner has claimed, are read from TPGateway at every pull',
+    'No SkillsFuture Credit on the application (for example the learner has used theirs up): nothing to check, and the invoice has no SkillsFuture Credit line',
+  ] },
+  { kind: 'process', system: 'Google Calendar', title: 'Make the trainer co-host', lines: [
+    'Once a trainer is on the class they get their TMS account on it, a guest place on its Google Calendar events (no Google email) and co-host of its Google Meet',
+    'Right after the trainer accepts, and every hour (Scheduler → Set Up Class Trainers) until it is done',
+  ] },
+  { kind: 'decision', system: 'Google Calendar', title: 'Trainer co-host of the Google Meet?', escalate: 'cohost_missing' },
   { kind: 'process', system: 'QuickBooks', title: 'Invoice Generation Subflow', opens: INVOICE_SUBFLOW, lines: [
     'When Auto QuickBooks invoice is on, QuickBooks makes the invoices in the current format and numbering',
     'The SWDA or IBF grant amount: billed to WSG, numbered by the grant ID (e.g. GRN-2601-166607)',
     'The SkillsFuture Credit claim amount, only when the learner uses SFC: billed to WSG, numbered SFC-<application ID>',
     'The net fee after the WSQ subsidy and the SFC claim, plus GST: the learner\'s tax invoice, numbered TC<yy>-<mmdd>-<last 6 of the enrolment ID>, made first; the other two carry its number as PO#',
     'PDFs to Google Drive, row in Billing History',
-    'Made even when the learner is not on the Google event (No above): that alerts the admin and does not stop the flow',
+    'Made as soon as the learner is enrolled: it waits for no trainer, Google Meet or co-host, and a learner missing from the Google event does not stop it',
     'A failed invoice step is escalated and not retried by the scheduled runs (they pick up only applications not yet enrolled): make the invoice with Generate Invoice or the manual Direct Application invoice run',
   ] },
   { kind: 'decision', system: 'QuickBooks', title: 'Invoices done?', escalate: 'later_step_failed' },
@@ -138,7 +176,7 @@ const FLOW: FlowNode[] = [
     'Enrolment ID: SSG has given ENR-…',
     'Grant ID: on the learner invoice',
     'SkillsFuture Credit claim ID: needed only when the application uses SkillsFuture Credit',
-    'No SkillsFuture Credit on the application (for example the learner has used theirs up): the claim ID is skipped and the invoice goes out without it',
+    'No SkillsFuture Credit on the application: the claim ID is skipped and the invoice goes out without it',
   ] },
   { kind: 'decision', system: 'TPGateway', title: 'Claim ID in, if SkillsFuture Credit is used?', escalate: 'claim_id_waiting', auto: {
     title: 'The invoice email waits for the claim ID',
@@ -149,15 +187,17 @@ const FLOW: FlowNode[] = [
     ],
     then: 'No claim ID 3 days after the application was saved (escalated only while the invoice email switch is on)',
   } },
-  { kind: 'process', system: 'TMS', title: 'Email the final invoice', lines: [
-    '✉ To the learner: the final QuickBooks invoice, after the SSG subsidy and SkillsFuture Credit, attached as a PDF',
+  { kind: 'process', system: 'TMS', title: 'Email the net fee invoice', lines: [
+    '✉ To the learner: the final QuickBooks invoice for the net fee, after the SSG subsidy and SkillsFuture Credit, attached as a PDF',
     'The email lists the invoice number, enrolment ID, grant ID, SkillsFuture Credit claim ID and the net fee left to pay, if any',
     'Cc: every member of the Finance team (Company Setting → Teams), plus the template\'s own Cc list',
     'Net fee paid on TPGateway: the invoice and the email say "Net fee paid on TPGateway", and no further payment is asked for',
     '✉ To the Finance team: one email with the SWDA grant invoice and the SkillsFuture Credit invoice (PDFs)',
     'Each invoice is emailed once; applications saved before the switch was turned on are never emailed',
+    'Every application that still owes an email is looked at in every run; the limit is only on how many are sent in one run',
     'Switch and wording: Training Provider → Order Enrolment Emails (Invoice to Learner, Grant and SFC Invoices to Finance)',
   ] },
+  { kind: 'decision', system: 'TMS', title: 'Invoice emailed to the learner?', escalate: 'invoice_not_emailed' },
   { kind: 'process', system: 'TMS', title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW, lines: [
     'The learner\'s email, and the employer\'s contact when there is one, is added to the newsletter list on Hostinger Reach',
     'By the hourly job, from the moment the application is saved: it waits for no step above, and no step waits for it',
@@ -212,15 +252,20 @@ const Connector: React.FC<{ lit: boolean; label?: string }> = ({ lit, label }) =
   );
 };
 
-/** extraTabs: the workflow's API and Database Tables tabs (WorkflowGuidesView), after Email Alerts and Escalation. */
-const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?: { id: string; label: string; panel: React.ReactNode }[]; onOpenWorkflow?: (id: string) => void }> = ({ trail, extraTabs = [], onOpenWorkflow }) => {
+/** The flow's own status chip, for the workflow page's toolbar while the chart is not on screen (Execution tab). */
+export const DaFlowStatusChip: React.FC = () => {
+  const { status } = useFlowFacts();
+  return <FlowStatusChip state={status?.state} detail={status?.detail} lastRunAt={status?.lastRunAt} />;
+};
+
+/** lead: the workflow page's two tabs, Workflow and Execution (user request, 2026-12-21: no Alerts, API, DB or Templates tab). */
+const DirectApplicationFlowChart: React.FC<{ lead?: React.ReactNode; trail?: React.ReactNode; onOpenWorkflow?: (id: string) => void }> = ({ lead, trail, onOpenWorkflow }) => {
   const reduceMotion = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     [],
   );
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState(!reduceMotion);
-  const [tab, setTab] = useState<string>('flow');
   const { recipients, status } = useFlowFacts();
 
   useEffect(() => {
@@ -229,36 +274,20 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
     return () => clearInterval(timer);
   }, [playing]);
 
-  // Escalation points numbered E1..E9 in the order the flow reaches them.
+  // Alert points numbered E1..E14 in the order the flow reaches them.
   const escalationKinds = FLOW.map((n) => n.escalate ?? n.side?.escalate).filter((k): k is DaEscalationKind => !!k);
   const escalationNo = (kind: DaEscalationKind) => `E${escalationKinds.indexOf(kind) + 1}`;
   const escalationCount = escalationKinds.length;
   const mailLine = recipients?.to
-    ? `To: ${recipients.to}${recipients.cc.length ? ` · Cc: ${recipients.cc.join(', ')}` : ''}`
-    : 'To / Cc: the Escalation Alert template in Training Provider → Order Enrolment Emails';
+    ? `To: ${recipients.to}${recipients.cc.length ? ` · Cc: ${recipients.cc.join(', ')}` : ''} · Cc the Operations team`
+    : 'To / Cc: the Escalation Alert template in Training Provider → Order Enrolment Emails · Cc the Operations team';
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="tabs" role="tablist" aria-label="Direct Application Workflow">
-          <button type="button" role="tab" aria-selected={tab === 'flow'} className={`tab ${tab === 'flow' ? 'tab-active' : ''}`} onClick={() => setTab('flow')}>
-            Flows
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'alerts'} className={`tab ${tab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setTab('alerts')}>
-            Email Alerts ({escalationCount})
-          </button>
-          {extraTabs.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'tab-active' : ''}`} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-        {tab === 'flow' && (
-          <>
-            <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
-            <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
-          </>
-        )}
+        {lead}
+        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
+        <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <FlowStatusChip state={status?.state} detail={status?.detail} lastRunAt={status?.lastRunAt} />
           {trail}
@@ -270,7 +299,6 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
         </p>
       )}
 
-      {tab === 'flow' && (
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted">{status?.state === 'active' ? `${status.detail} ` : ''}Click any box to stop the animation there.</span>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
@@ -279,75 +307,13 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
           <span className="rounded-full bg-danger-bg px-2 py-0.5 text-danger">✉ Escalate to admin</span>
         </div>
       </div>
-      )}
 
-      {extraTabs.find((t) => t.id === tab)?.panel}
-
-      {tab === 'alerts' && (
-      <div className="card border-l-4 border-danger p-4">
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
-          <div className="min-w-0 flex-1 basis-64 text-sm">
-            <p className="font-bold text-on-surface">✉ Email alerts and escalation</p>
-            <p className="mt-0.5 text-on-surface-secondary">
-              After every scheduled run (9 AM, noon, 3 PM, 6 PM), one alert email lists every item that stopped at an
-              escalation point and what to do. Each open item is sent at most once a day; no email when nothing needs an admin.
-              The flow itself is checked every hour: when it is Stopped (last run failed, TPGateway not read, a run hung, or no
-              run for 26 hours), a Flow stopped alert is emailed through its own template (Flow Stopped Alert, with its own To and Cc
-              lists; while its To is empty, to the Scheduler Escalation Recipients), once a day for the same cause.
-              When an application is cancelled, its QuickBooks invoices are deleted (one with a payment applied is kept) and the Finance team is emailed (its own To and Cc lists).
-            </p>
-          </div>
-          <div className="text-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">Email list (To)</p>
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {recipients?.to
-                ? <span className="rounded-full bg-danger-bg px-2.5 py-0.5 font-semibold text-danger">{recipients.to}</span>
-                : <span className="text-xs text-muted">Not set yet</span>}
-            </div>
-          </div>
-          <div className="text-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-secondary">Cc list</p>
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {recipients?.cc.length
-                ? recipients.cc.map((c) => <span key={c} className="rounded-full bg-info-bg px-2.5 py-0.5 font-semibold text-info">{c}</span>)
-                : <span className="text-xs text-muted">{recipients?.to ? 'None' : 'Not set yet'}</span>}
-            </div>
-          </div>
-        </div>
-        <p className="mt-2 text-xs text-muted">
-          Every email of this flow, its wording and its To and Cc lists: Training Provider → Templates → Order Enrolment Emails → Direct Application flow
-          (SWDA Personal Form (no NRIC), Escalation Alert, Flow Stopped Alert, Enrolment Result to Finance, Cancelled: Invoices to Finance, Invoice to Learner,
-          Grant and SFC Invoices to Finance). While the Escalation Alert&apos;s or Flow Stopped Alert&apos;s To list is empty there, it goes to
-          Scheduler → Fetch &amp; Enrol Direct Applications → Escalation Recipients (first address To, the others Cc); the Finance emails go to the
-          Finance team (Company Setting → Teams) while their To list is empty.
-        </p>
-        <div className="mt-3 overflow-x-auto">
-          <table className="table w-full text-xs">
-            <thead>
-              <tr><th className="text-left">No.</th><th className="text-left">Escalation point</th><th className="text-left">Alert sent when</th><th className="text-left">What the admin does</th></tr>
-            </thead>
-            <tbody>
-              {escalationKinds.map((kind) => (
-                <tr key={kind}>
-                  <td><span className="rounded bg-danger-bg px-1.5 py-0.5 font-bold text-danger">{escalationNo(kind)}</span></td>
-                  <td className="font-semibold text-on-surface">{DA_ESCALATION_POINTS[kind].decision}</td>
-                  <td className="text-on-surface-secondary">{DA_ESCALATION_POINTS[kind].title}</td>
-                  <td className="text-on-surface-secondary">{DA_ESCALATION_POINTS[kind].action}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      )}
-
-      {tab === 'flow' && (
       <div className="card overflow-x-auto p-4 md:p-6">
         <div className="mb-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_3rem_minmax(0,1fr)]">
           <p className="text-xs font-bold uppercase tracking-wider text-on-surface-secondary">Automatic flow</p>
           <span />
           <p className="hidden text-xs font-bold uppercase tracking-wider text-danger md:block">
-            Email alert to the admin ({escalationCount} escalation points)
+            Email alert to the admin, Cc the Operations team ({escalationCount} alert points)
           </p>
         </div>
 
@@ -437,7 +403,7 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
                     </p>
                     <p className="mt-0.5 text-xs text-on-surface-secondary">{escalation.action}</p>
                     <p className="mt-1 text-[11px] font-semibold text-danger">
-                      ✉ {mailLine}{node.escalate === 'enrolment_refused' ? ' · also Cc the Finance team and the Operations team (Company Setting → Teams)' : ''}
+                      ✉ {mailLine}{node.escalate === 'enrolment_refused' ? ' and the Finance team' : ''} (Company Setting → Teams)
                     </p>
                   </div>
                 ) : node.side ? (
@@ -466,7 +432,6 @@ const DirectApplicationFlowChart: React.FC<{ trail?: React.ReactNode; extraTabs?
           );
         })}
       </div>
-      )}
 
       <style jsx global>{`
         .da-flow-line { background: rgb(var(--c-border-strong)); }

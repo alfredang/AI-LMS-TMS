@@ -299,7 +299,7 @@ const DirectApplicationAutomationReport: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                     <h3 className="text-base font-semibold text-on-surface">Automatic fetch &amp; enrol</h3>
-                    <p className="mt-1 text-xs text-muted">Classes starting tomorrow onward. Recent updates daily at 9 AM · 12 PM · 3 PM · 6 PM SGT. Weekly 180-day recovery after the evening pull. Syncs updates and cancellations; auto-enrols confirmed applications.</p>
+                    <p className="mt-1 text-xs text-muted">Classes starting today onward. Recent updates daily at 9 AM · 12 PM · 3 PM · 6 PM SGT. Weekly 180-day recovery after the evening pull. Syncs updates and cancellations; auto-enrols confirmed applications.</p>
                 </div>
                 <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${report?.enabled ? pillClasses.green : pillClasses.amber}`}>
                     {error ? 'Report unavailable' : !report ? 'Loading…' : report.enabled ? 'Schedule enabled' : 'Schedule disabled'}
@@ -440,7 +440,7 @@ export const RetrieveDirectApplicationView: React.FC = () => {
 
     // Read-only call: retrieves from TPGateway and reports what the LMS already
     // holds. Nothing is imported or enrolled until importRows/triggerAutoEnrol.
-    // The server limits results to classes starting tomorrow onward.
+    // The server limits results to classes starting today onward.
     const fetchFromTpg = async () => {
         const res = await fetch('/api/admin/retrieve-da-applications', {
             method: 'POST',

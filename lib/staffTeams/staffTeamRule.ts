@@ -139,6 +139,12 @@ export function formDataRecipients(
 }
 
 /**
+ * Every checkpoint alert of the Direct Application flow copies the Operations team (user rule, 2026-12-21:
+ * "make sure don't remove the checkpoint alerts to Operation team, which is very very important").
+ */
+export const ESCALATION_ALWAYS_CC: StaffTeamId[] = ['operations'];
+
+/**
  * Direct Application escalation points whose alert is also copied to a team's members
  * (user rule, 2026-12-16: a failed SSG enrolment is followed up by Finance and Operations).
  */
@@ -151,7 +157,7 @@ export function recipientsWithEscalationTeams(
   recipients: string[], kinds: string[], teams: Partial<Record<StaffTeamId, StaffTeamMember[]>>,
 ): string[] {
   const out = recipients.map((a) => a.trim().toLowerCase()).filter(Boolean);
-  for (const kind of kinds) for (const team of ESCALATION_TEAM_CC[kind] || []) {
+  for (const kind of kinds) for (const team of [...(ESCALATION_TEAM_CC[kind] || []), ...ESCALATION_ALWAYS_CC]) {
     for (const m of teams[team] || []) { const e = m.email.trim().toLowerCase(); if (e && !out.includes(e)) out.push(e); }
   }
   return out;

@@ -184,16 +184,25 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
  * SQL integer: the number of learners shown on a calendar chip ("No of Learners", user request
  * 2026-12-14). The largest of the class members on the TMS (`classMemberSql`; call
  * `ensureClassMembershipTables()` first) and the active SSG enrolments for the run, since a
- * class can hold SSG learners who have no TMS enrolment yet, and the two lists overlap.
+ * class can hold SSG learners who have no TMS enrolment yet, and the two lists overlap. A confirmed
+ * Direct Application still waiting for its enrolment (details missing, or refused by SSG) is on the
+ * class too (user rule, 2026-12-21) and is on neither list, so those applicants are added.
  */
 export function calendarLearnerCountSql(alias = 'cr'): string {
   checkAlias(alias);
   const r = alias;
   const active = (col: string) => `COALESCE(${col}, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed')`;
-  return `GREATEST(
+  return `(GREATEST(
       (SELECT COUNT(*) FROM enrollment cal_e WHERE cal_e.course_run_id = ${r}.id AND ${classMemberSql('cal_e')}),
       (SELECT COUNT(*) FROM ssg_enrolments cal_n1 WHERE cal_n1.course_run_id = ${r}.course_run_id::text AND ${active('cal_n1.enrolment_status')}),
       (SELECT COUNT(*) FROM ssg_enrolment_record cal_n2 WHERE cal_n2.course_run_id = ${r}.course_run_id::text AND ${active('cal_n2.status')})
+    ) + (SELECT COUNT(DISTINCT LOWER(TRIM(cal_da2.trainee_email))) FROM da_application cal_da2
+          WHERE cal_da2.course_run_id = ${r}.course_run_id::text
+            AND NULLIF(TRIM(cal_da2.trainee_email), '') IS NOT NULL AND NULLIF(TRIM(cal_da2.enrolment_id), '') IS NULL
+            AND (LOWER(TRIM(cal_da2.application_status)) = 'confirm application' OR LOWER(TRIM(cal_da2.application_status)) LIKE 'confirmed%')
+            AND NOT EXISTS (SELECT 1 FROM enrollment cal_e2 LEFT JOIN app_user cal_u2 ON cal_u2.id = cal_e2.user_id
+                             WHERE cal_e2.course_run_id = ${r}.id
+                               AND LOWER(TRIM(cal_da2.trainee_email)) IN (LOWER(TRIM(cal_e2.email)), LOWER(TRIM(cal_u2.email)))))
     )::int`;
 }
 

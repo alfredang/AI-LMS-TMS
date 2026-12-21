@@ -7,23 +7,21 @@ import { ensureClassMembershipTables } from '../enrolment/classMembershipTables'
 import { calendarWritesAllowed } from './calendarGuard';
 import { getCalendarClient } from './calendarClient';
 import { readCalendarCourseInfo } from './courseInfoDescription';
+import { patchRunAttendee } from './runAttendees';
+import { daCalendarWait, guestMissingMessage } from './applicantGuestRule';
 
 /**
- * Direct Applications: SSG enrolment -> grant -> learner placed in the TMS class -> the class's
- * Google event (CLAUDE.md, "Direct Applications"; the Workflow Guides chart). Nothing is written to
- * Google Calendar for an application before then, and never an event of its own: a learner waiting
- * for an NRIC, or refused by SSG, is not on any event. A class missing from the TMS or a learner
- * missing from its event is escalated (class_missing / not_on_calendar), not worked around.
+ * Direct Applications (user rule, 2026-12-21): the learner of a confirmed application is always on the
+ * class's Google event, whatever the outcome of the SSG enrolment, the grant or the invoice; only a
+ * class that is not in the TMS, staff taking the learner off, or a move to another class keeps them off
+ * (`daCalendarWait` in applicantGuestRule.ts). Never an event of its own: the class's event only.
  */
-export type DaCalendarWait = 'not_enrolled' | 'class_not_in_tms' | 'not_placed';
-export function daCalendarWait(state: { enrolmentId?: string | null; classUuid?: string | null; placed?: boolean }): DaCalendarWait | null {
-  if (!String(state.enrolmentId ?? '').trim()) return 'not_enrolled';
-  if (!String(state.classUuid ?? '').trim()) return 'class_not_in_tms';
-  if (!state.placed) return 'not_placed';
-  return null;
-}
+export { daCalendarWait, type DaCalendarWait } from './applicantGuestRule';
 
-/** Reads (never writes) whether a Direct Application may go on its class's Google event now. */
+const learnerEmailsSql = (alias: string) => `ARRAY_REMOVE(ARRAY[LOWER(BTRIM(${alias}.email)), LOWER(BTRIM(${alias}.secondary_email))]
+  || ARRAY(SELECT LOWER(BTRIM(x)) FROM unnest(COALESCE(${alias}.additional_emails, '{}')) x), NULL)`;
+
+/** Reads (never writes) whether a Direct Application's learner may go on its class's Google event now. */
 export async function daCalendarReadiness(applicationRowId: string, classUuid?: string | null) {
   const { rows: [da] } = await pool.query(`SELECT enrolment_id, course_run_id, trainee_email FROM da_application WHERE id = $1`, [applicationRowId]);
   const email = String(da?.trainee_email || '').trim();
@@ -34,31 +32,45 @@ export async function daCalendarReadiness(applicationRowId: string, classUuid?: 
       WHERE (cr.course_run_id = $1 OR cr.id::text = $1) AND cr.is_deleted IS NOT TRUE
         AND COALESCE(cr.class_status::text, '') <> 'Cancelled' LIMIT 1`, [String(da.course_run_id)])).rows[0]?.id || null;
   }
-  let placed = false;
-  if (enrolmentId && classId && email) {
+  let takenOff = false;
+  let movedAway = false;
+  let emails = email ? [email.toLowerCase()] : [];
+  if (classId && email) {
     await ensureClassMembershipTables();
-    placed = !!(await pool.query(`SELECT 1 FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
-      WHERE e.course_run_id::text = $1 AND ${classMemberSql('e')}
-        AND (LOWER(TRIM(e.email)) = LOWER($2) OR LOWER(u.email) = LOWER($2) OR e.enrolment_id = $3) LIMIT 1`,
-    [classId, email, enrolmentId])).rowCount;
+    const { rows: mine } = await pool.query<{ member: boolean; emails: string[] | null }>(`SELECT ${classMemberSql('e')} AS member,
+        CASE WHEN u.id IS NULL THEN NULL ELSE ${learnerEmailsSql('u')} END AS emails
+      FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
+      WHERE e.course_run_id::text = $1
+        AND (LOWER(BTRIM(e.email)) = LOWER($2) OR (u.id IS NOT NULL AND LOWER($2) = ANY(${learnerEmailsSql('u')}))
+          OR ($3 <> '' AND $3 <> 'MANUAL' AND e.enrolment_id = $3))`, [classId, email, enrolmentId]);
+    emails = [...new Set([...emails, ...mine.flatMap((row) => row.emails || [])])];
+    // On the class's list and taken off it by staff; a learner with no row yet is simply not placed yet.
+    takenOff = mine.length > 0 && !mine.some((row) => row.member);
+    movedAway = await learnerMovedAwayFromRun(classId, email);
   }
-  return { wait: daCalendarWait({ enrolmentId, classUuid: classId, placed }), classUuid: classId, email, enrolmentId };
+  return { wait: daCalendarWait({ classUuid: classId, takenOff, movedAway }), classUuid: classId, email, emails, enrolmentId };
 }
+
+export interface ApplicationCalendarResult { totalSessions: number; changed: number; reason?: string }
 
 /** DA/CA only authorize participation here; class-event creation has one implementation. */
 export async function applicationCalendar(source: 'da' | 'ca' | 'native', email: string, runId: string, action: 'add' | 'remove',
-  options: { throwOnError?: boolean; allowDisabled?: boolean } = {}) {
-  const result: { totalSessions: number; changed: number } = { totalSessions: 0, changed: 0 };
+  options: { throwOnError?: boolean; allowDisabled?: boolean } = {}): Promise<ApplicationCalendarResult> {
+  const result: ApplicationCalendarResult = { totalSessions: 0, changed: 0 };
   if (!calendarWritesAllowed()) {
     if (options.throwOnError && !options.allowDisabled) throw new Error('Calendar removal deferred: writes disabled');
     return result;
   }
   if (!email || !runId) return result;
+  const guest = email.trim().toLowerCase();
   try {
     // Only a class in the TMS has a Google event; a Direct Application never gets a provisional one.
-    const run = await loadBasicLmsClass(runId);
-    if (!run) {
-      if (options.throwOnError) throw new Error('Course mapping required for Calendar reconciliation');
+    const { rows: [target] } = await pool.query<{ id: string; course_run_id: string | null; cancelled: boolean }>(`SELECT cr.id, cr.course_run_id,
+        COALESCE(cr.class_status::text, '') = 'Cancelled' AS cancelled
+      FROM course_run cr WHERE (cr.id::text = $1 OR cr.course_run_id = $1) AND cr.is_deleted IS NOT TRUE LIMIT 1`, [runId]);
+    if (!target || (action === 'add' && target.cancelled)) {
+      // Nothing of the TMS's is on Google Calendar for a class it never had.
+      if (options.throwOnError && !(action === 'remove' && options.allowDisabled)) throw new Error('The class is not in the TMS');
       return result;
     }
     if (action === 'add') {
@@ -66,33 +78,68 @@ export async function applicationCalendar(source: 'da' | 'ca' | 'native', email:
       if (source !== 'native') {
         const active = (await pool.query(`SELECT 1 FROM ${table} WHERE lower(trainee_email)=lower($1)
           AND course_run_id IN ($2,$3) AND ${source === 'da'
-            // Enrolled first (SSG enrolment ID, or staff's manual enrolment), then the calendar.
-            ? "(lower(application_status)='confirm application' OR lower(application_status) LIKE 'confirmed%') AND NULLIF(btrim(enrolment_id),'') IS NOT NULL"
-            : "NULLIF(btrim(enrolment_id),'') IS NOT NULL AND ca_cancelled_at IS NULL AND lower(COALESCE(enrolment_status,'')) NOT IN ('cancelled','withdrawn','admin removed','rejected')"} LIMIT 1`, [email,run.lmsRunId,run.courseRunId || runId])).rowCount;
+            // Confirmed on TPGateway is enough: the calendar never waits for the enrolment, grant or invoice.
+            ? "(lower(application_status)='confirm application' OR lower(application_status) LIKE 'confirmed%')"
+            : "NULLIF(btrim(enrolment_id),'') IS NOT NULL AND ca_cancelled_at IS NULL AND lower(COALESCE(enrolment_status,'')) NOT IN ('cancelled','withdrawn','admin removed','rejected')"} LIMIT 1`, [email, target.id, target.course_run_id || runId])).rowCount;
         if (!active) return result;
       }
-      if (await learnerMovedAwayFromRun(run.lmsRunId!, email)) return result;
-      run.attendees = [email.trim().toLowerCase()];
+      if (await learnerMovedAwayFromRun(target.id, email)) return result;
     } else {
       await ensureClassMembershipTables();
       const independent = (await pool.query(`SELECT 1 FROM enrollment e JOIN app_user u ON u.id=e.user_id
-        WHERE e.course_run_id=$1 AND lower(u.email)=lower($2) AND ${classMemberSql('e')} LIMIT 1`, [run.lmsRunId,email])).rowCount;
+        WHERE e.course_run_id=$1 AND lower(u.email)=lower($2) AND ${classMemberSql('e')} LIMIT 1`, [target.id,email])).rowCount;
       if (independent) return result;
       await ensureMmsCalendarSchema();
       const website = (await pool.query(`SELECT 1 FROM mms_calendar_receipt WHERE state='applied'
-        AND result->>'lmsRunId'=$1 AND receipt->>'sourceStatus'='Received' AND lower(receipt#>>'{person,email}')=lower($2) LIMIT 1`, [run.lmsRunId,email])).rowCount;
+        AND result->>'lmsRunId'=$1 AND receipt->>'sourceStatus'='Received' AND lower(receipt#>>'{person,email}')=lower($2) LIMIT 1`, [target.id,email])).rowCount;
       if (website) return result;
-      run.removeAttendees = [email.trim().toLowerCase()];
     }
-    const applied = await ensureClassCalendarEvent(run);
-    if (options.throwOnError && (applied.errors || applied.reviews || applied.status === 'skipped' && !options.allowDisabled)) throw new Error('Calendar participation requires reconciliation');
-    result.totalSessions = run.sessions.length;
-    result.changed = action === 'add' ? applied.eventIds?.length || 0 : (applied as typeof applied & { attendeesRemoved?: number }).attendeesRemoved || 0;
-    if (action === 'add') await syncExistingCalendarCourseInfo({ courseRunId: run.lmsRunId });
-  } catch {
-    if (options.throwOnError) throw new Error('Calendar participation requires reconciliation');
-    console.warn('[application-calendar] Class participation requires reconciliation.');
+
+    // 1. The class's event through the one event writer (creates it when missing; a cancelled class has none to build).
+    const reasons: string[] = [];
+    let done = false;
+    if (!target.cancelled) {
+      try {
+        const run = await loadBasicLmsClass(target.id);
+        if (run) {
+          result.totalSessions = run.sessions.length;
+          if (action === 'add') run.attendees = [guest]; else run.removeAttendees = [guest];
+          const applied = await ensureClassCalendarEvent(run);
+          reasons.push(...(applied.reasons || []), ...(applied.reason ? [applied.reason] : []));
+          const clean = applied.status === 'ok' && !applied.errors && !applied.reviews;
+          const events = applied.eventIds?.length || 0;
+          done = clean && (action === 'remove' || events >= run.sessions.length);
+          if (done) result.changed = action === 'add' ? events : (applied as typeof applied & { attendeesRemoved?: number }).attendeesRemoved || 0;
+        }
+      } catch (error) { reasons.push(error instanceof Error ? error.message : 'class_event_failed'); }
+    }
+
+    // 2. The writer leaves an event alone when staff changed it by hand, or when SSG cannot be read. The
+    //    learner still goes on (or comes off) the class's own events: only the guest list is touched.
+    if (!done) {
+      const patched = await patchRunAttendee(target.id, guest, action, { ownEventsOnly: true });
+      if (action === 'add') {
+        if (!patched.missingDays.length && patched.onDays.length) result.changed = patched.onDays.length;
+        else result.reason = guestMissingMessage({ days: patched.missingDays, reasons, error: patched.reason });
+      } else {
+        result.changed = patched.changed;
+        // No event left is nothing left to remove.
+        if ((patched.status !== 'ok' && !patched.noEvents) || (patched.status === 'ok' && patched.onDays.length)) {
+          result.reason = `The learner could not be taken off the class's Google Calendar event${patched.reason ? ` (${patched.reason})` : ''}.`;
+        }
+      }
+      result.totalSessions ||= patched.onDays.length + patched.missingDays.length;
+    }
+    if (result.reason && options.throwOnError) throw new Error(result.reason);
+    if (action === 'add' && result.changed) {
+      await syncExistingCalendarCourseInfo({ courseRunId: target.id })
+        .catch((error) => console.warn('[application-calendar] course details not refreshed:', error instanceof Error ? error.message : error));
+    }
+  } catch (error) {
+    if (options.throwOnError) throw error instanceof Error ? error : new Error('Calendar participation requires reconciliation');
+    result.reason = error instanceof Error ? error.message : 'Calendar participation requires reconciliation';
   }
+  if (result.reason) console.warn('[application-calendar] class', runId, action, '-', result.reason);
   return result;
 }
 

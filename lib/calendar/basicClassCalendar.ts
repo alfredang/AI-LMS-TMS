@@ -351,13 +351,19 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         if(input.registrationFirst && event && !registrationEvent(event,input,session,seriesStarts,true)) {
           out.warnings.push('mapped_identity_for_human_review');displacedEventId=event.id || undefined;event=undefined;binding=null;
         } else {
-          if (event?.status === 'cancelled') { out.reviews++; out.reasons.push('mapped_event_cancelled'); continue; }
-          if (event && protectedEvent(event,binding.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
+          if (event?.status === 'cancelled') {
+            // The class is live in the TMS and has someone to add, so it gets a new event: Google Calendar
+            // follows the TMS (one way). An event staff cancelled in the TMS is manuallyCancelled, above.
+            if (!input.lmsRunId || input.registrationFirst || !input.attendees?.length) { out.reviews++; out.reasons.push('mapped_event_cancelled'); continue; }
+            displacedEventId = event.id || binding.eventId; event = undefined; binding = null;
+          }
+          if (event && binding && protectedEvent(event,binding.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
           if (event && !identity(event, input) && !input.registrationFirst) { out.reviews++; out.reasons.push('mapped_identity_conflict'); continue; }
-          if (event && binding.owned && event.extendedProperties?.private?.lmsClassOwner !== (binding.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('mapped_owner_conflict'); continue; }
+          if (event && binding?.owned && event.extendedProperties?.private?.lmsClassOwner !== (binding.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('mapped_owner_conflict'); continue; }
         }
       }
       if (!event) {
+        const replaces = displacedEventId && !input.registrationFirst ? { replacesEventId: displacedEventId } : {};
         const matches = inventory.filter(item => candidate(item, input, session, seriesStarts))
           .sort((a,b)=>(a.created || '').localeCompare(b.created || '') || (a.id || '').localeCompare(b.id || ''));
         if (matches.length > 1) {
@@ -366,7 +372,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         }
         if (matches.length) {
           if (protectedEvent(matches[0],owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
-          event = matches[0]; binding = { eventId: event.id!, owned: false, scheduleHash: scheduleHash(session) };
+          event = matches[0]; binding = { eventId: event.id!, owned: false, scheduleHash: scheduleHash(session), ...replaces };
           if (!options.dryRun) await deps.save(session, binding);
           out.adopted++;
         } else {
@@ -379,7 +385,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           // A human may have repurposed the previously reserved event. Keep it
           // for rectification and reserve a different stable ID for this class.
           const eventId = binding?.eventId || basicHash(displacedEventId?[...identityParts,'replacement',displacedEventId]:identityParts);
-          binding = { eventId, owned: true, scheduleHash: scheduleHash(session), snapshot: desired };
+          binding = { eventId, owned: true, scheduleHash: scheduleHash(session), snapshot: desired, ...replaces };
           if (options.dryRun) { out.created++; continue; }
           // Persist reservation BEFORE Google. A failed response never loses the intended ID.
           await deps.save(session, binding);

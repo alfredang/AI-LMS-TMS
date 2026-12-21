@@ -1,0 +1,214 @@
+/**
+ * Execution tab of every Agentic Workflow (user request, 2026-12-21: "create an execution history log of
+ * each workflow ... similar to the execution logs in n8n"; "indicate the execution Start Time, End Time,
+ * Duration, Status (Completed / Processing / Failed)"). Pure (no database):
+ *   ./workflowExecutionLog.ts   records each run of a Scheduler job that belongs to a workflow;
+ *   ./workflowExecutions.ts     loads a workflow's executions: those runs, and the records its events left
+ *                               (an application, an order, a form, an invitation ...).
+ *
+ * One rule for the colour: any failed step makes the execution Failed (red) and names the step; otherwise a
+ * step still open makes it Processing; otherwise it is Completed (green). A time that no record holds is
+ * null and shown as "not recorded", never guessed.
+ */
+import { SOP_FLOW_HUNG_MINUTES, SOP_FLOW_JOBS } from './sopFlowStatusRule';
+
+export type ExecutionStatus = 'completed' | 'processing' | 'failed';
+/** waiting = not reached yet; skipped = not needed for this one (the reason is the detail). */
+export type ExecutionStepStatus = ExecutionStatus | 'waiting' | 'skipped';
+
+export interface ExecutionStep { name: string; status: ExecutionStepStatus; detail?: string; at?: string | null }
+
+export interface WorkflowExecution {
+  id: string;
+  /** What ran: the job, or the application, order or form number. */
+  title: string;
+  subtitle?: string;
+  /** What started it, in words: "Schedule", "Website order", "Direct Application" ... */
+  trigger: string;
+  kind: 'run' | 'item';
+  status: ExecutionStatus;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  steps: ExecutionStep[];
+}
+
+export const EXECUTION_STATUS_LABELS: Record<ExecutionStatus, string> = { completed: 'Completed', processing: 'Processing', failed: 'Failed' };
+
+/** The Direct Application pull keeps its own, richer record of every run (da_automation_run). */
+export const DA_JOB = 'auto_retrieve_enrol_direct_applications';
+export const executionJobs = (workflowId: string): string[] => (SOP_FLOW_JOBS[workflowId] ?? []).filter((j) => j !== DA_JOB);
+/** Jobs whose runs are recorded: every job that belongs to a workflow. */
+export const EXECUTION_JOBS: ReadonlySet<string> = new Set(Object.keys(SOP_FLOW_JOBS).flatMap(executionJobs));
+export const EXECUTION_KEEP_DAYS = 90;
+
+const iso = (v: unknown): string | null => {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+export function executionStatus(steps: ExecutionStep[]): ExecutionStatus {
+  if (steps.some((s) => s.status === 'failed')) return 'failed';
+  return steps.some((s) => s.status === 'processing' || s.status === 'waiting') ? 'processing' : 'completed';
+}
+
+/** One step before its place in the flow is known: failed, done, not needed, or still open. */
+export interface StepFact {
+  name: string;
+  done?: unknown;        // truthy = done; a date is also its time
+  failed?: string | null | false;
+  skipped?: string | null | false;
+  detail?: string | null | false;
+}
+
+/** The first open step is the one in progress; the open ones after it have not been reached. After a failure none is in progress. */
+export function settleSteps(facts: StepFact[]): ExecutionStep[] {
+  let blocked = false;
+  return facts.map((f) => {
+    const detail = f.failed || f.skipped || f.detail || undefined;
+    const base = { name: f.name, ...(detail ? { detail: maskPersonalIds(detail) } : {}) };
+    if (f.failed) { blocked = true; return { ...base, status: 'failed' as const }; }
+    if (f.done) return { ...base, status: 'completed' as const, at: f.done === true ? null : iso(f.done) };
+    if (f.skipped) return { ...base, status: 'skipped' as const };
+    const status = blocked ? 'waiting' as const : 'processing' as const;
+    blocked = true;
+    return { ...base, status };
+  });
+}
+
+/** An NRIC / FIN never reaches the page, also when an error message quotes one: only its last 4 characters stay. */
+export const maskPersonalIds = (text: string): string => text.replace(/\b[STFGM]\d{4}(\d{3}[A-Z])\b/gi, '*****$1');
+
+export function buildExecution(input: {
+  id: string; title: string; subtitle?: string | null; trigger: string; kind: 'run' | 'item';
+  startedAt: unknown; finishedAt?: unknown; steps: ExecutionStep[]; status?: ExecutionStatus; now?: Date;
+}): WorkflowExecution {
+  const status = input.status ?? executionStatus(input.steps);
+  const startedAt = iso(input.startedAt);
+  let finishedAt = status === 'processing' ? null : iso(input.finishedAt);
+  if (startedAt && finishedAt && finishedAt < startedAt) finishedAt = null;
+  const end = status === 'processing' ? (input.now ?? new Date()).getTime() : finishedAt ? Date.parse(finishedAt) : null;
+  return {
+    id: input.id, title: maskPersonalIds(input.title), ...(input.subtitle ? { subtitle: maskPersonalIds(input.subtitle) } : {}),
+    trigger: input.trigger, kind: input.kind, status, startedAt, finishedAt,
+    durationMs: startedAt && end !== null ? Math.max(0, end - Date.parse(startedAt)) : null, steps: input.steps,
+  };
+}
+
+/** "850 ms", "42 s", "3 min 7 s", "5 h 12 min", "2 days 4 h"; a record that is one moment (start = end) is "under 1 s". */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return '';
+  if (ms < 1) return 'under 1 s';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? '' : 's'}${h % 24 ? ` ${h % 24} h` : ''}`;
+}
+
+/* ---------- A job's answer → its steps ---------- */
+
+const FAILED_KEY = /^(errors?|failed|failures|error_?count|failed_?count|errorcount|failedcount)$/i;
+const words = (key: string) => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
+const HIDDEN_COUNTER = /^(days|limit|hour|window|elapsed|duration|page|total ?pages|status ?code|ms)/i;
+
+function errorTexts(value: unknown): string[] {
+  if (typeof value === 'number') return value > 0 ? [`${value} item(s) failed`] : [];
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+  if (!Array.isArray(value)) return [];
+  return value.map((e) => {
+    if (typeof e === 'string') return e;
+    const o = (e ?? {}) as Record<string, unknown>;
+    const who = o.applicationId ?? o.courseRunId ?? o.course_run_id ?? o.runId ?? o.title ?? o.id;
+    const what = o.message ?? o.error ?? o.reason ?? o.error_message;
+    return [who, what].filter((x) => x !== undefined && x !== null && x !== '').join(': ') || JSON.stringify(e).slice(0, 200);
+  });
+}
+
+/**
+ * What a job did, read from what it returned: its counters, and the items that failed. Jobs answer in
+ * different shapes, so the top level and one level of objects (summary, result, data ...) are read.
+ */
+export function stepsFromJobResult(jobName: string, data: unknown, error?: string | null): ExecutionStep[] {
+  const steps: ExecutionStep[] = [{ name: 'Job started', status: 'completed' }];
+  const counters: string[] = [];
+  const problems: string[] = [];
+  const read = (o: Record<string, unknown>, depth: number) => {
+    for (const [key, value] of Object.entries(o)) {
+      if (FAILED_KEY.test(key)) { if (!(typeof value === 'number' && problems.length)) problems.push(...errorTexts(value)); continue; }
+      if (typeof value === 'number' && Number.isFinite(value) && !HIDDEN_COUNTER.test(words(key))) counters.push(`${value} ${words(key)}`);
+      else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item && typeof item === 'object' && ((item as any).success === false || (typeof (item as any).error === 'string' && (item as any).error.trim()))) problems.push(...errorTexts([item]));
+        }
+      } else if (value && typeof value === 'object' && depth < 1) read(value as Record<string, unknown>, depth + 1);
+    }
+  };
+  if (data && typeof data === 'object' && !Array.isArray(data)) read(data as Record<string, unknown>, 0);
+  const list = [...new Set(problems)];
+  const message = data && typeof data === 'object' && typeof (data as any).message === 'string' ? (data as any).message as string : '';
+  if (error) {
+    steps.push({ name: jobName, status: 'failed', detail: maskPersonalIds([error, ...list.filter((p) => !error.includes(p))].join('\n').slice(0, 3000)) });
+    return steps;
+  }
+  steps.push({ name: jobName, status: 'completed', detail: maskPersonalIds((counters.slice(0, 12).join(' · ') || message || 'Finished').slice(0, 1000)) });
+  if (list.length) steps.push({ name: 'Items that need attention', status: 'failed', detail: maskPersonalIds(list.slice(0, 30).join('\n').slice(0, 3000)) });
+  return steps;
+}
+
+/* ---------- Direct Application pull ---------- */
+
+const DA_RUN_STEPS: { name: string; steps: string[] }[] = [
+  { name: 'Read TPGateway', steps: ['fetch', 'interrupted'] },
+  { name: 'Save the applications', steps: ['import', 'sync'] },
+  { name: 'Follow cancellations', steps: ['cancellation'] },
+  { name: 'Enrol, grant, class and invoices', steps: ['enrol', 'enrolment', 'identity', 'grant', 'invoice', 'load', 'unexpected', 'email'] },
+  { name: 'Every learner on the calendars', steps: ['calendar'] },
+];
+
+export interface DaRunRow {
+  status: string; fetched?: number; imported?: number; unchanged?: number; attempted?: number; enrolled?: number;
+  already_enrolled?: number; cancelled?: number; errors?: { step?: string; message?: string; applicationId?: string }[] | null;
+}
+
+export function daRunSteps(run: DaRunRow): ExecutionStep[] {
+  const errors = Array.isArray(run.errors) ? run.errors : [];
+  const known = new Set(DA_RUN_STEPS.flatMap((s) => s.steps));
+  const running = run.status === 'running';
+  const detail = [`${run.fetched ?? 0} changed on TPGateway`, `${run.imported ?? 0} saved, ${run.unchanged ?? 0} unchanged`, `${run.cancelled ?? 0} cancelled`,
+    `${run.enrolled ?? 0} enrolled of ${run.attempted ?? 0} tried, ${run.already_enrolled ?? 0} already enrolled`, 'Checked against the class guest lists'];
+  const steps = DA_RUN_STEPS.map((s, i): ExecutionStep => {
+    // A step the list does not name (every pipeline step of an application) belongs to the enrolment.
+    const mine = errors.filter((e) => s.steps.includes(String(e.step)) || (i === 3 && !known.has(String(e.step))));
+    if (mine.length) {
+      return { name: s.name, status: 'failed', detail: maskPersonalIds([...new Set(mine.map((e) => [e.applicationId, e.message].filter(Boolean).join(': ')))].join('\n').slice(0, 3000)) };
+    }
+    return { name: s.name, status: running ? 'waiting' : 'completed', ...(running ? {} : { detail: detail[i] }) };
+  });
+  if (running) { const at = steps.findIndex((s) => s.status === 'waiting'); if (at >= 0) steps[at] = { ...steps[at], status: 'processing' }; }
+  if ((run.status === 'failed' || run.status === 'interrupted') && !steps.some((s) => s.status === 'failed')) {
+    steps[0] = { ...steps[0], status: 'failed', detail: run.status === 'interrupted' ? 'The run was cut off by an app restart.' : 'The run failed.' };
+  }
+  return steps;
+}
+
+/** A run that started long ago and never reported its end was cut off (an app restart) or is hung: Failed, not Processing for ever. */
+export const executionCutOff = (startedAt: unknown, finishedAt: unknown, now = new Date()): boolean => {
+  const start = iso(startedAt);
+  return !!start && !iso(finishedAt) && now.getTime() - Date.parse(start) > SOP_FLOW_HUNG_MINUTES * 60_000;
+};
+export const CUT_OFF_REASON = `The run never reported its end: the app was restarted, or the job hung for over ${SOP_FLOW_HUNG_MINUTES} minutes.`;
+
+export const newestFirst = (a: WorkflowExecution, b: WorkflowExecution): number =>
+  (b.startedAt ?? '').localeCompare(a.startedAt ?? '') || b.id.localeCompare(a.id);
+
+/** Workflows that keep no record of an execution, with what the tab says instead of an empty list. */
+export const NO_EXECUTION_RECORD: Record<string, string> = {
+  receipt: 'The TMS makes no receipts: Finance issues them in QuickBooks, so there is no execution to list here.',
+  'ssg-process-steps': 'This page is a guide to SSG\'s own steps. Nothing runs in the TMS, so there is no execution to list.',
+};

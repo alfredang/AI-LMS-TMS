@@ -36,10 +36,32 @@ export function daEnrolmentSummary(outcome: DaEnrolmentOutcome): string {
 
 const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** The funding facts Finance and Operations check with the enrolment (user rule, 2026-12-21). */
+export interface DaEnrolmentFunding {
+  grants: { id: string; amount?: number | null; scheme?: string | null; status?: string | null }[];
+  skillsFutureCredit?: number | null;
+  claimId?: string | null;
+}
+const dollars = (n?: number | null) => (n && n > 0 ? `S$${n.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '');
+
+/** The grant and SkillsFuture Credit lines of the email, as plain text pairs. */
+export function daFundingLines(funding: DaEnrolmentFunding): [string, string][] {
+  const grants = funding.grants.filter((g) => String(g.id || '').trim());
+  const sfc = Number(funding.skillsFutureCredit) || 0;
+  const claim = String(funding.claimId || '').trim();
+  return [
+    ['SSG grant', grants.length
+      ? grants.map((g) => [g.id, [g.scheme, dollars(g.amount), g.status].filter(Boolean).join(', ')].filter(Boolean).join(' (') + ([g.scheme, dollars(g.amount), g.status].some(Boolean) ? ')' : '')).join('; ')
+      : 'Not issued by SSG yet'],
+    ['SkillsFuture Credit', sfc > 0 ? `${dollars(sfc)}, ${claim ? `claim ID ${claim}` : 'no claim ID yet'}` : claim ? `Claim ID ${claim}` : 'Not used'],
+  ];
+}
+
 /** The {RESULT} block. */
-export function daEnrolmentResultHtml(outcome: DaEnrolmentOutcome): string {
+export function daEnrolmentResultHtml(outcome: DaEnrolmentOutcome, funding?: DaEnrolmentFunding): string {
   if (outcome.kind === 'enrolled') {
-    return `<p style="padding:10px 12px;border-left:4px solid #047857;background:#ecfdf5;"><strong>Enrolled on TPGateway.</strong> Enrolment ID ${esc(outcome.enrolmentId)}.</p>`;
+    const lines = funding ? daFundingLines(funding).map(([k, v]) => `<br>${esc(k)}: ${esc(v)}`).join('') : '';
+    return `<p style="padding:10px 12px;border-left:4px solid #047857;background:#ecfdf5;"><strong>Enrolled on TPGateway.</strong> Enrolment ID ${esc(outcome.enrolmentId)}.${lines}</p>`;
   }
   const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment.' : 'Not enrolled yet: the learner is asked for the missing details (SWDA Personal Form).';
   return `<p style="padding:10px 12px;border-left:4px solid #b91c1c;background:#fef2f2;"><strong>${head}</strong><br>${esc(outcome.reason)}</p>`;

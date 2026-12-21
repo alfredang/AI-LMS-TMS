@@ -451,3 +451,35 @@ test('a repurposed mapped event cannot trap a booking in repeated insert conflic
   assert.equal(old.summary,'Different course');assert.ok(out.warnings.includes('mapped_identity_for_human_review'));
   const again=await ensureBasicClassCalendar(input,f.deps);assert.equal(again.created,0);assert.equal(again.attendeesAdded,0);assert.equal(f.remote.size,2);
 });
+
+// User rule, 2026-12-21: a Direct Application learner is always on the class's Google event. A live TMS
+// class whose mapped event was cancelled on Google gets a new event (Google follows the TMS, one way).
+test('a cancelled Google event of a live TMS class with a learner is replaced by a new event', async () => {
+  const f = fixture();
+  const live: BasicCalendarClass = { ...base, key: 'tms:live-class', courseCode: 'TGS-2023036653', mmsClassId: undefined,
+    courseRunId: '1499213', lmsRunId: '11111111-1111-4111-8111-111111111111' };
+  const first = await ensureBasicClassCalendar(live, f.deps);
+  assert.equal(first.created, 1);
+  const oldId = first.eventIds[0];
+  f.remote.get(oldId).status = 'cancelled';
+  // Nobody to add: the cancelled event is left for staff, nothing is written.
+  const idle = await ensureBasicClassCalendar({ ...live, attendees: [] }, f.deps);
+  assert.deepEqual(idle.reasons, ['mapped_event_cancelled']);
+  assert.equal(f.writes.filter(w => w.op === 'insert').length, 1);
+  // A dry run reports the new event and writes nothing.
+  const preview = await ensureBasicClassCalendar(live, f.deps, { dryRun: true });
+  assert.equal(preview.created, 1);
+  assert.equal(f.writes.filter(w => w.op === 'insert').length, 1);
+  const again = await ensureBasicClassCalendar(live, f.deps);
+  assert.equal(again.created, 1);
+  const newId = again.eventIds[0];
+  assert.notEqual(newId, oldId);
+  assert.equal(f.remote.get(newId).status, 'confirmed');
+  assert.equal(f.remote.get(newId).attendees.some((g: any) => g.email === 'learner@example.test'), true);
+  assert.equal(f.remote.get(oldId).status, 'cancelled', 'the cancelled event is kept, never deleted');
+  assert.equal(f.bindings.get(live.sessions[0].key)!.replacesEventId, oldId);
+  for (const write of f.writes) assert.equal(write.request.sendUpdates, 'none');
+  const repeat = await ensureBasicClassCalendar(live, f.deps);
+  assert.equal(repeat.created, 0);
+  assert.deepEqual(repeat.eventIds, [newId]);
+});

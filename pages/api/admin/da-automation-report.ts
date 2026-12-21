@@ -25,7 +25,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         AND (auto_enrol_status IN ('failed', 'pending_identity')
           OR NULLIF(TRIM(auto_enrol_error), '') IS NOT NULL
           OR (auto_enrol_status = 'pending' AND updated_at < NOW() - INTERVAL '30 minutes'))))
-        ORDER BY da.updated_at DESC LIMIT 10`, [directApplicationSyncWindow({}).tomorrow]),
+        ORDER BY da.updated_at DESC LIMIT 10`, [directApplicationSyncWindow({}).today]),
       pool.query('SELECT *, last_update_date::text AS last_update_date FROM da_automation_run WHERE recovery ORDER BY started_at DESC LIMIT 1'),
     ]);
     const runtimeEnabled = process.env.ENABLE_APP_SCHEDULER === 'true'

@@ -21,12 +21,11 @@ export function directApplicationSyncWindow(
   mode: DirectApplicationSyncMode = 'incremental',
 ) {
   const today = singaporeDate(now);
-  const tomorrow = daysBefore(today, -1);
   const oldest = daysBefore(today, DA_RECOVERY_DAYS);
   const lastFetch = state.last_successful_fetch_at ? new Date(state.last_successful_fetch_at) : null;
   const recovery = mode === 'recovery';
   const since = recovery ? oldest : daysBefore(lastFetch ? singaporeDate(lastFetch) : today, 1);
-  return { lastUpdateDate: since < oldest ? oldest : since, recovery, today, tomorrow };
+  return { lastUpdateDate: since < oldest ? oldest : since, recovery, today };
 }
 
 export function directApplicationRecoveryDue(

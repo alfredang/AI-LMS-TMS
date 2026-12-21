@@ -136,8 +136,8 @@ test('learner details check and the SSG-refused escalation to the Finance and Op
   assert.match(id.daIdentityError(['date of birth'], 'bad request'), /^identity: Missing date of birth for SSG enrolment \(SSG refused: bad request\)$/);
   const team = await import('../lib/staffTeams/staffTeamRule');
   const teams = { finance: [{ name: 'F', email: 'fin@x.sg' }], operations: [{ name: 'O', email: 'ops@x.sg' }, { name: 'D', email: 'admin@x.sg' }] };
-  assert.deepEqual(team.recipientsWithEscalationTeams(['admin@x.sg', 'cc@x.sg'], ['missing_id', 'enrolment_refused'], teams), ['admin@x.sg', 'cc@x.sg', 'fin@x.sg', 'ops@x.sg']);
-  assert.deepEqual(team.recipientsWithEscalationTeams(['admin@x.sg'], ['missing_id'], teams), ['admin@x.sg']);
+  assert.deepEqual(team.recipientsWithEscalationTeams(['admin@x.sg', 'cc@x.sg'], ['missing_id', 'enrolment_refused'], teams), ['admin@x.sg', 'cc@x.sg', 'ops@x.sg', 'fin@x.sg']);
+  assert.deepEqual(team.recipientsWithEscalationTeams(['admin@x.sg'], ['missing_id'], teams), ['admin@x.sg', 'ops@x.sg']);
 });
 
 // User rule, 2026-12-16: the claim ID that arrives after the invoice goes onto the QuickBooks invoice, adding only.

@@ -120,10 +120,17 @@ export async function sendDaInvoiceEmails(options: {
         AND ($1::text IS NOT NULL AND (da.application_id = $1 OR da.id::text = $1)
              OR $1::text IS NULL
                 AND da.created_at > NOW() - ($2::int * INTERVAL '1 day')
-                AND ($3::date IS NULL OR (da.created_at AT TIME ZONE 'Asia/Singapore')::date >= $3::date))
-      ORDER BY da.created_at ASC
-      LIMIT $4`,
-    [options.applicationId?.trim() || null, DA_INVOICE_EMAIL_LOOKBACK_DAYS, settings.daInvoiceEmailFrom, limit],
+                AND ($3::date IS NULL OR (da.created_at AT TIME ZONE 'Asia/Singapore')::date >= $3::date)
+                -- Only applications that still owe an email. The limit is on what a run sends, never on what it
+                -- looks at: until 2026-12-21 the oldest 40 rows were read, sent ones too, so from the 41st
+                -- application on nobody was ever emailed their invoice.
+                AND LOWER(TRIM(COALESCE(da.application_status, ''))) <> 'cancelled'
+                AND (NOT EXISTS (SELECT 1 FROM da_invoice_email_log l WHERE l.application_id = da.application_id AND l.kind = 'learner' AND l.invoice_id = TRIM(da.invoice_id))
+                  OR EXISTS (SELECT 1 FROM unnest(ARRAY[TRIM(da.grant_invoice_id), TRIM(da.sfc_invoice_id)]) fin
+                              WHERE fin ~ '^[0-9]+$' AND NOT EXISTS (SELECT 1 FROM da_invoice_email_log l
+                                WHERE l.application_id = da.application_id AND l.kind = 'finance' AND l.invoice_id = fin))))
+      ORDER BY da.created_at ASC`,
+    [options.applicationId?.trim() || null, DA_INVOICE_EMAIL_LOOKBACK_DAYS, settings.daInvoiceEmailFrom],
   );
   summary.checked = rows.length;
   if (!rows.length) return summary;
@@ -181,7 +188,9 @@ export async function sendDaInvoiceEmails(options: {
     return { ...item, result: 'sent' };
   };
 
+  let handled = 0;   // applications emailed (or tried) by this run; a waiting one does not use up the limit
   for (const row of rows) {
+    if (handled >= limit) break;
     const app = { ...row };
     const learnerState = daLearnerEmailState(app);
     const financeState = daFinanceEmailState(app);
@@ -200,6 +209,7 @@ export async function sendDaInvoiceEmails(options: {
     const sendLearner = learnerDue && learnerState === 'ready';
     const sendFinance = financeDue && financeState === 'ready';
     if (!sendLearner && !sendFinance) continue;
+    handled += 1;
 
     let stage: DaInvoiceEmailKind = sendLearner ? 'learner' : 'finance';
     try {

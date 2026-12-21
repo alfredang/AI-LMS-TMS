@@ -7,6 +7,7 @@
  *   - class members (`classMemberSql`: enrolments, self-registrations, attendance);
  *   - present marks in the run's sessions;
  *   - self-registration requests not yet turned into an enrolment;
+ *   - confirmed Direct Applications not enrolled on SSG yet (user rule, 2026-12-21);
  *   - SSG/TPGateway enrolments synced for the run (`ssg_enrolment_record`).
  *
  * The cancel is recorded (`class_auto_cancel`). A walk-in who registers or is
@@ -85,7 +86,11 @@ export function emptyClassCandidatesSql(hasSsgRecords: boolean): string {
            ((SELECT COUNT(*) FROM enrolment_detail_request r
               WHERE r.course_run_uuid = cr.id AND r.status <> 'dismissed')
             + (SELECT COUNT(*) FROM signin_help_request h
-              WHERE h.course_run_uuid = cr.id))::int AS pending_requests,
+              WHERE h.course_run_uuid = cr.id)
+            + (SELECT COUNT(*) FROM da_application da
+              WHERE da.course_run_id = cr.course_run_id::text AND NULLIF(TRIM(da.enrolment_id), '') IS NULL
+                AND (LOWER(TRIM(da.application_status)) = 'confirm application'
+                     OR LOWER(TRIM(da.application_status)) LIKE 'confirmed%')))::int AS pending_requests,
            ${ssgCount} AS ssg_enrolments
       FROM course_run cr
       JOIN course c ON c.id = cr.course_id

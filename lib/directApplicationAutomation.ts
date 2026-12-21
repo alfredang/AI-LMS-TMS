@@ -56,8 +56,9 @@ export async function runDirectApplicationAutomation(
     options.onStarted?.(report);
     let step = 'fetch';
     try {
-      // All statuses for classes starting tomorrow onward. Existing applications
-      // receive their updates/cancellations within the same registration scope.
+      // All statuses for classes starting today onward (user rule, 2026-12-21: never miss an application).
+      // Until then the scope began tomorrow, so somebody who applied after the 6 PM pull for the next
+      // day's class was never imported. Existing applications get their updates in the same scope.
       const { rows: fetchedRows, complete = true, warnings = [] } = await dependencies.retrieve({ lastUpdateDate: window.lastUpdateDate });
       for (const message of warnings) report.errors.push({ step: 'fetch', message });
       if (!complete && !warnings.length) report.errors.push({ step: 'fetch', message: 'Incomplete TPGateway retrieval; sync cursor retained for retry.' });
@@ -66,7 +67,7 @@ export async function runDirectApplicationAutomation(
         FROM da_application da LEFT JOIN da_application_source_sync s USING (application_id)
         WHERE da.application_id = ANY($1::text[])`, [fetchedIds]);
       const previousById = new Map(previous.rows.map(row => [row.application_id, row]));
-      const rows = applicationsToSync(fetchedRows, new Set(previousById.keys()), window.tomorrow);
+      const rows = applicationsToSync(fetchedRows, new Set(previousById.keys()), window.today);
       report.fetched = fetchedIds.length;
       step = 'import';
       let importComplete = true;
@@ -128,7 +129,7 @@ export async function runDirectApplicationAutomation(
       step = 'cancellation';
       const pending = await pool.query(`SELECT da.id, da.application_id FROM da_application da
         JOIN da_application_source_sync s USING (application_id)
-        WHERE s.cancellation_pending AND da.course_start_date >= $1::date`, [window.tomorrow]);
+        WHERE s.cancellation_pending AND da.course_start_date >= $1::date`, [window.today]);
       for (const row of pending.rows) {
         try {
           const result = await (dependencies.cancel ?? reconcileDirectApplicationCancellation)(row.id);
@@ -151,7 +152,7 @@ export async function runDirectApplicationAutomation(
         WHERE LOWER(TRIM(da.application_status)) LIKE 'confirmed%'
           AND da.course_start_date >= $1::date AND NOT s.cancellation_pending
           AND (NULLIF(TRIM(da.enrolment_id), '') IS NULL OR da.application_id = ANY($2::text[]))`,
-      [window.tomorrow, rows.map(row => String(row['Application ID']).trim())]);
+      [window.today, rows.map(row => String(row['Application ID']).trim())]);
       // A partial fetch cannot prove an unseen application is still confirmed.
       const eligible = existing.rows.filter(row => !failedImports.has(row.application_id)
         && (complete || fetchedIds.includes(row.application_id)));
@@ -171,10 +172,10 @@ export async function runDirectApplicationAutomation(
         if (!result?.success) report.errors.push({ applicationId: row.application_id, step: result?.failedStep || step, message: result?.error || 'Pipeline returned no outcome' });
       }
 
-      // After the enrol step (SSG enrolment -> TMS class -> the class's Google event): a catch-up
-      // for enrolled learners already placed in their class but missing from its event.
+      // After the enrol step: every confirmed application of an upcoming class is checked against the
+      // live guest list of its class's Google event, and a missing learner is added.
       step = 'calendar';
-      if (dependencies.calendar) await dependencies.calendar(window.tomorrow, complete ? null : fetchedIds, report, [...failedImports]);
+      if (dependencies.calendar) await dependencies.calendar(window.today, complete ? null : fetchedIds, report, [...failedImports]);
       report.status = report.errors.length ? 'completed_with_errors' : 'completed';
     } catch (error) {
       report.status = 'failed';
@@ -191,48 +192,63 @@ export async function runDirectApplicationAutomation(
 }
 
 /**
- * Catch-up, run after the enrol step: an ENROLLED application (enrolment ID present) whose learner
- * is placed in the TMS class joins that class's Google event (applicationCalendar ->
- * ensureClassCalendarEvent, guest added with sendUpdates 'none'). Nothing else is written: no
- * provisional event, nobody waiting for an NRIC or refused by SSG, no class import, no placement.
- * A class not in the TMS or a learner not on its event stays for the escalation (class_missing /
- * not_on_calendar). Nobody is removed from an event here.
+ * Nobody is missed (user rule, 2026-12-21): every confirmed application of a class from `from` on,
+ * enrolled or not, is compared with the LIVE guest list of the class's Google event, once per class.
+ * `calendar_added` is only a record of the answer, never trusted: until 2026-12-21 it said true for
+ * learners no longer on the event and false for ones who were. A missing learner is added to the
+ * class's own event (applicationCalendar, sendUpdates 'none'); a class the TMS has never had is
+ * imported first. What cannot be done is reported with its reason and escalated. Nobody is removed here.
  */
 async function syncDirectApplicationCalendars(from: string, fetchedIds: string[] | null, report: DaAutomationRun, failedImports: string[]) {
-  const { rows: [settings] } = await pool.query('SELECT auto_add_learner_to_calendar FROM training_provider LIMIT 1');
-  if (!settings?.auto_add_learner_to_calendar) return;
+  const { rows: [settings] } = await pool.query('SELECT auto_add_learner_to_calendar, sync_google_calendar FROM training_provider LIMIT 1');
+  if (!settings?.auto_add_learner_to_calendar || settings.sync_google_calendar === false) return;
   const { applicationCalendar, daCalendarReadiness } = await import('./calendar/applicationCalendar');
+  const { readRunGuests } = await import('./calendar/runAttendees');
+  const { missingGuestDays } = await import('./calendar/applicantGuestRule');
+  const { ensureDaClassInTms } = await import('./directApplicationClass');
   const { rows } = await pool.query(`
-    SELECT da.id, da.application_id
-    FROM da_application da JOIN da_application_source_sync s USING (application_id)
-    WHERE NOT s.cancellation_pending AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}
-      AND NULLIF(TRIM(da.enrolment_id), '') IS NOT NULL
-      AND (da.calendar_added IS NOT TRUE OR da.calendar_pending_event_id IS NOT NULL) AND da.course_start_date >= $1::date
+    SELECT da.id, da.application_id, da.course_run_id, da.calendar_added,
+           EXISTS (SELECT 1 FROM course_run cr WHERE cr.course_run_id = da.course_run_id OR cr.id::text = da.course_run_id) AS class_known
+    FROM da_application da LEFT JOIN da_application_source_sync s USING (application_id)
+    WHERE s.cancellation_pending IS NOT TRUE AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}
+      AND da.course_start_date >= $1::date
       AND da.course_reference_number LIKE 'TGS-%' AND NULLIF(TRIM(da.trainee_email),'') IS NOT NULL
       AND ($2::text[] IS NULL OR da.application_id = ANY($2::text[]))
       AND da.application_id <> ALL($3::text[])
-    ORDER BY s.synced_at DESC LIMIT 100`, [from, fetchedIds, failedImports]);
+    ORDER BY da.course_start_date, da.course_run_id`, [from, fetchedIds, failedImports]);
+  // One read of Google per class, however many applicants it has.
+  const guests = new Map<string, Awaited<ReturnType<typeof readRunGuests>>>();
   for (const row of rows) {
     try {
-      await withDaLock(pool, `application:${row.id}`, async () => {
-        const { rows: [current] } = await pool.query(`SELECT 1
-          FROM da_application da JOIN da_application_source_sync s USING (application_id)
-          WHERE da.id=$1 AND NOT s.cancellation_pending
-            AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}
-            AND NULLIF(TRIM(da.enrolment_id), '') IS NOT NULL
-            AND (da.calendar_added IS NOT TRUE OR da.calendar_pending_event_id IS NOT NULL)
-            AND da.course_start_date >= $2::date AND da.course_reference_number LIKE 'TGS-%'`, [row.id, from]);
-        if (!current) return;
-        const ready = await daCalendarReadiness(row.id);
-        // Not placed / class not in the TMS: the escalation reports it; no event is made for it.
-        if (ready.wait || !ready.classUuid || !ready.email) return;
-        const result = await applicationCalendar('da', ready.email, ready.classUuid, 'add', { throwOnError: true });
-        if (!result.changed) throw new Error('Google Calendar guest verification pending');
-        // On the class's event now: an older provisional event id is dropped, so a cancellation
-        // removes the learner from the class's event (lib/directApplicationCancellation.ts).
-        await pool.query('UPDATE da_application SET calendar_added=true,calendar_pending_event_id=NULL WHERE id=$1', [row.id]);
-      });
+      // A class the TMS has never had is imported; a deleted or cancelled one was staff's decision.
+      if (!row.class_known) await ensureDaClassInTms(String(row.course_run_id || ''));
+      const ready = await daCalendarReadiness(row.id);
+      if (ready.wait || !ready.classUuid || !ready.email) continue;
+      const classId = ready.classUuid;
+      if (!guests.has(classId)) guests.set(classId, await readRunGuests(classId));
+      const live = guests.get(classId);
+      if (!live) return;   // no calendar on this server
+      let onEvent = !missingGuestDays(live.days, live.events, ready.emails, from).length;
+      if (!onEvent) {
+        const done = await withDaLock(pool, `application:${row.id}`, async () => {
+          const { rows: [current] } = await pool.query(`SELECT 1 FROM da_application da LEFT JOIN da_application_source_sync s USING (application_id)
+            WHERE da.id = $1 AND s.cancellation_pending IS NOT TRUE AND ${enrollableDaStatusSql('LOWER(TRIM(da.application_status))')}`, [row.id]);
+          if (!current) return 'gone' as const;
+          const result = await applicationCalendar('da', ready.email, classId, 'add', { throwOnError: true });
+          if (!result.changed) throw new Error('The learner is not on the class\'s Google Calendar event yet.');
+          return 'added' as const;
+        });
+        if (done !== 'added') continue;   // being processed now, or no longer confirmed
+        onEvent = true;
+        console.log(`📅 [da-calendar-check] ${row.application_id} added to class ${row.course_run_id}`);
+      }
+      if (row.calendar_added !== true) {
+        // An older provisional event id is dropped, so a cancellation removes the learner from the class's event.
+        await pool.query('UPDATE da_application SET calendar_added = true, calendar_pending_event_id = NULL WHERE id = $1', [row.id]);
+      }
     } catch (error) {
+      // Recorded as not on the event, so the alert names the learner until it is done.
+      await pool.query('UPDATE da_application SET calendar_added = false WHERE id = $1', [row.id]).catch(() => undefined);
       report.errors.push({ applicationId: row.application_id, step: 'calendar', message: error instanceof Error ? error.message : 'Calendar verification pending' });
     }
   }

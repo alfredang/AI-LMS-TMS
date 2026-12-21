@@ -1,14 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { Card } from '../ui/Card';
-import { Icon, IconName } from '../ui/Icon';
-import DirectApplicationFlowChart from './DirectApplicationFlowChart';
-import OrderEnrolmentFlowChart, { OrderEscalationCheckpoints } from './OrderEnrolmentFlowChart';
-import { FlowStatusChip, SopEmailsPanel, useSopFacts, type SopFacts } from './SopEmailsPanel';
+import DirectApplicationFlowChart, { DaFlowStatusChip } from './DirectApplicationFlowChart';
+import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
+import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
+import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
-import TrainerAssignmentFlowChart, { TrainerEscalationCheckpoints } from './TrainerAssignmentFlowChart';
+import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
 type StepType = 'action' | 'logic' | 'email' | 'success' | 'error' | 'warning' | 'storage';
@@ -40,9 +39,8 @@ interface Workflow {
   color: string;
   description: string;
   steps: WorkflowStep[];
-  /** Every API the workflow uses (its API tab): TMS routes, and with `service` an outside system's API. */
+  /** Reference only, not shown on the page (user request, 2026-12-21: two tabs, Workflow and Execution): the APIs, email templates and tables the workflow uses. */
   endpoints?: { method: string; url: string; description: string; service?: string }[];
-  /** The workflow's Email Templates tab. `email` names its row in lib/sop/sopEmailRule.ts, which gives the live To and Cc lists. */
   emailTemplates?: { name: string; path: string; description: string; email?: string }[];
   dbTables?: { name: string; description: string }[];
   externalUrl?: string;
@@ -980,9 +978,9 @@ const WORKFLOWS: Workflow[] = [
     title: 'Direct Application Agentic Flow',
     icon: '📋',
     color: 'border-sky-500 bg-sky-50 dark:bg-sky-900/10',
-    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → SWDA form emailed to a learner with no NRIC → auto-enrol on SSG → class found or created from TPGateway by its course run ID → learner on the Admin Calendar class → Google event from the class → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → enrolment ID, grant ID and SkillsFuture claim ID checked → learner invoice emailed to the learner (Cc Finance team), grant and SkillsFuture Credit invoices emailed to the Finance team, with escalation emails to the admin at every decision point and an hourly check that the flow is running.',
+    description: 'TPGateway Instant Confirm → TMS pull 4 times a day → enrol on SSG → apply for the grant → learner on the Admin Calendar class (found or created from TPGateway by its course run ID) → learner on the class\'s Google Calendar event → enrolment, grant and SkillsFuture Credit emailed to the Finance and Operations teams → trainer assigned → Google Meet → SkillsFuture Credit checked → trainer made co-host → QuickBooks invoices (learner, SWDA grant, SkillsFuture Credit) → net fee invoice emailed to the learner. A confirmed applicant is always on both calendars, whatever the enrolment, the grant or the invoice did. Every checkpoint with an issue emails the admin, Cc the Operations team.',
     flowChart: 'direct-application',
-    updated: '21 Dec 2026',
+    updated: '22 Dec 2026',
     // Summary only: the detail page draws DirectApplicationFlowChart, which is the source of truth.
     steps: [
       { title: 'TPGateway Instant Confirm', detail: '', type: 'logic' },
@@ -1135,90 +1133,6 @@ interface WorkflowGuidesViewProps {
   visibleWorkflows?: string[];
 }
 
-/** The API tab of a workflow: the TMS routes it uses, then the outside systems' APIs it calls. */
-const ApiEndpointsPanel: React.FC<{ endpoints: NonNullable<Workflow['endpoints']> }> = ({ endpoints }) => {
-  const own = endpoints.filter((e) => !e.service);
-  const outside = endpoints.filter((e) => e.service);
-  const row = (ep: (typeof endpoints)[number], i: number) => (
-    <div key={i} className="flex items-start gap-3 rounded-lg border border-default bg-surface-elevated p-3">
-      <span className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold ${ep.method === 'GET' ? 'bg-success-bg text-success' : ep.method === 'PUT' ? 'bg-warning-bg text-warning' : 'bg-info-bg text-info'}`}>{ep.method}</span>
-      <div className="min-w-0 flex-1">
-        {ep.service && <span className="mr-2 rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-on-surface-secondary">{ep.service}</span>}
-        <code className="break-all font-mono text-xs text-on-surface">{ep.url}</code>
-        <p className="mt-1 text-xs text-muted">{ep.description}</p>
-      </div>
-    </div>
-  );
-  return (
-    <div className="card space-y-4 p-4">
-      <div>
-        <h4 className="mb-1 text-sm font-bold uppercase tracking-wider text-on-surface-secondary">TMS API ({own.length})</h4>
-        <p className="mb-2 text-xs text-muted">Routes marked x-api-key are called by machines (Scheduler, storefront); the others need a TMS sign-in, except the public form and QR routes.</p>
-        <div className="space-y-2">{own.map(row)}</div>
-      </div>
-      {outside.length > 0 && (
-        <div>
-          <h4 className="mb-2 text-sm font-bold uppercase tracking-wider text-on-surface-secondary">Outside systems called ({outside.length})</h4>
-          <div className="space-y-2">{outside.map(row)}</div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-/** The Database Tables tab of a workflow: every table it reads or writes. */
-const DbTablesPanel: React.FC<{ tables: NonNullable<Workflow['dbTables']> }> = ({ tables }) => (
-  <div className="card p-4">
-    <h4 className="mb-1 text-sm font-bold uppercase tracking-wider text-on-surface-secondary">Database Tables ({tables.length})</h4>
-    <p className="mb-2 text-xs text-muted">Every table the workflow reads or writes. Full schema: database/01-schema.sql and database/migrations.</p>
-    <div className="space-y-2">
-      {tables.map((t) => (
-        <div key={t.name} className="flex items-start gap-3 rounded-lg border border-default bg-surface-elevated p-3">
-          <Icon name={IconName.FileText} className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-          <div>
-            <p className="font-mono text-sm font-semibold text-on-surface">{t.name}</p>
-            <p className="text-xs text-muted">{t.description}</p>
-          </div>
-        </div>
-      ))}
-    </div>
-  </div>
-);
-
-/** The Email Templates tab of a workflow: each template, where it is edited, and its To and Cc lists as set now. */
-const EmailTemplatesPanel: React.FC<{ templates: NonNullable<Workflow['emailTemplates']>; facts: SopFacts }> = ({ templates, facts }) => {
-  const list = (l?: { text?: string; addresses: string[] }, empty = 'None') =>
-    !l ? (facts.loaded ? empty : 'Loading…') : l.text ? l.text : l.addresses.length ? l.addresses.join(', ') : empty;
-  return (
-    <div className="card p-4">
-      <h4 className="mb-1 text-sm font-bold uppercase tracking-wider text-on-surface-secondary">Email Templates ({templates.length})</h4>
-      <p className="mb-2 text-xs text-muted">The wording and the To and Cc lists are edited in the Training Provider page, never in code.</p>
-      <div className="space-y-2">
-        {templates.map((t) => {
-          const row = facts.emails.find((e) => e.name === t.email);
-          return (
-            <div key={t.name} className="flex items-start gap-3 rounded-lg border border-default bg-surface-elevated p-3">
-              <Icon name={IconName.Mail} className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-on-surface">{t.name}</p>
-                <p className="text-xs text-muted">{t.description}{row?.when ? `. ${row.when}` : ''}</p>
-                <dl className="mt-1 grid gap-x-3 gap-y-0.5 text-xs sm:grid-cols-[2.5rem_minmax(0,1fr)]">
-                  <dt className="font-bold text-on-surface-secondary">To</dt>
-                  <dd className="break-words text-on-surface">{list(row?.to, 'Not set')}</dd>
-                  <dt className="font-bold text-on-surface-secondary">Cc</dt>
-                  <dd className="break-words text-on-surface">{list(row?.cc)}</dd>
-                </dl>
-                {row?.note && <p className="mt-0.5 text-xs text-muted">{row.note}</p>}
-                <p className="mt-1 text-xs text-primary">Edit in: {t.path}</p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
 const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflowId, visibleWorkflows }) => {
   const targetCategory = categoryOfTarget(initialWorkflowId);
   const targetWorkflow = targetCategory ? null : (sopAlias(initialWorkflowId) || null);
@@ -1226,10 +1140,11 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   const [selectedCategory, setSelectedCategory] = useState<SopCategoryId | null>(targetCategory);
   const [linkCopied, setLinkCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  // Status bar and Email Alerts tab of the open workflow (the Direct Application chart has its own).
-  const ownAlerts = selectedWorkflow === 'direct-application';
-  const sopFacts = useSopFacts(selectedWorkflow && !ownAlerts ? selectedWorkflow : null);
-  const [sopTab, setSopTab] = useState<'flow' | 'alerts' | 'api' | 'db' | 'templates'>('flow');
+  // The status of the open workflow (the Direct Application flow has its own, deeper one).
+  const ownStatus = selectedWorkflow === 'direct-application';
+  const sopFacts = useSopFacts(selectedWorkflow && !ownStatus ? selectedWorkflow : null);
+  // Two tabs only, Workflow and Execution (user request, 2026-12-21). The alert emails themselves are not a tab: they are always sent.
+  const [sopTab, setSopTab] = useState<'flow' | 'execution'>('flow');
   useEffect(() => { setSopTab('flow'); }, [selectedWorkflow]);
   const lastTarget = useRef(initialWorkflowId || '');
   const router = useRouter();
@@ -1450,32 +1365,16 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
   );
   const sopTabs = (
     <div className="tabs" role="tablist" aria-label="Workflow views">
-      <button type="button" role="tab" aria-selected={sopTab === 'flow'} className={`tab ${sopTab === 'flow' ? 'tab-active' : ''}`} onClick={() => setSopTab('flow')}>
-        Flows
-      </button>
-      <button type="button" role="tab" aria-selected={sopTab === 'alerts'} className={`tab ${sopTab === 'alerts' ? 'tab-active' : ''}`} onClick={() => setSopTab('alerts')}>
-        Email Alerts{sopFacts.loaded ? ` (${sopFacts.emails.length + (sopFacts.status && sopFacts.status.reason !== 'manual' ? 1 : 0)})` : ''}
-      </button>
-      {!!workflow.endpoints?.length && (
-        <button type="button" role="tab" aria-selected={sopTab === 'api'} className={`tab ${sopTab === 'api' ? 'tab-active' : ''}`} onClick={() => setSopTab('api')}>
-          API ({workflow.endpoints.length})
+      {([['flow', 'Workflow'], ['execution', 'Execution']] as const).map(([id, label]) => (
+        <button key={id} type="button" role="tab" aria-selected={sopTab === id} className={`tab ${sopTab === id ? 'tab-active' : ''}`} onClick={() => setSopTab(id)}>
+          {label}
         </button>
-      )}
-      {!!workflow.dbTables?.length && (
-        <button type="button" role="tab" aria-selected={sopTab === 'db'} className={`tab ${sopTab === 'db' ? 'tab-active' : ''}`} onClick={() => setSopTab('db')}>
-          DB ({workflow.dbTables.length})
-        </button>
-      )}
-      {!!workflow.emailTemplates?.length && (
-        <button type="button" role="tab" aria-selected={sopTab === 'templates'} className={`tab ${sopTab === 'templates' ? 'tab-active' : ''}`} onClick={() => setSopTab('templates')}>
-          Templates ({workflow.emailTemplates.length})
-        </button>
-      )}
+      ))}
     </div>
   );
   const sopTrail = (
     <>
-      <FlowStatusChip state={sopFacts.status?.state} detail={sopFacts.status?.detail} lastRunAt={sopFacts.status?.lastRunAt} />
+      {ownStatus ? <DaFlowStatusChip /> : <FlowStatusChip state={sopFacts.status?.state} detail={sopFacts.status?.detail} lastRunAt={sopFacts.status?.lastRunAt} />}
       {shareMenu}
     </>
   );
@@ -1507,33 +1406,21 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       </div>
 
-      {!ownAlerts && !(hasChart && sopTab === 'flow') && (
+      {!(hasChart && sopTab === 'flow') && (
         <div className="flex flex-wrap items-center gap-2">
           {sopTabs}
           <div className="ml-auto flex flex-wrap items-center gap-2">{sopTrail}</div>
         </div>
       )}
-      {!ownAlerts && sopFacts.status && sopFacts.status.state !== 'active' && (
+      {!ownStatus && sopFacts.status && sopFacts.status.state !== 'active' && (
         <p className={`rounded-lg border px-3 py-1.5 text-xs ${sopFacts.status.state === 'stopped' ? 'border-danger text-danger' : 'border-default text-on-surface-secondary'}`} role="status">
           {sopFacts.status.detail}
         </p>
       )}
-      {!ownAlerts && sopTab === 'alerts' && (
-        <div className="space-y-4">
-          {/* Escalation checkpoints sit on this tab, not under the chart (user request, 2026-12-17). */}
-          {(workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow') && <TrainerEscalationCheckpoints />}
-          {(workflow.flowChart === 'storefront-order' || workflow.flowChart === 'storefront-order-personal' || workflow.flowChart === 'storefront-order-company') && (
-            <OrderEscalationCheckpoints variant={workflow.flowChart === 'storefront-order-personal' ? 'self' : workflow.flowChart === 'storefront-order-company' ? 'company' : 'main'} />
-          )}
-          <SopEmailsPanel facts={sopFacts} />
-        </div>
-      )}
-      {!ownAlerts && sopTab === 'api' && <ApiEndpointsPanel endpoints={workflow.endpoints || []} />}
-      {!ownAlerts && sopTab === 'db' && <DbTablesPanel tables={workflow.dbTables || []} />}
-      {!ownAlerts && sopTab === 'templates' && <EmailTemplatesPanel templates={workflow.emailTemplates || []} facts={sopFacts} />}
+      {sopTab === 'execution' && <WorkflowExecutionsPanel workflowId={workflow.id} />}
 
       {/* Steps */}
-      {(ownAlerts || sopTab === 'flow') && (<>
+      {sopTab === 'flow' && (<>
       {workflow.flowChart === 'storefront-order' || workflow.flowChart === 'storefront-order-personal' || workflow.flowChart === 'storefront-order-company' || workflow.flowChart === 'enhanced-sfec' ? (
         <div>
           <OrderEnrolmentFlowChart
@@ -1543,11 +1430,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
         </div>
       ) : workflow.flowChart === 'direct-application' ? (
         <div>
-          <DirectApplicationFlowChart trail={shareMenu} onOpenWorkflow={(id) => setSelectedWorkflow(id)} extraTabs={[
-            ...(workflow.endpoints?.length ? [{ id: 'api', label: `API (${workflow.endpoints.length})`, panel: <ApiEndpointsPanel endpoints={workflow.endpoints} /> }] : []),
-            ...(workflow.dbTables?.length ? [{ id: 'db', label: `DB (${workflow.dbTables.length})`, panel: <DbTablesPanel tables={workflow.dbTables} /> }] : []),
-            ...(workflow.emailTemplates?.length ? [{ id: 'templates', label: `Templates (${workflow.emailTemplates.length})`, panel: <EmailTemplatesPanel templates={workflow.emailTemplates} facts={sopFacts} /> }] : []),
-          ]} />
+          <DirectApplicationFlowChart trail={shareMenu} onOpenWorkflow={(id) => setSelectedWorkflow(id)} lead={sopTabs} />
         </div>
       ) : workflow.flowChart === 'trainer-assignment' || workflow.flowChart === 'trainer-assignment-subflow' || workflow.flowChart === 'trainer-ranking-subflow' ? (
         <TrainerAssignmentFlowChart

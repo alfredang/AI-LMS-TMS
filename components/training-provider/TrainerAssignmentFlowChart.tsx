@@ -390,27 +390,4 @@ const TrainerAssignmentFlowChart: React.FC<{
   );
 };
 
-/** The escalation checkpoints of the trainer flows, shown on the Email Alerts tab (user request, 2026-12-17). */
-export const TrainerEscalationCheckpoints: React.FC = () => (
-  <div className="card border-l-4 border-danger p-4 text-sm">
-    <p className="font-bold text-on-surface">✉ Escalation checkpoints ({ESCALATIONS.length})</p>
-    <p className="mt-0.5 text-on-surface-secondary">
-      Recipients are data: the Training and Operations teams in Company Setting → Teams, and the exhausted-alert recipients saved with the Trainer Invitation Email template. A declined or unanswered invitation is not an escalation: the next approved trainer is invited automatically. Both triggers run only while Scheduler → Auto Send Trainer Invitations is on.
-    </p>
-    <div className="mt-2 overflow-x-auto">
-      <table className="table text-xs">
-        <thead><tr><th>No.</th><th>Checkpoint</th><th>Alert sent when</th><th>What staff do</th><th>Who is emailed</th></tr></thead>
-        <tbody>
-          {ESCALATIONS.map((e) => (
-            <tr key={e.no}>
-              <td className="font-bold text-danger">{e.no}</td><td className="font-semibold">{e.decision}</td>
-              <td>{e.title}</td><td>{e.action}</td><td>{e.mail}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  </div>
-);
-
 export default TrainerAssignmentFlowChart;

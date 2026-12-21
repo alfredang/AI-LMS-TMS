@@ -25,10 +25,15 @@ export type DaEscalationKind =
   | 'import_failed'
   | 'missing_id'
   | 'enrolment_refused'
+  | 'grant_missing'
   | 'class_missing'
   | 'not_on_calendar'
-  | 'later_step_failed'
+  | 'trainer_missing'
+  | 'meet_missing'
+  | 'cohost_missing'
   | 'claim_id_waiting'
+  | 'later_step_failed'
+  | 'invoice_not_emailed'
   | 'cancellation_cleanup';
 
 /** The decision points, in the order the flow reaches them. Shown in the email and the Workflow Guide. */
@@ -53,25 +58,50 @@ export const DA_ESCALATION_POINTS: Record<DaEscalationKind, { decision: string; 
     title: 'SSG refused the enrolment',
     action: 'Read the SSG error, correct the learner or class details (or enrol the learner on TPGateway), then press Retry on the application. This alert is also copied to the Finance team and the Operations team to follow up.',
   },
+  grant_missing: {
+    decision: 'Has SSG issued the grant?',
+    title: 'Enrolled, but SSG has not issued a grant after a day',
+    action: 'Look the enrolment up on TPGateway. If the grant is there, press Retry on the application to read it again; if not, raise it with SSG. The invoice needs the grant ID.',
+  },
   class_missing: {
     decision: 'Is the class in the TMS?',
-    title: 'Learner enrolled on SSG, but the class is not in the TMS',
-    action: 'The TMS tried to create the class from TPGateway with the course run ID and could not (for example the course is not in the TMS, or the run is cancelled). Add the course or import the course run (Upcoming Classes → Import Course Run), then press Retry on the application.',
+    title: 'Confirmed application, but its class is not in the TMS or is cancelled',
+    action: 'The TMS tried to create the class from TPGateway with the course run ID and could not (for example the course is not in the TMS, or the run is cancelled). Add the course or import the course run (Upcoming Classes → Import Course Run), then press Retry on the application. If the class was cancelled, move the learner to another class on Reschedule & Cancel, or cancel the application on TPGateway.',
   },
   not_on_calendar: {
     decision: 'Is the learner on the class\'s Google Calendar event?',
     title: 'Learner not on the class\'s Google Calendar event',
-    action: 'Open the class on the Admin Calendar and run Sync Google Calendar (or Sync all to Google Calendar). Check the Google sign-in in Company Settings if it fails again.',
+    action: 'The TMS tries again at every run, and the detail says why it could not. Open the class on the Admin Calendar and run Sync Google Calendar (or Sync all to Google Calendar). Check the Google sign-in in Company Settings if it fails again.',
+  },
+  trainer_missing: {
+    decision: 'Does the class have a confirmed trainer?',
+    title: 'Class starts within 7 days and has no trainer',
+    action: 'The course\'s approved trainers are invited one at a time by the Trainer Assignment Subflow. Look at the invitation on the class, chase the trainer, or assign one on the Admin Calendar.',
+  },
+  meet_missing: {
+    decision: 'Does the class have its Google Meet?',
+    title: 'Class starts within 7 days and has no Google Meet link',
+    action: 'Open the class on the Admin Calendar and run Sync Google Calendar: the class\'s Google event gets one Google Meet, and the link is saved on the class.',
+  },
+  cohost_missing: {
+    decision: 'Is the trainer co-host of the Google Meet?',
+    title: 'Class starts within 7 days and its trainer is not co-host of the Google Meet',
+    action: 'The TMS tries again every hour. If it stays, open the Google Meet from the class\'s calendar event (signed in as the app\'s Google account) and make the trainer a co-host.',
+  },
+  claim_id_waiting: {
+    decision: 'Has TPGateway given the SkillsFuture Credit claim ID?',
+    title: 'Invoice not emailed: SkillsFuture Credit claim ID still missing after 3 days',
+    action: 'The learner\'s invoice email waits for the claim ID. Ask the learner to submit the SkillsFuture Credit claim on MySkillsFuture, or enter the claim ID on the application in Direct Applications; the invoice is emailed at the next run. If the learner is not using SkillsFuture Credit after all, clear the SkillsFuture Credit amount on the application.',
   },
   later_step_failed: {
     decision: 'Did the invoice and billing steps finish?',
     title: 'Enrolled, but an invoice or billing step failed',
     action: 'Read the error (for example a QuickBooks item that does not exist), fix it in QuickBooks or Finance, then generate the invoice from Consolidated Finance.',
   },
-  claim_id_waiting: {
-    decision: 'Has TPGateway given the SkillsFuture Credit claim ID?',
-    title: 'Invoice not emailed: SkillsFuture Credit claim ID still missing after 3 days',
-    action: 'The learner\'s invoice email waits for the claim ID. Ask the learner to submit the SkillsFuture Credit claim on MySkillsFuture, or enter the claim ID on the application in Direct Applications; the invoice is emailed at the next run. If the learner is not using SkillsFuture Credit after all, clear the SkillsFuture Credit amount on the application.',
+  invoice_not_emailed: {
+    decision: 'Has the learner been sent the net fee invoice?',
+    title: 'Invoice ready for more than a day, but not emailed to the learner',
+    action: 'Open the application in Direct Applications and check the learner\'s email address and the invoice in QuickBooks. The email goes out at the next run once the invoice can be read.',
   },
   cancellation_cleanup: {
     decision: 'Did the TMS clean up a TPGateway cancellation?',
@@ -92,9 +122,12 @@ export interface DaEscalationItem {
   detail?: string | null;
 }
 
-/** One key per issue: an issue is emailed at most once per day. */
+/** Trainer, Meet and co-host are checked for classes starting within this many days. */
+export const DA_CLASS_CHECK_DAYS = 7;
+
+/** One key per issue (an application, or a class for the class checks): emailed at most once per day. */
 export function escalationKey(item: DaEscalationItem): string {
-  return `${item.kind}:${item.applicationId || (item.detail || '').slice(0, 120)}`;
+  return `${item.kind}:${item.applicationId || (item.runId ? `run ${item.runId}` : '') || (item.detail || '').slice(0, 120)}`;
 }
 
 /** Same issue listed once (several runs can report the same row). */
@@ -146,7 +179,7 @@ export function buildDaEscalationEmail(input: {
     const rows = items.filter((i) => i.kind === kind);
     if (!rows.length) return '';
     const point = DA_ESCALATION_POINTS[kind];
-    const perRow = rows.some((r) => r.applicationId);
+    const perRow = rows.some((r) => r.applicationId || r.runId);
     return `
   <h3 style="margin:18px 0 4px;font-size:15px;">${esc(point.title)} (${rows.length})</h3>
   <p style="margin:0 0 4px;color:#4b5563;">Decision point: ${esc(point.decision)}</p>

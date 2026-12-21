@@ -7,6 +7,7 @@
  * Initialised once on server startup via Next.js instrumentation.ts.
  */
 
+import { finishWorkflowExecution, startWorkflowExecution } from '../sop/workflowExecutionLog';
 import { jobResultFailure } from './jobResultRule';
 import cron, { ScheduledTask } from 'node-cron';
 import pool from '../db';
@@ -150,7 +151,7 @@ async function seedDefaults() {
         {
             id: DA_AUTOMATION_TASK,
             name: 'Fetch & Enrol Direct Applications',
-            description: 'Sync new and updated registrations for classes starting tomorrow onward at 9 AM, noon, 3 PM and 6 PM SGT with a one-day overlap. Reconcile TPG cancellations within that scope. Run independent weekly 180-day update-history recovery after the evening pull; incomplete recovery retries next evening. Manual triggers and reports are available on Retrieve Direct Application.',
+            description: 'Sync new and updated registrations for classes starting today onward at 9 AM, noon, 3 PM and 6 PM SGT with a one-day overlap. Reconcile TPG cancellations within that scope. Run independent weekly 180-day update-history recovery after the evening pull; incomplete recovery retries next evening. Manual triggers and reports are available on Retrieve Direct Application.',
             cron_expression: DA_AUTOMATION_CRON,
             api_endpoint: '/api/external/auto-retrieve-enrol-direct-applications',
             // Opt in per tenant; never silently enrol another tenant’s learners.
@@ -773,7 +774,7 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
 
 // ── Execute a scheduled task ──────────────────────────────────────────────────
 
-async function executeTask(task: SchedulerTask) {
+async function executeTask(task: SchedulerTask, trigger: 'schedule' | 'manual' = 'schedule') {
     // ── Layer 1: In-process lock (globalThis) ─────────────────────────────
     // Catches duplicate invocations within the same Node.js process (e.g.
     // two Turbopack module instances, admin Run Now while cron is mid-run).
@@ -819,9 +820,11 @@ async function executeTask(task: SchedulerTask) {
         `UPDATE scheduler_config SET last_started_at = NOW() WHERE id = $1`,
         [task.id]
     ).catch(() => {});
+    // The run on the workflow's Execution tab (lib/sop/workflowExecutionLog.ts); never fails the job.
+    const executionId = await startWorkflowExecution(task, trigger);
+    let data: any;   // kept outside the try: a failed run's answer still names its failing items
 
     try {
-        let data: any;
 
         // Try direct handler first (no HTTP round-trip, no API key needed)
         const directHandler = getDirectHandler(task.id);
@@ -865,6 +868,7 @@ async function executeTask(task: SchedulerTask) {
              WHERE id = $2`,
             ['success', task.id]
         );
+        await finishWorkflowExecution(executionId, task.name, data);
 
         return { success: true, data };
     } catch (err) {
@@ -877,6 +881,7 @@ async function executeTask(task: SchedulerTask) {
              WHERE id = $2`,
             [`error: ${errorMsg.slice(0, 200)}`, task.id]
         ).catch(() => {});
+        await finishWorkflowExecution(executionId, task.name, data, errorMsg);
 
         return { success: false, error: errorMsg };
     } finally {
@@ -1125,5 +1130,5 @@ export async function runTaskNow(taskId: string): Promise<{ success: boolean; da
         return { success: false, error: 'Task not found' };
     }
 
-    return executeTask(result.rows[0]);
+    return executeTask(result.rows[0], 'manual');
 }

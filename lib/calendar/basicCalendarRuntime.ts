@@ -70,9 +70,9 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
             if (sameDay.length !== 1) throw new Error('multiple_sessions_require_mapping_review');
             const existing = (await db.query('SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id=$1 AND event_date=$2::date FOR UPDATE', [input.lmsRunId, session.date])).rows[0];
             if (existing && existing.google_event_id !== binding.eventId) {
-              if (binding.seriesId && existing.google_event_id === binding.replacesEventId) {
+              if (binding.replacesEventId && existing.google_event_id === binding.replacesEventId) {
                 await db.query(`UPDATE course_run_calendar_event SET google_event_id=$3,base_event_id=$4,updated_at=NOW()
-                  WHERE course_run_id=$1 AND event_date=$2::date`, [input.lmsRunId, session.date, binding.eventId, binding.seriesId]);
+                  WHERE course_run_id=$1 AND event_date=$2::date`, [input.lmsRunId, session.date, binding.eventId, binding.seriesId || null]);
               } else {
                 if(!input.registrationFirst)throw new Error('native_calendar_mapping_conflict');
                 warnings.push('native_mapping_for_human_review');

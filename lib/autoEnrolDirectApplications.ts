@@ -8,8 +8,10 @@
  *   3b. Refresh grants into ssg_grants (BL + Non-BL for invoices / FMS; non-fatal)
  *   4. (If enabled) Create QuickBooks invoice → save invoice_id
  *   5. (If enabled) Send invoice email (non-fatal)
- *   6. Add learner email to the TMS class's Google Calendar event, only after the SSG enrolment
- *      and the learner's placement in that class (non-fatal; never an event of its own)
+ *   6. Before any invoicing: the learner's email on the TMS class's Google Calendar event, always,
+ *      also when the enrolment waits for details or is refused (user rule, 2026-12-21; non-fatal;
+ *      never an event of its own), then the enrolment, grant and SkillsFuture Credit result to
+ *      the Finance and Operations teams
  *
  * Called from:
  *   - pages/api/admin/upload-da-applications.ts (fire-and-forget after upload)
@@ -676,9 +678,8 @@ export async function addDaLearnerToCalendarGuarded(
 ): Promise<void> {
   if (!row.trainee_email) return;
 
-  // SSG enrolment, then the TMS class, then its Google event (CLAUDE.md, Direct Applications):
-  // a learner waiting for an NRIC, refused by SSG or not yet in the class is on no event, and
-  // there is no event of the application's own (lib/calendar/applicationCalendar.ts daCalendarWait).
+  // The learner of a confirmed application always goes on the class's event (user rule, 2026-12-21),
+  // enrolled or not; there is no event of the application's own (lib/calendar/applicantGuestRule.ts).
   const { daCalendarReadiness } = await import('./calendar/applicationCalendar');
   const ready = await daCalendarReadiness(appId, classUuid);
   if (ready.wait || !ready.classUuid) {
@@ -886,7 +887,9 @@ async function processDirectApplicationUnlocked(
     skipInvoicing?: boolean;
     /** Scheduled runs must re-check under the lock: a manual run may have just finished. */
     onlyUnenrolled?: boolean;
-  }
+  },
+  /** Called once the learner is enrolled and on both calendars, before any invoicing. */
+  onEnrolled?: (result: DaPipelineResult) => Promise<void>,
 ): Promise<DaPipelineResult> {
   const rowRes = await pool.query(
     `SELECT
@@ -962,8 +965,24 @@ async function processDirectApplicationUnlocked(
   const autoCalendar: boolean = !!tpRes.rows[0]?.auto_add_learner_to_calendar;
   const autoSendInvoiceEmail: boolean = !!tpRes.rows[0]?.auto_send_invoice_email;
 
-  // No Google Calendar write here: the learner joins the class's event only after the SSG
-  // enrolment and the TMS class (below). A learner waiting for an NRIC is on no event.
+  // Whatever the enrolment, the grant or the invoice does, the learner's email goes on the class: the
+  // Admin Calendar lists a confirmed applicant once the class is in the TMS, and this puts them on its
+  // Google event (user rule, 2026-12-21: "must always add"). Called on every way out below; never fatal.
+  const keepOnCalendar = async (classUuid?: string | null): Promise<void> => {
+    if (!autoCalendar || !row.trainee_email) return;
+    try {
+      const startYmd = getLocalYMD(row.course_start_date);
+      if (!classUuid && startYmd && startYmd >= (getLocalYMD(new Date()) || '')) {
+        const { ensureDaClassInTms } = await import('./directApplicationClass');
+        const cls = await ensureDaClassInTms(String(row.course_run_id || ''));
+        classUuid = cls.status === 'found' ? cls.courseRunUuid : null;
+      }
+      await addDaLearnerToCalendarGuarded(row, appId, applicationId, classUuid);
+    } catch (err) {
+      console.warn(`⚠️  auto-enrol [${applicationId}] calendar attendee failed (non-fatal):`, err instanceof Error ? err.message : err);
+    }
+  };
+
   // Everything TPGateway's enrolment needs from the learner is checked, not the NRIC alone (user rule, 2026-12-16).
   const details = daMissingEnrolmentDetails({ ...row, trainee_id: hasIdentifier(row.trainee_id) ? row.trainee_id : '' });
   // No ID always waits; a missing name or email waits only while the learner is not enrolled yet.
@@ -973,6 +992,7 @@ async function processDirectApplicationUnlocked(
       auto_enrol_status: 'pending_identity',
       auto_enrol_error: error,
     });
+    await keepOnCalendar();
     return {
       id: appId,
       applicationId,
@@ -1102,9 +1122,11 @@ async function processDirectApplicationUnlocked(
         // (SWDA form) instead of leaving a failed enrolment for staff to work out.
         const error = daIdentityError(details.missing, err instanceof Error ? err.message : String(err));
         await updateRow(appId, { auto_enrol_status: 'pending_identity', auto_enrol_error: error });
+        await keepOnCalendar();
         return { id: appId, applicationId, success: false, finalStatus: 'pending_identity', error, failedStep: 'identity' };
       } else {
         await markFailed(appId, 'enrolment', err);
+        await keepOnCalendar();
         return {
           id: appId,
           applicationId,
@@ -1119,9 +1141,10 @@ async function processDirectApplicationUnlocked(
     console.log(`ℹ️  auto-enrol [${applicationId}] enrolment already exists: ${enrolmentReference}`);
   }
   // Every path above either has the SSG enrolment reference or has returned; this makes it explicit,
-  // so nothing after this line (class, Google event, invoice) can run for a learner not enrolled.
+  // so nothing after this line (class place, invoice) can run for a learner not enrolled.
   if (!enrolmentReference) {
     await markFailed(appId, 'enrolment', new Error('no enrolment reference'));
+    await keepOnCalendar();
     return { id: appId, applicationId, success: false, finalStatus: 'failed', error: 'no enrolment reference', failedStep: 'enrolment' };
   }
 
@@ -1192,17 +1215,11 @@ async function processDirectApplicationUnlocked(
   // the learner their calendar invite too. The two are unrelated concerns: a
   // missing course fee or a QBO outage is no reason to leave someone off their
   // own class. Calendar first, non-fatal, then invoicing.
-  // Only once enrolled and placed: the class's own event (applicationCalendar -> ensureClassCalendarEvent).
-  if (autoCalendar && row.trainee_email && enrolmentReference && placedClassUuid) {
-    try {
-      await addDaLearnerToCalendarGuarded(row, appId, applicationId, placedClassUuid);
-    } catch (err) {
-      console.warn(
-        `⚠️  auto-enrol [${applicationId}] calendar attendee failed (non-fatal):`,
-        err instanceof Error ? err.message : err
-      );
-    }
-  }
+  await keepOnCalendar(placedClassUuid);
+
+  // Enrolment, grant and SkillsFuture Credit to the Finance and Operations teams, before the invoice (user rule, 2026-12-21).
+  await onEnrolled?.({ id: appId, applicationId, success: true, finalStatus: grantId ? 'grant_found' : 'enroled',
+    enrolmentId: enrolmentReference, grantId: grantId || undefined });
 
   // Step 3: QuickBooks invoice
   if (options?.skipInvoicing || (!autoInvoice && !options?.forceInvoice)) {
@@ -1819,18 +1836,22 @@ export async function processDirectApplication(
       const before = (await pool.query(
         `SELECT enrolment_id, auto_enrol_status::text AS status, auto_enrol_error AS error FROM da_application WHERE id = $1`, [appId],
       ).catch(() => ({ rows: [] as any[] }))).rows[0] ?? null;
-      const result = await processDirectApplicationUnlocked(appId, sharedCtx, options);
+      // Every enrolment result goes to Finance to check (user rule, 2026-12-17), once, when this run changed it.
+      let reported = false;
+      const report = async (result: DaPipelineResult) => {
+        const outcome = daEnrolmentOutcome(result);
+        if (reported || !outcome || !daEnrolmentResultIsNew(
+          before && { enrolmentId: isRealSsgEnrolmentId(before.enrolment_id) ? before.enrolment_id : null, status: before.status, error: before.error },
+          result, outcome)) return;
+        reported = true;
+        await reportDaEnrolmentResult(appId, result);
+      };
+      const result = await processDirectApplicationUnlocked(appId, sharedCtx, options, report);
       // Every exit path must persist its real final status, not leave 'pending'.
       if (result.failedStep !== 'load') {
         await updateRow(appId, { auto_enrol_status: result.finalStatus });
       }
-      // Every enrolment result goes to Finance to check (user rule, 2026-12-17), once, when this run changed it.
-      const outcome = daEnrolmentOutcome(result);
-      if (outcome && daEnrolmentResultIsNew(
-        before && { enrolmentId: isRealSsgEnrolmentId(before.enrolment_id) ? before.enrolment_id : null, status: before.status, error: before.error },
-        result, outcome)) {
-        await reportDaEnrolmentResult(appId, result);
-      }
+      await report(result);
       return result;
     } catch (error) {
       await markFailed(appId, 'unexpected', error);

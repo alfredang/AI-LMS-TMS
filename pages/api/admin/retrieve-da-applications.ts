@@ -88,7 +88,7 @@ interface RetrievalDependencies {
   api: typeof createSSGDirectCourseApplicationAPI;
 }
 
-/** Registration scope: every pull covers only classes starting tomorrow onward. */
+/** Registration scope: every pull covers only classes starting today onward. */
 export async function retrieveDirectApplications(
   filters: Record<string, unknown> = {}, options: { syncExisting?: boolean } = {},
   dependencies: RetrievalDependencies = {
@@ -109,8 +109,8 @@ export async function retrieveDirectApplications(
       throw new Error('Missing UEN or Training Provider code');
     }
 
-    const { tomorrow: tomorrowIso } = directApplicationSyncWindow({});
-    const tomorrowYmd = Number(tomorrowIso.replace(/-/g, ''));
+    const { today: todayIso } = directApplicationSyncWindow({});
+    const todayYmd = Number(todayIso.replace(/-/g, ''));
 
     // Always send lastUpdateDate explicitly; when the caller gives none, use
     // SSG's 180-day maximum. Old history cannot slip through because of the
@@ -118,7 +118,7 @@ export async function retrieveDirectApplications(
     const defaultSince = new Date(Date.now() - 180 * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
     const lastUpdateDate = parseDateFilter(req.body?.lastUpdateDate) ?? Number(defaultSince.replace(/-/g, ''));
     const requestedRunFrom = parseDateFilter(req.body?.runStartDateFrom);
-    const runStartFrom = requestedRunFrom && requestedRunFrom > tomorrowYmd ? requestedRunFrom : tomorrowYmd;
+    const runStartFrom = requestedRunFrom && requestedRunFrom > todayYmd ? requestedRunFrom : todayYmd;
     const runStartTo = parseDateFilter(req.body?.runStartDateTo);
     const minimumStart = yyyymmddToIso(runStartFrom);
     const maximumStart = runStartTo ? yyyymmddToIso(runStartTo) : undefined;

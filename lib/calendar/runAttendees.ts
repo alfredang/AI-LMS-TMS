@@ -16,7 +16,8 @@
 import type { calendar_v3 } from 'googleapis';
 import pool from '../db';
 import { getCalendarReadClient, getCalendarClient } from './calendarClient';
-import { findEventOnDate, eventDateIso } from './eventMatch';
+import { findEventOnDate, eventDateIso, eventBelongsToRun } from './eventMatch';
+import { missingGuestDays, type RunGuestDay } from './applicantGuestRule';
 import { calendarWritesAllowed, CALENDAR_WRITES_BLOCKED_MSG } from './calendarGuard';
 
 export type AttendeeClass = 'desired' | 'departed' | 'external';
@@ -71,6 +72,9 @@ export interface PatchAttendeeResult {
   action: 'add' | 'remove';
   events: number;                   // events touched
   changed: number;                  // events actually modified
+  noEvents?: boolean;               // the class has no event on Google Calendar
+  onDays: string[];                 // class days (YYYY-MM-DD) the person is on after the call
+  missingDays: string[];            // class days they are not on after the call
 }
 
 interface RunInfo { id: string; course_run_id: string; title: string; start_date: string | null; end_date: string | null; }
@@ -316,8 +320,26 @@ export async function listRunAttendees(courseRunId: string): Promise<ListAttende
   }
 }
 
-export async function patchRunAttendee(courseRunId: string, email: string, action: 'add' | 'remove'): Promise<PatchAttendeeResult> {
-  const base: PatchAttendeeResult = { status: 'ok', email, action, events: 0, changed: 0 };
+/** The class's days and the guests of its live events, for the "is everyone on the calendar" check. Reads only. */
+export async function readRunGuests(courseRunId: string): Promise<{ days: string[]; events: RunGuestDay[] } | null> {
+  const client = await getCalendarReadClient();
+  const run = client && await loadRunInfo(courseRunId);
+  if (!client || !run) return null;
+  const events = await findRunEvents(client.calendar, client.calendarId, run);
+  return { days: await runDates(run), events: events.map(guestDay) };
+}
+
+const guestDay = (ev: calendar_v3.Schema$Event): RunGuestDay =>
+  ({ date: eventDateIso(ev), emails: (ev.attendees || []).filter(a => !a.resource && a.email).map(a => a.email!.toLowerCase()) });
+
+/**
+ * Add or remove one guest on every event of the class, touching nothing else on the event.
+ * `ownEventsOnly`: only events that carry the Course Run ID or are the class's mapped events, never
+ * one matched on its title (for callers with nobody checking the result on screen).
+ */
+export async function patchRunAttendee(courseRunId: string, email: string, action: 'add' | 'remove',
+  options: { ownEventsOnly?: boolean } = {}): Promise<PatchAttendeeResult> {
+  const base: PatchAttendeeResult = { status: 'ok', email, action, events: 0, changed: 0, onDays: [], missingDays: [] };
   const target = (email || '').trim();
   if (!target) return { ...base, status: 'skipped', reason: 'Email is required' };
   const client = await getCalendarClient();   // hard write-guard (env)
@@ -328,14 +350,22 @@ export async function patchRunAttendee(courseRunId: string, email: string, actio
   const { calendar, calendarId } = client;
   const targetLower = target.toLowerCase();
   try {
-    const events = await findRunEvents(calendar, calendarId, run);
+    let events = await findRunEvents(calendar, calendarId, run);
+    if (options.ownEventsOnly) {
+      const mapped = new Set((await pool.query<{ google_event_id: string }>(
+        `SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id = $1`, [run.id])).rows.map(r => r.google_event_id));
+      events = events.filter(ev => mapped.has(ev.id!) || (/^\d+$/.test(run.course_run_id || '') && eventBelongsToRun(ev, run.course_run_id)));
+    }
+    const days = await runDates(run);
     base.events = events.length;
-    if (events.length === 0) return { ...base, status: 'skipped', reason: 'No matching Google Calendar event found for this run' };
+    base.missingDays = days;
+    if (events.length === 0) return { ...base, status: 'skipped', noEvents: true, reason: 'No matching Google Calendar event found for this run' };
 
+    const after: RunGuestDay[] = [];
     for (const ev of events) {
       // Re-fetch each event fresh to avoid clobbering concurrent attendee edits.
       const fresh = await calendar.events.get({ calendarId, eventId: ev.id! }).then(r => r.data).catch(() => null);
-      if (!fresh) continue;
+      if (!fresh) { base.reason = 'An event of the class could not be read'; continue; }
       const current = fresh.attendees || [];
       const present = current.some(a => (a.email || '').toLowerCase() === targetLower);
       let next: calendar_v3.Schema$EventAttendee[] | null = null;
@@ -344,10 +374,13 @@ export async function patchRunAttendee(courseRunId: string, email: string, actio
       } else if (action === 'remove' && present) {
         next = current.filter(a => (a.email || '').toLowerCase() !== targetLower);
       }
-      if (!next) continue;   // no-op for this event
-      await calendar.events.patch({ calendarId, eventId: ev.id!, requestBody: { attendees: next }, sendUpdates: 'none' });
+      if (!next) { after.push(guestDay(fresh)); continue; }   // already so on this event
+      const saved = await calendar.events.patch({ calendarId, eventId: ev.id!, requestBody: { attendees: next }, sendUpdates: 'none' });
+      after.push(guestDay(saved.data));
       base.changed++;
     }
+    base.missingDays = missingGuestDays(days, after, [target]);
+    base.onDays = days.filter(d => !base.missingDays.includes(d));
     return base;
   } catch (e) {
     return { ...base, status: 'skipped', reason: e instanceof Error ? e.message : 'Failed to update calendar' };

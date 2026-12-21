@@ -1,0 +1,467 @@
+/**
+ * The executions of one Agentic Workflow, newest first (Execution tab; rule and wording:
+ * ./workflowExecutionRule.ts). Read only. Two kinds:
+ *   run   a run of one of the workflow's Scheduler jobs (workflow_execution; before that table existed, the
+ *         job's last run in scheduler_config and the runs its own log kept), or a Direct Application pull;
+ *   item  one application, order, form, class, invitation or invoice, from the records the workflow keeps.
+ * Staff only, and never an NRIC: names and emails at most.
+ */
+import pool from '@/lib/db';
+import {
+  CUT_OFF_REASON, buildExecution, daRunSteps, executionCutOff, executionJobs, newestFirst, settleSteps,
+  type ExecutionStep, type StepFact, type WorkflowExecution,
+} from './workflowExecutionRule';
+import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
+import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
+
+const LIMIT = 200;
+type Row = Record<string, any>;
+const text = (v: unknown) => String(v ?? '').trim();
+const join = (...parts: unknown[]) => parts.map(text).filter(Boolean).join(' · ');
+const latest = (...dates: unknown[]) => dates.filter(Boolean).map((d) => new Date(d as string)).filter((d) => !Number.isNaN(d.getTime()))
+  .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+/**
+ * One record as an execution. Its End Time is the last time on record: the time its source gives (an
+ * email sent, the row's last change; the start itself for a record that is one moment) or a later
+ * step's own time, whichever is later. A step done before the start (a trainer already on the class)
+ * is not an end, and with no such time on record the End Time stays empty ("not recorded").
+ */
+const item = (row: Row, trigger: string, title: string, subtitle: string, facts: StepFact[], finishedAt?: unknown): WorkflowExecution => {
+  const steps = settleSteps(facts);
+  const start = row.started_at ? new Date(row.started_at).getTime() : NaN;
+  const time = (d: unknown) => new Date(d as string).getTime();
+  const end = latest(...[finishedAt].filter((d) => d && !(time(d) < start)), ...steps.map((s) => s.at).filter((d) => d && !(time(d) <= start)));
+  return buildExecution({ id: text(row.id), kind: 'item', title, subtitle, trigger, startedAt: row.started_at, finishedAt: end, steps });
+};
+
+/* ---------- Scheduler job runs ---------- */
+
+async function jobRuns(workflowId: string): Promise<WorkflowExecution[]> {
+  const jobs = executionJobs(workflowId);
+  if (!jobs.length) return [];
+  await ensureWorkflowExecutionTable();
+  const [{ rows }, { rows: config }] = await Promise.all([
+    pool.query(`SELECT * FROM workflow_execution WHERE job_id = ANY($1) ORDER BY started_at DESC LIMIT ${LIMIT}`, [jobs]),
+    pool.query(`SELECT id, name, last_started_at, last_run_at, last_status FROM scheduler_config WHERE id = ANY($1)`, [jobs]),
+  ]);
+  const out = rows.map((r: Row) => {
+    const cutOff = r.status === 'processing' && executionCutOff(r.started_at, r.finished_at);
+    const steps: ExecutionStep[] = cutOff ? [{ name: 'Job started', status: 'completed' }, { name: text(r.job_name) || r.job_id, status: 'failed', detail: CUT_OFF_REASON }]
+      : r.steps?.length ? r.steps : [{ name: 'Job started', status: 'completed' }, { name: text(r.job_name) || r.job_id, status: 'processing' }];
+    return buildExecution({ id: r.id, kind: 'run', title: text(r.job_name) || r.job_id, trigger: r.trigger === 'manual' ? 'Run now' : 'Schedule',
+      startedAt: r.started_at, finishedAt: r.finished_at, steps });
+  });
+  // The last run before runs were recorded, so a job is not blank until its next slot.
+  for (const c of config as Row[]) {
+    if (!c.last_run_at || rows.some((r: Row) => r.job_id === c.id)) continue;
+    const error = /^(error|failed)/i.test(text(c.last_status)) ? text(c.last_status).replace(/^(error|failed)\s*:?\s*/i, '') : '';
+    const started = c.last_started_at && c.last_started_at <= c.last_run_at ? c.last_started_at : null;
+    out.push(buildExecution({ id: `last:${c.id}`, kind: 'run', title: text(c.name) || c.id, trigger: 'Schedule', startedAt: started ?? c.last_run_at,
+      finishedAt: started ? c.last_run_at : null,
+      steps: settleSteps([{ name: 'Job started', done: true }, { name: text(c.name) || c.id, done: !error, failed: error, detail: 'Last run before the execution history began' }]) }));
+  }
+  return out;
+}
+
+/** The class emails sent by the four scheduled class emails, a run each, from their own log (the days before runs were recorded too). */
+async function classEmailRuns(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT l.run_id AS id, l.task_id, MIN(l.created_at) AS started_at, MAX(l.created_at) AS finished_at, l.course_run_id, MAX(c.title) AS course,
+           COUNT(*)::int AS n, COUNT(*) FILTER (WHERE l.status IN ('failed', 'error'))::int AS failed, MAX(l.error_message) AS error
+      FROM funded_class_email_log l LEFT JOIN course_run cr ON cr.id = l.course_run_uuid LEFT JOIN course c ON c.id = cr.course_id
+     WHERE l.status <> 'summary' AND l.task_id NOT LIKE '%superseded%'
+     GROUP BY l.run_id, l.task_id, l.course_run_id ORDER BY MIN(l.created_at) DESC LIMIT 400`);
+  const names: Record<string, string> = {
+    auto_send_funded_class_confirmation: 'Class Confirmation to learners', auto_send_funded_class_welcome: 'Welcome to TIA TMS to learners',
+    auto_send_funded_class_welcome_late: 'Updated Welcome after a late trainer', auto_send_funded_class_trainer_confirmation: 'Class Confirmation to the trainer',
+    auto_send_funded_class_trainer_welcome: 'Trainer Welcome',
+  };
+  return rows.map((r: Row) => item({ ...r, id: `mail:${r.id}:${r.course_run_id}` }, 'Schedule', names[r.task_id] || 'Class email', join(r.course_run_id && `Run ${r.course_run_id}`, r.course), [
+    { name: 'Class due for this email', done: r.started_at },
+    { name: 'Email sent', done: !r.failed && r.finished_at, failed: r.failed ? `${r.failed} of ${r.n} not sent. ${text(r.error)}` : '', detail: `${r.n} recipient${r.n === 1 ? '' : 's'}` },
+  ], r.finished_at));
+}
+
+/* ---------- Direct Applications ---------- */
+
+async function daRuns(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT * FROM da_automation_run ORDER BY started_at DESC LIMIT 100`);
+  return rows.map((r: Row) => {
+    const cutOff = r.status === 'running' && executionCutOff(r.started_at, r.completed_at);
+    const steps = daRunSteps(cutOff ? { ...r, status: 'interrupted' } as any : r as any);
+    return buildExecution({ id: `run:${r.id}`, kind: 'run', title: r.recovery ? 'Weekly 180-day recovery' : 'Fetch & Enrol Direct Applications',
+      trigger: 'TPGateway pull', startedAt: r.started_at, finishedAt: r.completed_at, steps });
+  });
+}
+
+const DA_SQL = `
+  SELECT da.id::text, da.application_id, da.trainee_name, da.course_title, da.course_run_id, da.created_at AS started_at, da.application_status,
+         NULLIF(TRIM(da.enrolment_id), '') AS enrolment_id, NULLIF(TRIM(da.grant_id), '') AS grant_id, da.auto_enrol_status::text AS state, da.auto_enrol_error AS error,
+         da.calendar_added, da.skillsfuture_subsidy, da.skillsfuture_credit, NULLIF(TRIM(da.skillsfuture_credit_claim_id), '') AS claim_id,
+         NULLIF(TRIM(da.invoice_id), '') AS invoice_id, da.invoice_doc_number, NULLIF(TRIM(da.grant_invoice_id), '') AS grant_invoice_id, NULLIF(TRIM(da.sfc_invoice_id), '') AS sfc_invoice_id,
+         cr.id AS class_uuid, cr.created_at AS class_at, cr.class_status::text AS class_status, cr.is_deleted, NULLIF(TRIM(cr.virtual_meeting_link), '') AS meet,
+         COALESCE(cr.end_date, cr.start_date)::date < (NOW() AT TIME ZONE 'Asia/Singapore')::date AS class_over,
+         cr.start_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + 7 AS class_soon,
+         tr.names AS trainers, tr.assigned_at, co.cohost_at, co.cohost_message, rec.created_at AS enrolled_at, lm.sent_at AS invoice_sent_at, src.source_modified_on AS source_changed_at
+    FROM da_application da
+    LEFT JOIN da_application_source_sync src ON src.application_id = da.application_id
+    LEFT JOIN LATERAL (SELECT * FROM course_run x WHERE x.course_run_id = da.course_run_id ORDER BY x.is_deleted NULLS FIRST LIMIT 1) cr ON TRUE
+    LEFT JOIN LATERAL (SELECT string_agg(COALESCE(t.trainer_name, t.trainer_email), ', ') AS names, MAX(t.assigned_at) AS assigned_at FROM course_run_trainer t WHERE t.course_run_id = cr.id) tr ON TRUE
+    LEFT JOIN LATERAL (SELECT MAX(s.cohost_at) FILTER (WHERE s.cohost_status IN ('added', 'cohost')) AS cohost_at, MAX(s.cohost_message) AS cohost_message FROM class_trainer_setup s WHERE s.course_run_uuid = cr.id) co ON TRUE
+    LEFT JOIN LATERAL (SELECT r.created_at FROM ssg_enrolment_record r WHERE r.enrolment_reference = NULLIF(TRIM(da.enrolment_id), '') LIMIT 1) rec ON TRUE
+    LEFT JOIN LATERAL (SELECT MAX(l.sent_at) AS sent_at FROM da_invoice_email_log l WHERE l.application_id = da.application_id AND l.kind = 'learner') lm ON TRUE
+   WHERE da.created_at > NOW() - INTERVAL '60 days'
+   ORDER BY da.created_at DESC LIMIT ${LIMIT}`;
+
+async function daApplications(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(DA_SQL);
+  return rows.map((r: Row) => {
+    const subtitle = join(r.trainee_name, r.course_run_id && `Run ${r.course_run_id}`, r.course_title);
+    if (/cancel|withdraw|reject/i.test(text(r.application_status))) {
+      return item(r, 'Direct Application', r.application_id, subtitle, [{ name: 'Application saved', done: r.started_at },
+        { name: 'Cancelled', done: r.source_changed_at || true, detail: `Application status: ${text(r.application_status)}` }]);   // TPGateway's own time of the change
+    }
+    const enrolled = /^ENR-/i.test(text(r.enrolment_id));
+    const live = r.class_uuid && !r.is_deleted && r.class_status !== 'Cancelled';
+    const over = r.class_over ? 'The class is over' : '';
+    const sfc = Number(r.skillsfuture_credit) > 0;
+    const refused = !enrolled && r.state === 'failed' ? text(r.error) || 'TPGateway refused the enrolment' : '';
+    // A class check is a failure only from 7 days before the class, as in the alerts (directApplicationEscalationRule.ts).
+    const due = (why: string) => (r.class_soon && !over ? why : '');
+    return item(r, 'Direct Application', r.application_id, subtitle, [
+      { name: 'Application saved', done: r.started_at },
+      { name: 'Learner details complete', done: enrolled || r.state !== 'pending_identity', failed: r.state === 'pending_identity' && !enrolled ? text(r.error) || 'Learner details missing' : '' },
+      { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true), failed: refused, detail: r.enrolment_id },
+      { name: 'SSG grant', done: r.grant_id, skipped: Number(r.skillsfuture_subsidy) > 0 ? '' : 'No subsidy on this application', detail: r.grant_id || 'Not issued by SSG yet' },
+      { name: 'On the Admin Calendar', done: live && true, failed: !r.class_uuid ? 'The class is not in the TMS' : live ? '' : over ? '' : 'The class is cancelled or deleted in the TMS', skipped: over, detail: r.course_run_id && `Run ${r.course_run_id}` },
+      { name: 'On Google Calendar', done: r.calendar_added === true, failed: r.calendar_added !== true && live && !over && r.state !== 'pending' ? 'The learner is not on the class\'s Google Calendar event' : '', skipped: over },
+      { name: 'Trainer', done: r.trainers && (r.assigned_at || true), failed: r.trainers ? '' : due('No trainer, and the class starts within 7 days'), skipped: over, detail: r.trainers || 'Approved trainers are being invited' },
+      { name: 'Google Meet', done: r.meet && true, failed: r.meet ? '' : due('No Google Meet link, and the class starts within 7 days'), skipped: over },
+      { name: 'SkillsFuture Credit', done: r.claim_id, skipped: sfc ? '' : 'Not used', detail: r.claim_id ? `Claim ID ${r.claim_id}` : 'Waiting for the learner\'s claim ID' },
+      { name: 'Trainer is co-host', done: r.cohost_at, failed: !r.cohost_at && r.trainers ? due(text(r.cohost_message) || 'The trainer is not co-host yet') : '', skipped: over },
+      { name: 'Invoices made', done: r.invoice_id && true, failed: enrolled && r.state === 'failed' ? text(r.error) : '',
+        detail: r.invoice_id ? join(`Net fee ${text(r.invoice_doc_number) || r.invoice_id}`, r.grant_invoice_id && 'grant', r.sfc_invoice_id && 'SkillsFuture Credit') : '' },
+      { name: 'Net fee invoice emailed', done: r.invoice_sent_at, skipped: !r.invoice_sent_at && over },
+    ], latest(r.invoice_sent_at, r.cohost_at, r.assigned_at));
+  });
+}
+
+/* ---------- Website orders and forms ---------- */
+
+/** Enrolled over two weeks ago: a step still open was done outside the flow, or before the flow had it, and is not in progress. */
+const oldEnrolment = (at: unknown): boolean => !!at && Date.now() - new Date(at as string).getTime() > 14 * 86_400_000;
+
+const orders = (kind?: 'personal' | 'company') => async (): Promise<WorkflowExecution[]> => {
+  const { rows } = await pool.query(`
+    SELECT o.id::text, o.order_number, o.source, o.buyer_name, o.course_title, o.external_run_id, o.state, o.last_error, o.sponsorship, o.form_kind, o.created_at AS started_at, o.updated_at,
+           o.course_run_uuid, o.form_email_sent_at, o.form_submitted_at, o.enrolled_at, o.cancelled_at, o.calendar_result, o.storefront_enrolled_at, o.storefront_enrolled_result,
+           q.invoiced_at AS personal_invoiced, q.invoice_doc_number AS personal_invoice, q.invoice_error,
+           (SELECT MAX(ca.invoice_doc_number) FROM company_application ca WHERE ca.order_intake_id = o.id) AS company_invoice
+      FROM order_intake o
+      LEFT JOIN LATERAL (SELECT MAX(x.invoiced_at) AS invoiced_at, MAX(x.invoice_doc_number) AS invoice_doc_number, MAX(x.invoice_error) FILTER (WHERE x.invoice_doc_number IS NULL) AS invoice_error
+                           FROM enrolment_detail_request x WHERE x.order_intake_id = o.id) q ON TRUE
+     WHERE o.historical_calendar_only IS NOT TRUE AND o.state <> 'skipped'
+       AND ($1::text IS NULL OR ($1 = 'company') = (o.sponsorship = 'company' OR o.form_kind = 'company'))
+     ORDER BY o.created_at DESC LIMIT ${LIMIT}`, [kind ?? null]);
+  return rows.map((r: Row) => {
+    const company = r.sponsorship === 'company' || r.form_kind === 'company';
+    const title = r.order_number ? (/^form/i.test(r.order_number) ? r.order_number : `Order ${r.order_number}`) : 'Order';
+    const trigger = r.source === 'swda-form' ? 'Website form' : 'Website order';
+    const subtitle = join(company ? 'Company' : 'Personal', r.buyer_name, r.external_run_id && `Run ${r.external_run_id}`, r.course_title);
+    if (r.state === 'cancelled') return item(r, trigger, title, subtitle, [{ name: 'Order received', done: r.started_at }, { name: 'Order cancelled', done: r.cancelled_at || true }], r.cancelled_at);
+    const why = r.state === 'review' ? text(r.last_error) || 'Needs attention' : '';
+    const enrolled = !!r.enrolled_at || r.state === 'enrolled';
+    // A stopped order fails at the first step it has not finished.
+    const facts: StepFact[] = [
+      { name: 'Order received', done: r.started_at },
+      { name: 'Class found or created', done: r.course_run_uuid && true, detail: r.external_run_id && `Run ${r.external_run_id}` },
+      { name: company ? 'Company form' : 'Personal form', done: r.form_submitted_at || (enrolled && true), detail: r.form_submitted_at ? 'Submitted' : enrolled ? 'Not needed: the order had every detail' : r.form_email_sent_at ? 'Emailed, not submitted yet' : '' },
+      { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true) },
+      { name: 'On the class and the calendars', done: enrolled && (r.course_run_uuid || r.calendar_result) && true },
+      { name: 'Invoice', done: r.company_invoice || r.personal_invoice ? r.personal_invoiced || true : null, failed: text(r.invoice_error), skipped: oldEnrolment(r.enrolled_at) && 'No invoice recorded by this flow', detail: r.company_invoice || r.personal_invoice },
+      { name: 'Website order set to Enrolled', done: r.storefront_enrolled_at, skipped: r.source === 'swda-form' ? 'A form, not an order' : oldEnrolment(r.enrolled_at) && 'Not reported by this flow' },
+    ];
+    const stop = why ? facts.find((f) => !f.done && !f.skipped) : undefined;
+    if (stop) stop.failed = why; else if (why) facts.push({ name: 'Needs attention', failed: why });
+    return item(r, trigger, title, subtitle, facts, latest(r.storefront_enrolled_at, r.personal_invoiced, r.enrolled_at));
+  });
+};
+
+async function personalForms(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT q.id::text, q.trainee_name, q.submitted_at AS started_at, q.status, q.last_error, q.enrolment_ref, q.processed_at, q.uses_sfc, q.sfc_claim_id, q.sfc_claim_status, q.proforma_id,
+           q.invoice_doc_number, q.invoiced_at, q.invoice_error, cr.course_run_id, c.title AS course, p.created_at AS proforma_at, (o.source = 'swda-form') AS website, o.order_number
+      FROM enrolment_detail_request q LEFT JOIN course_run cr ON cr.id = q.course_run_uuid LEFT JOIN course c ON c.id = cr.course_id
+      LEFT JOIN proforma_invoice p ON p.id = q.proforma_id LEFT JOIN order_intake o ON o.id = q.order_intake_id
+     ORDER BY q.submitted_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, r.website ? 'Website form' : r.order_number ? 'Website order' : 'TMS form', r.trainee_name || 'SWDA Personal Form',
+    join(r.order_number, r.course_run_id && `Run ${r.course_run_id}`, r.course), [
+      { name: 'Form submitted', done: r.started_at },
+      { name: 'Proforma for SkillsFuture Credit', done: r.proforma_at, skipped: r.uses_sfc ? '' : 'SkillsFuture Credit not used' },
+      { name: 'Claim ID', done: r.sfc_claim_id && true, skipped: r.uses_sfc ? '' : 'SkillsFuture Credit not used', detail: join(r.sfc_claim_id, r.sfc_claim_status) || 'Waiting for the claim ID' },
+      { name: 'Enrolled on TPGateway', done: r.enrolment_ref && (r.processed_at || true), failed: r.status === 'failed' ? text(r.last_error) || 'Not enrolled' : '', skipped: r.status === 'dismissed' ? 'Dismissed by staff' : '', detail: r.enrolment_ref },
+      { name: 'Invoice', done: r.invoiced_at || (r.invoice_doc_number && true), failed: r.invoice_doc_number ? '' : text(r.invoice_error), skipped: r.status === 'dismissed' || !r.order_number ? 'Not billed by this form' : oldEnrolment(r.processed_at) && 'No invoice recorded by this flow', detail: r.invoice_doc_number },
+    ], latest(r.invoiced_at, r.processed_at)));
+}
+
+async function companyForms(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT s.id::text, s.company_name, s.learner_count, s.submitted_at AS started_at, s.drive_folder_link, s.staff_email_sent_at, s.staff_email_status, o.order_number, o.external_run_id, o.course_title, o.source,
+           a.total, a.enrolled, a.failed, a.why, a.invoice, a.invoiced_at
+      FROM order_intake_company_submission s LEFT JOIN order_intake o ON o.id = s.order_intake_id
+      LEFT JOIN LATERAL (SELECT COUNT(*)::int AS total, COUNT(NULLIF(TRIM(ca.enrolment_id), ''))::int AS enrolled, COUNT(*) FILTER (WHERE ca.auto_enrol_status = 'failed')::int AS failed,
+                                MAX(ca.auto_enrol_error) AS why, MAX(ca.invoice_doc_number) AS invoice, MAX(ca.invoice_sent_at) AS invoiced_at
+                           FROM company_application ca WHERE ca.id = ANY(s.application_ids::uuid[])) a ON TRUE
+     ORDER BY s.submitted_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, r.source === 'swda-form' ? 'Website form' : 'Company form', r.company_name || 'SWDA Company Form',
+    join(r.order_number, `${r.learner_count ?? r.total ?? 0} learner(s)`, r.external_run_id && `Run ${r.external_run_id}`, r.course_title), [
+      { name: 'Form submitted', done: r.started_at },
+      { name: 'Documents saved to Google Drive', done: r.drive_folder_link && true },
+      { name: 'Emailed to Finance and Operations', done: r.staff_email_sent_at, failed: !r.staff_email_sent_at && /fail|error/i.test(text(r.staff_email_status)) ? r.staff_email_status : '' },
+      { name: 'Learners enrolled on TPGateway', done: r.total > 0 && r.enrolled === r.total, failed: r.failed ? text(r.why) || `${r.failed} learner(s) failed` : '', detail: `${r.enrolled ?? 0} of ${r.total ?? 0}` },
+      { name: 'Company invoice', done: r.invoice && true, detail: r.invoice },
+      { name: 'Invoice emailed', done: r.invoiced_at },
+    ], r.invoiced_at));
+}
+
+async function classChanges(kind: 'reschedule' | 'withdrawal'): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT id::text, learner_name, course_title, current_run_id, target_run_id, original_date, requested_date, status, result_note, received_at AS started_at, updated_at
+    FROM storefront_class_change WHERE kind = $1 ORDER BY received_at DESC LIMIT ${LIMIT}`, [kind]);
+  return rows.map((r: Row) => {
+    const failed = /fail|not|error|reject/i.test(text(r.status)) ? text(r.result_note) || text(r.status) : '';
+    return item(r, 'Website form', r.learner_name || (kind === 'reschedule' ? 'Reschedule request' : 'Withdrawal'), join(r.course_title, r.current_run_id && `Run ${r.current_run_id}`), [
+      { name: 'Request received', done: r.started_at },
+      ...(kind === 'reschedule' ? [{ name: 'Moved to the new class', done: r.status === 'completed' && r.updated_at, failed,
+        detail: text(r.result_note) || join(r.target_run_id && `To run ${r.target_run_id}`, r.requested_date) }]
+        : [{ name: 'Taken off the class', done: r.status === 'completed' && r.updated_at, failed, detail: r.result_note }]),
+    ], r.updated_at);
+  });
+}
+
+async function enhancedSfec(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT 's' || s.id::text AS id, s.company_name, s.submitted_at AS started_at, s.sfec_guide_sent_at, s.sfec_claim_id AS claim_id, s.sfec_claim_at AS claim_at, k.sfec_invoice_doc_number, k.sfec_invoice_at, k.company_emailed_at, k.finance_emailed_at
+      FROM order_intake_company_submission s LEFT JOIN sfec_claim k ON k.claim_id = s.sfec_claim_id WHERE s.plans_sfec
+    UNION ALL
+    SELECT 'c' || k.id::text, k.employer_name, k.created_at, NULL, k.claim_id, k.created_at, k.sfec_invoice_doc_number, k.sfec_invoice_at, k.company_emailed_at, k.finance_emailed_at
+      FROM sfec_claim k WHERE NOT EXISTS (SELECT 1 FROM order_intake_company_submission s WHERE s.sfec_claim_id = k.claim_id)
+     ORDER BY 3 DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, r.id.startsWith('s') ? 'Company form' : 'Finance', r.company_name || r.claim_id, text(r.claim_id), [
+    { name: 'Company uses Enhanced SFEC', done: r.started_at },
+    { name: 'How-to-claim guide emailed', done: r.sfec_guide_sent_at, skipped: r.id.startsWith('c') ? 'Claim entered by Finance' : '' },
+    { name: 'Claim recorded', done: r.claim_at, detail: r.claim_id || 'Waiting for the company\'s claim' },
+    { name: 'Enhanced SFEC invoice', done: r.sfec_invoice_at, detail: r.sfec_invoice_doc_number },
+    { name: 'Invoices emailed', done: r.company_emailed_at || r.finance_emailed_at },
+  ], latest(r.company_emailed_at, r.finance_emailed_at)));
+}
+
+/* ---------- Reusable subflows ---------- */
+
+async function tpgEnrolments(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT * FROM (
+      SELECT 'da' || da.id::text AS id, 'Direct Application' AS trigger, da.trainee_name AS name, da.application_id AS ref, da.course_run_id AS run, da.created_at AS started_at, da.enrolment_id, da.grant_id,
+             CASE WHEN da.auto_enrol_status = 'failed' AND COALESCE(da.enrolment_id, '') NOT ILIKE 'ENR-%' THEN COALESCE(da.auto_enrol_error, 'Refused') END AS failed, (LOWER(COALESCE(da.application_status, '')) LIKE '%cancel%') AS cancelled
+        FROM da_application da WHERE da.created_at > NOW() - INTERVAL '60 days'
+      UNION ALL
+      SELECT 'pf' || q.id::text, 'Personal form', q.trainee_name, NULL, cr.course_run_id::text, q.submitted_at, q.enrolment_ref, NULL, CASE WHEN q.status = 'failed' THEN COALESCE(q.last_error, 'Refused') END, q.status = 'dismissed'
+        FROM enrolment_detail_request q LEFT JOIN course_run cr ON cr.id = q.course_run_uuid
+      UNION ALL
+      SELECT 'ca' || ca.id::text, 'Company application', ca.trainee_full_name, ca.employer_org_name, ca.course_run_id, ca.created_at, ca.enrolment_id, ca.grant_id,
+             CASE WHEN ca.auto_enrol_status = 'failed' AND NULLIF(TRIM(ca.enrolment_id), '') IS NULL THEN COALESCE(ca.auto_enrol_error, 'Refused') END, ca.ca_cancelled_at IS NOT NULL
+        FROM company_application ca WHERE ca.created_at > NOW() - INTERVAL '60 days'
+    ) x ORDER BY started_at DESC LIMIT ${LIMIT}`);
+  const refs = rows.map((r: Row) => text(r.enrolment_id)).filter(Boolean);
+  const [records, grants] = await Promise.all([
+    pool.query(`SELECT enrolment_reference AS ref, MIN(created_at) AS at FROM ssg_enrolment_record WHERE enrolment_reference = ANY($1) GROUP BY 1`, [refs]),
+    pool.query(`SELECT enrollment_id AS ref, string_agg(DISTINCT grant_id, ', ') AS ids, MIN(imported_at) AS at FROM ssg_grants WHERE enrollment_id = ANY($1) GROUP BY 1`, [refs]),
+  ]);
+  const by = (list: Row[]) => new Map(list.map((g) => [g.ref, g]));
+  const rec = by(records.rows); const gr = by(grants.rows);
+  return rows.map((r: Row) => {
+    const ref = text(r.enrolment_id); const g = gr.get(ref); const grant = g?.ids || text(r.grant_id);
+    if (r.cancelled && !ref) return item(r, r.trigger, r.name || r.ref, join(r.ref, r.run && `Run ${r.run}`), [{ name: 'Sent for enrolment', done: r.started_at }, { name: 'Enrolled on TPGateway', skipped: 'Cancelled before it was enrolled' }]);
+    return item(r, r.trigger, r.name || r.ref, join(r.ref, r.run && `Run ${r.run}`), [
+      { name: 'Sent for enrolment', done: r.started_at },
+      { name: 'Enrolled on TPGateway', done: ref && (rec.get(ref)?.at || true), failed: ref ? '' : text(r.failed), detail: ref },
+      { name: 'SSG grant', done: grant && (g?.at || true), skipped: r.cancelled ? 'Cancelled' : '', detail: grant || 'Not issued by SSG yet' },
+    ], g?.at);
+  });
+}
+
+async function classCreations(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    WITH recent AS (SELECT e.course_run_id, MIN(e.created_at) AS started_at, MAX(e.created_at) AS finished_at, COUNT(*) FILTER (WHERE e.manually_deleted_at IS NULL)::int AS days
+                      FROM course_run_calendar_event e GROUP BY 1 ORDER BY 2 DESC LIMIT ${LIMIT})
+    SELECT r.course_run_id::text AS id, r.started_at, r.finished_at, r.days, cr.course_run_id AS run, cr.created_at AS class_at, cr.class_status::text AS class_status, cr.is_deleted,
+           NULLIF(TRIM(cr.virtual_meeting_link), '') AS meet, c.title, (SELECT COUNT(DISTINCT s.start_date)::int FROM course_session s WHERE s.course_run_id = cr.id AND s.deleted IS NOT TRUE) AS sessions,
+           COALESCE(cr.end_date, cr.start_date)::date < (NOW() AT TIME ZONE 'Asia/Singapore')::date AS over
+      FROM recent r JOIN course_run cr ON cr.id = r.course_run_id LEFT JOIN course c ON c.id = cr.course_id`);
+  return rows.map((r: Row) => {
+    const gone = r.is_deleted || r.class_status === 'Cancelled' ? 'The class was cancelled later' : r.over ? 'The class is over' : '';
+    return item(r, 'Learner on the class', `Run ${r.run}`, text(r.title), [
+      { name: 'Class in the TMS', done: r.class_at },
+      { name: 'Sessions', done: r.sessions > 0, skipped: gone, detail: r.sessions ? `${r.sessions} class day(s)` : 'No sessions from TPGateway yet' },
+      { name: 'Google Calendar event', done: r.days > 0 && r.finished_at, skipped: gone, detail: `${r.days} class day(s)` },
+      { name: 'Google Meet', done: r.meet && true, skipped: gone },
+    ], r.finished_at);
+  });
+}
+
+/* ---------- Trainers ---------- */
+
+async function trainerAssignments(): Promise<WorkflowExecution[]> {
+  // The database function where the tenant has it, else the same rule in SQL (a tenant without the migration).
+  const hasTrainer = await resolveClassHasTrainerSql(pool, 'cr');
+  const { rows } = await pool.query(`
+    SELECT cr.id::text, cr.course_run_id AS run, c.title, cr.class_status::text AS class_status, cr.is_deleted, ${hasTrainer} AS has_trainer,
+           cr.start_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date AS started, i.started_at, i.list, i.last_answer
+      FROM (SELECT ti.course_run_id, MIN(COALESCE(ti.sent_at, ti.created_at)) AS started_at, MAX(COALESCE(ti.sent_at, ti.created_at)) AS last_sent, MAX(ti.responded_at) AS last_answer,
+                   jsonb_agg(jsonb_build_object('name', COALESCE(ti.trainer_name, ti.trainer_email), 'status', ti.status::text, 'sent', COALESCE(ti.sent_at, ti.created_at), 'answered', ti.responded_at, 'reminders', ti.reminder_count)
+                             ORDER BY COALESCE(ti.sent_at, ti.created_at)) AS list
+              FROM trainer_invitation ti GROUP BY 1 ORDER BY last_sent DESC LIMIT ${LIMIT}) i
+      JOIN course_run cr ON cr.id = i.course_run_id LEFT JOIN course c ON c.id = cr.course_id`);
+  const answer: Record<string, string> = { declined: 'Declined', expired: 'No answer within a week', superseded: 'Replaced by another invitation', cancelled: 'Withdrawn', reset: 'Reset by staff', blocked: 'Not sent: trainer not available' };
+  return rows.map((r: Row) => {
+    const gone = r.is_deleted || r.class_status === 'Cancelled';
+    const list: Row[] = r.list || [];
+    const waiting = list.some((x) => ['pending', 'resent'].includes(x.status));
+    const over = gone ? 'The class was cancelled' : r.has_trainer ? 'The class has another trainer' : '';
+    return item(r, 'Class needs a trainer', `Run ${r.run}`, text(r.title), [
+      { name: 'Approved trainers ranked', done: r.started_at },
+      ...list.map((x): StepFact => {
+        const name = `Invited ${x.name}`;
+        if (x.status === 'accepted') return { name, done: x.answered || x.sent, detail: 'Accepted' };
+        if (['pending', 'resent'].includes(x.status)) return { name, skipped: over || (r.started ? 'No answer before the class started' : ''), detail: `Waiting for an answer${x.reminders ? ', reminded' : ''}` };
+        return { name, skipped: answer[x.status] || x.status };
+      }),
+      { name: 'Trainer confirmed on the class', done: r.has_trainer && (r.last_answer || true), skipped: gone ? 'The class was cancelled' : '',
+        failed: !r.has_trainer && !gone && (r.started ? 'The class started with no trainer' : !waiting ? 'No invitation is waiting for an answer: assign a trainer, or invite the next one' : ''),
+        detail: waiting ? 'After an acceptance' : '' },
+    ], r.last_answer);
+  });
+}
+
+async function trainerRankings(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT ti.id::text, COALESCE(ti.sent_at, ti.created_at) AS started_at, COALESCE(ti.trainer_name, ti.trainer_email) AS trainer, cr.course_run_id AS run, c.title
+    FROM trainer_invitation ti JOIN course_run cr ON cr.id = ti.course_run_id LEFT JOIN course c ON c.id = cr.course_id ORDER BY 2 DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, 'Trainer Assignment Subflow', `Run ${r.run}`, text(r.title), [
+    { name: 'Approved trainers ranked', done: r.started_at }, { name: 'Next trainer chosen', done: r.started_at, detail: r.trainer },
+  ], r.started_at));
+}
+
+/* ---------- After the class ---------- */
+
+async function certificates(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT MIN(l.id)::text AS id, l.course_run_id AS run, MAX(l.course_title) AS title, MIN(l.created_at) AS started_at, MAX(l.updated_at) AS finished_at, COUNT(*) FILTER (WHERE l.status = 'created')::int AS created,
+           COUNT(*) FILTER (WHERE l.status = 'error')::int AS errors, MAX(l.error_message) FILTER (WHERE l.status = 'error') AS why,
+           string_agg(DISTINCT l.learner_name || ': ' || l.error_message, E'\\n') FILTER (WHERE l.status = 'skipped') AS skipped
+      FROM auto_create_certificates_log l WHERE l.created_at > NOW() - INTERVAL '60 days' GROUP BY l.run_id, l.course_run_id ORDER BY 4 DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, 'Class ended', r.run ? `Run ${r.run}` : 'Certificates', text(r.title), [
+    { name: 'Attendance checked', done: r.started_at, detail: r.skipped },
+    { name: 'Certificates made and emailed', done: r.created > 0 && !r.errors, failed: r.errors ? `${r.errors} failed. ${text(r.why)}` : '', skipped: r.created ? '' : 'No learner was due a certificate', detail: `${r.created} learner(s)` },
+  ], r.finished_at));
+}
+
+/* ---------- Finance ---------- */
+
+async function proformas(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT p.id::text, p.proforma_no, p.learner_name, p.course_title, p.course_run_id, p.created_at AS started_at, p.qbo_estimate_id, p.qbo_synced_at, p.pdf IS NOT NULL AS has_pdf
+    FROM proforma_invoice p ORDER BY p.created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, 'SkillsFuture Credit = Yes', r.proforma_no || 'Proforma', join(r.learner_name, r.course_run_id && `Run ${r.course_run_id}`, r.course_title), [
+    { name: 'Fee worked out', done: r.started_at }, { name: 'QuickBooks Estimate', done: r.qbo_estimate_id && (r.qbo_synced_at || true), detail: r.qbo_estimate_id && `Estimate ${r.qbo_estimate_id}` }, { name: 'PDF ready', done: r.has_pdf },
+  ], r.qbo_synced_at));
+}
+
+const invoices = (billing: boolean) => async (): Promise<WorkflowExecution[]> => {
+  const { rows } = await pool.query(`SELECT j.id::text, j.status, j.enrolment_id, j.learner_email, j.course_code, j.last_error, j.qbo_doc_number, j.qbo_invoice_id, j.grn_doc_number, j.drive_web_view_link, j.created_at AS started_at, j.updated_at, j.last_attempt_at, j.invoice_sent_at
+    FROM invoice_jobs j ORDER BY j.created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const title = r.qbo_doc_number ? `Invoice ${r.qbo_doc_number}` : r.enrolment_id || 'Invoice'; const subtitle = join(r.enrolment_id, r.learner_email, r.course_code);
+    const cancelled = r.status === 'cancelled' ? text(r.last_error) || 'Cancelled' : '';
+    const failed = r.status === 'failed' ? text(r.last_error) || 'Failed' : '';
+    const made: StepFact = { name: 'QuickBooks invoice', done: r.status === 'done' && (r.last_attempt_at || true), failed, skipped: cancelled, detail: r.qbo_doc_number };
+    return item(r, 'Learner enrolled', title, subtitle, billing
+      ? [made, { name: 'Row in Billing History', done: r.status === 'done', skipped: cancelled }]
+      : [{ name: 'Enrolment billed', done: r.started_at }, made, { name: 'Grant invoice', done: r.grn_doc_number && true, skipped: 'None recorded on this row', detail: r.grn_doc_number },
+        { name: 'PDF on Google Drive', done: r.drive_web_view_link && true, skipped: cancelled || 'No PDF link recorded' }, { name: 'Emailed', done: r.invoice_sent_at, skipped: cancelled || 'No email recorded on this row' }],
+    // The job's row is last changed when the job ends, so its last change is the end when no attempt time is kept.
+    latest(r.invoice_sent_at, r.last_attempt_at, r.updated_at));
+  });
+};
+
+async function companyInvoices(): Promise<WorkflowExecution[]> {
+  const live = `(ca.ca_cancelled_at IS NULL AND COALESCE(ca.auto_enrol_status, '') <> 'cancelled')`;
+  const autoEmail = !!(await pool.query(`SELECT to_jsonb(t)->>'ca_auto_send_invoice_email' AS on FROM training_provider t LIMIT 1`)).rows[0]?.on?.match(/^t/);
+  const { rows } = await pool.query(`
+    SELECT MIN(ca.id::text) AS id, ca.employer_org_name AS company, ca.course_run_id AS run, MAX(ca.course_title) AS title, MIN(ca.created_at) AS started_at, COUNT(*) FILTER (WHERE ${live})::int AS n, COUNT(NULLIF(TRIM(ca.enrolment_id), '')) FILTER (WHERE ${live})::int AS enrolled,
+           MAX(ca.invoice_doc_number) AS invoice, string_agg(DISTINCT ca.grant_invoice_doc_number, ', ') AS grants, MAX(ca.invoice_sent_at) AS sent_at, MAX(ca.updated_at) AS updated_at, BOOL_OR(ca.billed_manually) AS by_hand,
+           MAX(ca.auto_enrol_error) FILTER (WHERE ca.auto_enrol_status = 'failed') AS why, BOOL_AND(NOT (${live})) AS cancelled
+      FROM company_application ca WHERE ca.created_at > NOW() - INTERVAL '180 days'
+     GROUP BY ca.employer_org_name, ca.course_run_id, (ca.created_at AT TIME ZONE 'Asia/Singapore')::date ORDER BY 5 DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const skip = r.cancelled ? 'Cancelled' : r.by_hand ? 'Billed by hand' : '';
+    return item(r, 'Company learners enrolled', r.company || 'Company', join(`${r.n} learner(s)`, r.run && `Run ${r.run}`, r.title), [
+      { name: 'Learners enrolled', done: r.enrolled > 0 && r.enrolled === r.n, failed: r.enrolled < r.n ? text(r.why) : '', skipped: skip, detail: `${r.enrolled} of ${r.n}` },
+      { name: 'Company invoice', done: r.invoice && true, failed: r.enrolled === r.n ? text(r.why) : '', skipped: skip, detail: r.invoice },
+      { name: 'Grant invoices', done: r.grants && true, skipped: 'None recorded', detail: r.grants },
+      { name: 'Emailed to the company', done: r.sent_at, skipped: skip || (!autoEmail && 'The automatic invoice email is switched off: Finance sends it') },
+    ], latest(r.sent_at, r.updated_at));   // no invoice time is kept: the applications' last change
+  });
+}
+
+async function payrollRows(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT * FROM (
+      SELECT 'w' || p.id::text AS id, 'Class ended' AS trigger, cr.course_run_id::text AS run, c.title, NULLIF(TRIM(u.full_name), '') AS trainer, p.created_at AS started_at, p.updated_at, p.status::text AS status, p.payment_date
+        FROM trainer_payout p LEFT JOIN course_run cr ON cr.id = p.course_run_id LEFT JOIN course c ON c.id = cr.course_id LEFT JOIN app_user u ON u.id = p.trainer_id
+      UNION ALL
+      SELECT 'm' || m.id::text, 'Website class ended', m.ai_mms_class_code, m.class_title, m.trainer_name, m.created_at, m.updated_at, m.status::text, m.payment_date FROM payroll_manual_class m
+    ) x ORDER BY started_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, r.trigger, r.run ? `Run ${r.run}` : text(r.title), join(r.trainer, r.run && r.title), [
+    { name: 'Class completed', done: true }, { name: 'Payroll record made', done: r.started_at },
+    { name: 'Paid by Payroll', done: r.payment_date && r.status !== 'cancelled', skipped: r.status === 'cancelled' ? 'Cancelled' : '', detail: r.payment_date ? '' : 'Pending: Payroll marks it paid' },
+  ], r.updated_at));
+}
+
+async function supportTickets(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT t.id::text, t.ticket_number, t.subject, t.category, t.status, t.created_at AS started_at, t.updated_at, (SELECT MIN(r.created_at) FROM support_ticket_reply r WHERE r.ticket_id = t.id) AS replied_at
+    FROM support_ticket t ORDER BY t.created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const closed = /closed|resolved/i.test(text(r.status));
+    return item(r, 'User', r.ticket_number || 'Ticket', join(r.category, r.subject), [
+      { name: 'Ticket opened', done: r.started_at }, { name: 'First reply', done: r.replied_at, skipped: closed ? 'Closed without a reply' : '' }, { name: 'Resolved', done: closed && r.updated_at, detail: closed ? '' : `Status: ${r.status}` },
+    ], r.updated_at);
+  });
+}
+
+/* ---------- Which records belong to which workflow ---------- */
+
+type Source = () => Promise<WorkflowExecution[]>;
+/** Beside the runs of the workflow's Scheduler jobs. A new workflow adds its source here, or a line to NO_EXECUTION_RECORD. */
+export const EXECUTION_SOURCES: Record<string, Source[]> = {
+  'direct-application': [daRuns, daApplications],
+  'storefront-order': [orders()], 'storefront-order-personal': [orders('personal')], 'storefront-order-company': [orders('company')],
+  'tpg-enrolment': [tpgEnrolments], 'enhanced-sfec': [enhancedSfec],
+  'class-reschedule': [() => classChanges('reschedule')], 'class-withdrawal': [() => classChanges('withdrawal')],
+  'class-creation': [classCreations],
+  'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
+  'class-processes': [classEmailRuns], certificate: [certificates],
+  'swda-personal-form': [personalForms], 'swda-company-form': [companyForms],
+  'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)],
+  payroll: [payrollRows], 'support-ticketing': [supportTickets],
+};
+
+export async function loadWorkflowExecutions(workflowId: string): Promise<{ executions: WorkflowExecution[]; unread: number }> {
+  const sources: Source[] = [() => jobRuns(workflowId), ...(EXECUTION_SOURCES[workflowId] ?? [])];
+  let unread = 0;
+  const lists = await Promise.all(sources.map((load) => load().catch((e) => {
+    // A table made on first use that this tenant has never made: the feature has not run here, so nothing to list.
+    if ((e as { code?: string })?.code === '42P01') return [] as WorkflowExecution[];
+    unread += 1;
+    console.error(`[workflow-executions] ${workflowId}:`, e instanceof Error ? e.message : e);
+    return [] as WorkflowExecution[];
+  })));
+  return { executions: lists.flat().sort(newestFirst).slice(0, LIMIT), unread };
+}

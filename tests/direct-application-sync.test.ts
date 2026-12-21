@@ -5,10 +5,10 @@ import { applicationsToSync, directApplicationFingerprint, directApplicationSync
 test('initial recent pull starts yesterday; independent recovery covers 180 days', () => {
   const now = new Date('2026-10-12T01:00:00Z');
   assert.deepEqual(directApplicationSyncWindow({}, now), {
-    lastUpdateDate: '2026-10-11', recovery: false, today: '2026-10-12', tomorrow: '2026-10-13',
+    lastUpdateDate: '2026-10-11', recovery: false, today: '2026-10-12',
   });
   assert.deepEqual(directApplicationSyncWindow({}, now, 'recovery'), {
-    lastUpdateDate: '2026-04-15', recovery: true, today: '2026-10-12', tomorrow: '2026-10-13',
+    lastUpdateDate: '2026-04-15', recovery: true, today: '2026-10-12',
   });
   const state = { last_successful_fetch_at: '2026-10-11T16:30:00Z', last_recovery_at: '2026-10-06T01:00:00Z' };
   assert.equal(directApplicationSyncWindow(state, now).lastUpdateDate, '2026-10-11');
@@ -26,7 +26,7 @@ test('after downtime the cursor resumes from the last successful date rather tha
   assert.equal(window.lastUpdateDate, '2026-10-07');
 });
 
-test('existing updates/cancellations and new confirmed registrations are limited to tomorrow onward', () => {
+test('existing updates/cancellations and new confirmed registrations are limited to today onward', () => {
   const row = (id: string, status: string, date = '2026-10-15') => ({
     'Application ID': id, 'Application Status': status, 'Course Start Date': date,
   });
