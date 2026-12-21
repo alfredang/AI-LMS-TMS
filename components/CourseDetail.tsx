@@ -28,7 +28,7 @@ import QuizQrOverlay, { MyQuizQrOverlay } from './QuizQrOverlay';
 import { AssessmentWordDownloadButton } from './learner/AssessmentWordDownloadButton';
 import { OralQuestioningClassPanel } from './trainer/OralQuestioningForm';
 import { AssessmentUploadZone, AssessmentUploadState, UploadSuccessAlert, runAssessmentUpload } from './learner/AssessmentUploadZone';
-import { TRAQOM_SURVEY_URL, traqomScanPath } from '../lib/traqom/scanLink';
+import { TRAQOM_ENTRY_HINT, TRAQOM_QR_IMAGE, TRAQOM_SURVEY_URL, traqomQrCodeUrl, traqomScanPath } from '../lib/traqom/scanLink';
 
 // --- Types (assuming these exist in your project) ---
 interface Topic {
@@ -2692,14 +2692,12 @@ export const CourseDetail: React.FC = () => {
         || 'https://goo.gl/R2eumq';
     const certDeliveryQrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(certDeliveryLink)}`;
     // TRAQOM: the QR and Open Link go through /traqom/<class UUID>, which ticks TQ on the
-    // trainer's grading roster for the learner who scanned it and then redirects to the SSG
-    // survey (lib/traqom/scan.ts). Without the class UUID, link straight to the survey.
+    // trainer's grading roster for the learner who scanned it and then redirects to SWDA's
+    // official survey link (lib/traqom/scan.ts). Without the class UUID, link straight to it.
     const traqomRunUuid = effectiveDetail?.courseRunUuid
         || (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedCourse?.courseRunId || '') ? selectedCourse!.courseRunId : '');
     const traqomSurveyLink = traqomRunUuid ? `${origin}${traqomScanPath(traqomRunUuid)}` : TRAQOM_SURVEY_URL;
-    const traqomQrCodeUrl = traqomRunUuid
-        ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(traqomSurveyLink)}`
-        : '/qr_codes/traqom_survey_qr_code.png';
+    const traqomQr = (size: number) => (traqomRunUuid ? traqomQrCodeUrl(traqomSurveyLink, size) : TRAQOM_QR_IMAGE);
 
     const attendanceLink = convertedCourse.daId ? `https://www.myskillsfuture.gov.sg/api/take-attendance/${convertedCourse.daId}` : null;
     // const attendanceQrCodeUrl = attendanceLink ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(attendanceLink)}` : null;
@@ -3573,7 +3571,7 @@ export const CourseDetail: React.FC = () => {
                                                             <div className="flex flex-col items-center gap-3 w-full">
                                                                 <div className="bg-white p-3 rounded-xl border border-default shadow-sm cursor-zoom-in" onClick={() => setIsQrZoomed(true)}>
                                                                     <img
-                                                                        src={traqomQrCodeUrl}
+                                                                        src={traqomQr(200)}
                                                                         alt="TRAQOM Survey QR Code"
                                                                         className="w-36 h-36 object-contain"
                                                                     />
@@ -3581,7 +3579,7 @@ export const CourseDetail: React.FC = () => {
                                                                 <p className="text-sm text-on-surface-secondary text-center">Your feedback helps us improve</p>
                                                             </div>
                                                             <div className="w-full flex flex-col gap-2">
-                                                                <p className="text-xs text-on-surface-secondary break-all px-1">{traqomSurveyLink}</p>
+                                                                <p className="text-xs text-on-surface-secondary break-all px-1">{TRAQOM_SURVEY_URL}</p>
                                                                 <div className="flex gap-2">
                                                                     <a
                                                                         href={traqomSurveyLink}
@@ -3601,6 +3599,7 @@ export const CourseDetail: React.FC = () => {
                                                                 {convertedCourse.courseRunId && (
                                                                     <p className="text-xs text-on-surface-secondary text-center mt-1">Course Run ID: <span className="font-medium text-on-surface">{convertedCourse.courseRunId}</span></p>
                                                                 )}
+                                                                <p className="text-xs text-on-surface-secondary text-center">{TRAQOM_ENTRY_HINT}</p>
                                                             </div>
                                                         </div>
                                                     </div>
@@ -3618,17 +3617,19 @@ export const CourseDetail: React.FC = () => {
                                                 src: certDeliveryQrCodeUrl.replace('size=200x200', 'size=1000x1000'),
                                                 link: certDeliveryLink,
                                                 ref: convertedCourse.courseCode ? `Course Ref: ${convertedCourse.courseCode}` : '',
+                                                hint: '',
                                             }] : []),
                                             {
                                                 title: 'TRAQOM Survey',
                                                 titleClass: 'text-teal-300',
-                                                src: traqomQrCodeUrl.replace('size=200x200', 'size=1000x1000'),
-                                                link: traqomSurveyLink,
+                                                src: traqomQr(1000),
+                                                link: TRAQOM_SURVEY_URL,
                                                 ref: convertedCourse.courseRunId ? `Course Run ID: ${convertedCourse.courseRunId}` : '',
+                                                hint: TRAQOM_ENTRY_HINT,
                                             },
                                         ];
                                         // Two codes share the width; a single code can use the full height.
-                                        const qrSize = panels.length > 1 ? 'min(70vh, 40vw)' : 'min(78vh, 88vw)';
+                                        const qrSize = panels.length > 1 ? 'min(62vh, 40vw)' : 'min(66vh, 88vw)';
                                         return createPortal(
                                             <div
                                                 className="fixed inset-0 z-[1000] bg-black/90 flex items-center justify-center p-4 cursor-zoom-out"
@@ -3658,6 +3659,7 @@ export const CourseDetail: React.FC = () => {
                                                                 />
                                                             </div>
                                                             {p.ref && <p className="mt-4 text-base md:text-2xl text-white font-medium">{p.ref}</p>}
+                                                            {p.hint && <p className="mt-1 text-sm md:text-lg text-teal-300 font-semibold text-center" style={{ maxWidth: qrSize }}>{p.hint}</p>}
                                                             <p className="mt-1 text-xs md:text-sm text-muted break-all text-center" style={{ maxWidth: qrSize }}>{p.link}</p>
                                                         </div>
                                                     ))}

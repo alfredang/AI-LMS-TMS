@@ -95,7 +95,11 @@ export default function TraqomScanPage() {
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-6">
-      <Head><title>TRAQOM Survey</title></Head>
+      <Head>
+        <title>TRAQOM Survey</title>
+        {/* The survey opens as if SWDA's own QR code was scanned: no cookie, nothing added to the URL, no Referer. */}
+        <meta name="referrer" content="no-referrer" />
+      </Head>
       <p className="text-on-surface-secondary">Opening the TRAQOM survey…</p>
     </div>
   );
