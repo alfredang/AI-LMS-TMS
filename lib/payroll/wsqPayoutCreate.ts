@@ -1,8 +1,9 @@
 /**
  * Make the payroll records (trainer_payout, Pending) of completed TMS classes: one row per class
  * and trainer on it. Rule: lib/payroll/wsqPayoutRule.ts (when a class is completed) and
- * lib/class/actualPaxRule.ts (the pax). Two callers, one function:
- *   - job wsq_payroll_class_completed, nightly, classes that ended in the last 7 days;
+ * lib/class/actualPaxRule.ts (the pax). Three callers, one function:
+ *   - the class trigger (wsqClassCompletedTrigger.ts), when a class's last session ends;
+ *   - job payroll_sanity_check, daily, classes that ended in the last 7 days;
  *   - the Payout List (GET /api/payroll/payouts), for the months it shows.
  * A class and trainer already in payroll is never touched, so nothing is made twice and a
  * number is never reissued. Payroll switched off → the job reads and writes nothing.
@@ -13,7 +14,7 @@ import { DEFAULT_PAYOUT_TIERS, PayoutTier, estimatedPayout } from './calculate';
 import { ensureBillNoColumn, BILL_NO_LOCK_NAMESPACE } from './billNo';
 import { ensurePayoutColumns } from './ensurePayoutColumns';
 import { getPayrollEnabled } from './featureFlag';
-import { WSQ_PAYOUT_LOOKBACK_DAYS, wsqClassCompletedSql } from './wsqPayoutRule';
+import { WSQ_PAYOUT_LOOKBACK_DAYS, wsqClassCompletedAtSql, wsqClassCompletedSql } from './wsqPayoutRule';
 
 /** Which classes to look at, by end date: one calendar month, the last N months, or the last N days. */
 export type WsqPayoutWindow = { month: string } | { months: number } | { days: number };
@@ -226,7 +227,7 @@ export type WsqPayrollOutcome =
   | { status: 'skipped'; reason: string }
   | { status: 'ran'; lookbackDays: number; result: WsqPayoutResult };
 
-/** The class-completed trigger: payroll records for TMS classes that completed in the last days. */
+/** Payroll records for TMS classes that completed in the last days (class trigger, sanity check, by hand). */
 export async function runWsqPayrollClassCompleted(opts: { dryRun: boolean; days?: number }): Promise<WsqPayrollOutcome> {
   // Only a definite false stops it (a null flag read fails on its own query, as elsewhere).
   if ((await getPayrollEnabled()) === false) {
@@ -241,7 +242,22 @@ export async function runWsqPayrollClassCompleted(opts: { dryRun: boolean; days?
   return { status: 'ran', lookbackDays: days, result };
 }
 
-/** Called by the Scheduler (nightly). Writes for real. */
-export async function runScheduledWsqPayrollClassCompleted(): Promise<WsqPayrollOutcome> {
-  return runWsqPayrollClassCompleted({ dryRun: false });
+/**
+ * Milliseconds until the next Confirmed class completes (its last session's end plus the
+ * grace), or null when none does today or tomorrow. Read by the class trigger to set its timer.
+ */
+export async function msToNextWsqClassEnd(): Promise<number | null> {
+  const r = await pool.query(
+    `SELECT EXTRACT(EPOCH FROM (MIN(x.completed_at) - (NOW() AT TIME ZONE 'Asia/Singapore'))) * 1000 AS ms
+       FROM (SELECT ${wsqClassCompletedAtSql('cr')} AS completed_at
+               FROM course_run cr
+              WHERE cr.end_date IS NOT NULL
+                AND cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+                AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + 1
+                AND cr.class_status::text = 'Confirmed'
+                AND NOT COALESCE(cr.is_deleted, false)) x
+      WHERE x.completed_at > (NOW() AT TIME ZONE 'Asia/Singapore')`,
+  );
+  const ms = r.rows[0]?.ms;
+  return ms === null || ms === undefined ? null : Number(ms);
 }

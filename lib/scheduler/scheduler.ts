@@ -195,20 +195,11 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
-            id: 'ai_mms_payroll_pull',
-            name: 'Non-WSQ Payroll from ai-mms (nightly, 11:30 PM)',
-            description: 'Daily at 11:30 PM SGT, after the last non-WSQ class ends (11 PM): reads ai-mms\'s completed-classes list and creates one pending Trainer Payout row for each non-WSQ class that ended in the last 7 days and is not in payroll yet. It never changes a row that already exists, and never touches WSQ classes. Needs AI_MMS_COMPLETED_CLASSES_KEY and AI_MMS_COURSE_PRICE_KEY, and payroll switched on. Off by default; enable per tenant.',
-            cron_expression: '30 23 * * *', // daily at 11:30 PM SGT
-            api_endpoint: '/api/external/ai-mms-payroll-pull',
-            // Tenant opt-in: it creates payroll rows (money) from another system's data.
-            default_enabled: false,
-        },
-        {
-            id: 'wsq_payroll_class_completed',
-            name: 'WSQ Payroll when a Class Completes (nightly, 11:35 PM)',
-            description: 'Daily at 11:35 PM SGT, after the class day is over: makes one pending Trainer Payout row for each trainer of every Confirmed WSQ, CASL or IBF class that completed in the last 7 days and is not in payroll yet, with the pax (SSG-enrolled learners who took e-attendance) and the estimated payout. It never changes a row that already exists; a class where nobody took e-attendance gets no row and is looked at again the next night. The Payout List makes the same rows when Payroll opens it. Does nothing while payroll is switched off (Company Settings).',
-            cron_expression: '35 23 * * *', // daily at 11:35 PM SGT
-            api_endpoint: '/api/external/wsq-payroll-class-completed',
+            id: 'payroll_sanity_check',
+            name: 'Payroll Sanity Check: Every Completed Class Is in Payroll',
+            description: 'Daily at 11:45 PM SGT. Trainer payroll records are made when a class completes: a WSQ, CASL or IBF class by the TMS when its last session ends, a non-WSQ class when the storefront tells the TMS it is done. This job checks that none was missed: it looks at every class that completed in the last 7 days, of both kinds, and adds a pending Trainer Payout row for each one that is not in payroll yet. It never changes a row that already exists. A WSQ class where nobody took e-attendance gets no row and is looked at again the next day. Non-WSQ classes are read from the storefront (needs AI_MMS_COMPLETED_CLASSES_KEY and AI_MMS_COURSE_PRICE_KEY; without them that half is skipped). Does nothing while payroll is switched off (Company Settings).',
+            cron_expression: '45 23 * * *', // daily at 11:45 PM SGT, after the last class of the day has completed
+            api_endpoint: '/api/external/payroll-sanity-check',
         },
         {
             id: 'setup_class_trainers',
@@ -604,13 +595,9 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
             const { runAutomation } = await import('../../pages/api/external/restore-stray-assessment-files');
             return runAutomation();
         });
-        directHandlers.set('ai_mms_payroll_pull', async () => {
-            const { runScheduledAiMmsPayrollPull } = await import('../payroll/aiMmsPayrollPull');
-            return runScheduledAiMmsPayrollPull();
-        });
-        directHandlers.set('wsq_payroll_class_completed', async () => {
-            const { runScheduledWsqPayrollClassCompleted } = await import('../payroll/wsqPayoutCreate');
-            return runScheduledWsqPayrollClassCompleted();
+        directHandlers.set('payroll_sanity_check', async () => {
+            const { runScheduledPayrollSanityCheck } = await import('../payroll/payrollSanityCheck');
+            return runScheduledPayrollSanityCheck();
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');

@@ -1,6 +1,8 @@
 /**
- * Scheduled pull of ended non-WSQ classes from ai-mms into payroll (user request, 2026-12-19:
- * the TMS pulls on a schedule; ai-mms code is not changed).
+ * Pull of ended non-WSQ classes from ai-mms into payroll. A non-WSQ class reaches payroll
+ * when ai-mms tells the TMS it is done (POST /api/external/ai-mms-class-completed); this pull
+ * is the check behind that push: job payroll_sanity_check runs it daily and adds a class the
+ * push did not send (user rule, 2026-12-21). The Payroll back-fill panel runs it by hand.
  *
  * Each run reads ai-mms's completed-classes export and creates one pending payroll row per
  * ended non-WSQ class, by the same rules as the Check / Apply pages (createPayrollRowsFor).
@@ -56,9 +58,4 @@ export async function runAiMmsPayrollPull(opts: {
   const inWindow = classesEndedBetween(nonWsqClasses(fetched), windowFrom, windowTo);
   const result = await createPayrollRowsFor(inWindow, { priceKey, dryRun: opts.dryRun, userId: null });
   return { status: 'ran', windowFrom: windowFrom ?? 'all', windowTo, fetched: fetched.length, inWindow: inWindow.length, result };
-}
-
-/** Called by the Scheduler (hourly, tenant opt-in). Writes for real. */
-export async function runScheduledAiMmsPayrollPull(): Promise<AiMmsPullOutcome> {
-  return runAiMmsPayrollPull({ dryRun: false });
 }

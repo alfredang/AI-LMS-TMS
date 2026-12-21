@@ -20,6 +20,14 @@ export async function register() {
             } catch (err) {
                 console.error('[Scheduler] Failed to initialize:', err);
             }
+            // Trainer payroll is triggered by the class, not by a Scheduler job: a timer set for
+            // each class's own end makes its payroll record (user rule, 2026-12-21).
+            try {
+                const { startWsqClassCompletedTrigger } = await import('./lib/payroll/wsqClassCompletedTrigger');
+                startWsqClassCompletedTrigger();
+            } catch (err) {
+                console.error('[payroll] Failed to start the class-completed trigger:', err);
+            }
         } else {
             console.log('[Scheduler] Startup scheduler disabled for this process');
         }

@@ -7,8 +7,9 @@ import { runWsqPayrollClassCompleted } from '@lib/payroll/wsqPayoutCreate';
  * Body: { dryRun?: boolean, days?: number }
  *   dryRun defaults to true: it lists the payroll records it would make and writes nothing.
  *   days   how far back to look by class end date (default 7).
- * The same run as Scheduler job wsq_payroll_class_completed: one Pending trainer payout per
- * completed, Confirmed TMS class and trainer on it. See lib/payroll/wsqPayoutCreate.ts.
+ * The run the class trigger makes when a class's last session ends (wsqClassCompletedTrigger.ts),
+ * by hand: one Pending trainer payout per completed, Confirmed TMS class and trainer on it.
+ * See lib/payroll/wsqPayoutCreate.ts.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {

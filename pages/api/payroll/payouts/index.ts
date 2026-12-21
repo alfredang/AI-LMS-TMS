@@ -115,8 +115,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const tiers = await loadPayrollTiers();
 
     // Make the payroll record of every completed class in the window that has none yet
-    // (one row per class and trainer). The nightly job wsq_payroll_class_completed makes the
-    // same rows when a class completes; this covers a tenant whose job is off and older months.
+    // (one row per class and trainer). The class trigger makes the same rows when a class's
+    // last session ends (lib/payroll/wsqClassCompletedTrigger.ts); this covers older months.
     await createWsqPayoutRows({
       window: monthParam ? { month: monthParam } : { months },
       dryRun: false,

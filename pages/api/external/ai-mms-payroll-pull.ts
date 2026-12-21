@@ -5,7 +5,7 @@ import { runAiMmsPayrollPull } from '@lib/payroll/aiMmsPayrollPull';
 /**
  * POST /api/external/ai-mms-payroll-pull   (x-api-key: the TMS service key)
  * Body: { dryRun?: boolean }  (default true: reports what it would create, writes nothing)
- * The same pull the Scheduler runs hourly (job ai_mms_payroll_pull). See lib/payroll/aiMmsPayrollPull.ts.
+ * The pull job payroll_sanity_check makes for non-WSQ classes, by hand. See lib/payroll/aiMmsPayrollPull.ts.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {

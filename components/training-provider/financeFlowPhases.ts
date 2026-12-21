@@ -284,45 +284,29 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Trainer Payroll Agentic Flow. Two triggers, one per kind of class (user rule, 2026-12-21;
- * lib/payroll/wsqPayoutRule.ts):
- *  - non-WSQ (C-code) classes complete on the SG storefront: the TMS pulls the ended ones from ai-mms every
- *    night at 11:30 PM SGT (job ai_mms_payroll_pull → lib/payroll/aiMmsPayrollPull.ts → aiMmsAutoCreate.ts);
- *  - WSQ, CASL and IBF (TGS-) classes complete on the TMS: job wsq_payroll_class_completed, 11:35 PM SGT
- *    (lib/payroll/wsqPayoutCreate.ts), and the Payout List (pages/api/payroll/payouts) through the same function.
+ * Trainer Payroll Agentic Flow. The class triggers its own payroll record, no Scheduler job (user rules,
+ * 2026-12-21; lib/payroll/wsqPayoutRule.ts):
+ *  - WSQ, CASL and IBF (TGS-) classes complete on the TMS: a timer set for the class's last session end plus
+ *    30 minutes (lib/payroll/wsqClassCompletedTrigger.ts → wsqPayoutCreate.ts), and the Payout List
+ *    (pages/api/payroll/payouts) through the same function;
+ *  - non-WSQ (C-code) classes complete on the SG storefront: ai-mms tells the TMS
+ *    (POST /api/external/ai-mms-class-completed → lib/payroll/aiMmsAutoCreate.ts);
+ *  - job payroll_sanity_check, daily 11:45 PM SGT (lib/payroll/payrollSanityCheck.ts), checks both kinds and
+ *    adds a class a trigger missed.
  * lib/class/actualPaxRule.ts (pax), lib/payroll/calculate.ts (tiers), lib/payroll/trainerBill.ts (QuickBooks bill).
  * Payroll role, tenant switch training_provider.payroll_enabled. No email.
  */
 export const PAYROLL_PHASES: FlowPhase[] = [
-  { id: 'class', title: 'Non-WSQ class completes (C-code, SG storefront)', hint: 'Trigger 1: the TMS pulls it from ai-mms each night', nodes: [
-    { id: 'y-ai-mms', kind: 'start', who: 'TMS', title: 'Nightly at 11:30 PM: the TMS reads ai-mms\'s completed classes', lines: [
-      'Scheduler job ai_mms_payroll_pull (off by default); ai-mms only answers its completed-classes list, it sends nothing',
-      'Looks back 7 days; the back-fill button on the Payout List reaches older classes',
-      'Only non-WSQ (C-code) classes with a trainer assigned and a learner marked present',
-      'A class that ends today is listed the next night until the ai-mms change for same-day classes is deployed',
-    ] },
-    { id: 'y-row-mms', kind: 'step', who: 'TMS', title: 'Add the non-WSQ class to the payroll records (Pending)', lines: [
-      'Record: course title, course code, course run ID (the ai-mms class code), start date, end date, attendees, trainer, estimated payout',
-      'Attendees = learners marked present on ai-mms; estimated payout = website list price × attendees × tier %',
-      'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
-      'Trainer matched by name to a trainer account; an unmatched trainer is still created, flagged',
-      'A class with no trainer, or 0 attendees, gets no row; a missing price gets fee 0 and a flag',
-    ] },
-    { id: 'y-backfill', kind: 'step', who: 'Payroll', title: 'Back-fill past non-WSQ classes (1st of each month, or once)', lines: [
-      'Pull all past non-WSQ classes panel on the Payout List: Preview past classes first, then Create; nothing is created until confirmed',
-      'Same rules as the nightly pull, with no 7-day limit; a class already in payroll is skipped',
-      'Run it on the 1st of each month, before the payout run, so a class that ended on the last day is included',
-    ] },
-  ] },
-  { id: 'wsq-class', title: 'WSQ class completes (TGS- code, TMS)', hint: 'Trigger 2: WSQ, CASL and IBF classes on the TMS', nodes: [
-    { id: 'y-wsq', kind: 'step', who: 'TMS', title: 'Nightly at 11:35 PM: the TMS looks for its completed classes', lines: [
-      'Scheduler job wsq_payroll_class_completed; classes whose last day was in the last 7 days, today included once the class day is over (11 PM)',
-      'The Payout List makes the same rows when Payroll opens it, for the months it shows',
+  { id: 'wsq-class', title: 'WSQ class completes (TGS- code, TMS)', hint: 'Trigger 1: the class itself, when its last session ends', nodes: [
+    { id: 'y-wsq', kind: 'start', who: 'TMS', title: 'The class\'s last session ends: payroll is triggered', lines: [
+      'No Scheduler job: the TMS sets a timer for each class\'s own end, the end time of its last session plus 30 minutes for the last attendance to come in',
+      'A class with no session time on its last day completes at 11 PM',
+      'The timer is set again after every restart, and classes that completed meanwhile are picked up',
       'Does nothing while Payroll is switched off',
     ] },
     { id: 'y-eligible', kind: 'decision', who: 'TMS', title: 'Confirmed, completed, trainer on it, pax above 0?', lines: [], no: {
       title: 'No payroll record', lines: [
-        'A class not Confirmed, not completed (Singapore time), deleted or with 0 pax gets no row; it is looked at again the next night',
+        'A class not Confirmed, not completed (Singapore time), deleted or with 0 pax gets no row; the daily sanity check looks at it again',
         'Only trainers on the class\'s trainer list (course_run_trainer) get a row',
         'A trainer taken off the class: their Pending row is hidden',
       ] } },
@@ -333,9 +317,40 @@ export const PAYROLL_PHASES: FlowPhase[] = [
       'Estimated payout = course fee × pax × tier % (Company Settings payroll tiers; default 1 pax 70%, 2 pax 60%, 3–4 pax 50%, 5+ pax 40%)',
       'Nothing is paid here',
     ] },
+  ] },
+  { id: 'class', title: 'Non-WSQ class completes (C-code, SG storefront)', hint: 'Trigger 2: the storefront tells the TMS', nodes: [
+    { id: 'y-ai-mms', kind: 'step', who: 'Website', title: 'The class is done on ai-mms: it is sent to the TMS', lines: [
+      'No TMS Scheduler job: ai-mms posts each completed non-WSQ class once, when its last day is over (its class-completed push, switched on in ai-mms)',
+      'Only non-WSQ (C-code) classes with a trainer assigned and a learner marked present',
+      'A class the TMS did not accept is sent again',
+    ] },
+    { id: 'y-row-mms', kind: 'step', who: 'TMS', title: 'Add the non-WSQ class to the payroll records (Pending)', lines: [
+      'Record: course title, course code, course run ID (the ai-mms class code), start date, end date, attendees, trainer, estimated payout',
+      'Attendees = learners marked present on ai-mms; estimated payout = website list price × attendees × tier %',
+      'One row per ai-mms class code; a class already in payroll is skipped, so nothing is created twice',
+      'Trainer matched by name to a trainer account; an unmatched trainer is still created, flagged',
+      'A class with no trainer, or 0 attendees, gets no row; a missing price gets fee 0 and a flag',
+    ] },
+  ] },
+  { id: 'sanity', title: 'Sanity check: every completed class is in payroll', hint: 'The one Scheduler job, daily 11:45 PM', nodes: [
+    { id: 'y-sanity', kind: 'step', who: 'TMS', title: 'Daily at 11:45 PM: compare completed classes with the payroll records', lines: [
+      'Scheduler job payroll_sanity_check; every class that completed in the last 7 days, WSQ from the TMS and non-WSQ from ai-mms\'s completed-classes list',
+      'The non-WSQ half needs the two ai-mms keys; without them it is skipped and says so',
+    ] },
+    { id: 'y-sanity-missing', kind: 'decision', who: 'TMS', title: 'A completed class with no payroll record?', lines: [], no: {
+      title: 'Nothing to add', lines: ['Every completed class is in payroll; the job log says so'] } },
+    { id: 'y-sanity-add', kind: 'step', who: 'TMS', title: 'Add the missing class (Pending), by the same rules', lines: [
+      'The job log lists how many classes each trigger missed and the classes still without a row (0 pax, no trainer)',
+      'A row that already exists is never changed',
+    ] },
+    { id: 'y-backfill', kind: 'step', who: 'Payroll', title: 'Back-fill past non-WSQ classes (once, or when needed)', lines: [
+      'Pull all past non-WSQ classes panel on the Payout List: Preview past classes first, then Create; nothing is created until confirmed',
+      'Same rules, with no 7-day limit; a class already in payroll is skipped',
+    ] },
     { id: 'y-start', kind: 'step', who: 'Payroll', title: 'Payroll opens the Payout List', lines: [
       'Payroll → Payout List: WSQ and non-WSQ classes in one table; classes that ended in one calendar month (Month mode, the default) or a range of months',
-      'Non-WSQ classes arrive from ai-mms; there is no manual add. A non-WSQ row is edited in place on the Payout List',
+      'Opening it also adds any completed WSQ class of those months that has no row',
+      'There is no manual add. A non-WSQ row is edited in place on the Payout List',
     ] },
   ] },
   { id: 'review', title: 'Payroll review', hint: 'Payroll or Admin', nodes: [

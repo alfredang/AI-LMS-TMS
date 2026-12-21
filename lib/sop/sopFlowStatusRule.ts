@@ -45,9 +45,10 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Invoice Generation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
   // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
   'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
-  // Trainer Payroll, two triggers (user rule, 2026-12-21; lib/payroll/wsqPayoutRule.ts): a completed TMS class
-  // (job wsq_payroll_class_completed) and a completed ai-mms non-WSQ class (job ai_mms_payroll_pull, off by default).
-  payroll: ['wsq_payroll_class_completed', 'ai_mms_payroll_pull'],
+  // Trainer Payroll (user rule, 2026-12-21; lib/payroll/wsqPayoutRule.ts): a class's own end triggers its
+  // payroll record (a timer for a TMS class, ai-mms's push for a non-WSQ class), with no Scheduler job; the one
+  // job is the daily check that every completed class is in payroll.
+  payroll: ['payroll_sanity_check'],
 };
 
 export const SOP_FLOW_HUNG_MINUTES = 60;
