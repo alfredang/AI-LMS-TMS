@@ -3201,6 +3201,10 @@ export const ViewEnrolmentView: React.FC = () => {
                             <p className="font-medium text-on-surface">{course.referenceNumber || 'N/A'}</p>
                         </div>
                         <div>
+                            <span className="text-muted">Course Type:</span>
+                            <p className="font-medium text-on-surface">{webhookResponse?.courseType || 'N/A'}</p>
+                        </div>
+                        <div>
                             <span className="text-muted">Course Run ID:</span>
                             <p className="font-medium text-primary">{courseRun.id || 'N/A'}</p>
                         </div>
@@ -3244,6 +3248,14 @@ export const ViewEnrolmentView: React.FC = () => {
                         <div>
                             <span className="text-muted">Sponsorship Type:</span>
                             <p className="font-medium text-on-surface">{trainee.sponsorshipType || 'N/A'}</p>
+                        </div>
+                        <div>
+                            <span className="text-muted">Funding Type:</span>
+                            <p className="font-medium text-on-surface">
+                                {Array.isArray(webhookResponse?.fundingType) && webhookResponse.fundingType.length > 0
+                                    ? webhookResponse.fundingType.join(', ')
+                                    : 'N/A'}
+                            </p>
                         </div>
                         <div>
                             <span className="text-muted">Enrolment Date:</span>
