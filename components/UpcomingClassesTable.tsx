@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
+import { UPCOMING_COLUMNS, upcomingColumnOptionLabel, type UpcomingColumn, type UpcomingColumnFilters, type UpcomingColumnOptions } from '@lib/class/upcomingClassColumns';
 import ReactDOM from 'react-dom';
 import { useLms } from '@contexts/LmsContext';
 import { Card } from './ui/Card';
@@ -102,17 +103,16 @@ const StickyScrollbar: React.FC<{ tableRef: React.RefObject<HTMLDivElement | nul
 
 /**
  * Fixed header clone pinned below the site nav (64px).
- * Clones the real thead and syncs horizontal scroll.
+ * Renders the same interactive header at the measured column widths.
  */
 const StickyHeader: React.FC<{
   tableRef: React.RefObject<HTMLDivElement | null>;
   theadRef: React.RefObject<HTMLTableSectionElement | null>;
-}> = ({ tableRef, theadRef }) => {
-  const cloneRef = useRef<HTMLDivElement>(null);
-  const syncing = useRef(false);
+  children: React.ReactNode;
+}> = ({ tableRef, theadRef, children }) => {
+  const stickyTableRef = useRef<HTMLTableElement>(null);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
-  const [visible, setVisible] = useState(false);
-  const [style, setStyle] = useState<React.CSSProperties>({});
+  const [layout, setLayout] = useState<{ left: number; width: number; tableWidth: number; columns: number[] } | null>(null);
 
   useEffect(() => {
     const el = document.createElement('div');
@@ -125,8 +125,7 @@ const StickyHeader: React.FC<{
   useEffect(() => {
     const table = tableRef.current;
     const thead = theadRef.current;
-    const clone = cloneRef.current;
-    if (!table || !thead || !clone || !portalTarget) return;
+    if (!table || !thead || !portalTarget) return;
 
     const SITE_HEADER_HEIGHT = 64;
 
@@ -136,69 +135,50 @@ const StickyHeader: React.FC<{
 
       const shouldShow = theadRect.top < SITE_HEADER_HEIGHT && tableRect.bottom > SITE_HEADER_HEIGHT + 100;
 
-      setVisible(shouldShow);
-      if (shouldShow) {
-        setStyle({
-          position: 'fixed',
-          top: SITE_HEADER_HEIGHT,
-          left: tableRect.left,
-          width: tableRect.width,
-          zIndex: 25,
-          overflow: 'hidden',
-        });
-
-        const realCells = thead.querySelectorAll('th');
-        clone.innerHTML = '';
-        const cloneTable = document.createElement('table');
-        cloneTable.className = 'w-full text-sm border-collapse';
-        cloneTable.style.width = `${table.scrollWidth}px`;
-        cloneTable.style.marginLeft = `-${table.scrollLeft}px`;
-        const cloneThead = thead.cloneNode(true) as HTMLTableSectionElement;
-        cloneTable.appendChild(cloneThead);
-        clone.appendChild(cloneTable);
-
-        const cloneCells = cloneThead.querySelectorAll('th');
-        realCells.forEach((cell, i) => {
-          if (cloneCells[i]) {
-            (cloneCells[i] as HTMLElement).style.width = `${cell.getBoundingClientRect().width}px`;
-            (cloneCells[i] as HTMLElement).style.minWidth = `${cell.getBoundingClientRect().width}px`;
-          }
-        });
-      }
+      setLayout(shouldShow ? {
+        left: tableRect.left,
+        width: tableRect.width,
+        tableWidth: table.scrollWidth,
+        columns: Array.from(thead.querySelectorAll('th'), cell => cell.getBoundingClientRect().width),
+      } : null);
     };
 
     const syncScroll = () => {
-      if (!cloneRef.current) return;
-      const innerTable = cloneRef.current.querySelector('table');
-      if (innerTable) {
-        innerTable.style.marginLeft = `-${table.scrollLeft}px`;
-      }
+      if (stickyTableRef.current) stickyTableRef.current.style.marginLeft = `-${table.scrollLeft}px`;
     };
 
     table.addEventListener('scroll', syncScroll);
     window.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', update);
+    const observer = new ResizeObserver(update);
+    observer.observe(thead);
     update();
 
     return () => {
       table.removeEventListener('scroll', syncScroll);
       window.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
+      observer.disconnect();
     };
   }, [tableRef, theadRef, portalTarget]);
 
-  if (!portalTarget) return null;
+  if (!portalTarget || !layout) return null;
 
   return ReactDOM.createPortal(
     <div
-      ref={cloneRef}
       style={{
-        ...style,
-        display: visible ? 'block' : 'none',
-        background: 'rgb(var(--c-surface))', // design-system token
+        position: 'fixed', top: 64, left: layout.left, width: layout.width, zIndex: 25, overflow: 'hidden',
+        background: 'rgb(var(--c-surface))',
         boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
       }}
-    />,
+    >
+      <table ref={stickyTableRef} className="text-sm border-collapse" style={{
+        width: layout.tableWidth, marginLeft: -(tableRef.current?.scrollLeft || 0), tableLayout: 'fixed',
+      }}>
+        <colgroup>{layout.columns.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+        <thead className="bg-surface-elevated">{children}</thead>
+      </table>
+    </div>,
     portalTarget
   );
 };
@@ -258,6 +238,8 @@ interface UpcomingClass {
     latestInvitationStatus: string;
     latestInvitationTrainer: string;
     numOfTrainee: number;
+    enrolledLearners: number;
+    provisionalLearners: number;
     hasLearners?: boolean;
     modeOfTraining: string;
     classType: string;
@@ -302,6 +284,44 @@ const splitTrainerList = (list: string): string[] => {
     if (s.includes('|')) return s.split('|').map(x => x.trim()).filter(Boolean);
     return s.split(',').map(x => x.trim()).filter(Boolean);
 };
+
+function EnrolmentCountHeader() {
+    return <th scope="col" className="px-3 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap"
+        title="Enrolled learners / provisional learners">Enrolled (Y/N)</th>;
+}
+
+const upcomingColumnEntries = Object.entries(UPCOMING_COLUMNS) as [UpcomingColumn, string][];
+
+function UpcomingColumnHeader({ column, label, value, options, onChange }: {
+    column: UpcomingColumn;
+    label: string;
+    value: string;
+    options: readonly string[];
+    onChange?: (value: string) => void;
+}) {
+    const values = value && !options.includes(value) ? [value, ...options] : options;
+    const title = column === 'calendar' ? 'Trainer matches Google Calendar attendee'
+        : column === 'enrolment' ? 'Enrolled learners / provisional learners' : undefined;
+    return <th scope="col" className={`px-3 py-2 text-xs font-medium text-muted whitespace-nowrap ${column === 'courseTitle' ? 'text-center' : 'text-left'}`}>
+        <span className="block uppercase tracking-wider" title={title}>{label}</span>
+        {onChange && <select aria-label={`Filter ${label}`} value={value} onChange={e => onChange(e.target.value)}
+            className={`mt-1 w-full min-w-[4rem] max-w-[12rem] rounded border px-1.5 py-1 text-xs bg-surface ${value ? 'border-primary text-primary' : 'border-default text-on-surface-secondary'}`}>
+            <option value="">All</option>
+            {values.map(option => <option key={option} value={option}>{upcomingColumnOptionLabel(column, option)}</option>)}
+        </select>}
+    </th>;
+}
+
+function LearnerCountCells({ run }: { run: UpcomingClass }) {
+    return <>
+        <td className="px-4 py-2 text-sm text-center text-on-surface-secondary">{run.enrolledLearners + run.provisionalLearners}</td>
+        <td className="px-3 py-2 whitespace-nowrap text-sm text-center font-medium tabular-nums">
+            <span className="text-success" title="Enrolled"><span className="sr-only">Enrolled: </span>{run.enrolledLearners}</span>
+            <span className="text-muted px-0.5" aria-hidden="true">/</span>
+            <span className="text-danger" title="Provisional"><span className="sr-only">Provisional: </span>{run.provisionalLearners}</span>
+        </td>
+    </>;
+}
 
 interface UpcomingClassesTableProps {
     showTitle?: boolean;
@@ -349,6 +369,9 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
     const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
     const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(UPCOMING_LIST_DEFAULTS.learnerFilter);
+    const [columnFilters, setColumnFilters] = useState<UpcomingColumnFilters>({});
+    const [columnOptions, setColumnOptions] = useState<UpcomingColumnOptions | null>(null);
+    const filterableHeaders = showFilters && !includeOngoing;
     const [selectedTrainerAssignmentFilter, setSelectedTrainerAssignmentFilter] = useState<'all' | 'withTrainers' | 'noTrainers'>('all');
     const [selectedUpcomingWindow, setSelectedUpcomingWindow] = useState<'30' | '60' | '90' | 'custom'>(UPCOMING_LIST_DEFAULTS.thresholdDays);
     const [customUpcomingWindowDays, setCustomUpcomingWindowDays] = useState('');
@@ -512,6 +535,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             if (selectedClassType !== 'all') params.append('classType', selectedClassType);
             if (selectedCourseType !== 'all') params.append('courseType', selectedCourseType);
             if (selectedLearnerFilter !== 'all') params.append('learnerFilter', selectedLearnerFilter);
+            if (filterableHeaders) params.set('columnFilters', JSON.stringify(columnFilters));
             if (selectedTrainerAssignmentFilter !== 'all') params.append('trainerAssignmentFilter', selectedTrainerAssignmentFilter);
             if (attentionOnly) {
                 params.append('attentionFilter', 'needsAttention');
@@ -533,6 +557,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             if (result.success) {
                 console.log('✅ Upcoming classes loaded:', result.data.classes.length);
                 setUpcomingClasses(result.data.classes);
+                setColumnOptions(result.data.columns ?? null);
                 setTotalCount(result.data.totalCount);
                 setTotalPages(result.data.totalPages);
                 if (result.data.stats) {
@@ -617,7 +642,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     // Fetch data when debounced filters or pagination change
     useEffect(() => {
         fetchUpcomingClasses();
-    }, [currentPage, debouncedSearch, debouncedCourseTitle, debouncedCourseCode, debouncedCourseRunId, selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, selectedTrainerAssignmentFilter, attentionOnly, attentionType, atRiskDays, selectedUpcomingWindow, debouncedCustomUpcomingWindowDays, debouncedStartDate, debouncedEndDate]);
+    }, [currentPage, debouncedSearch, debouncedCourseTitle, debouncedCourseCode, debouncedCourseRunId, selectedTrainer, selectedClassStatus, selectedClassType, selectedCourseType, selectedLearnerFilter, columnFilters, filterableHeaders, selectedTrainerAssignmentFilter, attentionOnly, attentionType, atRiskDays, selectedUpcomingWindow, debouncedCustomUpcomingWindowDays, debouncedStartDate, debouncedEndDate]);
 
     // Auto-refresh when the tab becomes visible again. Common flow: admin
     // sends an invitation, switches to email to test, then comes back — this
@@ -668,6 +693,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setSelectedClassType('all');
         setSelectedCourseType('all');
         setSelectedLearnerFilter(UPCOMING_LIST_DEFAULTS.learnerFilter);
+        setColumnFilters({});
         setSelectedTrainerAssignmentFilter('all');
         setAttentionOnly(false);
         setAttentionType('all');
@@ -855,6 +881,23 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             setTimeout(() => setActionMessage(null), 4000);
         }
     };
+
+    const hasColumnFilters = Object.values(columnFilters).some(Boolean);
+    const showFilterTable = filterableHeaders && (columnOptions !== null || hasColumnFilters);
+    const headerRow = (
+        <tr className="border-b dark:border-gray-700">
+            {upcomingColumnEntries.map(([column, label]) => (
+                <UpcomingColumnHeader key={column} column={column} label={label}
+                    value={columnFilters[column] ?? ''} options={columnOptions?.[column] ?? []}
+                    onChange={filterableHeaders ? (value) => {
+                        setColumnFilters(previous => ({ ...previous, [column]: value }));
+                        setCurrentPage(0);
+                    } : undefined}
+                />
+            ))}
+            <th scope="col" aria-label="Actions" />
+        </tr>
+    );
 
     return (
         <div>
@@ -1402,24 +1445,24 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                     </div>
                     );
                 })()}
-                {loading && upcomingClasses.length > 0 && (
+                {loading && (upcomingClasses.length > 0 || showFilterTable) && (
                     <div className="mb-3 inline-flex items-center rounded-md bg-info-bg px-3 py-1.5 text-xs font-medium text-primary">
                         <div className="mr-2 h-3 w-3 animate-spin rounded-full border-2 border-blue-300 border-t-blue-700 dark:border-blue-700 dark:border-t-blue-200" />
                         Updating results...
                     </div>
                 )}
-                {loading && upcomingClasses.length === 0 ? (
+                {loading && upcomingClasses.length === 0 && !showFilterTable ? (
                     <div className="text-center py-8">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mx-auto mb-4"></div>
                         <p className="text-muted text-lg">Loading upcoming classes...</p>
                     </div>
-                ) : upcomingClasses.length === 0 ? (
+                ) : upcomingClasses.length === 0 && !showFilterTable ? (
                     <div className="text-center py-8">
                         <Icon name={IconName.BookOpen} className="w-12 h-12 text-muted mx-auto mb-4" />
                         <p className="text-muted text-lg">No upcoming classes found</p>
                         <p className="text-muted text-sm mt-2">
                             {/* 'ActiveOnly' is the default — don't count it as a user-applied filter */}
-                            {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || (selectedClassStatus !== 'all' && selectedClassStatus !== 'ActiveOnly') || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || selectedTrainerAssignmentFilter !== 'all' || selectedUpcomingWindow !== '30' || startDateFrom || endDateUntil
+                            {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || (selectedClassStatus !== 'all' && selectedClassStatus !== 'ActiveOnly') || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || hasColumnFilters || selectedTrainerAssignmentFilter !== 'all' || selectedUpcomingWindow !== '30' || startDateFrom || endDateUntil
                                 ? 'Try adjusting your search filters'
                                 : 'No classes are scheduled for the future'}
                         </p>
@@ -1439,6 +1482,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">End Date</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Class Status</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider">Learners</th>
+                                        <EnrolmentCountHeader />
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (TPG)</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (Local)</th>
                                         <th className="px-4 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap" title="Trainer matches Google Calendar attendee">Cal</th>
@@ -1470,7 +1514,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm">
                                                     <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(status)}`}>{status}</span>
                                                 </td>
-                                                <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-on-surface-secondary">{classItem.numOfTrainee}</td>
+                                                <LearnerCountCells run={classItem} />
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">
                                                     {classItem.assignedTrainerTpg ? (
                                                         renderTrainerCell(classItem.assignedTrainerTpg, classItem.assignedTrainerTpgEmail)
@@ -1574,7 +1618,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </tr>
                                             {expandedSessionsId.has(classItem.id) && (
                                             <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                                <td colSpan={13} className="px-6 py-4">
+                                                <td colSpan={14} className="px-6 py-4">
                                                     <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                                 </td>
                                             </tr>
@@ -1585,7 +1629,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                 </tbody>
                             </table>
                           ) : (
-                            <table className="w-full divide-y divide-default" style={{ tableLayout: 'auto' }}>
+                            <table className="w-full divide-y divide-default" aria-busy={loading} style={{ tableLayout: 'auto' }}>
                                 <colgroup>
                                     <col style={{ minWidth: '80px', width: '5%' }} />
                                     <col style={{ minWidth: '300px', width: '25%' }} />
@@ -1595,6 +1639,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     <col style={{ minWidth: '80px', width: '6%' }} />
                                     <col style={{ minWidth: '80px', width: '6%' }} />
                                     <col style={{ minWidth: '50px', width: '4%' }} />
+                                    <col style={{ minWidth: '92px' }} />
                                     <col style={{ minWidth: '120px', width: '9%' }} />
                                     <col style={{ minWidth: '120px', width: '9%' }} />
                                     <col style={{ minWidth: '30px', width: '2%' }} />
@@ -1602,25 +1647,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     <col style={{ minWidth: '120px', width: '9%' }} />
                                     <col style={{ minWidth: '40px', width: '3%' }} />
                                 </colgroup>
-                                <thead ref={theadRef} className="bg-surface-elevated">
-                                    <tr className="border-b dark:border-gray-700">
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Course Run ID</th>
-                                        <th className="px-4 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Course Title</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Course Ref Code</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Class Status</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Class Type</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Start Date</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">End Date</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Learners</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (TPG)</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (Local)</th>
-                                        <th className="px-4 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap" title="Trainer matches Google Calendar attendee">Cal</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Next Trainer</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Invite Next Trainer</th>
-                                        <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider"></th>
-                                    </tr>
-                                </thead>
+                                <thead ref={theadRef} className="bg-surface-elevated">{headerRow}</thead>
                                 <tbody className="bg-surface divide-y divide-default">
+                                    {!loading && upcomingClasses.length === 0 && <tr>
+                                        <td colSpan={15} className="px-4 py-8 text-center text-muted">No upcoming classes match these filters.</td>
+                                    </tr>}
                                     {upcomingClasses.map((classItem, index) => {
                                         const classType = classItem.classType || 'Physical';
                                         return (
@@ -1693,7 +1724,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             </td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.startDate)}</td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.endDate)}</td>
-                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-center text-on-surface-secondary">{classItem.numOfTrainee}</td>
+                                            <LearnerCountCells run={classItem} />
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">
                                                 {classItem.assignedTrainerTpg ? (
                                                     renderTrainerCell(classItem.assignedTrainerTpg, classItem.assignedTrainerTpgEmail)
@@ -1810,7 +1841,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         </tr>
                                         {expandedSessionsId.has(classItem.id) && (
                                         <tr className="bg-surface-elevated border-b dark:border-gray-700">
-                                            <td colSpan={14} className="px-6 py-4">
+                                            <td colSpan={15} className="px-6 py-4">
                                                 <ClassExpandedRecords courseRunUuid={classItem.id} endDateText={classItem.endDateText} />
                                             </td>
                                         </tr>
@@ -1857,7 +1888,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                             </div>
                         )}
                         {/* Sticky header + scrollbar */}
-                        <StickyHeader tableRef={tableScrollRef} theadRef={theadRef} />
+                        {!includeOngoing && <StickyHeader tableRef={tableScrollRef} theadRef={theadRef}>{headerRow}</StickyHeader>}
                         <StickyScrollbar tableRef={tableScrollRef} />
                     </>
                 )}

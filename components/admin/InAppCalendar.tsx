@@ -51,7 +51,8 @@ interface ClassDayEvent {
   taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
   noSessions?: boolean; // run has no scheduled sessions (all-day block on its start date)
   endDate?: string;
-  provisionalLearners?: { name: string; email: string }[];
+  provisionalBookingCount?: number;
+  provisionalBookingContacts?: { name: string; email: string }[];
 }
 interface DrillSession {
   ssgSessionId?: string; id?: string; sessionNumber?: string | number;
@@ -358,7 +359,9 @@ const InAppCalendar: React.FC = () => {
       .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
       .map((r) => {
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
-        const subtitle = classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
+        const subtitle = r.provisionalBookingCount
+          ? `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`
+          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
         const clashNote = classClashNote(clashWith);
         const t = to24h(r.startTime);
         const te = to24h(r.endTime);
@@ -366,7 +369,7 @@ const InAppCalendar: React.FC = () => {
           const end = r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
           return {
             id: `${r.courseRunUuid}|nosession`,
-            title: classEventTitle(r.courseRunId, r.courseTitle, r.provisionalLearners ? ' (pending SSG schedule)' : ' (no sessions)'),
+            title: classEventTitle(r.courseRunId, r.courseTitle, r.provisionalBookingCount ? ' (provisional booking)' : ' (no sessions)'),
             start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
             classNames: ['tms-ev', 'fc-nosession'],
@@ -435,9 +438,14 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
-    if (ev.provisionalLearners) {
+    if (ev.provisionalBookingCount) {
       setPopup({ open: true, type: 'success', title: ev.courseTitle,
-        message: ['Course Run ID: Pending', ...ev.provisionalLearners.map(learner => `${learner.name} · ${learner.email}`)].join('\n'),
+        message: [
+          `${ev.provisionalBookingCount} storefront ${ev.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`,
+          `Course code ${ev.courseCode}`,
+          'Course run ID pending',
+          ...(ev.provisionalBookingContacts || []).map(contact => `${contact.name} · ${contact.email}`),
+        ].join('\n'),
         confirmText: 'Close', cancelText: '' });
       return;
     }

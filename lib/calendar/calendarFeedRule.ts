@@ -65,6 +65,9 @@ export interface FeedClassDay {
   courseCode: string;
   /** YYYY-MM-DD, Singapore date. */
   date: string;
+  /** Inclusive end of a provisional booking's all-day span. */
+  endDate?: string;
+  provisionalBooking?: boolean;
   /** Singapore wall-clock times, any format feedTime reads; '' = all-day. */
   startTime: string;
   endTime: string;
@@ -129,9 +132,10 @@ export function buildClassCalendarIcs(input: { calendarName: string; host: strin
       lines.push(`DTSTART:${sgtToUtcStamp(d.date, from)}`);
       lines.push(`DTEND:${to && to > from ? sgtToUtcStamp(d.date, to) : sgtToUtcStamp(d.date, from, 60)}`);
     } else {
-      lines.push(`DTSTART;VALUE=DATE:${compact(d.date)}`, `DTEND;VALUE=DATE:${nextDayCompact(d.date)}`);
+      lines.push(`DTSTART;VALUE=DATE:${compact(d.date)}`, `DTEND;VALUE=DATE:${nextDayCompact(d.endDate || d.date)}`);
     }
-    lines.push(`SUMMARY:${esc(`${d.runId} ${d.title}${d.totalDays > 1 ? ` (Day ${d.dayNumber}/${d.totalDays})` : ''}`.trim())}`);
+    const suffix = d.provisionalBooking ? ' (provisional booking)' : d.totalDays > 1 ? ` (Day ${d.dayNumber}/${d.totalDays})` : '';
+    lines.push(`SUMMARY:${esc(`${d.runId} ${d.title}${suffix}`.trim())}`);
     if (d.venue) lines.push(`LOCATION:${esc(d.venue)}`);
     const desc = [`Course run ID: ${d.runId}`, `Course code: ${d.courseCode}`, `Mode: ${d.mode}`, `Status: ${d.status}`,
       `Trainer: ${d.trainer || 'No trainer assigned'}`];
