@@ -76,6 +76,7 @@ interface EventModalState {
   loading: boolean;
   taggedTrainers: TaggedTrainer[]; learners: Learner[];
   sessions: DrillSession[];
+  storefrontBooking?: { count: number; contacts: NonNullable<ClassDayEvent['provisionalBookingContacts']> };
   facts?: ClassFacts;
   trainerInfo?: Record<string, TrainerInfo>;
   tpgSyncStatus?: string | null;
@@ -359,12 +360,13 @@ const InAppCalendar: React.FC = () => {
       .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
       .map((r) => {
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
-        const subtitle = r.provisionalBookingCount
-          ? `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`
-          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
         const clashNote = classClashNote(clashWith);
         const t = to24h(r.startTime);
         const te = to24h(r.endTime);
+        const teachingTime = t && te ? `${t}–${te}` : t;
+        const subtitle = r.provisionalBookingCount
+          ? [teachingTime, `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`]
+          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
         if (r.noSessions) {
           const end = r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
           return {
@@ -383,7 +385,7 @@ const InAppCalendar: React.FC = () => {
           id: `${r.courseRunUuid}|${r.sessionDate}`,
           title: `${unmatched ? '⚠ ' : ''}${classEventTitle(r.courseRunId, r.courseTitle)}`,
           start: t ? `${r.sessionDate}T${t}` : r.sessionDate,
-          end: te ? `${r.sessionDate}T${te}` : undefined,
+          end: t && te ? `${r.sessionDate}T${te}` : undefined,
           allDay: !t,
           ...(r.provisionalBookingCount ? { editable: false } : {}),
           classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : '', clashWith ? 'tms-ev-clash' : ''),
@@ -441,18 +443,27 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
-    if (ev.provisionalBookingCount) {
+    if (ev.provisionalBookingCount && !ev.courseRunId) {
+      const bookedDates = [ev.sessionDate, ev.endDate && ev.endDate !== ev.sessionDate ? ev.endDate : null]
+        .filter((date): date is string => Boolean(date)).map(sgtDate).join(' – ');
       setPopup({ open: true, type: 'success', title: ev.courseTitle,
         message: [
           `${ev.provisionalBookingCount} storefront ${ev.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`,
           `Course code ${ev.courseCode}`,
-          ev.courseRunId ? `Course run ID ${ev.courseRunId}` : 'Course run ID pending',
+          `Booking dates ${bookedDates}`,
+          'Teaching times are unavailable for this booking.',
           ...(ev.provisionalBookingContacts || []).map(contact => `${contact.name} · ${contact.email}`),
         ].join('\n'),
         confirmText: 'Close', cancelText: '' });
       return;
     }
-    setEventModal({ run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded }, loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [] });
+    setEventModal({
+      run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded },
+      loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [],
+      storefrontBooking: ev.provisionalBookingCount
+        ? { count: ev.provisionalBookingCount, contacts: ev.provisionalBookingContacts ?? [] }
+        : undefined,
+    });
     try {
       const [detRes, sesRes, infoRes] = await Promise.all([
         fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
@@ -461,7 +472,7 @@ const InAppCalendar: React.FC = () => {
         fetch(getApiUrl(`/api/calendar/class-info?courseRunUuid=${encodeURIComponent(ev.courseRunUuid)}`)).then((r) => r.json()).catch(() => null),
       ]);
       const d = detRes?.data;
-      setEventModal((prev) => prev && {
+      setEventModal((prev) => prev?.run.courseRunId === ev.courseRunId ? {
         ...prev,
         loading: false,
         taggedTrainers: d?.taggedTrainers || ev.taggedTrainers || [],
@@ -472,9 +483,9 @@ const InAppCalendar: React.FC = () => {
         run: { ...prev.run, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
         sessions: sesRes?.sessions || [],
         attendance: attendanceByKey(infoRes?.data),
-      });
+      } : prev);
     } catch {
-      setEventModal((prev) => prev && { ...prev, loading: false });
+      setEventModal((prev) => prev?.run.courseRunId === ev.courseRunId ? { ...prev, loading: false } : prev);
     }
     // Freshness: refresh THIS run's TPG assignment live (per-run, on-demand) and update the tags.
     try {
@@ -1171,6 +1182,19 @@ const InAppCalendar: React.FC = () => {
                       </div>
                     );
                   })()}
+
+                  {eventModal.storefrontBooking && (
+                    <div>
+                      <h4 className="text-sm font-semibold text-on-surface mb-1">Storefront bookings ({eventModal.storefrontBooking.count})</h4>
+                      {eventModal.storefrontBooking.contacts.length > 0 && (
+                        <ul className="rounded-md border border-default divide-y divide-default text-sm text-on-surface">
+                          {eventModal.storefrontBooking.contacts.map(({ name, email }) => (
+                            <li key={email} className="px-3 py-1.5 break-words">{name === email ? email : `${name} · ${email}`}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
 
                   {/* Learners */}
                   <div>
