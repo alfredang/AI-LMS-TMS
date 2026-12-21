@@ -146,11 +146,23 @@ export default function TraqomScanPage() {
             <p className="text-4xl font-bold text-on-surface tracking-wide select-all">{courseRunId}</p>
           </div>
           <button type="button" onClick={copyAndOpen} className="btn btn-primary w-full py-3 text-base">
-            Copy Course Run ID and open survey
+            Click to copy the Course Run ID
           </button>
-          <p className="text-sm text-on-surface-secondary">
-            In the survey, paste the Course Run ID, and key in the last 4 characters of your NRIC/FIN in
-            CAPITALS (e.g. 123A).
+          {/* The steps follow the order of the boxes on SWDA's form, with its own labels. */}
+          <ol className="list-decimal pl-5 space-y-2 text-left text-sm text-on-surface">
+            <li>
+              Click the button above. It <strong>copies the Course Run ID</strong> for you and opens the TRAQOM survey.
+            </li>
+            <li>
+              In the survey, key in the <strong>last 4 characters of your NRIC/FIN</strong> in CAPITALS (e.g. 123A).
+            </li>
+            <li>
+              In the <strong>Course run ID</strong> box, <strong>paste</strong> the ID you copied: press and hold the box, then
+              tap Paste (on a computer, right-click and choose Paste).
+            </li>
+          </ol>
+          <p className="text-xs text-on-surface-secondary">
+            If it does not paste, key in <span className="font-semibold">{courseRunId}</span> with no spaces.
           </p>
         </div>
       ) : (

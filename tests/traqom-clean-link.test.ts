@@ -30,3 +30,10 @@ test('one tap copies the Course Run ID and opens the survey; an ID the survey re
   assert.ok(isSurveyRunId('1324010') && isSurveyRunId('123456'));
   for (const bad of ['', '1324010 ', 'TGS-2026061312', '12345678']) assert.equal(isSurveyRunId(bad), false);
 });
+
+test('below the button the page tells learners to copy the Course Run ID, then paste it into the survey', () => {
+  const button = scanPage.indexOf('Click to copy the Course Run ID');
+  const nric = scanPage.indexOf('last 4 characters of your NRIC/FIN');
+  const paste = scanPage.indexOf('<strong>paste</strong> the ID you copied');
+  assert.ok(button > 0 && button < nric && nric < paste, "the steps follow the order of the boxes on SWDA's form");
+});
