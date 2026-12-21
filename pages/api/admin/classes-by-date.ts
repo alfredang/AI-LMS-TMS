@@ -714,12 +714,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }));
     events.push(...noSessionEvents);
 
-    const provisionalEvents = provisional.map(booking => ({
-      courseRunUuid: booking.key, courseRunId: '', courseTitle: booking.title, courseCode: booking.courseCode,
-      classStatus: 'Pending', sessionDate: booking.startDate, endDate: booking.endDate, startTime: '', endTime: '',
-      dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true,
-      provisionalBookingCount: booking.count, provisionalBookingContacts: [...booking.contacts.values()],
-    }));
+    const provisionalEvents = provisional.map(booking => {
+      const [linkedRun] = booking.linkedRuns;
+      const cancelledBookingRun = booking.linkedRuns.size === 1 && linkedRun?.[1]
+        ? { uuid: linkedRun[0], id: linkedRun[1] } : undefined;
+      return {
+        courseRunUuid: booking.key, courseRunId: '', courseTitle: booking.title, courseCode: booking.courseCode,
+        classStatus: cancelledBookingRun ? 'Cancelled' : 'Pending',
+        sessionDate: booking.startDate, endDate: booking.endDate, startTime: '', endTime: '',
+        dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true,
+        provisionalBookingCount: booking.count, provisionalBookingContacts: [...booking.contacts.values()],
+        cancelledBookingRun,
+      };
+    });
 
     return res.status(200).json({
       success: true,

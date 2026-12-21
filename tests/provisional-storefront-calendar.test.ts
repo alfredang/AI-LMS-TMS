@@ -43,6 +43,17 @@ test('booking queries exclude cancellations and keep buyer contacts out of feed 
   assert.doesNotMatch(queries[1].sql, /course_run_uuid IS NULL|buyer_name|buyer_email/);
   await loadStorefrontCalendarBookings(db, '2026-12-28', '2027-01-04', true);
   assert.match(queries[3].sql, /buyer_email AS "buyerEmail"/);
+  assert.doesNotMatch(queries[1].sql, /FROM course_run/);
+  assert.match(queries[3].sql, /cr\.start_date = booking\.start_date/);
+  assert.match(queries[3].sql, /cr\.class_status = 'Cancelled'/);
+});
+
+test('booking groups preserve an explicit cancelled run link without guessing between runs', () => {
+  const linked = { ...booking, runUuid: 'cancelled-run', cancelledRunId: '1361263' };
+  const [group] = provisionalStorefrontBookings([linked, { ...booking, runUuid: null }], []);
+  assert.deepEqual([...group.linkedRuns], [['cancelled-run', '1361263']]);
+  const [ambiguous] = provisionalStorefrontBookings([linked, { ...booking, runUuid: 'another-run' }], []);
+  assert.deepEqual([...ambiguous.linkedRuns], [['cancelled-run', '1361263'], ['another-run', null]]);
 });
 
 test('a booking without an enrolled learner uses its linked scheduled run or a unique class match', () => {

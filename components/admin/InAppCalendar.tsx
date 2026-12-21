@@ -53,6 +53,7 @@ interface ClassDayEvent {
   endDate?: string;
   provisionalBookingCount?: number;
   provisionalBookingContacts?: { name: string; email: string }[];
+  cancelledBookingRun?: { uuid: string; id: string };
 }
 interface DrillSession {
   ssgSessionId?: string; id?: string; sessionNumber?: string | number;
@@ -76,6 +77,7 @@ interface EventModalState {
   loading: boolean;
   taggedTrainers: TaggedTrainer[]; learners: Learner[];
   sessions: DrillSession[];
+  cancelledBooking?: boolean;
   storefrontBooking?: { count: number; contacts: NonNullable<ClassDayEvent['provisionalBookingContacts']> };
   facts?: ClassFacts;
   trainerInfo?: Record<string, TrainerInfo>;
@@ -83,6 +85,21 @@ interface EventModalState {
   /** Attendance per started session, keyed `<YYYY-MM-DD>|<HH:mm start>` (/api/calendar/class-info). */
   attendance?: Record<string, SessionAttendance>;
 }
+
+const ssgReferenceSessions = (raw: unknown): DrillSession[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((session, index) => {
+    if (!session || session.deleted === true || session.deleted === 'true') return [];
+    const startDate = convertSsgDateToHtml(session.startDate);
+    if (!startDate) return [];
+    return [{
+      ssgSessionId: String(session.id ?? session.sessionId ?? ''),
+      sessionNumber: index + 1,
+      startDate, startTime: to24h(session.startTime), endTime: to24h(session.endTime),
+      modeOfTraining: typeof session.modeOfTraining === 'object' ? session.modeOfTraining?.code : session.modeOfTraining,
+    }];
+  }).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.startTime.localeCompare(b.startTime));
+};
 /** class-info sessions → attendance keyed by date and start time. */
 const attendanceByKey = (info: any): Record<string, SessionAttendance> => {
   const out: Record<string, SessionAttendance> = {};
@@ -357,7 +374,7 @@ const InAppCalendar: React.FC = () => {
         return trainerAssign === 'assigned' ? has : !has;
       })
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
-      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || '').toLowerCase().includes(q))
+      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || r.cancelledBookingRun?.id || '').toLowerCase().includes(q))
       .map((r) => {
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
         const clashNote = classClashNote(clashWith);
@@ -368,14 +385,16 @@ const InAppCalendar: React.FC = () => {
           ? [teachingTime, `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`]
           : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
         if (r.noSessions) {
-          const end = r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
+          const isCancelledBooking = Boolean(r.cancelledBookingRun);
+          const end = !isCancelledBooking && r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
+          const suffix = isCancelledBooking ? ' (cancelled run)' : r.provisionalBookingCount ? ' (provisional booking)' : ' (no sessions)';
           return {
             id: `${r.courseRunUuid}|nosession`,
-            title: classEventTitle(r.courseRunId, r.courseTitle, r.provisionalBookingCount ? ' (provisional booking)' : ' (no sessions)'),
+            title: classEventTitle(r.courseRunId, r.courseTitle, suffix),
             start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
             classNames: r.provisionalBookingCount
-              ? classEventClassNames(r.classStatus, 'fc-nosession')
+              ? classEventClassNames(r.classStatus, isCancelledBooking ? '' : 'fc-nosession')
               : ['tms-ev', 'fc-nosession'],
             extendedProps: { kind: 'runDay', ...r, subtitle },
           } as EventInput;
@@ -443,7 +462,10 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
-    if (ev.provisionalBookingCount && !ev.courseRunId) {
+    const cancelledBookingRun = ev.cancelledBookingRun;
+    const courseRunId = cancelledBookingRun?.id ?? ev.courseRunId;
+    const courseRunUuid = cancelledBookingRun?.uuid ?? ev.courseRunUuid;
+    if (ev.provisionalBookingCount && !courseRunId) {
       const bookedDates = [ev.sessionDate, ev.endDate && ev.endDate !== ev.sessionDate ? ev.endDate : null]
         .filter((date): date is string => Boolean(date)).map(sgtDate).join(' – ');
       setPopup({ open: true, type: 'success', title: ev.courseTitle,
@@ -458,21 +480,25 @@ const InAppCalendar: React.FC = () => {
       return;
     }
     setEventModal({
-      run: { courseRunUuid: ev.courseRunUuid, courseRunId: ev.courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded },
+      run: { courseRunUuid, courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded },
       loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [],
+      cancelledBooking: Boolean(cancelledBookingRun),
       storefrontBooking: ev.provisionalBookingCount
         ? { count: ev.provisionalBookingCount, contacts: ev.provisionalBookingContacts ?? [] }
         : undefined,
     });
     try {
+      const sessionUrl = cancelledBookingRun
+        ? `/api/ssg/courses/runs/${encodeURIComponent(courseRunId)}/sessions?courseCode=${encodeURIComponent(ev.courseCode)}`
+        : `/api/admin/class-sessions?courseRunId=${encodeURIComponent(courseRunId)}`;
       const [detRes, sesRes, infoRes] = await Promise.all([
-        fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
-        fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(ev.courseRunId)}`)).then((r) => r.json()).catch(() => null),
+        fetch(getApiUrl(`/api/admin/class-details?courseRunId=${encodeURIComponent(courseRunId)}`)).then((r) => r.json()).catch(() => null),
+        fetch(getApiUrl(sessionUrl)).then((r) => r.json()).catch(() => null),
         // Session attendance (SSG e-attendance, Manual Attendance, trainer check-in; user rule 2026-12-14).
-        fetch(getApiUrl(`/api/calendar/class-info?courseRunUuid=${encodeURIComponent(ev.courseRunUuid)}`)).then((r) => r.json()).catch(() => null),
+        cancelledBookingRun ? null : fetch(getApiUrl(`/api/calendar/class-info?courseRunUuid=${encodeURIComponent(courseRunUuid)}`)).then((r) => r.json()).catch(() => null),
       ]);
       const d = detRes?.data;
-      setEventModal((prev) => prev?.run.courseRunId === ev.courseRunId ? {
+      setEventModal((prev) => prev?.run.courseRunId === courseRunId ? {
         ...prev,
         loading: false,
         taggedTrainers: d?.taggedTrainers || ev.taggedTrainers || [],
@@ -481,12 +507,13 @@ const InAppCalendar: React.FC = () => {
         tpgSyncStatus: d?.tpgSyncStatus ?? null,
         facts: factsFrom(d),
         run: { ...prev.run, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
-        sessions: sesRes?.sessions || [],
+        sessions: cancelledBookingRun ? ssgReferenceSessions(sesRes?.data?.result?.sessions) : sesRes?.sessions || [],
         attendance: attendanceByKey(infoRes?.data),
       } : prev);
     } catch {
-      setEventModal((prev) => prev?.run.courseRunId === ev.courseRunId ? { ...prev, loading: false } : prev);
+      setEventModal((prev) => prev?.run.courseRunId === courseRunId ? { ...prev, loading: false } : prev);
     }
+    if (cancelledBookingRun) return;
     // Freshness: refresh THIS run's TPG assignment live (per-run, on-demand) and update the tags.
     try {
       const pr = await fetch(getApiUrl('/api/admin/pull-run-trainer'), {
@@ -1070,13 +1097,14 @@ const InAppCalendar: React.FC = () => {
                 {goToClassError && <span className="text-xs text-danger">{goToClassError}</span>}
                 <button type="button" onClick={() => void goToClass()} disabled={goingToClass}
                   className="btn btn-primary px-2 py-1 text-xs">{goingToClass ? 'Opening…' : 'Go to Class'}</button>
-                <button type="button" onClick={() => setMoveTarget({ id: eventModal.run.courseRunUuid, courseRunId: eventModal.run.courseRunId, courseTitle: eventModal.run.courseTitle, courseCode: eventModal.run.courseCode })}
-                  className="px-2 py-1 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700">Move class to another course run</button>
+                {!eventModal.cancelledBooking && <button type="button" onClick={() => setMoveTarget({ id: eventModal.run.courseRunUuid, courseRunId: eventModal.run.courseRunId, courseTitle: eventModal.run.courseTitle, courseCode: eventModal.run.courseCode })}
+                  className="px-2 py-1 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700">Move class to another course run</button>}
                 <button type="button" onClick={() => setEventModal(null)} className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-xl leading-none">×</button>
               </div>
             </div>
 
             <div className="p-4 space-y-4">
+              {eventModal.cancelledBooking && <p className="text-sm text-danger">This storefront booking is still linked to a run marked Cancelled in TMS.</p>}
               {eventModal.loading ? (
                 <div className="text-sm text-muted flex items-center gap-2"><span className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-500" /> Loading…</div>
               ) : (
@@ -1237,19 +1265,19 @@ const InAppCalendar: React.FC = () => {
                   </div>
 
                   {/* Sessions grouped by day — draggable onto the calendar */}
-                  <div ref={sessionListRef} onPointerDown={onSessionPointerDown}>
+                  <div ref={sessionListRef} onPointerDown={eventModal.cancelledBooking ? undefined : onSessionPointerDown}>
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <h4 className="text-sm font-semibold text-on-surface">Sessions ({eventModal.sessions.length})</h4>
-                      <button type="button" onClick={() => void createMissingEvents()} disabled={creatingEvents}
+                      <h4 className="text-sm font-semibold text-on-surface">{eventModal.cancelledBooking ? 'SSG reference sessions' : 'Sessions'} ({eventModal.sessions.length})</h4>
+                      {!eventModal.cancelledBooking && <button type="button" onClick={() => void createMissingEvents()} disabled={creatingEvents}
                         className="text-xs px-2 py-1 rounded-md border border-blue-300 dark:border-blue-700 text-primary hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 whitespace-nowrap"
-                        title="Add Google Calendar events for any sessions that don't have one (and update attendees)">{creatingEvents ? 'Creating…' : '🗓️ Create missing calendar events'}</button>
+                        title="Add Google Calendar events for any sessions that don't have one (and update attendees)">{creatingEvents ? 'Creating…' : '🗓️ Create missing calendar events'}</button>}
                     </div>
-                    <p className="text-xs text-muted mb-2 flex items-center gap-1">
+                    {!eventModal.cancelledBooking && <p className="text-xs text-muted mb-2 flex items-center gap-1">
                       How to move sessions
                       <HelpTip>Drag a session (or the whole-day row) onto a day to reschedule — or use the <strong>date picker</strong> on a day or session to move it to any month · ✕ cancels.</HelpTip>
-                    </p>
+                    </p>}
                     {sessionGroups.length === 0 ? (
-                      <div className="text-sm text-muted">No sessions found.</div>
+                      <div className="text-sm text-muted">{eventModal.cancelledBooking ? 'SSG session details are unavailable.' : 'No sessions found.'}</div>
                     ) : (
                       <div className="space-y-2">
                         {sessionGroups.map((g) => (
@@ -1257,12 +1285,12 @@ const InAppCalendar: React.FC = () => {
                             <div className="px-3 py-1.5 bg-surface-elevated text-xs font-medium text-on-surface-secondary flex items-center justify-between gap-2">
                               <span className="flex items-center gap-2 min-w-0">
                                 {/* Drag the whole-day row onto a calendar day to move every session on this day. */}
-                                <span className="fc-ext-day cursor-grab active:cursor-grabbing rounded px-1 -mx-1 hover:bg-blue-50 dark:hover:bg-blue-900/20 whitespace-nowrap"
+                                <span className={eventModal.cancelledBooking ? 'whitespace-nowrap' : 'fc-ext-day cursor-grab active:cursor-grabbing rounded px-1 -mx-1 hover:bg-blue-50 dark:hover:bg-blue-900/20 whitespace-nowrap'}
                                   data-day-date={g.date} data-title={`${eventModal.run.courseTitle} · ${fmtDay(g.date)} (${g.items.length} session${g.items.length === 1 ? '' : 's'})`}
-                                  title="Drag onto a day to reschedule ALL sessions on this day">
+                                  title={eventModal.cancelledBooking ? undefined : 'Drag onto a day to reschedule ALL sessions on this day'}>
                                   📅 {fmtDay(g.date)} · {g.items.length} session{g.items.length === 1 ? '' : 's'}
                                 </span>
-                                {(() => {
+                                {!eventModal.cancelledBooking && (() => {
                                   const link = g.items.find((it) => it.calendarMatched && it.calendarLink)?.calendarLink;
                                   const matched = g.items.some((it) => it.calendarMatched);
                                   return link ? (
@@ -1275,12 +1303,12 @@ const InAppCalendar: React.FC = () => {
                                   );
                                 })()}
                               </span>
-                              <span className="flex items-center gap-2 shrink-0">
+                              {!eventModal.cancelledBooking && <span className="flex items-center gap-2 shrink-0">
                                 <input type="date" defaultValue={g.date} onPointerDown={(e) => e.stopPropagation()}
                                   onChange={(e) => { const v = e.target.value; if (v) void rescheduleDayToDate(g.date, g.items, v); }}
                                   className="text-xs border border-strong rounded px-1 py-0.5 dark:bg-gray-700 dark:text-white w-36" title="Reschedule the whole day to any date (works across months)" />
                                 <button type="button" onClick={() => cancelWholeDay(g.date, g.items)} className="text-xs text-danger hover:bg-red-50 dark:hover:bg-red-900/20 rounded px-1.5 py-0.5 w-32 text-left whitespace-nowrap" title="Cancel all sessions on this day">✕ Cancel day</button>
-                              </span>
+                              </span>}
                             </div>
                             <ul>
                               {g.items.map((s, i) => {
@@ -1293,17 +1321,17 @@ const InAppCalendar: React.FC = () => {
                                   <React.Fragment key={sid}>
                                   <li className="flex items-center justify-between px-3 py-2 text-sm border-t border-default">
                                     {/* Only this label is the draggable item, so the drag mirror shows just the session info. */}
-                                    <span className="fc-ext-session flex-1 min-w-0 rounded px-1 -mx-1 cursor-grab active:cursor-grabbing hover:bg-blue-50 dark:hover:bg-blue-900/20 text-on-surface"
-                                      data-session-id={sid} data-title={label} title="Drag onto a day to reschedule">
+                                    <span className={eventModal.cancelledBooking ? 'text-on-surface' : 'fc-ext-session flex-1 min-w-0 rounded px-1 -mx-1 cursor-grab active:cursor-grabbing hover:bg-blue-50 dark:hover:bg-blue-900/20 text-on-surface'}
+                                      data-session-id={sid} data-title={label} title={eventModal.cancelledBooking ? undefined : 'Drag onto a day to reschedule'}>
                                       Session {s.sessionNumber ?? i + 1}
                                       <span className="text-muted"> · {s.startTime || '—'}{s.endTime ? `–${s.endTime}` : ''}{s.modeOfTraining ? ` · ${getModeLabel(s.modeOfTraining).replace(/^\d+\s*-\s*/, '')}` : ''}</span>
                                     </span>
-                                    <span className="flex items-center gap-2 ml-2 shrink-0">
+                                    {!eventModal.cancelledBooking && <span className="flex items-center gap-2 ml-2 shrink-0">
                                       <input type="date" defaultValue={convertSsgDateToHtml(s.startDate || '')} onPointerDown={(e) => e.stopPropagation()}
                                         onChange={(e) => { const v = e.target.value; if (v) void rescheduleSessionToDate(s, v); }}
                                         className="text-xs border border-strong rounded px-1 py-0.5 dark:bg-gray-700 dark:text-white w-36" title="Reschedule to any date (works across months)" />
                                       <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => cancelOneSession(s)} className="text-xs text-danger hover:bg-red-50 dark:hover:bg-red-900/20 rounded px-1.5 py-0.5 w-32 text-left whitespace-nowrap" title="Cancel this session">✕ Cancel session</button>
-                                    </span>
+                                    </span>}
                                   </li>
                                   {att && (
                                     <li className="px-3 pb-2 pt-1">
@@ -1318,20 +1346,20 @@ const InAppCalendar: React.FC = () => {
                         ))}
                       </div>
                     )}
-                    <p className="text-xs text-muted mt-2 flex items-center gap-1">
+                    {!eventModal.cancelledBooking && <p className="text-xs text-muted mt-2 flex items-center gap-1">
                       About this panel
                       <HelpTip side="left">Shows the LMS (local) trainer/enrolment. Rescheduling pushes the session to SSG; cancelling deletes the session from SSG. (Enrolments stay on the run — see the move flow to change those.)</HelpTip>
-                    </p>
+                    </p>}
                   </div>
 
                   {/* Google Calendar attendees — view + confirmation-gated adjust */}
-                  <div className="pt-2 border-t border-default">
+                  {!eventModal.cancelledBooking && <div className="pt-2 border-t border-default">
                     <CalendarAttendeesPanel
                       courseRunId={eventModal.run.courseRunId}
                       calendarSync={syncCalendar}
                       onChanged={() => { void refreshModalDetails(); if (range) void fetchRange(range.start, range.end); }}
                     />
-                  </div>
+                  </div>}
                 </>
               )}
             </div>
