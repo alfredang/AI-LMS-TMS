@@ -15,7 +15,9 @@ import {
  * `{ email, role: 'COHOST' }`. The members resource is tried on v2 first, then on v2beta
  * (it started in Google's Developer Preview). When Meet answers that co-hosts need host
  * management, the room's `config.moderation` is turned ON and the add is tried once more.
- * Needs the `meetings.space.settings` scope on the stored Google token. Never throws.
+ * Adding a member needs the `meetings.space.created` scope, reading the room and moderation
+ * `meetings.space.settings` (MEET_SCOPES), on the app's service account (domain-wide
+ * delegation) or else on the stored Google sign-in. Never throws.
  */
 
 const MEET_API = 'https://meet.googleapis.com';

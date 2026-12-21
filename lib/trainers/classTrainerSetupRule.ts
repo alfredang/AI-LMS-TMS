@@ -19,6 +19,7 @@
  * (a course's default trainer is invited like every trainer since 2026-12-17). Pure module: no DB, no Google import.
  */
 import { meetCode } from '../calendar/meetLinkRule';
+import { MEET_SCOPE_MISSING_MESSAGE } from '../calendar/meetRecordingRule';
 
 export const CLASS_TRAINER_SETUP_TASK_ID = 'setup_class_trainers';
 
@@ -74,7 +75,7 @@ export type CohostStatus =
   | 'would_add'
   /** The class has no Google Meet room (nothing to host). */
   | 'no_meet'
-  /** The Google token lacks the Meet scope: renew the Google sign-in in Company Settings. */
+  /** Neither Google credential has the Meet scopes (MEET_SCOPE_MISSING_MESSAGE). */
   | 'scope_missing'
   /** The Meet REST API is off on the Cloud project, or Google does not offer co-host management to it. */
   | 'api_unavailable'
@@ -108,7 +109,7 @@ export function classifyCohostError(httpStatus: number, body: unknown): { status
   if (reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || /insufficient authentication scopes/i.test(text)) {
     return {
       status: 'scope_missing',
-      message: 'The Google sign-in has no Google Meet permission. Renew it in Company Settings → Integration → Google (Renew via Google Sign-In) and accept the Google Meet permission.',
+      message: MEET_SCOPE_MISSING_MESSAGE,
     };
   }
   if (reasons.includes('SERVICE_DISABLED') || /has not been used in project|is disabled/i.test(text)) {

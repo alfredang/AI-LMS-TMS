@@ -146,7 +146,7 @@ const COHOST_WORDS: Record<string, string> = {
   added: 'Co-host of the class Google Meet',
   would_add: 'Not a co-host yet',
   no_meet: 'The class has no Google Meet yet',
-  scope_missing: 'Not a co-host: the Google sign-in lacks the Meet permission (renew it in Company Settings)',
+  scope_missing: 'Not a co-host: the app lacks the Google Meet permission (Google Admin, Domain-wide delegation)',
   api_unavailable: 'Not a co-host: the Google Meet API is not available',
   not_owner: "Not a co-host: the app's Google account does not own the Meet",
   not_found: 'Not a co-host: Google Meet does not know the room',

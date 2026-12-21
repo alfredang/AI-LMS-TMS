@@ -1,9 +1,8 @@
-import { google } from 'googleapis';
 import pool from '../db';
-import { getGoogleCredentials } from '../google-auth/googleAuth';
+import { getGoogleAccessToken } from '../google-auth/googleAuth';
 import { calendarWritesAllowed } from './calendarGuard';
 import { meetCode } from './meetLinkRule';
-import { classifyMeetApiError, isAutoRecordingOn, type AutoRecordingResult } from './meetRecordingRule';
+import { MEET_SCOPES, classifyMeetApiError, isAutoRecordingOn, type AutoRecordingResult } from './meetRecordingRule';
 
 /**
  * Turns auto-recording ON for a class's Google Meet room (rule in
@@ -19,12 +18,7 @@ const MEET_API = 'https://meet.googleapis.com/v2';
 const RECORDING_FIELD = 'config.artifactConfig.recordingConfig.autoRecordingGeneration';
 
 async function accessToken(): Promise<string> {
-  const c = await getGoogleCredentials(pool);
-  const oauth = new google.auth.OAuth2(c.clientId, c.clientSecret);
-  oauth.setCredentials({ refresh_token: c.refreshToken });
-  const t = (await oauth.getAccessToken()).token;
-  if (!t) throw new Error('Google returned no access token');
-  return t;
+  return getGoogleAccessToken(pool, MEET_SCOPES);
 }
 
 async function meetFetch(token: string, path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: unknown }> {

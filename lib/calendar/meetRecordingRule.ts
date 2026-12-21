@@ -10,6 +10,16 @@ import { meetCode } from './meetLinkRule';
 
 /** Scope the stored Google token needs to read and change a Meet room's settings. */
 export const MEET_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/meetings.space.settings';
+/** Scope Google requires to add a member (a co-host) to a Meet room (`spaces.members.create`). */
+export const MEET_CREATED_SCOPE = 'https://www.googleapis.com/auth/meetings.space.created';
+/** Everything the app does on a Meet room: auto-recording, host management, co-hosts. */
+export const MEET_SCOPES = [MEET_SETTINGS_SCOPE, MEET_CREATED_SCOPE];
+
+/** What staff do when Google says the Meet scopes are missing (either route is enough). */
+export const MEET_SCOPE_MISSING_MESSAGE =
+  'The app has no Google Meet permission. In Google Admin → Security → API controls → Domain-wide delegation, add the scopes '
+  + `${MEET_SCOPES.join(' and ')} to the app's service account; or renew the Google sign-in in Company Settings → Integration → Google `
+  + '(Renew via Google Sign-In) and accept the Google Meet permission.';
 
 export type AutoRecordingStatus =
   /** Auto-recording was already ON. */
@@ -18,7 +28,7 @@ export type AutoRecordingStatus =
   | 'turned_on'
   /** Auto-recording is OFF; a dry run or a non-production process did not change it. */
   | 'would_turn_on'
-  /** The Google token lacks the Meet scope: renew the Google sign-in in Company Settings. */
+  /** Neither Google credential has the Meet scopes (MEET_SCOPE_MISSING_MESSAGE). */
   | 'scope_missing'
   /** The Google Meet REST API is not enabled on the Google Cloud project. */
   | 'api_disabled'
@@ -70,7 +80,7 @@ export function classifyMeetApiError(httpStatus: number, body: unknown): { statu
   if (reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT') || /insufficient authentication scopes/i.test(text)) {
     return {
       status: 'scope_missing',
-      message: 'The Google sign-in has no Google Meet permission. Renew it in Company Settings → Integration → Google (Renew via Google Sign-In) and accept the Google Meet permission.',
+      message: MEET_SCOPE_MISSING_MESSAGE,
     };
   }
   if (reasons.includes('SERVICE_DISABLED') || /has not been used in project|is disabled/i.test(text)) {

@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   assignedTrainersSql, classTrainerSetupDueSql, classifyCohostError, cohostOk, isCohostMember, needsModeration, setupStepsDue,
 } from '../lib/trainers/classTrainerSetupRule';
+import { MEET_SCOPES } from '../lib/calendar/meetRecordingRule';
+import { GOOGLE_OAUTH_SCOPES } from '../lib/googleOauthRenew';
 
 // Rule 2026-12-14: a Confirmed class's assigned trainer gets their TMS account on the class,
 // a Google Calendar invitation and co-host of the class's Google Meet.
@@ -60,6 +63,7 @@ test('Meet API failures map to a reason staff can act on', () => {
   const scope = { error: { message: 'Request had insufficient authentication scopes.', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } };
   assert.equal(classifyCohostError(403, scope).status, 'scope_missing');
   assert.match(classifyCohostError(403, scope).message, /Renew/);
+  assert.match(classifyCohostError(403, scope).message, /Domain-wide delegation/);
   assert.equal(classifyCohostError(403, { error: { message: 'Google Meet REST API has not been used in project 1 before or it is disabled.' } }).status, 'api_unavailable');
   assert.equal(classifyCohostError(404, { error: { message: 'Requested entity was not found.' } }).status, 'api_unavailable');
   assert.equal(classifyCohostError(404, { error: { message: 'Space not found.' } }).status, 'not_found');
@@ -72,4 +76,14 @@ test('a refusal for host management turns moderation on and retries', () => {
   assert.equal(needsModeration(412, { error: { message: 'Host management is off' } }), true);
   assert.equal(needsModeration(400, { error: { message: 'Invalid email' } }), false);
   assert.equal(needsModeration(403, { error: { message: 'moderation' } }), false);
+});
+
+test('co-hosts ask Google for the scope that adds members, on both credentials', () => {
+  // spaces.members.create accepts meetings.space.created only (Google Meet REST API v2).
+  assert.ok(MEET_SCOPES.includes('https://www.googleapis.com/auth/meetings.space.created'));
+  assert.ok(MEET_SCOPES.includes('https://www.googleapis.com/auth/meetings.space.settings'));
+  for (const s of MEET_SCOPES) assert.ok(GOOGLE_OAUTH_SCOPES.includes(s), s);
+  // The Meet token prefers the service account, like Drive and Slides.
+  const src = readFileSync(new URL('../lib/calendar/meetRecording.ts', import.meta.url), 'utf8');
+  assert.match(src, /getGoogleAccessToken\(pool, MEET_SCOPES\)/);
 });

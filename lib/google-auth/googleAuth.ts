@@ -76,6 +76,25 @@ async function getServiceAccountJwt(pool: Pool, scopes: string[]): Promise<Insta
     }
 }
 
+/**
+ * Access token for a Google REST API the app calls with fetch (Google Meet). Prefers the
+ * service account (domain-wide delegation), acting as email_user, who owns the class rooms;
+ * falls back to the OAuth refresh token when the service account lacks any of the scopes.
+ */
+export async function getGoogleAccessToken(pool: Pool, scopes: string[]): Promise<string> {
+    const saJwt = await getServiceAccountJwt(pool, scopes);
+    if (saJwt) {
+        const saToken = (await saJwt.getAccessToken()).token;
+        if (saToken) return saToken;
+    }
+    const { clientId, clientSecret, refreshToken } = await getGoogleCredentials(pool);
+    const oauth2Client = new google.auth.OAuth2(clientId, clientSecret);
+    oauth2Client.setCredentials({ refresh_token: refreshToken });
+    const token = (await oauth2Client.getAccessToken()).token;
+    if (!token) throw new Error('Google returned no access token');
+    return token;
+}
+
 /** Clears cached SA clients so a settings change / DWD grant applies without an app restart. */
 export function invalidateGoogleAuthCache(): void {
     cachedSaJwtByScope.clear();
