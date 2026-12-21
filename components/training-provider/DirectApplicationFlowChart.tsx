@@ -286,9 +286,9 @@ const DirectApplicationFlowChart: React.FC<{ lead?: React.ReactNode; trail?: Rea
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {lead}
-        <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
-        <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-primary" onClick={() => setPlaying((p) => !p)}>{playing ? 'Pause' : 'Play'}</button>
+          <button type="button" className="btn btn-outline" onClick={() => { setActive(0); setPlaying(true); }}>Restart</button>
           <FlowStatusChip state={status?.state} detail={status?.detail} lastRunAt={status?.lastRunAt} />
           {trail}
         </div>
