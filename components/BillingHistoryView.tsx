@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLms } from '@contexts/LmsContext';
+import { UserRole } from '@app-types';
 import { Card } from './ui/Card';
 import { Icon, IconName } from './ui/Icon';
 
@@ -48,6 +49,12 @@ const typeBadgeClass = (type: string): string => {
 
 const BillingHistoryView: React.FC = () => {
   const { currentUser } = useLms();
+  // Only an account with an admin, trainingProvider or finance role may run the Drive check (the same test
+  // as pages/api/billing/verify-drive.ts, which checks every role the account has, not the one on screen).
+  // A learner's page would otherwise send one refused request per Drive link.
+  const canVerifyDrive = (currentUser?.roles ?? []).some(
+    (r) => r === UserRole.Admin || r === UserRole.TrainingProvider || r === UserRole.Finance
+  );
   const [rows, setRows] = useState<BillingRow[]>([]);
   const [summary, setSummary] = useState<Summary>({ proformaCount: 0, invoiceCount: 0, receiptCount: 0 });
   const [loading, setLoading] = useState(true);
@@ -79,7 +86,7 @@ const BillingHistoryView: React.FC = () => {
   }, [fetchData]);
 
   useEffect(() => {
-    if (loading || error || rows.length === 0) return;
+    if (loading || error || rows.length === 0 || !canVerifyDrive) return;
 
     let cancelled = false;
     const verifyLoadedDocuments = async () => {
@@ -115,7 +122,7 @@ const BillingHistoryView: React.FC = () => {
 
     verifyLoadedDocuments();
     return () => { cancelled = true; };
-  }, [error, fetchData, loading, rows]);
+  }, [canVerifyDrive, error, fetchData, loading, rows]);
 
   const filtered = rows.filter(r => {
     if (!search.trim()) return true;
