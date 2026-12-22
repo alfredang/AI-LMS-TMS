@@ -17,7 +17,7 @@
 
 import { patchRunAttendee } from './calendar/runAttendees';
 import { repointEnrolmentPreMove } from './ssg/mutateEnrolmentForLearner';
-import { enrolAgainAfterClassCancelled, reEnrolOnNewRun } from './reschedule/reEnrolOnNewRun';
+import { enrolAgainAfterClassCancelled, reEnrolOnNewRun, findWaitingPlace } from './reschedule/reEnrolOnNewRun';
 import { cancelledWithClassSql, runNotReadyOnTpg, shouldReEnrol } from './reschedule/rescheduleRequestRule';
 
 type QueryFn = (sql: string, params?: any[]) => Promise<{ rows: any[] }>;
@@ -161,6 +161,9 @@ export async function checkLmsReadiness(
   lms.has_sessions = Number(runs.tgt_sessions || 0) > 0;
   if (tgtUuid && !lms.has_sessions) blockers.push('Target run has no active sessions in the LMS.');
 
+  // On the new class already, its TPGateway enrolment still to be made: the request goes on, it is no conflict.
+  const waiting = opts.reEnrolIfRefused && curUuid && tgtUuid ? await findWaitingPlace(tgtUuid, curUuid, rr.learner_email) : null;
+
   if (curUuid) {
     const enrol = await query(
       `SELECT e.id FROM enrollment e
@@ -176,6 +179,10 @@ export async function checkLmsReadiness(
       lms.current_enrolment_found = true;
       warnings.push(`Class ${rr.current_run_id} and the learner's enrolment were cancelled: a new TPGateway enrolment is made on ${rr.target_run_id}.`);
     }
+    if (!lms.current_enrolment_found && waiting) {
+      lms.current_enrolment_found = true;
+      warnings.push(`The learner is already on ${rr.target_run_id}: only the TPGateway enrolment is still to be made.`);
+    }
     if (!lms.current_enrolment_found) {
       blockers.push(`No active enrollment found for ${rr.learner_email} in the current run.`);
     }
@@ -190,7 +197,7 @@ export async function checkLmsReadiness(
         LIMIT 1`,
       [rr.learner_email, tgtUuid]
     );
-    lms.no_conflict = conflict.rows.length === 0;
+    lms.no_conflict = !!waiting || conflict.rows.length === 0;
     if (!lms.no_conflict) blockers.push('Learner is already enrolled in the target run.');
   }
 
@@ -295,8 +302,10 @@ export interface RescheduleFlowResult {
   tpg_note: string;
   /** TPGateway refused the move and a new enrolment was made on the new run (tpg_status 're_enrolled'). */
   re_enrol_note?: string | null;
-  /** The new course run does not take enrolments on TPGateway yet (just published): nothing changed, ask again later. */
+  /** The new course run does not take enrolments on TPGateway yet (just published): ask again later. */
   pending?: boolean;
+  /** The learner is already on the new class while the enrolment waits (reEnrolOnNewRun.ts): 'new' = put there by this call. */
+  held?: 'new' | 'again';
   // Step 2 — LMS
   enrollment_moved: boolean;
   enrollment_id: string | null;
@@ -353,8 +362,10 @@ export async function executeRescheduleFlow(
 
   // ── Step 1: TPG repoint ────────────────────────────────────────────────────
   // TPG is the external commit point. If it fails, nothing local changes.
-  if (!result.tpg_synced && opts.reEnrolIfRefused && await enrolmentCancelledWithClass(currentRunUuid, rr.learner_email, query)) {
-    // The class was called off and the enrolment with it: nothing to move, a new enrolment is made.
+  if (!result.tpg_synced && opts.reEnrolIfRefused && (await enrolmentCancelledWithClass(currentRunUuid, rr.learner_email, query)
+      || await findWaitingPlace(targetRunUuid, currentRunUuid, rr.learner_email))) {
+    // The class was called off and the enrolment with it, or the learner's place is already held:
+    // nothing to move, a new enrolment is made.
     const again = await enrolAgainAfterClassCancelled({
       currentRunUuid, targetRunUuid, currentRunId: rr.current_run_id, targetRunId: rr.target_run_id, email: rr.learner_email,
     });
@@ -362,8 +373,9 @@ export async function executeRescheduleFlow(
     result.tpg_note = again.note;
     if (!again.ok) {
       result.pending = again.pending;
+      result.held = again.held;
       result.error = again.note;
-      return result; // Nothing changed: the new place was taken away again
+      return result; // Pending: the place on the new class is held. Refused: a place made now was taken away again
     }
     result.tpg_status = 're_enrolled';
     result.tpg_enrolment_ref = again.newRef ?? null;
@@ -396,6 +408,7 @@ export async function executeRescheduleFlow(
       result.re_enrol_note = again.note;
       if (!again.ok) {
         result.pending = again.pending;
+        result.held = again.held;
         result.error = again.note;
         return result; // The learner is back on the old class with the old enrolment
       }

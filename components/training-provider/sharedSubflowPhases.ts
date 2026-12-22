@@ -184,7 +184,9 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
     { id: 'r-open', kind: 'decision', who: 'SSG TPGateway', title: 'New course run takes enrolments yet?', lines: [
       'A course run published today can answer "Course run not found" for some hours',
     ], no: { title: 'Not yet: the request stays In progress', lines: [
-      'Nothing is changed; the website asks again every hour, up to 24 times, and the learner is moved once TPGateway takes the enrolment',
+      'Old class and enrolment cancelled: the learner is put on the new class now, on the Admin Calendar and Google Calendar, and the trainer is invited; only the enrolment waits',
+      'Old enrolment still active: the learner stays on the old class until it can be moved',
+      'The website asks again every hour, up to 24 times, and the enrolment is made once TPGateway takes it',
     ] } },
     { id: 'r-live', kind: 'decision', who: 'TMS', title: 'Learner still has an active enrolment?', lines: [
       'Yes: it is moved in the next step',
@@ -200,6 +202,7 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
     ], no: { title: 'Enrolment cannot be moved: new enrolment created on the new course run', lines: [
       'The learner is put on the new class and enrolled again on TPGateway, on the new course run, with a new enrolment ID',
       'Only once TPGateway has accepted the new enrolment is the old one cancelled; a learner marked present is never cancelled',
+      'SSG allows one enrolment per course: when it refuses the new one for that reason, the old one is cancelled first and the new one made after it',
       'TPGateway refuses the new enrolment too: the learner stays on the old class with the old enrolment, recorded as Failed, and staff are told as above',
     ] } },
     { id: 'r-class', kind: 'step', who: 'TMS', title: 'Learner moved to the new class', lines: [

@@ -155,6 +155,14 @@ export function isStorefrontCourseCode(code: string | null | undefined): boolean
 /** `enrollment.raw_data->>'source'` of a learner placed by a website order (STOREFRONT_ORDER_SOURCE in lib/orderIntake/orderIntakeRule.ts; a test keeps the two equal). */
 export const STOREFRONT_ORDER_ENROLMENT_SOURCE = 'storefront-order';
 
+/**
+ * `enrollment.raw_data->>'source'` of a rescheduled learner who is on the new class while TPGateway
+ * does not take the new enrolment yet (user request, 2026-12-21: "add the learner to a new class in
+ * admin calendar and also in the google calendar"). Counts like a website order's learner, so the
+ * class is on the Admin Calendar at once; cleared when the enrolment is made (lib/reschedule/reEnrolOnNewRun.ts).
+ */
+export const RESCHEDULE_WAITING_SOURCE = 'reschedule-waiting';
+
 export function calendarHasLearnersSql(alias = 'cr'): string {
   checkAlias(alias);
   const r = alias;
@@ -176,6 +184,7 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
       OR EXISTS (SELECT 1 FROM enrollment cal_oe
                   WHERE cal_oe.course_run_id = ${r}.id
                     AND (cal_oe.raw_data->>'source' = '${STOREFRONT_ORDER_ENROLMENT_SOURCE}'
+                         OR cal_oe.raw_data->>'source' = '${RESCHEDULE_WAITING_SOURCE}'
                          OR cal_oe.raw_data->>'movedToRun' = ${r}.id::text)
                     AND COALESCE(cal_oe.enrolment_status::text, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed'))
     ) ELSE ${runHasLearnersSql(r)} END)`;

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cancelledWithClassSql, employerFromSsgRecord, rescheduleSummary, runNotReadyOnTpg, shouldCancelOldClass, shouldReEnrol, traineeFromSsgRecord } from '../lib/reschedule/rescheduleRequestRule';
+import { cancelledWithClassSql, employerFromSsgRecord, rescheduleSummary, runNotReadyOnTpg, shouldCancelOldClass, shouldReEnrol, traineeFromSsgRecord, refusedAsDoubleEnrolment } from '../lib/reschedule/rescheduleRequestRule';
+import { calendarHasLearnersSql, RESCHEDULE_WAITING_SOURCE } from '../lib/calendar/myCalendarRule';
 
 // User request 2026-12-20 (Class Reschedule workflow): an old class with no learner left is
 // cancelled; the new class with no trainer starts Trainer Assignment.
@@ -63,8 +64,9 @@ test('a class cancelled together with the enrolment is not a dead end: a new enr
   const whole = src('../lib/reschedule/reEnrolOnNewRun.ts');
   const again = whole.slice(whole.indexOf('export async function enrolAgainAfterClassCancelled('), whole.indexOf('export async function reEnrolOnNewRun('));
   assert.doesNotMatch(again, /cancelEnrolmentByRef/, 'nothing left to cancel');
-  assert.match(again, /DELETE FROM enrollment WHERE id = \$1`, \[placeId\]/, 'a refused enrolment takes the new place away');
-  assert.match(again, /upsertSsgEnrolmentFromLocalEnrollment/, 'the new class reaches the calendars');
+  assert.match(again, /if \(madeNow\) await pool\.query\(`DELETE FROM enrollment WHERE id = \$1`, \[madeNow\]\)/, 'a refused enrolment takes away only the place made now');
+  assert.match(again, /await placeEnrolled\(placeId, made\.enrolmentRef\)/);
+  assert.match(whole.slice(whole.indexOf('async function placeEnrolled(')), /upsertSsgEnrolmentFromLocalEnrollment\(newRef\)/, 'the new class reaches the calendars');
   assert.match(src('../lib/reschedule/rescheduleTarget.ts'), /if \(rows\.length === 0\) rows = await classes\(cancelledWithClassSql\(\)\)/);
   assert.match(src('../pages/api/external/reschedule-request.ts'), /checkLmsReadiness\(rr, query, \{ reEnrolIfRefused: true \}\)/);
   assert.match(src('../components/training-provider/sharedSubflowPhases.ts'), /Class and enrolment were cancelled: new enrolment created/);
@@ -73,6 +75,7 @@ test('a class cancelled together with the enrolment is not a dead end: a new enr
 test('a course run published minutes ago is waited for, not failed', () => {
   assert.equal(runNotReadyOnTpg('TGS-407 - Course run not found'), true);
   assert.equal(runNotReadyOnTpg('TGS-403 - Please verify the particulars; TGS-407 - Course run not found'), true);
+  assert.equal(runNotReadyOnTpg('Enrolment cannot be created prior to the enrolment start date'), true);
   for (const m of ['Invalid Employer UEN', 'TGS-403 - Please verify the particulars', '', null, undefined]) assert.equal(runNotReadyOnTpg(m), false, String(m));
   const route = readFileSync(new URL('../pages/api/external/reschedule-request.ts', import.meta.url), 'utf8');
   assert.ok(route.indexOf('if (result.pending)') > 0 && route.indexOf('if (result.pending)') < route.indexOf('if (result.error &&'), 'pending is answered before failed');
@@ -85,4 +88,24 @@ test('the new enrolment uses the particulars TPGateway accepted before', () => {
   assert.deepEqual(traineeFromSsgRecord({ trainee: { ...trainee, dateOfBirth: '19800131' } }), want);
   assert.deepEqual(traineeFromSsgRecord({ trainee: { fullName: ' ', dateOfBirth: 'n/a' } }), {});
   assert.deepEqual(traineeFromSsgRecord(null), {});
+});
+
+test('while the new course run takes no enrolments, the learner is already on the new class (user request 2026-12-21)', () => {
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  assert.ok(calendarHasLearnersSql('cr').includes(`'${RESCHEDULE_WAITING_SOURCE}'`), 'a held place puts the class on the Admin Calendar');
+  const route = src('../pages/api/external/reschedule-request.ts');
+  const pending = route.slice(route.indexOf('if (result.pending)'), route.indexOf('if (result.error &&'));
+  assert.match(pending, /result\.held === 'new'/);
+  assert.match(pending, /settleNewClassCalendar\(target\.uuid\)/);
+  assert.match(pending, /afterLearnerMoved\(/);
+  assert.match(route, /&& !\(await findWaitingPlace\(target\.uuid, current\.uuid, rr\.learner_email\)\)/, 'a held place is not "already moved"');
+  assert.match(src('../components/training-provider/sharedSubflowPhases.ts'), /only the enrolment waits/);
+});
+
+test('SSG allows one enrolment per course: refused for that, the old one is cancelled first (user rule 2026-12-21)', () => {
+  for (const m of ['Duplicate enrolment record', 'Trainee is already enrolled in this course', 'Trainee has already been enrolled', 'Enrolment already exists']) assert.equal(refusedAsDoubleEnrolment(m), true, m);
+  for (const m of ['TGS-407 - Course run not found', 'TGS-403 - Please verify particulars of this trainee', 'TGS-409 - Invalid Employer UEN', 'SSG HTTP 500', '', null, undefined]) assert.equal(refusedAsDoubleEnrolment(m), false, String(m));
+  const whole = readFileSync(new URL('../lib/reschedule/reEnrolOnNewRun.ts', import.meta.url), 'utf8');
+  const re = whole.slice(whole.indexOf('export async function reEnrolOnNewRun('));
+  assert.ok(re.indexOf('guardAttendedLearner(') < re.indexOf('refusedAsDoubleEnrolment(made.message)'), 'a learner who attended is never cancelled');
 });

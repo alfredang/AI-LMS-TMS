@@ -36,9 +36,21 @@ export function shouldReEnrol(tpgStatus: string | null | undefined): boolean {
  * The course run was published too recently: TPGateway lists it but does not take enrolments on it
  * for some hours (TGS-407 "Course run not found"). The learner's details are fine, so the request
  * waits and is asked again; it is not a refusal. 2026-12-21: run 1569808, published minutes before.
+ * Once SSG has the run it can still say "Enrolment cannot be created prior to the enrolment start
+ * date" to an enrolment dated the day it was published: the next day's date is accepted (same run,
+ * 22 Dec 2026, although its registration opened on the 21st), so that waits too.
  */
 export function runNotReadyOnTpg(message: string | null | undefined): boolean {
-  return /TGS-407|course run not found/i.test(String(message ?? ''));
+  return /TGS-407|course run not found|prior to the enrolment start date/i.test(String(message ?? ''));
+}
+
+/**
+ * SSG refused the new enrolment because the learner still holds one for the course (user rule
+ * 2026-12-21: "SSG does not allow the learner to enrolled twice to the same course"). The old
+ * enrolment is then cancelled first and the new one made after it.
+ */
+export function refusedAsDoubleEnrolment(message: string | null | undefined): boolean {
+  return /duplicate|already\s+(?:been\s+|has\s+)?(?:an?\s+)?(?:active\s+)?(?:enrol|exist|regist)|existing enrol/i.test(String(message ?? ''));
 }
 
 /**

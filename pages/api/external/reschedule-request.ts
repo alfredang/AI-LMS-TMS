@@ -3,6 +3,7 @@ import pool from '@lib/db';
 import { withServiceAuth } from '@lib/auth/withAuth';
 import { checkLmsReadiness, executeRescheduleFlow } from '@lib/rescheduleHelpers';
 import { afterLearnerMoved, learnerInRun, listLearnerReschedules, loadRunFacts, moveSsgEnrolmentRecord, settleNewClassCalendar } from '@lib/reschedule/rescheduleRequest';
+import { findWaitingPlace } from '@lib/reschedule/reEnrolOnNewRun';
 import { ensureRunSessions, resolveCurrentRun, resolveTargetRun } from '@lib/reschedule/rescheduleTarget';
 import { rescheduleSummary } from '@lib/reschedule/rescheduleRequestRule';
 import { classChangeStopped, saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
@@ -39,7 +40,11 @@ import { STOPPED_REASON } from '@lib/sop/workflowStop';
  *            enrolment, a new enrolment is made on the new course run and the old one cancelled
  *            (lib/reschedule/reEnrolOnNewRun.ts); a new enrolment TPGateway refuses too changes nothing;
  *            a learner whose class AND enrolment were cancelled gets a new enrolment on the new run;
- *            a course run published minutes ago takes no enrolment yet: answer { pending: true };
+ *            a course run published today may take no enrolment yet: answer { pending: true }. A learner
+ *            with no enrolment left is put on the new class at once (Admin Calendar, Google Calendar,
+ *            trainer invited) and only the enrolment waits (held: true); a learner with an active
+ *            enrolment stays on the old class until it can be moved;
+ *            SSG refusing a second enrolment for the course: the old one is cancelled, then the new one made;
  *         2. the new class has no trainer → Trainer Assignment invites the next approved trainer;
  *         3. the old class has no learner left → Cancelled, its calendar events removed (so it is off
  *            the Admin Calendar and Google Calendar); Google emails nobody.
@@ -116,7 +121,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const [current, target] = await Promise.all([loadRunFacts(rr.current_run_id), loadRunFacts(rr.target_run_id)]);
     // A repeated request (the storefront had no answer the first time): already in the target class.
     const alreadyMoved = !!current && !!target && current.uuid !== target.uuid
-      && await learnerInRun(target.uuid, rr.learner_email) && !(await learnerInRun(current.uuid, rr.learner_email));
+      && await learnerInRun(target.uuid, rr.learner_email) && !(await learnerInRun(current.uuid, rr.learner_email))
+      && !(await findWaitingPlace(target.uuid, current.uuid, rr.learner_email));
 
     let calendarSynced = true;
     let reEnrolNote: string | null = null;
@@ -148,10 +154,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const result = await executeRescheduleFlow(rr, query, undefined, { reEnrolIfRefused: true });
       if (result.tpg_status === 're_enrolled') reEnrolNote = result.re_enrol_note ?? null;
       if (result.pending) {
-        // The course run was published too recently: nothing changed, the website asks again every hour.
-        const note = `Course run ${rr.target_run_id} does not take enrolments on TPGateway yet: the learner is moved once it does.`;
+        // The course run was published too recently: the website asks again every hour.
+        let note = `Course run ${rr.target_run_id} does not take enrolments on TPGateway yet: the learner is moved once it does.`;
+        if (result.held && result.error) {
+          note = result.error;
+          if (result.held === 'new' && target) {
+            // The class goes ahead in the TMS now: its Google event and guest, its trainer, the old class.
+            const cal = await settleNewClassCalendar(target.uuid);
+            const after = await afterLearnerMoved(rr.current_run_id, rr.target_run_id);
+            note += `${cal.ok ? ' On Google Calendar.' : ` Google Calendar: ${cal.note}.`}${after.trainerInvite ? ` Trainer Assignment: ${after.trainerInvite}.` : ''}`;
+          }
+        }
         await saveClassChangeSafely(record(), 'received', note);
-        return res.status(200).json({ success: true, dryRun: false, moved: false, pending: true, currentRunId, targetRunId, summary: note });
+        return res.status(200).json({ success: true, dryRun: false, moved: false, pending: true, held: !!result.held, currentRunId, targetRunId, summary: note });
       }
       if (result.error && (!result.tpg_synced || !result.enrollment_moved)) {
         await saveClassChangeSafely(record(), 'failed', `The move did not finish: ${result.error}`);
