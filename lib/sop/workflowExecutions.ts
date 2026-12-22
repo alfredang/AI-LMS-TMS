@@ -105,10 +105,13 @@ const DA_SQL = `
          cr.id AS class_uuid, cr.created_at AS class_at, cr.class_status::text AS class_status, cr.is_deleted, NULLIF(TRIM(cr.virtual_meeting_link), '') AS meet,
          COALESCE(cr.end_date, cr.start_date)::date < (NOW() AT TIME ZONE 'Asia/Singapore')::date AS class_over,
          cr.start_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + 7 AS class_soon,
-         tr.names AS trainers, tr.assigned_at, co.cohost_at, co.cohost_message, rec.created_at AS enrolled_at, lm.sent_at AS invoice_sent_at, src.source_modified_on AS source_changed_at
+         tr.names AS trainers, tr.assigned_at, co.cohost_at, co.cohost_message, rec.created_at AS enrolled_at, lm.sent_at AS invoice_sent_at, src.source_modified_on AS source_changed_at,
+         da.trainee_email, tk.off AS taken_off
     FROM da_application da
     LEFT JOIN da_application_source_sync src ON src.application_id = da.application_id
     LEFT JOIN LATERAL (SELECT * FROM course_run x WHERE x.course_run_id = da.course_run_id ORDER BY x.is_deleted NULLS FIRST LIMIT 1) cr ON TRUE
+    LEFT JOIN LATERAL (SELECT BOOL_OR(LOWER(TRIM(e.enrolment_status)) IN ('admin removed', 'withdrawn')) AS off FROM enrollment e
+                         WHERE e.course_run_id = cr.id AND LOWER(TRIM(e.email)) = LOWER(TRIM(da.trainee_email))) tk ON TRUE
     LEFT JOIN LATERAL (SELECT string_agg(COALESCE(t.trainer_name, t.trainer_email), ', ') AS names, MAX(t.assigned_at) AS assigned_at FROM course_run_trainer t WHERE t.course_run_id = cr.id) tr ON TRUE
     LEFT JOIN LATERAL (SELECT MAX(s.cohost_at) FILTER (WHERE s.cohost_status IN ('added', 'cohost')) AS cohost_at, MAX(s.cohost_message) AS cohost_message FROM class_trainer_setup s WHERE s.course_run_uuid = cr.id) co ON TRUE
     LEFT JOIN LATERAL (SELECT r.created_at FROM ssg_enrolment_record r WHERE r.enrolment_reference = NULLIF(TRIM(da.enrolment_id), '') LIMIT 1) rec ON TRUE
@@ -130,18 +133,24 @@ async function daApplications(): Promise<WorkflowExecution[]> {
     const sfc = Number(r.skillsfuture_credit) > 0;
     const refused = !enrolled && r.state === 'failed' ? text(r.error) || 'TPGateway refused the enrolment' : '';
     // A class check is a failure only from 7 days before the class, as in the alerts (directApplicationEscalationRule.ts).
-    const due = (why: string) => (r.class_soon && !over ? why : '');
+    // A class cancelled or deleted in the TMS needs no trainer, co-host or Meet: those steps are skipped, not red.
+    const cancelledHere = !!r.class_uuid && !live ? 'The class is cancelled' : '';
+    const due = (why: string) => (r.class_soon && !over && !cancelledHere ? why : '');
     return item(r, 'Direct Application', r.application_id, subtitle, [
       { name: 'Application saved', done: r.started_at },
       { name: 'Learner details complete', done: enrolled || r.state !== 'pending_identity', failed: r.state === 'pending_identity' && !enrolled ? text(r.error) || 'Learner details missing' : '' },
       { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true), failed: refused, detail: r.enrolment_id },
       { name: 'SSG grant', done: r.grant_id, skipped: Number(r.skillsfuture_subsidy) > 0 ? '' : 'No subsidy on this application', detail: r.grant_id || 'Not issued by SSG yet' },
       { name: 'On the Admin Calendar', done: live && true, failed: !r.class_uuid ? 'The class is not in the TMS' : live ? '' : over ? '' : 'The class is cancelled or deleted in the TMS', skipped: over, detail: r.course_run_id && `Run ${r.course_run_id}` },
-      { name: 'On Google Calendar', done: r.calendar_added === true, failed: r.calendar_added !== true && live && !over && r.state !== 'pending' ? 'The learner is not on the class\'s Google Calendar event' : '', skipped: over },
-      { name: 'Trainer', done: r.trainers && (r.assigned_at || true), failed: r.trainers ? '' : due('No trainer, and the class starts within 7 days'), skipped: over, detail: r.trainers || 'Approved trainers are being invited' },
-      { name: 'Google Meet', done: r.meet && true, failed: r.meet ? '' : due('No Google Meet link, and the class starts within 7 days'), skipped: over },
+      // Waiting states are not failures: no class in the TMS yet, or staff took the learner off the class.
+      { name: 'On Google Calendar', done: r.calendar_added === true,
+        failed: over ? '' : !text(r.trainee_email) ? 'No email on the application: the learner cannot be put on the class\'s Google Calendar event'
+          : r.calendar_added !== true && live && r.state !== 'pending' && !r.taken_off ? 'The learner is not on the class\'s Google Calendar event yet' : '',
+        skipped: over || (r.taken_off ? 'Taken off the class by staff: not on the event' : !r.class_uuid ? 'Waiting: the class is not in the TMS yet' : '') },
+      { name: 'Trainer', done: r.trainers && (r.assigned_at || true), failed: r.trainers ? '' : due('No trainer, and the class starts within 7 days'), skipped: over || cancelledHere, detail: r.trainers || 'Approved trainers are being invited' },
+      { name: 'Google Meet', done: r.meet && true, failed: r.meet ? '' : due('No Google Meet link, and the class starts within 7 days'), skipped: over || cancelledHere },
       { name: 'SkillsFuture Credit', done: r.claim_id, skipped: sfc ? '' : 'Not used', detail: r.claim_id ? `Claim ID ${r.claim_id}` : 'Waiting for the learner\'s claim ID' },
-      { name: 'Trainer is co-host', done: r.cohost_at, failed: !r.cohost_at && r.trainers ? due(text(r.cohost_message) || 'The trainer is not co-host yet') : '', skipped: over },
+      { name: 'Trainer is co-host', done: r.cohost_at, failed: !r.cohost_at && r.trainers ? due(text(r.cohost_message) || 'The trainer is not co-host yet') : '', skipped: over || cancelledHere },
       { name: 'Invoices made', done: r.invoice_id && true, failed: enrolled && r.state === 'failed' ? text(r.error) : '',
         detail: r.invoice_id ? join(`Net fee ${text(r.invoice_doc_number) || r.invoice_id}`, r.grant_invoice_id && 'grant', r.sfc_invoice_id && 'SkillsFuture Credit') : '' },
       { name: 'Net fee invoice emailed', done: r.invoice_sent_at, skipped: !r.invoice_sent_at && over },
@@ -387,8 +396,11 @@ const invoices = (billing: boolean) => async (): Promise<WorkflowExecution[]> =>
   return rows.map((r: Row) => {
     const title = r.qbo_doc_number ? `Invoice ${r.qbo_doc_number}` : r.enrolment_id || 'Invoice'; const subtitle = join(r.enrolment_id, r.learner_email, r.course_code);
     const cancelled = r.status === 'cancelled' ? text(r.last_error) || 'Cancelled' : '';
-    const failed = r.status === 'failed' ? text(r.last_error) || 'Failed' : '';
-    const made: StepFact = { name: 'QuickBooks invoice', done: r.status === 'done' && (r.last_attempt_at || true), failed, skipped: cancelled, detail: r.qbo_doc_number };
+    // A deliberate skip (the enrolment is cancelled or not Confirmed, or the invoice was cleared) is not a failure.
+    const deliberate = r.status === 'failed' && /^skipped:|auto-cleared/i.test(text(r.last_error));
+    const failed = r.status === 'failed' && !deliberate ? text(r.last_error) || 'Failed' : '';
+    const skippedWhy = deliberate ? text(r.last_error) : '';
+    const made: StepFact = { name: 'QuickBooks invoice', done: r.status === 'done' && (r.last_attempt_at || true), failed, skipped: cancelled || skippedWhy, detail: r.qbo_doc_number };
     return item(r, 'Learner enrolled', title, subtitle, billing
       ? [made, { name: 'Row in Billing History', done: r.status === 'done', skipped: cancelled }]
       : [{ name: 'Enrolment billed', done: r.started_at }, made, { name: 'Grant invoice', done: r.grn_doc_number && true, skipped: 'None recorded on this row', detail: r.grn_doc_number },
