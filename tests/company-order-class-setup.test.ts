@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { transformSync } from 'esbuild';
+import { COMPANY_TPG_VERIFICATION_PENDING, companyTpgOutcomeUnknown } from '../lib/orderIntake/orderEnrolmentResultRule';
 
 // User rule, 2026-12-17: a website-order learner joins the class in the TMS (TMS enrolment, Google
 // Calendar, trainer invitation) only after the TPGateway enrolment AND after the enrolment result has
 // been emailed to Finance and Operations. The company path must wait like the self-sponsored one;
 // company applications from no website order keep setting the class up at once.
 
-const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 
 // The rule is read from the source and compiled here: importing lib/autoEnrolCompanyApplications.ts
 // would load lib/db.ts, which connects to the database in .env.local and runs its start-up schema guards.
@@ -76,4 +77,54 @@ test('the order flow sets the company class up only after the result email', () 
   assert.ok(reported < setUp && setUp < guide, 'result → class → SFEC guide');
   assert.doesNotMatch(src, /companyClassWaitFor/);
   assert.match(src, /decision\.done && decision\.enrolled > 0 && !!row\.enrolment_result_key && decision\.key === row\.enrolment_result_key/);
+});
+
+test('a timed-out website company enrolment is verified on retry without another create', async () => {
+  const src = read('lib/autoEnrolCompanyApplications.ts');
+  const start = src.indexOf('export async function processCompanyApplication(');
+  const end = src.indexOf('export async function bulkProcessCompanyApplications(', start);
+  const js = transformSync(src.slice(start, end).replace(/^export /, ''), { loader: 'ts' }).code;
+  const row: Record<string, unknown> = { order_intake_id: 'order-1', course_run_id: 'run-1', auto_enrol_status: 'pending' };
+  let creates = 0;
+  let confirmed: string | null = null;
+  const deps = {
+    pool: {
+      connect: async () => ({ query: async () => ({ rows: [{ locked: true }] }), release: () => {} }),
+      query: async () => ({ rows: [{ ...row }] }),
+    },
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    ensureCompanyApplicationsTable: async () => {},
+    isStopped: async () => false,
+    updateCompanyRow: async (_id: string, changes: object) => Object.assign(row, changes),
+    resolveCourseRun: async () => ({ courseRunId: 'run-1' }),
+    buildCompanyApplicationRecord: () => ({}),
+    buildEnrolmentPayload: () => ({ enrolment: {} }),
+    ssgEncryptedPostOnce: async () => {
+      creates++;
+      assert.equal(row.auto_enrol_status, COMPANY_TPG_VERIFICATION_PENDING, 'persist before contacting TPGateway');
+      throw new Error('HTTPS request failed: Request timed out after 60000ms');
+    },
+    companyTpgOutcomeUnknown,
+    COMPANY_TPG_VERIFICATION_PENDING,
+    findConfirmedCompanyEnrolment: async () => confirmed,
+    hasSsgError: () => null,
+    appendPipelineWarning: async () => {},
+    ssgEncryptedPost: async (_ctx: unknown, endpoint: string) => {
+      assert.equal(endpoint, '/tpg/grants/search');
+      return { data: [] };
+    },
+    refreshGrantsForEnrolments: async () => [],
+    findGrantSummary: async () => ({ grantId: 'GRN-1', amount: 100 }),
+    companyClassTimingFor: async () => 'after_order_result',
+  };
+  const processApplication = new Function(...Object.keys(deps), `${js}; return processCompanyApplication;`)(...Object.values(deps));
+  const ctx = { uen: 'UEN', tpCode: 'TP' };
+  assert.equal((await processApplication('application-1', ctx)).finalStatus, COMPANY_TPG_VERIFICATION_PENDING);
+  assert.equal((await processApplication('application-1', ctx)).finalStatus, COMPANY_TPG_VERIFICATION_PENDING);
+  confirmed = 'ENR-2612-000001';
+  const resumed = await processApplication('application-1', ctx);
+  assert.equal(resumed.enrolmentId, confirmed);
+  assert.equal(row.enrolment_id, confirmed);
+  assert.equal(resumed.finalStatus, 'grant_found');
+  assert.equal(creates, 1);
 });

@@ -43,9 +43,23 @@ export function grantSummary(grants: LearnerGrant[]): string {
     .filter(Boolean).join(' ')).join('; ');
 }
 
-/** A company application row → its outcome. Waiting covers documents not yet verified and enrolment in progress. */
-export function companyLearnerOutcome(row: { enrolment_id?: string | null; auto_enrol_status?: string | null }): LearnerEnrolOutcome {
+export const COMPANY_TPG_VERIFICATION_PENDING = 'pending_tpg_verification';
+// Keep this usable as a PostgreSQL regex for recovering orders saved before this status existed.
+export const COMPANY_TPG_UNCERTAIN_ERROR = 'timed out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|network error|returned (429|5[0-9]{2})|try again later|temporarily unavailable|service unavailable|no enrolment reference';
+const uncertainCompanyError = new RegExp(COMPANY_TPG_UNCERTAIN_ERROR, 'i');
+
+export function companyTpgOutcomeUnknown(error: unknown): boolean {
+  return uncertainCompanyError.test(error instanceof Error ? error.message : String(error ?? ''));
+}
+
+/** A company application row → its outcome. An old saved timeout still needs verification. */
+export function companyLearnerOutcome(row: {
+  enrolment_id?: string | null; auto_enrol_status?: string | null; auto_enrol_error?: string | null;
+}): LearnerEnrolOutcome {
   if (String(row.enrolment_id || '').trim()) return 'enrolled';
+  if (row.auto_enrol_status === 'failed' && /^enrolment:/i.test(row.auto_enrol_error ?? '') && companyTpgOutcomeUnknown(row.auto_enrol_error)) {
+    return 'waiting';
+  }
   return row.auto_enrol_status === 'failed' ? 'failed' : 'waiting';
 }
 /**

@@ -15,6 +15,8 @@ import {
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { companyStopKeySql, loadStops } from './workflowStop';
+import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalendarRule';
+import { COMPANY_TPG_VERIFICATION_PENDING } from '../orderIntake/orderEnrolmentResultRule';
 
 const LIMIT = 200;
 type Row = Record<string, any>;
@@ -167,14 +169,18 @@ const orders = (kind?: 'personal' | 'company') => async (): Promise<WorkflowExec
   const { rows } = await pool.query(`
     SELECT o.id::text, 'order:' || o.id::text AS stop_key, o.order_number, o.source, o.buyer_name, o.course_title, o.external_run_id, o.state, o.last_error, o.sponsorship, o.form_kind, o.created_at AS started_at, o.updated_at,
            o.course_run_uuid, o.form_email_sent_at, o.form_submitted_at, o.enrolled_at, o.cancelled_at, o.calendar_result, o.storefront_enrolled_at, o.storefront_enrolled_result,
+           CASE WHEN o.form_kind = 'company' AND cr.id IS NOT NULL THEN ${companyOrderOnAdminCalendarSql('o')} ELSE FALSE END AS company_class_visible,
+           EXISTS (SELECT 1 FROM company_application ca WHERE ca.order_intake_id = o.id AND ca.ca_cancelled_at IS NULL
+                   AND ca.auto_enrol_status = $2 AND NULLIF(TRIM(ca.enrolment_id), '') IS NULL) AS company_verifying,
            q.invoiced_at AS personal_invoiced, q.invoice_doc_number AS personal_invoice, q.invoice_error,
            (SELECT MAX(ca.invoice_doc_number) FROM company_application ca WHERE ca.order_intake_id = o.id) AS company_invoice
       FROM order_intake o
+      LEFT JOIN course_run cr ON cr.id = o.course_run_uuid
       LEFT JOIN LATERAL (SELECT MAX(x.invoiced_at) AS invoiced_at, MAX(x.invoice_doc_number) AS invoice_doc_number, MAX(x.invoice_error) FILTER (WHERE x.invoice_doc_number IS NULL) AS invoice_error
                            FROM enrolment_detail_request x WHERE x.order_intake_id = o.id) q ON TRUE
      WHERE o.historical_calendar_only IS NOT TRUE AND o.state <> 'skipped'
        AND ($1::text IS NULL OR ($1 = 'company') = (o.sponsorship = 'company' OR o.form_kind = 'company'))
-     ORDER BY o.created_at DESC LIMIT ${LIMIT}`, [kind ?? null]);
+     ORDER BY o.created_at DESC LIMIT ${LIMIT}`, [kind ?? null, COMPANY_TPG_VERIFICATION_PENDING]);
   return rows.map((r: Row) => {
     const company = r.sponsorship === 'company' || r.form_kind === 'company';
     const title = r.order_number ? (/^form/i.test(r.order_number) ? r.order_number : `Order ${r.order_number}`) : 'Order';
@@ -188,8 +194,10 @@ const orders = (kind?: 'personal' | 'company') => async (): Promise<WorkflowExec
       { name: 'Order received', done: r.started_at },
       { name: 'Class found or created', done: r.course_run_uuid && true, detail: r.external_run_id && `Run ${r.external_run_id}` },
       { name: company ? 'Company form' : 'Personal form', done: r.form_submitted_at || (enrolled && true), detail: r.form_submitted_at ? 'Submitted' : enrolled ? 'Not needed: the order had every detail' : r.form_email_sent_at ? 'Emailed, not submitted yet' : '' },
-      { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true) },
-      { name: 'On the class and the calendars', done: enrolled && (r.course_run_uuid || r.calendar_result) && true },
+      { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true), detail: r.company_verifying ? 'Waiting for TPGateway to confirm the enrolment' : '' },
+      { name: 'On the class and the calendars', done: enrolled && (company
+        ? r.company_class_visible && r.calendar_result?.status === 'verified' && r.calendar_result?.runUuid === r.course_run_uuid
+        : (r.course_run_uuid || r.calendar_result) && true), detail: company && enrolled ? r.calendar_result?.reason : '' },
       { name: 'Invoice', done: r.company_invoice || r.personal_invoice ? r.personal_invoiced || true : null, failed: text(r.invoice_error), skipped: oldEnrolment(r.enrolled_at) && 'No invoice recorded by this flow', detail: r.company_invoice || r.personal_invoice },
       { name: 'Website order set to Enrolled', done: r.storefront_enrolled_at, skipped: r.source === 'swda-form' ? 'A form, not an order' : oldEnrolment(r.enrolled_at) && 'Not reported by this flow' },
     ];

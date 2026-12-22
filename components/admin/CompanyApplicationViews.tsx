@@ -1065,7 +1065,7 @@ export const UploadCompanyApplicationView: React.FC = () => {
           const traineeName = String(row['Trainee FULL Name as on government ID*'] || '').trim() || '(unnamed)';
           const status = String(row['Auto-Enrol Status'] || '').trim().toLowerCase();
           const autoEnrolError = String(row['Auto-Enrol Error'] || '').trim();
-          if (status === '' || status === 'pending') stillPending++;
+          if (status === '' || status === 'pending' || status === 'pending_tpg_verification') stillPending++;
           if (hasError) failedRows.push({ name: traineeName, error: autoEnrolError || 'Auto-enrol failed without an error message.' });
           if (isIneligible && !hasGrantId) ineligibleNames.push(traineeName);
           // A learner billed by hand is not awaiting anything — Finance is

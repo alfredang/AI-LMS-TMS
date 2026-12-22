@@ -1,5 +1,6 @@
 import pool from './db';
 import { ensureCompanyApplicationsTable } from './companyApplicationsTable';
+import { COMPANY_TPG_VERIFICATION_PENDING } from './orderIntake/orderEnrolmentResultRule';
 
 /**
  * Keep View Company Application complete for employer-sponsored learners who
@@ -132,13 +133,14 @@ async function upsertCandidatesLocked(
             enrolment_status = 'Confirmed',
             course_run_id = c.course_run_id,
             course_reference_number = COALESCE(NULLIF(c.course_reference_number, ''), ca.course_reference_number),
-            auto_enrol_status = CASE WHEN ca.auto_enrol_status = 'failed' THEN 'enroled' ELSE ca.auto_enrol_status END,
-            auto_enrol_error = CASE WHEN ca.auto_enrol_status = 'failed' THEN NULL ELSE ca.auto_enrol_error END,
+            auto_enrol_status = CASE WHEN ca.auto_enrol_status IN ('failed', $2) THEN 'enroled' ELSE ca.auto_enrol_status END,
+            auto_enrol_error = CASE WHEN ca.auto_enrol_status IN ('failed', $2) THEN NULL ELSE ca.auto_enrol_error END,
             updated_at = now()
        FROM ${recordset}
       WHERE ca.ca_cancelled_at IS NULL
         AND NULLIF(TRIM(ca.enrolment_id), '') IS NULL
         AND LOWER(TRIM(ca.trainee_nric)) = LOWER(c.trainee_nric)
+        AND (ca.order_intake_id IS NULL OR LOWER(TRIM(ca.employer_uen)) = LOWER(c.employer_uen))
         AND (TRIM(ca.course_run_id) = c.course_run_id
              OR (NULLIF(TRIM(ca.course_run_id), '') IS NULL
                  AND LOWER(TRIM(ca.employer_uen)) = LOWER(c.employer_uen)
@@ -149,7 +151,7 @@ async function upsertCandidatesLocked(
                       OR UPPER(TRIM(ca.course_reference_number)) = UPPER(c.course_reference_number))))
         AND NOT EXISTS (SELECT 1 FROM public.company_application x
                          WHERE UPPER(TRIM(x.enrolment_id)) = c.enrolment_id)`,
-    params
+    [...params, COMPANY_TPG_VERIFICATION_PENDING]
   );
 
   // 2. Fill blanks on rows that carry the reference (e.g. a row created from a

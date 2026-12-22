@@ -3,6 +3,7 @@ import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { calendarHasLearnersSql } from '../calendar/myCalendarRule';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { notStoppedSql } from '../sop/workflowStop';
+import { companyOrderOnAdminCalendarSql } from './companyOrderCalendarRule';
 
 /**
  * Tell the storefront (ai-mms) that a website order is enrolled, so it sets the order's status to
@@ -54,10 +55,10 @@ export async function reportEnrolledOrdersToStorefront(options: { intakeIds?: st
       WHERE oi.source = 'ai-mms' AND oi.state = 'enrolled' AND oi.cancelled_at IS NULL AND NOT oi.historical_calendar_only
         AND ${await notStoppedSql(`'order:' || oi.id::text`)}
         AND oi.storefront_enrolled_at IS NULL AND NULLIF(TRIM(oi.order_number), '') IS NOT NULL
-        AND ${calendarHasLearnersSql('cr')}
-        -- A company order: only once its learners are on the class (the calendar step runs after the
-        -- class set-up, which waits for the invoice and any Enhanced SFEC claim; user flow 2026-12-19).
-        AND (oi.form_kind IS DISTINCT FROM 'company' OR oi.calendar_result IS NOT NULL)
+        -- A company order needs the whole group's roster placement and a visible Admin Calendar run.
+        AND (CASE WHEN oi.form_kind = 'company'
+               THEN oi.calendar_result IS NOT NULL AND ${companyOrderOnAdminCalendarSql()}
+               ELSE ${calendarHasLearnersSql('cr')} END)
         ${options.intakeIds?.length ? 'AND oi.id = ANY($1::uuid[])' : ''}
       ORDER BY oi.created_at LIMIT 200`,
     options.intakeIds?.length ? [options.intakeIds] : [],

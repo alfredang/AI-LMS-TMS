@@ -8,6 +8,7 @@ import { ensureColumns } from '../dbSchemaGuard';
 import type { WorkflowExecution } from './workflowExecutionRule';
 import { loadExecutionsWithKeys } from './workflowExecutions';
 import { clearStop, saveStop } from './workflowStop';
+import { COMPANY_TPG_VERIFICATION_PENDING } from '../orderIntake/orderEnrolmentResultRule';
 
 export type StopActionResult = { ok: true } | { ok: false; status: 404 | 409; error: string };
 
@@ -48,7 +49,8 @@ export async function changeExecution(workflow: string, id: string, action: 'sto
 async function carryOn(orders: string[], applications: string[]): Promise<void> {
   const learners = (await pool.query<{ id: string; order_id: string | null }>(`SELECT id::text, order_intake_id::text AS order_id FROM public.company_application
      WHERE (order_intake_id = ANY($1::uuid[]) OR id = ANY($2::uuid[])) AND ca_cancelled_at IS NULL AND billed_manually IS NOT TRUE
-       AND LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'enroled', 'grant_found')`, [orders, applications])
+       AND LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'enroled', 'grant_found', $3)`,
+    [orders, applications, COMPANY_TPG_VERIFICATION_PENDING])
     .catch((e) => { if (e?.code === '42P01') return { rows: [] }; throw e; })).rows;
   const { runOrderIntake } = await import('../orderIntake/orderIntake');
   for (const intakeId of orders.filter((o) => !learners.some((l) => l.order_id === o))) {

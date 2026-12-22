@@ -4,6 +4,7 @@ import { ensureCompanyApplicationsTable } from '../../../lib/companyApplications
 import {
   finaliseAutoEnrolStatus,
   processCompanyApplication,
+  runOrderFlowFor,
   sweepGrantsByCourseRunForApplications,
 } from '../../../lib/autoEnrolCompanyApplications';
 import { generateInvoicesForApplications } from '../../../lib/quickbooks/createCompanyApplicationInvoice';
@@ -60,7 +61,7 @@ async function findStaleCompanyApplicationIds(limit: number): Promise<string[]> 
         AND ca_cancelled_at IS NULL
         AND ${await notStoppedSql(companyStopKeySql('company_application'))}
         AND (
-             LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'enroled', 'grant_found')
+             LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'pending_tpg_verification', 'enroled', 'grant_found')
           OR (LOWER(COALESCE(auto_enrol_status, '')) = 'failed' AND COALESCE(enrolment_id, '') <> '')
           -- "TGS-407 Course run not found" for a run that is brand new: SSG
           -- had not finished registering it (seen 17 Nov 2026 — run 1488902
@@ -96,7 +97,7 @@ async function findStaleCompanyApplicationIds(limit: number): Promise<string[]> 
            AND COALESCE(grant_ineligible, false) = false
              )
           OR COALESCE(invoice_id, '') = ''
-          OR LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'failed')
+          OR LOWER(COALESCE(auto_enrol_status, '')) IN ('pending', 'pending_tpg_verification', 'failed')
         )
       ORDER BY updated_at ASC
       LIMIT $2`,
@@ -185,6 +186,8 @@ export async function runAutomation(limit = DEFAULT_LIMIT): Promise<ResumeResult
       } catch (err) {
         console.warn('[ca-resume] Grant sweep failed after resume:', err instanceof Error ? err.message : err);
       }
+
+      await runOrderFlowFor(ids, 'company application recovery');
 
       let invoice: ResumeResult['invoice'] = null;
       try {

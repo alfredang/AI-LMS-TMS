@@ -162,6 +162,15 @@ async function _runAutomationInner(): Promise<{ success: boolean; inserted: numb
     errors++;
   }
 
+  try {
+    const { resumeCompanyOrdersAfterSsgSync } = await import('../../../lib/orderIntake/orderIntake');
+    const resumed = await resumeCompanyOrdersAfterSsgSync();
+    if (resumed) console.log(`[sync-ssg-enrolments] resumed ${resumed} company order(s) with confirmed enrolments`);
+  } catch (e) {
+    console.error('❌ [sync-ssg-enrolments] company order recovery failed:', e instanceof Error ? e.message : e);
+    errors++;
+  }
+
   console.log(`📋 [sync-ssg-enrolments] Done: inserted=${inserted}, skipped=${skipped}, errors=${errors}, daysChecked=${daysToCheck}`);
   return { success: true, inserted, skipped, errors, daysChecked: daysToCheck };
 }

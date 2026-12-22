@@ -13,12 +13,13 @@ import { RUN_COURSE_CODE_SQL } from './courseCode';
 import { addCaLearnerToCalendar } from './google-calendar/ca-calendar-sync';
 import { inferTraineeIdType } from './traineeIdentity';
 import { STOPPED_REASON, isStopped, withoutStoppedCompanyApplications } from './sop/workflowStop';
+import { COMPANY_TPG_VERIFICATION_PENDING, companyTpgOutcomeUnknown } from './orderIntake/orderEnrolmentResultRule';
 
 function isRealSsgEnrolmentId(value: unknown): value is string {
   return /^ENR-/i.test(String(value || '').trim());
 }
 
-type AutoEnrolStatus = 'pending' | 'enroled' | 'grant_found' | 'invoiced' | 'failed';
+type AutoEnrolStatus = 'pending' | typeof COMPANY_TPG_VERIFICATION_PENDING | 'enroled' | 'grant_found' | 'invoiced' | 'failed';
 
 interface SsgCredentialLike {
   encryptionKey: string;
@@ -136,6 +137,30 @@ function hasSsgError(parsed: any): string | null {
   if (!err) return null;
   if (err.code || err.message || (err.details && err.details.length > 0)) {
     return err.details?.[0]?.message || err.message || err.code || 'SSG error';
+  }
+  return null;
+}
+
+async function findConfirmedCompanyEnrolment(payload: {
+  enrolment: Parameters<typeof searchEnrolment>[0]['enrolment'];
+}): Promise<string | null> {
+  const { course, trainee, trainingPartner } = payload.enrolment;
+  try {
+    const result = await searchEnrolment({
+      enrolment: { course, trainee, trainingPartner },
+      parameters: { page: 0, pageSize: 10 },
+    });
+    const found = result.enrolmentData;
+    const employerUen = String(found?.trainee?.employer?.uen ?? '').trim().toUpperCase();
+    if (result.success && isRealSsgEnrolmentId(result.referenceNumber) &&
+        /^confirmed\b/i.test(String(found?.status ?? '')) &&
+        String(found?.course?.run?.id ?? '').trim() === String(course.run.id).trim() &&
+        String(found?.trainee?.id ?? '').trim().toUpperCase() === trainee.id.trim().toUpperCase() &&
+        employerUen && employerUen === trainee.employer?.uen.trim().toUpperCase()) {
+      return result.referenceNumber;
+    }
+  } catch (error) {
+    console.warn('[company auto-enrol] verification search failed:', error instanceof Error ? error.message : error);
   }
   return null;
 }
@@ -794,9 +819,9 @@ export async function setUpCompanyOrderClass(orderIntakeId: string, options: { d
     const onClass = !!(await pool.query(
       `SELECT 1 FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
         WHERE e.course_run_id::text = $1 AND e.enrolment_status = 'Confirmed'
-          AND NULLIF(TRIM(COALESCE(e.enrolment_id, '')), '') IS NOT NULL
+          AND UPPER(TRIM(e.enrolment_id)) = UPPER($3)
           AND (LOWER(TRIM(e.email)) = LOWER(TRIM($2)) OR LOWER(u.email) = LOWER(TRIM($2)) OR LOWER(u.secondary_email) = LOWER(TRIM($2)))
-        LIMIT 1`, [run.courseRunUuid, row.trainee_email || ''])).rowCount;
+        LIMIT 1`, [run.courseRunUuid, row.trainee_email || '', enrolmentReference])).rowCount;
     const calendarAdded = row.calendar_added === true;
     if (onClass && calendarAdded) { out.already++; continue; }
     if (options.dryRun) {
@@ -898,18 +923,29 @@ export async function processCompanyApplication(
     return { id: appId, success: false, finalStatus: 'failed', error: STOPPED_REASON };
   }
 
-  await updateCompanyRow(appId, { auto_enrol_status: 'pending', auto_enrol_error: null });
+  const verifyOnly = !row.enrolment_id && !!row.order_intake_id &&
+    (row.auto_enrol_status === COMPANY_TPG_VERIFICATION_PENDING ||
+      (row.auto_enrol_status === 'failed' && /^enrolment:/i.test(row.auto_enrol_error ?? '') &&
+        companyTpgOutcomeUnknown(row.auto_enrol_error)));
+  const waitForTpgVerification = async () => {
+    await updateCompanyRow(appId, { auto_enrol_status: COMPANY_TPG_VERIFICATION_PENDING, auto_enrol_error: null });
+    return { id: appId, success: true, finalStatus: COMPANY_TPG_VERIFICATION_PENDING } as const;
+  };
+
+  if (!verifyOnly) await updateCompanyRow(appId, { auto_enrol_status: 'pending', auto_enrol_error: null });
 
   let run: ResolvedRun | null = null;
   try {
     run = await resolveCourseRun(row);
   } catch (err) {
+    if (verifyOnly) return await waitForTpgVerification();
     const message = err instanceof Error ? err.message : String(err);
     await markFailed(appId, 'course_run', err);
     return { id: appId, success: false, finalStatus: 'failed', error: message };
   }
 
   if (!run) {
+    if (verifyOnly) return await waitForTpgVerification();
     const message = `Could not resolve course run for "${row.course_title || ''}" on "${row.course_start_date || ''}"`;
     await markFailed(appId, 'course_run', new Error(message));
     return { id: appId, success: false, finalStatus: 'failed', error: message };
@@ -1020,10 +1056,18 @@ export async function processCompanyApplication(
       // SSG create-enrolment routinely exceeds the default 30s and aborts even
       // though SSG created the record — give it 60s (mirrors /api/enrolment/create).
       recoveryPayload = payload;
-      const parsed = await ssgEncryptedPost(ctx, '/tpg/enrolments', payload, 60000);
+      // A transport failure on a website order leaves the write outcome unknown.
+      // Once that happens, subsequent passes only search for the existing enrolment.
+      if (!verifyOnly && row.order_intake_id) await waitForTpgVerification();
+      const parsed = verifyOnly ? null : row.order_intake_id
+        ? await ssgEncryptedPostOnce(ctx, '/tpg/enrolments', payload, 60000)
+        : await ssgEncryptedPost(ctx, '/tpg/enrolments', payload, 60000);
       const errMsg = hasSsgError(parsed);
 
-      if (errMsg) {
+      if (verifyOnly) {
+        enrolmentReference = await findConfirmedCompanyEnrolment(payload);
+        if (!enrolmentReference) return await waitForTpgVerification();
+      } else if (errMsg) {
         if (errMsg.toLowerCase().includes('duplicate')) {
           const p = payload as any;
           const searchPayload = {
@@ -1065,6 +1109,8 @@ export async function processCompanyApplication(
       await updateCompanyRow(appId, {
         enrolment_id: enrolmentReference,
         enrolment_status: 'Confirmed',
+        auto_enrol_status: 'pending',
+        auto_enrol_error: null,
       });
 
       caRecord = buildCompanyApplicationRecord(row, run, enrolmentReference);
@@ -1072,8 +1118,15 @@ export async function processCompanyApplication(
       // Timeout / network — SSG may have created the enrolment anyway. Search
       // for it and adopt an existing (non-cancelled) reference before failing,
       // so the row isn't parked at 'failed' with a live orphan enrolment.
+      if (verifyOnly) return await waitForTpgVerification();
       let recovered: string | null = null;
-      if (recoveryPayload) {
+      if (recoveryPayload && row.order_intake_id && companyTpgOutcomeUnknown(err)) {
+        recovered = await findConfirmedCompanyEnrolment(recoveryPayload);
+        if (!recovered) {
+          await appendPipelineWarning(appId, 'enrolment', err);
+          return await waitForTpgVerification();
+        }
+      } else if (recoveryPayload) {
         try {
           const p = recoveryPayload;
           const searchResult = await searchEnrolment({
@@ -1214,15 +1267,18 @@ export async function processCompanyApplication(
 
 export async function bulkProcessCompanyApplications(
   applicationIds: string[],
+  options: { resumeConfirmed?: boolean } = {},
 ): Promise<void> {
   let uniqueIds = await withoutStoppedCompanyApplications(Array.from(new Set(applicationIds.filter(Boolean))));
   if (!uniqueIds.length) return;
 
-  for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
-    const batch = uniqueIds.slice(i, i + BATCH_SIZE);
+  if (!options.resumeConfirmed) {
+    for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
+      const batch = uniqueIds.slice(i, i + BATCH_SIZE);
 
-    for (const id of batch) {
-      await processCompanyApplication(id).catch(err => markFailed(id, 'pipeline', err));
+      for (const id of batch) {
+        await processCompanyApplication(id).catch(err => markFailed(id, 'pipeline', err));
+      }
     }
   }
 
@@ -1248,6 +1304,9 @@ export async function bulkProcessCompanyApplications(
     } catch (err) {
       console.warn('[bulkProcessCompanyApplications] grant sweep iteration failed (non-fatal):', err instanceof Error ? err.message : err);
     }
+    // The scheduled import already confirmed these enrolments. Continue after
+    // one grant sweep so the recovery does not hold up the class or the import.
+    if (options.resumeConfirmed) break;
 
     const pendingRes = await pool.query(
       `SELECT COUNT(*)::int AS pending_count
@@ -1339,7 +1398,7 @@ export async function bulkProcessCompanyApplications(
 }
 
 /** Runs the website order flow (processOrderIntake) for the orders these applications came from. Never fatal. */
-async function runOrderFlowFor(applicationIds: string[], label: string): Promise<void> {
+export async function runOrderFlowFor(applicationIds: string[], label: string): Promise<void> {
   try {
     const orders = (await pool.query<{ order_intake_id: string }>(
       `SELECT DISTINCT order_intake_id::text AS order_intake_id FROM public.company_application

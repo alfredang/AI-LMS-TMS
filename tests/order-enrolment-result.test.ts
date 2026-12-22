@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_NOT_ISSUED, personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
+import { COMPANY_TPG_VERIFICATION_PENDING, companyLearnerOutcome, companyTpgOutcomeUnknown, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_NOT_ISSUED, personalLearnerOutcome } from '../lib/orderIntake/orderEnrolmentResultRule';
 import { formDataRecipients } from '../lib/staffTeams/staffTeamRule';
 import { DEFAULT_ORDER_EMAIL_TEMPLATES, withFormQrFirst } from '../lib/orderIntake/orderIntakeRule';
 import { ORDER_REVIEW_TEAMS, orderReviewRecipients } from '../lib/staffTeams/staffTeamRule';
@@ -20,6 +20,18 @@ test('outcomes and the once-per-result key', () => {
   assert.equal(enrolmentResultDecision([b, a]).key, d.key);
   assert.equal(enrolmentResultDecision([a, { ...b, outcome: 'waiting' }]).done, false);
   assert.doesNotMatch(enrolmentResultItemsHtml([a]), /S1234567D/);
+});
+
+test('a company TPGateway timeout waits for confirmation, including an older saved failure', () => {
+  const timeout = 'enrolment: HTTPS request failed: Request timed out after 60000ms';
+  const legacy = { auto_enrol_status: 'failed', auto_enrol_error: timeout };
+  assert.equal(companyTpgOutcomeUnknown(new Error(timeout)), true);
+  assert.equal(companyTpgOutcomeUnknown('SSG /tpg/enrolments returned 503'), true);
+  assert.equal(companyTpgOutcomeUnknown('TGS-403: Please verify particulars of this trainee'), false);
+  assert.equal(companyLearnerOutcome(legacy), 'waiting');
+  assert.equal(companyLearnerOutcome({ auto_enrol_status: COMPANY_TPG_VERIFICATION_PENDING }), 'waiting');
+  assert.equal(companyLearnerOutcome({ ...legacy, enrolment_id: 'ENR-2612-000001' }), 'enrolled');
+  assert.equal(companyLearnerOutcome({ auto_enrol_status: 'failed', auto_enrol_error: 'enrolment: TGS-403' }), 'failed');
 });
 
 test('the result goes To Finance, Cc Operations', () => {

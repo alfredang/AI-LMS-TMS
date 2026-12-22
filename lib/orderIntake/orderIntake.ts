@@ -8,7 +8,7 @@ import { alertOrdersInReview } from './orderReviewAlert';
 import { sendEnrolmentResultEmail, sendFormRequestEmail, sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import { sfecClaimFormLink, sfecClaimQrUrl } from '../finance/sfecClaimFormRule';
 import {
-  companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_READ_GAP_MS, grantReadAgain, personalLearnerOutcome,
+  COMPANY_TPG_UNCERTAIN_ERROR, companyLearnerOutcome, enrolmentResultDecision, enrolmentResultItemsHtml, grantSummary, GRANT_READ_GAP_MS, grantReadAgain, personalLearnerOutcome,
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
@@ -30,6 +30,7 @@ import { withDaLock } from '../daAutomationLock';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
 import { readMmsFeed, type FeedRequest } from '../calendar/mmsRegistrationFeed';
 import { orderTracker, type OrderTracker } from './orderTrackerRule';
+import { companyOrderOnAdminCalendarSql, TAG_COMPANY_ORDER_CLASS_PLACES_SQL } from './companyOrderCalendarRule';
 import { billOrderAfterEnrolment, billOrderAgainSoon, ordersToBillSql } from './orderInvoice';
 import { enrolmentFormName, formRequestKey, ibfPersonalRows } from '../forms/ibfFormRule';
 import { formDataFileName, formDataWorkbook, formSummaryHtml, XLSX_MIME, type FormSubmissionSummary } from './formDataWorkbookRule';
@@ -287,14 +288,17 @@ async function tagOrderClassPlaces(row: IntakeRow): Promise<void> {
 
 /** Move one order one or more steps forward. Safe to call again at any point. */
 async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRun: boolean) {
-  if (!dryRun && row.form_kind !== 'company') await tagOrderClassPlaces(row);
-  if (!row.start_date || !row.buyer_email || row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid) return;
   // A company order's booking contact is not a learner: its learners join from the company form
   // (bulkProcessCompanyApplications), so only a personal order puts the buyer on the class.
   const company = row.form_kind === 'company';
+  const alreadyVerified = row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid;
+  if (!company) {
+    if (!dryRun) await tagOrderClassPlaces(row);
+    if (!row.start_date || !row.buyer_email || alreadyVerified) return;
+  }
   if (dryRun) { report.steps.push(company ? 'Would verify the class\'s Google Calendar event (the company\'s learners are on the class from the form)' : 'Would add the booking contact to the class and verify the Google Calendar guest list'); return; }
   const title = row.course_title || row.course_code;
-  const email = row.buyer_email.trim().toLowerCase();
+  const email = (row.buyer_email || '').trim().toLowerCase();
   const runUuid = row.course_run_uuid || undefined;
   let result: NonNullable<IntakeRow['calendar_result']> = { status: 'retry', eventIds: row.calendar_result?.eventIds || [], runUuid };
   try {
@@ -303,8 +307,14 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
     if (runUuid) {
       const run = await getEnrolmentRunContext(runUuid);
       if (run && company) {
-        adminReady = true;
-        report.steps.push('Company order: the learners are on the class from the company form; the booking contact is not added');
+        await pool.query(TAG_COMPANY_ORDER_CLASS_PLACES_SQL, [row.id, runUuid, STOREFRONT_ORDER_SOURCE]);
+        const readiness = await pool.query<{ ready: boolean }>(
+          `SELECT ${companyOrderOnAdminCalendarSql()} AS ready
+             FROM order_intake oi JOIN course_run cr ON cr.id = oi.course_run_uuid
+            WHERE oi.id = $1 AND cr.id = $2`, [row.id, runUuid]);
+        adminReady = readiness.rows[0]?.ready === true;
+        if (adminReady && alreadyVerified) return;
+        if (!adminReady) result.reason = 'Confirmed company learner placement on the Admin Calendar is pending';
       } else if (run) {
         const joined = await enrolLearner({ fullName: row.buyer_name || email, email, run, source: STOREFRONT_ORDER_SOURCE });
         adminReady = joined.outcome === 'enrolled' || joined.outcome === 'already_enrolled';
@@ -318,14 +328,14 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
     }
     if (company && !native) throw new Error('The class is not in the TMS yet');
     const applied = await ensureClassCalendarEvent(native ? { ...native, attendees: company ? [] : [email] } : pendingFundedCalendar({
-      courseCode: row.course_code, title, startDate: row.start_date, endDate: row.end_date, email,
+      courseCode: row.course_code, title, startDate: row.start_date!, endDate: row.end_date, email,
     }));
     result.eventIds = applied.eventIds?.length ? applied.eventIds : result.eventIds;
     if (applied.errors || applied.reviews || !applied.eventIds?.length) {
       result.reason = applied.reasons?.join(', ') || applied.reason || 'Google guest verification pending';
     } else {
-      result.status = native && adminReady ? 'verified' : 'provisional';
-      result.reason = applied.warnings?.join(', ') || undefined;
+      result.status = native && adminReady ? 'verified' : company ? 'retry' : 'provisional';
+      result.reason ||= applied.warnings?.join(', ') || undefined;
       if (!native && adminReady && runUuid && applied.meetLink) await storeClassMeetIfMissing(runUuid, applied.meetLink);
       if (native) {
         const enriched = await syncExistingCalendarCourseInfo({ courseRunId: native.lmsRunId }).catch(() => null);
@@ -358,6 +368,40 @@ export async function processOrderIntake(id: string, options: { dryRun: boolean;
   const row = await loadIntake({ id });
   return { id, orderNumber: row?.order_number ?? null, courseCode: row?.course_code || '', startDate: row?.start_date ?? null,
     sponsorship: row?.sponsorship || 'unknown', state: row?.state || 'review', steps: ['Another intake worker is processing this order'] };
+}
+
+/**
+ * The existing SSG import may confirm a company enrolment after the form worker
+ * has finished. Resume those submitted orders through the usual company pipeline.
+ */
+export async function resumeCompanyOrdersAfterSsgSync(): Promise<number> {
+  const settings = await loadOrderIntakeSettings();
+  if (!settings.enabled) return 0;
+  const confirmed = `ca.enrolment_id ILIKE 'ENR-%' AND ca.enrolment_status ILIKE 'confirmed%'
+    AND ca.auto_enrol_status IS DISTINCT FROM 'awaiting_verification'`;
+  const { rows } = await pool.query<{ application_ids: string[] }>(
+    `SELECT array_agg(ca.id::text) FILTER (WHERE ${confirmed}) AS application_ids
+       FROM order_intake oi
+       JOIN company_application ca ON ca.order_intake_id = oi.id AND ca.ca_cancelled_at IS NULL
+       JOIN course_run cr ON cr.id = oi.course_run_uuid
+      WHERE oi.form_kind = 'company' AND oi.form_submitted_at IS NOT NULL
+        AND oi.cancelled_at IS NULL AND oi.historical_calendar_only IS NOT TRUE
+        AND cr.is_deleted IS NOT TRUE AND cr.class_status::text IS DISTINCT FROM 'Cancelled'
+        AND COALESCE(cr.end_date, cr.start_date, oi.end_date, oi.start_date) >= $1::date
+        AND (oi.state = 'form_submitted' OR
+             (oi.state = 'review' AND oi.last_error LIKE 'TPGateway did not enrol %' AND oi.last_error ~* $2))
+        AND ${await notStoppedSql(`'order:' || oi.id::text`)}
+      GROUP BY oi.id
+     HAVING COUNT(*) FILTER (WHERE ${confirmed}) > 0
+        AND BOOL_AND(COALESCE((${confirmed}) OR
+          (ca.auto_enrol_status = 'failed' AND COALESCE(ca.auto_enrol_error, '') !~* $2), FALSE))
+      ORDER BY (oi.state = 'form_submitted') DESC, oi.updated_at
+      LIMIT 20`,
+    [sgtToday(), COMPANY_TPG_UNCERTAIN_ERROR]);
+  if (!rows.length) return 0;
+  const { bulkProcessCompanyApplications } = await import('../autoEnrolCompanyApplications');
+  await bulkProcessCompanyApplications(rows.flatMap(row => row.application_ids), { resumeConfirmed: true });
+  return rows.length;
 }
 
 async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; settings?: OrderIntakeSettings; calendarOnly?: boolean }): Promise<IntakeStepReport> {
@@ -846,6 +890,7 @@ export async function orderItemReceipts(itemIds: number[]): Promise<Array<{ orde
     `SELECT oi.order_item_id, oi.order_number, oi.course_code, oi.start_date::text AS start_date, oi.state, oi.last_error, oi.created_at,
             oi.sponsorship, oi.form_kind, oi.course_run_uuid, oi.form_email_sent_at, oi.form_submitted_at, oi.enrolled_at,
             oi.cancelled_at, oi.calendar_result, cr.course_run_id::text AS course_run_id,
+            CASE WHEN oi.form_kind = 'company' AND cr.id IS NOT NULL THEN ${companyOrderOnAdminCalendarSql()} ELSE FALSE END AS company_class_visible,
             -- Self-sponsored: every enrolled learner of the order has its QuickBooks invoices (NULL: none enrolled yet).
             (SELECT bool_and(r.invoiced_at IS NOT NULL) FROM enrolment_detail_request r
               WHERE r.order_intake_id = oi.id AND r.status = 'enrolled') AS self_invoiced
@@ -860,7 +905,10 @@ export async function orderItemReceipts(itemIds: number[]): Promise<Array<{ orde
     tracker: orderTracker({
       state: r.state, sponsorship: r.sponsorship || 'unknown', formKind: r.form_kind, hasClass: !!r.course_run_uuid,
       courseRunId: r.course_run_id || null, formEmailedAt: r.form_email_sent_at, formSubmittedAt: r.form_submitted_at,
-      enrolledAt: r.enrolled_at, calendarStatus: r.calendar_result?.status ?? null, lastError: r.last_error, cancelledAt: r.cancelled_at,
+      enrolledAt: r.enrolled_at,
+      calendarStatus: r.form_kind === 'company' && (!r.company_class_visible || r.calendar_result?.runUuid !== r.course_run_uuid)
+        ? 'retry' : r.calendar_result?.status ?? null,
+      lastError: r.last_error, cancelledAt: r.cancelled_at,
       invoiced: billing && r.form_kind !== 'company' && r.sponsorship !== 'company' ? (r.self_invoiced ?? false) : null,
     }) }));
 }
