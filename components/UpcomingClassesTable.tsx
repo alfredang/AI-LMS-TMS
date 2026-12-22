@@ -11,6 +11,7 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
 import { deriveClassStatus } from '@/lib/class/confirmedClassRule';
 import ClassExpandedRecords from './admin/ClassExpandedRecords';
+import TentativeClassModal, { type SavedTentativeClass } from './admin/TentativeClassModal';
 
 /**
  * Fixed horizontal scrollbar pinned to the bottom of the viewport.
@@ -416,6 +417,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
     // Import Run modal states
     const [showImportModal, setShowImportModal] = useState(false);
+    const [showTentativeModal, setShowTentativeModal] = useState(false);
     const [importRunId, setImportRunId] = useState('');
     const [importLoading, setImportLoading] = useState(false);
     const [importResult, setImportResult] = useState<{ success: boolean; message: string; detail?: string } | null>(null);
@@ -703,6 +705,20 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setStartDateFrom('');
         setEndDateUntil('');
         setCurrentPage(0);
+    };
+
+    const showSavedTentativeClass = (saved: SavedTentativeClass) => {
+        setShowTentativeModal(false);
+        clearFilters();
+        setCourseRunId(saved.runId);
+        const daysAhead = Math.round((Date.parse(saved.startDate) - Date.parse(getLocalYMD(new Date()))) / 86400000);
+        if (daysAhead > 30) {
+            const days = String(Math.min(daysAhead, 730));
+            setSelectedUpcomingWindow('custom');
+            setCustomUpcomingWindowDays(days);
+            setDebouncedCustomUpcomingWindowDays(days);
+        }
+        setActionMessage({ type: 'success', text: [`Tentative booking saved for run ${saved.runId}.`, saved.warning].filter(Boolean).join(' ') });
     };
 
     const handleEditClass = (classItem: UpcomingClass) => {
@@ -1017,6 +1033,14 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                             }}
                         >
                             {tpgPreviewLoading ? 'Loading...' : 'Assign to TPG'}
+                        </Button>
+                        <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setShowTentativeModal(true)}
+                        >
+                            <Icon name={IconName.Add} className="w-4 h-4 mr-2" />
+                            Add Tentative Class
                         </Button>
                         <Button
                             variant="primary"
@@ -2295,6 +2319,10 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                         </div>
                     </div>
                 </div>
+            )}
+
+            {showTentativeModal && (
+                <TentativeClassModal onClose={() => setShowTentativeModal(false)} onSaved={showSavedTentativeClass} />
             )}
 
             {/* Import Run Modal */}

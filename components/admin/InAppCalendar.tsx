@@ -53,6 +53,7 @@ interface ClassDayEvent {
   endDate?: string;
   provisionalBookingCount?: number;
   provisionalBookingContacts?: { name: string; email: string }[];
+  tentativeBookings?: import('@/lib/class/tentativeClassBooking').TentativeClassBooking[];
   cancelledBookingRun?: { uuid: string; id: string };
 }
 interface DrillSession {
@@ -79,6 +80,7 @@ interface EventModalState {
   sessions: DrillSession[];
   cancelledBooking?: boolean;
   storefrontBooking?: { count: number; contacts: NonNullable<ClassDayEvent['provisionalBookingContacts']> };
+  tentativeBookings?: ClassDayEvent['tentativeBookings'];
   facts?: ClassFacts;
   trainerInfo?: Record<string, TrainerInfo>;
   tpgSyncStatus?: string | null;
@@ -323,16 +325,17 @@ const InAppCalendar: React.FC = () => {
     return d.getFullYear() === viewYM.y && d.getMonth() === viewYM.m;
   }, [viewYM]);
 
-  // Admin Calendar status (user rule, 2026-12-14; lib/calendar/myCalendarRule.ts): a class with
-  // no learner is not shown; Cancelled = red, a trainer assigned = green Confirmed, otherwise
+  // Upcoming bookings can appear before learners join; Cancelled = red,
+  // a class with a learner and assigned trainer = green Confirmed, otherwise
   // orange Pending; a past class (shown only when Cancelled or attendance was taken) is
   // Confirmed or Cancelled, never Pending. classStatus becomes that status; the stored one
   // stays in storedStatus.
   const calendarRows = useMemo<ClassDayEvent[]>(() => rawEvents.flatMap((r) => {
+    const tentative = Boolean(r.tentativeBookings?.length) && !r.hasLearners && !r.classEnded;
     const status = adminCalendarStatus({
       classStatus: r.classStatus,
-      hasLearners: Boolean(r.provisionalBookingCount) || (r.hasLearners ?? (r.numLearners || 0) > 0),
-      hasTrainer: !r.provisionalBookingCount && assignedTrainersOf(r.taggedTrainers).length > 0,
+      hasLearners: tentative || Boolean(r.provisionalBookingCount) || (r.hasLearners ?? (r.numLearners || 0) > 0),
+      hasTrainer: !tentative && !r.provisionalBookingCount && assignedTrainersOf(r.taggedTrainers).length > 0,
       ended: r.classEnded === true,
     });
     return status ? [{ ...r, storedStatus: r.classStatus, classStatus: status }] : [];
@@ -379,10 +382,12 @@ const InAppCalendar: React.FC = () => {
       .map((r) => {
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
         const clashNote = classClashNote(clashWith);
-        const t = to24h(r.startTime);
         const te = to24h(r.endTime);
+        const t = r.tentativeBookings?.length && !te ? '' : to24h(r.startTime);
         const teachingTime = t && te ? `${t}–${te}` : t;
-        const subtitle = r.provisionalBookingCount
+        const subtitle = r.tentativeBookings?.length && !r.hasLearners
+          ? [teachingTime, 'Tentative corporate booking']
+          : r.provisionalBookingCount
           ? [teachingTime, `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`]
           : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
         if (r.noSessions) {
@@ -394,7 +399,7 @@ const InAppCalendar: React.FC = () => {
             title: classEventTitle(r.courseRunId, r.courseTitle, suffix),
             start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
-            classNames: r.provisionalBookingCount
+            classNames: r.provisionalBookingCount || r.tentativeBookings?.length
               ? classEventClassNames(r.classStatus, isCancelledBooking ? '' : 'fc-nosession')
               : ['tms-ev', 'fc-nosession'],
             extendedProps: { kind: 'runDay', ...r, subtitle },
@@ -484,6 +489,7 @@ const InAppCalendar: React.FC = () => {
       run: { courseRunUuid, courseRunId, courseCode: ev.courseCode, courseTitle: ev.courseTitle, classStatus: ev.classStatus, storedStatus: ev.storedStatus, classEnded: ev.classEnded },
       loading: true, taggedTrainers: ev.taggedTrainers || [], learners: [], sessions: [],
       cancelledBooking: Boolean(cancelledBookingRun),
+      tentativeBookings: ev.tentativeBookings,
       storefrontBooking: ev.provisionalBookingCount
         ? { count: ev.provisionalBookingCount, contacts: ev.provisionalBookingContacts ?? [] }
         : undefined,
@@ -1066,7 +1072,7 @@ const InAppCalendar: React.FC = () => {
       </CalendarCard>
       <p className="text-xs text-muted flex items-center gap-1">
         How to use this calendar
-        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows <strong>every class that has a learner</strong> (a class with no learner is not shown): <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
+        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows classes with learners and upcoming bookings: <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
       </p>
       <p className="text-xs text-muted leading-relaxed">
         <span className="font-medium text-muted">Google Calendar</span>: every change you apply here also moves or removes the class&apos;s Google Calendar event (one way, TMS to Google; Google emails nobody).{' '}
@@ -1222,6 +1228,22 @@ const InAppCalendar: React.FC = () => {
                           ))}
                         </ul>
                       )}
+                    </div>
+                  )}
+
+                  {!!eventModal.tentativeBookings?.length && (
+                    <div>
+                      <h4 className="text-sm font-semibold text-on-surface mb-1">Tentative corporate bookings ({eventModal.tentativeBookings.length})</h4>
+                      <ul className="rounded-md border border-default divide-y divide-default text-sm text-on-surface">
+                        {eventModal.tentativeBookings.map(booking => (
+                          <li key={booking.id} className="px-3 py-1.5 break-words">
+                            <p>{booking.companyName}{booking.companyUen && ` (${booking.companyUen})`} · {booking.quantity} {booking.quantity === 1 ? 'seat' : 'seats'}</p>
+                            <p className="text-on-surface-secondary">
+                              {[booking.contactName, booking.contactEmail, booking.contactPhone].filter(Boolean).join(' · ')}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 

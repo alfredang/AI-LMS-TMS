@@ -5,7 +5,7 @@ import { fetchAndSyncRunSessions } from '../../../lib/ssg/syncRunSessions';
 /**
  * Daily GAP-FILL session sync (cron). Pulls SSG sessions into local `course_session` for
  * active/upcoming runs that have no local sessions but have a learner, trainer, or linked
- * storefront booking. Booking-only sync fills Admin Calendar session times without writing to Google Calendar.
+ * booking. Booking-only sync fills Admin Calendar session times.
  *
  * Per-run viewing already syncs on demand (class-sessions); this catches runs nobody opened.
  * Auth: x-api-key == EXTERNAL_API_KEY_FOR_CLAWDBOT.
@@ -24,13 +24,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const limit = Math.min(MAX_RUNS, Math.max(1, parseInt(String(req.query.limit ?? ''), 10) || MAX_RUNS));
 
   try {
-    const intake = await pool.query<{ present: boolean }>("SELECT to_regclass('public.order_intake') IS NOT NULL AS present");
-    const linkedBooking = intake.rows[0]?.present ? `
+    const { rows: [tables] } = await pool.query(`SELECT to_regclass('public.order_intake') AS intake,
+      to_regclass('public.tentative_class_booking') AS tentative`);
+    const linkedBooking = tables?.intake ? `
       OR EXISTS (SELECT 1 FROM order_intake o
                   WHERE o.course_run_uuid = cr.id AND o.start_date = cr.start_date
                     AND o.cancelled_at IS NULL AND o.state <> 'cancelled')` : '';
-    const targets = (await pool.query<{ id: string; course_run_id: string; has_people: boolean }>(
-      `SELECT cr.id, cr.course_run_id, participants.has_people
+    const tentativeBooking = tables?.tentative
+      ? 'EXISTS (SELECT 1 FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id)' : 'false';
+    const targets = (await pool.query<{ id: string; course_run_id: string; has_people: boolean; tentative: boolean }>(
+      `SELECT cr.id, cr.course_run_id, participants.has_people, ${tentativeBooking} AS tentative
          FROM course_run cr
         CROSS JOIN LATERAL (SELECT (
             EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id
@@ -43,7 +46,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         WHERE cr.end_date >= CURRENT_DATE AND cr.class_status::text <> 'Cancelled'
           AND COALESCE(cr.is_deleted, false) = false
           AND NOT EXISTS (SELECT 1 FROM course_session cs WHERE cs.course_run_id = cr.id AND COALESCE(cs.deleted, false) = false)
-          AND (participants.has_people ${linkedBooking})
+          AND (participants.has_people OR ${tentativeBooking} ${linkedBooking})
         ORDER BY cr.start_date ASC
         LIMIT $1`, [limit]
     )).rows;
@@ -53,7 +56,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     for (let i = 0; i < targets.length; i += CONCURRENCY) {
       const batch = targets.slice(i, i + CONCURRENCY);
       const results = await Promise.all(batch.map(async (t) => ({
-        t, r: await fetchAndSyncRunSessions(t.id, { bookingOnly: !t.has_people }),
+        t, r: await fetchAndSyncRunSessions(t.id, {
+          bookingOnly: !t.has_people, bookingSource: t.tentative ? 'tentative' : 'storefront',
+        }),
       })));
       for (const { t, r } of results) {
         if (!r.ok) { failed++; if (errors.length < 25) errors.push({ runId: t.course_run_id, error: r.error || 'unknown' }); continue; }

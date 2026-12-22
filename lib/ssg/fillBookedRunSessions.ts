@@ -22,7 +22,9 @@ function compactDate(value: unknown): string {
 }
 
 /** Fill an empty local schedule from SSG without changing the run or refreshing Google Calendar. */
-export async function fillBookedRunSessions(db: Pick<Pool, 'query'>, runUuid: string, sessions: SsgSession[]): Promise<number> {
+export async function fillBookedRunSessions(
+  db: Pick<Pool, 'query'>, runUuid: string, sessions: SsgSession[], source: 'storefront' | 'tentative' = 'storefront',
+): Promise<number> {
   const active = new Map<string, object>();
   for (const [index, session] of sessions.entries()) {
     if (session.deleted === true || session.deleted === 'true') continue;
@@ -46,9 +48,10 @@ export async function fillBookedRunSessions(db: Pick<Pool, 'query'>, runUuid: st
       SELECT cr.id
         FROM course_run cr
        WHERE cr.id = $1 AND cr.class_status::text <> 'Cancelled' AND COALESCE(cr.is_deleted, false) = false
-         AND EXISTS (SELECT 1 FROM order_intake o
+         AND ${source === 'tentative' ? `EXISTS (SELECT 1 FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id)`
+           : `EXISTS (SELECT 1 FROM order_intake o
                       WHERE o.course_run_uuid = cr.id AND o.start_date = cr.start_date
-                        AND o.cancelled_at IS NULL AND o.state <> 'cancelled')
+                        AND o.cancelled_at IS NULL AND o.state <> 'cancelled')`}
          AND NOT EXISTS (SELECT 1 FROM course_session cs
                           WHERE cs.course_run_id = cr.id AND COALESCE(cs.deleted, false) = false
                             AND NULLIF(BTRIM(cs.start_date), '') IS NOT NULL)

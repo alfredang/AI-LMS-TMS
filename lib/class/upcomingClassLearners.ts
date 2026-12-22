@@ -6,6 +6,7 @@ interface BookingTables {
   legacyReceipts: boolean;
   personalOrderLinks: boolean;
   companyOrderLinks: boolean;
+  tentativeBookings: boolean;
 }
 
 const normalizedTitle = (column: string) => String.raw`lower(btrim(regexp_replace(
@@ -75,19 +76,21 @@ const activeEnrolment = (column: string) =>
 /** Read each SSG mirror once for the candidate runs, including on tenants without run indexes. */
 export const UPCOMING_SSG_ENROLMENTS_CTE = `mirrored_enrolments AS MATERIALIZED (
   SELECT s.course_run_id, upper(btrim(s.enrolment_id)) AS ref,
-         NULLIF(upper(btrim(s.trainee_nric)), '') AS nric, NULL::text AS email
+         NULLIF(upper(btrim(s.trainee_nric)), '') AS nric, NULL::text AS email,
+         NULLIF(upper(btrim(s.raw_data#>>'{trainee,employer,uen}')), '') AS employer_uen
     FROM ssg_enrolments s
    WHERE s.course_run_id IN (SELECT course_run_id FROM candidate_runs)
      AND ${activeEnrolment('s.enrolment_status')} AND NULLIF(btrim(s.enrolment_id), '') IS NOT NULL
   UNION ALL
-  SELECT s.course_run_id, upper(btrim(s.enrolment_reference)), NULLIF(upper(btrim(s.learner_nric)), ''), lower(btrim(s.learner_email))
+  SELECT s.course_run_id, upper(btrim(s.enrolment_reference)), NULLIF(upper(btrim(s.learner_nric)), ''), lower(btrim(s.learner_email)),
+         NULLIF(upper(btrim(s.raw_data#>>'{trainee,employer,uen}')), '')
     FROM ssg_enrolment_record s
    WHERE s.course_run_id IN (SELECT course_run_id FROM candidate_runs)
      AND ${activeEnrolment('s.status')} AND NULLIF(btrim(s.enrolment_reference), '') IS NOT NULL
 )`;
 
 /** Counts for an upcoming class, reading its roster, deduplicated TPGateway references and booked seats. */
-export function upcomingLearnerCountsSql({ personalOrderLinks, companyOrderLinks }: BookingTables): string {
+export function upcomingLearnerCountsSql({ personalOrderLinks, companyOrderLinks, tentativeBookings }: BookingTables): string {
   const needsSsgEnrolment = `${currentCourseCodeSql('c')} ILIKE 'TGS-%'`;
   const orderLearners = [
     personalOrderLinks && `SELECT lower(btrim(r.email)) AS email, r.enrolment_ref AS ref,
@@ -103,13 +106,14 @@ export function upcomingLearnerCountsSql({ personalOrderLinks, companyOrderLinks
       SELECT e.id, NULLIF(upper(btrim(e.enrolment_id)), '') AS ref,
              NULLIF(upper(btrim(e.nric)), '') AS nric,
              lower(COALESCE(NULLIF(btrim(e.email), ''), btrim(u.email))) AS email,
+             NULLIF(upper(btrim(e.raw_data#>>'{trainee,employer,uen}')), '') AS employer_uen,
              ${classMemberSql('e')} AS member, ${activeEnrolment('e.enrolment_status')} AS active
         FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
        WHERE e.course_run_id = cr.id
     ), official AS MATERIALIZED (
-      SELECT ref, nric, email FROM roster WHERE active AND ref IS NOT NULL
+      SELECT ref, nric, email, employer_uen FROM roster WHERE active AND ref IS NOT NULL
       UNION ALL
-      SELECT s.ref, s.nric, s.email FROM mirrored_enrolments s WHERE s.course_run_id = cr.course_run_id
+      SELECT s.ref, s.nric, s.email, s.employer_uen FROM mirrored_enrolments s WHERE s.course_run_id = cr.course_run_id
         AND NOT EXISTS (SELECT 1 FROM roster WHERE ref = s.ref AND NOT active)
     ), booked AS (
       -- Submitted learners already on the roster or in SSG consume booked seats. Older bookings only have a contact email.
@@ -136,7 +140,12 @@ export function upcomingLearnerCountsSql({ personalOrderLinks, companyOrderLinks
                   SELECT ref, max(nric) AS nric, max(NULLIF(email, '')) AS email FROM official GROUP BY ref
                 ) official_people)
                 ELSE (SELECT count(*)::int FROM roster WHERE member) END AS enrolled,
-           booked.seats + CASE WHEN ${needsSsgEnrolment}
+           booked.seats ${tentativeBookings ? `+ COALESCE((
+             SELECT SUM(greatest(company.seats - (SELECT count(DISTINCT o.ref)
+                       FROM official o WHERE o.employer_uen = company.uen), 0))::int
+               FROM (SELECT NULLIF(upper(btrim(b.company_uen)), '') AS uen, SUM(b.quantity) AS seats
+                       FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id GROUP BY 1) company
+           ), 0)` : ''} + CASE WHEN ${needsSsgEnrolment}
                 THEN (SELECT count(*)::int FROM roster r WHERE r.member AND NOT EXISTS (
                   SELECT 1 FROM official s WHERE s.ref = r.ref OR s.email = r.email OR s.nric = r.nric
                 )) ELSE 0 END AS provisional

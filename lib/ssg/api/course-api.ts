@@ -34,6 +34,7 @@ import { getDirectApplicationInstantConfirmSettings } from '../../directApplicat
 import { extractCourseRun } from '../course-run-response';
 import { buildCourseRunEdit, buildSessionChange, prepareNewCourseRun } from '../courseRunWritePayload';
 import { preserveCourseRunTrainers } from '../preserveCourseRunTrainers';
+import type { PoolClient } from 'pg';
 
 export type CourseRunPublisher = (runs: Record<string, any>[]) => Promise<SSGApiResponse<AddCourseRunResponse>>;
 const hasSsgError = (result: SSGApiResponse) => result.status >= 300 || result.status < 200
@@ -173,17 +174,17 @@ export class SSGCourseAPI {
     }
   }
 
-  /** WSQ sync keeps its existing duplicate check and local save within this lock. */
+  /** Callers with their own duplicate check can keep it and their local save within this lock. */
   async withCourseRunPublisher<T>(
     courseReferenceNumber: string, includeExpired: OptionalSelector,
-    action: (publish: CourseRunPublisher) => Promise<T>,
+    action: (publish: CourseRunPublisher, db: PoolClient) => Promise<T>,
   ): Promise<T> {
     return withCourseRunPublishLock(courseReferenceNumber, async (db) => action(async (runs) => {
       const settings = await getDirectApplicationInstantConfirmSettings(db);
       return this.writeCourseRun<AddCourseRunResponse>('publish', courseReferenceNumber, {
         runs: runs.map((run) => prepareNewCourseRun(run, settings)),
       }, includeExpired);
-    }));
+    }, db));
   }
 
   private async warnIfDuplicatedAfterPublish(courseReferenceNumber: string, runs: Record<string, any>[]) {

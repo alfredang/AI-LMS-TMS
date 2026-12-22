@@ -234,9 +234,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       legacyReceipts: boolean;
       personalOrderLinks: boolean;
       companyOrderLinks: boolean;
+      tentativeBookings: boolean;
     }>(`SELECT to_regclass('public.trainer_invitation') IS NOT NULL AS invitations,
               to_regclass('public.order_intake') IS NOT NULL AS "orderIntake",
               to_regclass('public.mms_calendar_receipt') IS NOT NULL AS "legacyReceipts",
+              to_regclass('public.tentative_class_booking') IS NOT NULL AS "tentativeBookings",
               EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.enrolment_detail_request')
                          AND attname = 'order_intake_id' AND NOT attisdropped) AS "personalOrderLinks",
               EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.company_application')
@@ -305,7 +307,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const filters: string[] = [
       includeOngoing
         ? '(cr.start_date > CURRENT_DATE OR (cr.start_date <= CURRENT_DATE AND cr.end_date >= CURRENT_DATE))'
-        : 'cr.start_date > CURRENT_DATE',
+        : `(cr.start_date > CURRENT_DATE ${tables.tentativeBookings ? `OR (
+          cr.start_date = CURRENT_DATE AND EXISTS (
+            SELECT 1 FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id
+          )
+        )` : ''})`,
       `cr.start_date <= CURRENT_DATE + ($${paramIndex} * INTERVAL '1 day')`
     ];
     params.push(includeOngoing ? 365 : thresholdDays);

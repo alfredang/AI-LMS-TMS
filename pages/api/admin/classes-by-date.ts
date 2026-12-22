@@ -12,6 +12,7 @@ import { ensureCalendarIndexesSoon } from '@/lib/calendar/calendarIndexes';
 import { ensureColumns, queryWithoutJit } from '@/lib/dbSchemaGuard';
 import { createTtlCache } from '@/lib/cache/ttlCache';
 import { calendarBookingKeys, loadStorefrontCalendarBookings, matchScheduledStorefrontBookings, provisionalStorefrontBookings } from '@/lib/calendar/provisionalStorefrontBookings';
+import { tentativeCalendarBookings, type TentativeClassBooking } from '@/lib/class/tentativeClassBooking';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,8 @@ interface CalendarEvent {
   noSessions?: boolean; // true = run has NO scheduled sessions (rendered as an all-day block on its start date)
   provisionalBookingCount?: number;
   provisionalBookingContacts?: { name: string; email: string }[];
+  tentativeBookings?: TentativeClassBooking[];
+  endDate?: string;
   invitationPaused: boolean;
   invitationRepliesBlocked: boolean;
   trainerInvitations: Record<string, Array<{ status: string; sent_at: string; responded_at: string | null }>>;
@@ -664,6 +667,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       title: row.course_title || '', startDate: row.class_start_date,
     });
     const includeProvisional = req.query.includeProvisional === '1';
+    const tentative = includeProvisional ? await tentativeCalendarBookings(pool, monthStart, monthEnd) : new Map();
+    const tentativeWithoutSessions = ongoingResult.rows.filter(row =>
+      tentative.has(row.course_run_uuid) && !row.class_ended && Number(row.total_sessions) === 0);
     const bookings = includeProvisional
       ? provisionalStorefrontBookings(
         await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true), [],
@@ -672,14 +678,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const scheduled = bookings.length ? rows.filter(row => !row.is_deleted && row.class_status !== 'Cancelled' &&
       row.course_run_id && !row.course_run_id.startsWith('STAGED-') && (row.has_learners || !row.class_ended)) : [];
     const { byRun, unmatched: provisional } = matchScheduledStorefrontBookings(
-      bookings, scheduled.map(scheduledIdentity),
+      bookings, [
+        ...scheduled.map(scheduledIdentity),
+        ...tentativeWithoutSessions.map(row => scheduledIdentity({ ...row, class_start_date: row.start_date })),
+      ],
     );
-    for (const event of events) {
-      const runBookings = byRun.get(event.courseRunUuid);
-      if (event.hasLearners || !runBookings) continue;
-      event.provisionalBookingCount = runBookings.reduce((total, booking) => total + booking.count, 0);
-      event.provisionalBookingContacts = [...new Map(runBookings.flatMap(booking => [...booking.contacts])).values()];
-    }
     const provisionalKeys = new Set(provisional.flatMap(booking => [...booking.classKeys]));
 
     // Runs with NO LOCAL sessions but that have PEOPLE (≥1 learner or a trainer) → emit as
@@ -689,11 +692,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // these by default (Scheduling facet). Bounded.
     const noSessionRows = ongoingResult.rows.filter((r: any) =>
       parseInt(r.total_sessions || '0', 10) === 0 &&
+      !tentative.has(r.course_run_uuid) &&
       (parseInt(r.num_learners || '0', 10) > 0 || (r.tpg_assigned_trainer_name || '').trim() || (r.legacy_assigned_trainer_name || '').trim()) &&
       (!provisionalKeys.size || !calendarBookingKeys({ runUuid: r.course_run_uuid, courseCode: r.course_code,
         renewalCode: r.new_course_code, title: r.course_title || '', startDate: r.start_date }).some(key => provisionalKeys.has(key)))
     ).slice(0, 100);
-    const noSessionEvents = await Promise.all(noSessionRows.map(async (row: any) => {
+    const noSessionEvents = await Promise.all([...tentativeWithoutSessions, ...noSessionRows].map(async (row: any) => {
       const tagged = await collectRunTaggedTrainers(row.course_run_uuid);
       const numLearners = parseInt(row.num_learners || '0', 10);
       const hasTrainer = tagged.length > 0;
@@ -704,6 +708,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseRunUuid: row.course_run_uuid, courseRunId: row.course_run_id, courseTitle: row.course_title || '', courseCode: row.course_code || '',
         classStatus: derivedStatus, classType: row.class_type || 'Physical', invitationPaused: false, invitationRepliesBlocked: false,
         sessionDate: String(row.start_date || '').slice(0, 10), startTime: '', endTime: '', dayNumber: 1, sessionNumbers: [],
+        endDate: tentative.has(row.course_run_uuid) ? row.end_date : undefined,
         allSessionDates: [], numLearners, calendarLearners: Number(row.calendar_learners) || 0, hasLearners: row.has_learners === true, classEnded: row.class_ended === true,
         tpgTrainerName: row.tpg_assigned_trainer_name || '', tpgTrainerEmail: row.tpg_assigned_trainer_email || '',
         localTrainerName: row.legacy_assigned_trainer_name || '', localTrainerEmail: row.legacy_assigned_trainer_email || '',
@@ -713,6 +718,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       };
     }));
     events.push(...noSessionEvents);
+    for (const event of events) {
+      event.tentativeBookings = tentative.get(event.courseRunUuid);
+      const runBookings = byRun.get(event.courseRunUuid);
+      if (event.hasLearners || !runBookings) continue;
+      event.provisionalBookingCount = runBookings.reduce((total, booking) => total + booking.count, 0);
+      event.provisionalBookingContacts = [...new Map(runBookings.flatMap(booking => [...booking.contacts])).values()];
+    }
 
     const provisionalEvents = provisional.map(booking => {
       const [linkedRun] = booking.linkedRuns;

@@ -96,7 +96,11 @@ export async function fetchSsgSessions(ssgRunId: string, courseCode: string): Pr
 }
 
 /** Fetch from SSG + upsert local. For the daily cron. Never throws. */
-export async function fetchAndSyncRunSessions(courseRunUuid: string, { bookingOnly = false } = {}): Promise<{ ok: boolean; upserted: number; error?: string }> {
+export async function fetchAndSyncRunSessions(
+  courseRunUuid: string, { bookingOnly = false, bookingSource = 'storefront' }: {
+    bookingOnly?: boolean; bookingSource?: 'storefront' | 'tentative';
+  } = {},
+): Promise<{ ok: boolean; upserted: number; error?: string }> {
   try {
     const run = (await pool.query<{ course_run_id: string; course_code: string }>(
       `SELECT cr.course_run_id, ${RUN_COURSE_CODE_SQL} AS course_code FROM course_run cr JOIN course c ON c.id = cr.course_id WHERE cr.id = $1`, [courseRunUuid]
@@ -104,7 +108,7 @@ export async function fetchAndSyncRunSessions(courseRunUuid: string, { bookingOn
     if (!run?.course_run_id || !run.course_code) return { ok: false, upserted: 0, error: 'run/course not found' };
     const f = await fetchSsgSessions(run.course_run_id, run.course_code);
     if (!f.ok) return { ok: false, upserted: 0, error: f.error };
-    if (bookingOnly) return { ok: true, upserted: await fillBookedRunSessions(pool, courseRunUuid, f.sessions) };
+    if (bookingOnly) return { ok: true, upserted: await fillBookedRunSessions(pool, courseRunUuid, f.sessions, bookingSource) };
     const r = await upsertRunSessions(courseRunUuid, f.sessions);
     void import('../calendar/ensureClassCalendarEvent').then(({ triggerCalendarCourseInfoRefresh }) => {
       triggerCalendarCourseInfoRefresh(courseRunUuid);
