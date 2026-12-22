@@ -1045,9 +1045,13 @@ async function processDirectApplicationUnlocked(
           parameters: { page: 0, pageSize: 10 },
         } as any);
         const dead = ['cancelled', 'withdrawn', 'rejected'];
+        // Adopt only an enrolment on THIS run (2026-12-22): a learner may have one on another run of the same course.
+        const foundRun = String((searchResult.enrolmentData as any)?.course?.run?.id ?? '').trim();
+        const thisRun = String(p.enrolment.course.run?.id ?? '').trim();
         if (
           searchResult.success &&
           searchResult.referenceNumber &&
+          foundRun !== '' && foundRun === thisRun &&
           !dead.includes(String(searchResult.enrolmentStatus || '').toLowerCase())
         ) {
           return searchResult.referenceNumber;
@@ -1062,12 +1066,25 @@ async function processDirectApplicationUnlocked(
     // explicit rejections are retried (see isRetryableSsgEnrolmentError); every
     // other outcome falls straight through to the recovery path below, exactly
     // as before.
+    // Look before creating (user request, 2026-12-22): a create that timed out on an earlier run may still have
+    // been made by SSG. If SSG already has this learner's enrolment for the run, adopt it; never create a second.
     let enrolErr: unknown = null;
-    for (let attempt = 1; attempt <= ENROLMENT_RETRY_ATTEMPTS + 1; attempt++) {
+    const alreadyAtSsg = await recoverExistingEnrolment();
+    if (alreadyAtSsg) {
+      console.log(`✅ auto-enrol [${applicationId}]: found the enrolment already at SSG: ${alreadyAtSsg}`);
+      enrolmentReference = alreadyAtSsg;
+      await updateRow(appId, {
+        enrolment_id: alreadyAtSsg,
+        enrolment_status: 'Confirmed',
+        auto_enrol_status: 'enroled',
+        auto_enrol_error: null,
+      });
+    }
+    for (let attempt = 1; !enrolmentReference && attempt <= ENROLMENT_RETRY_ATTEMPTS + 1; attempt++) {
       try {
-        // SSG create-enrolment routinely exceeds the default 30s and aborts even
-        // though SSG created the record — give it 60s (mirrors /api/enrolment/create).
-        const parsed = await ssgEncryptedPost(ctx, '/tpg/enrolments', payload, 60000);
+        // SSG create-enrolment routinely takes well over a minute (2026-12-22: three confirmed learners timed out at
+        // 60s on the 12:00 run). Give it 150s, as the create itself is not retried on a timeout (it may be made).
+        const parsed = await ssgEncryptedPost(ctx, '/tpg/enrolments', payload, 150000);
         console.log(`📦 auto-enrol [${applicationId}]:`, JSON.stringify(parsed));
 
         const errMsg = hasSsgError(parsed);

@@ -65,6 +65,37 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       try {
         payload = buildEnrolmentPayload(app, uen, tp.code);
 
+        // Look before creating (2026-12-22): a create that timed out on an earlier try may already be at SSG.
+        // If SSG has this learner's enrolment for the run, adopt it; never create a second one.
+        const found: any = await searchEnrolment({
+          enrolment: {
+            course: payload.enrolment.course,
+            trainee: payload.enrolment.trainee,
+            trainingPartner: payload.enrolment.trainingPartner,
+          },
+          parameters: { page: 0, pageSize: 10 },
+        } as any).catch((searchErr: unknown) => {
+          console.warn(`⚠️ da-enrol [${applicationId}]: look-before-create search failed:`, searchErr instanceof Error ? searchErr.message : searchErr);
+          return null;
+        });
+        const deadStatuses = ['cancelled', 'withdrawn', 'rejected'];
+        // Adopt only an enrolment on THIS run (2026-12-22): a learner may have one on another run of the same course.
+        const foundRun = String(found?.enrolmentData?.course?.run?.id ?? '').trim();
+        const thisRun = String(payload.enrolment.course.run?.id ?? '').trim();
+        const adopted = found && found.success && found.referenceNumber
+          && foundRun !== '' && foundRun === thisRun
+          && !deadStatuses.includes(String(found.enrolmentStatus || '').toLowerCase())
+          ? String(found.referenceNumber) : null;
+        if (adopted) {
+          console.log(`✅ da-enrol [${applicationId}]: enrolment already at SSG, adopted: ${adopted}`);
+          await pool.query(
+            `UPDATE da_application SET enrolment_id = $1, auto_enrol_status = 'enroled', enrolment_status = 'Confirmed', updated_at = NOW() WHERE application_id = $2`,
+            [adopted, applicationId]
+          );
+          results.push({ application_id: applicationId, success: true });
+          continue;
+        }
+
         const cipher = crypto.createCipheriv('aes-256-cbc', encKey, iv);
         let encryptedPayload = cipher.update(JSON.stringify(payload), 'utf8', 'base64');
         encryptedPayload += cipher.final('base64');
@@ -73,9 +104,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           .withEndpoint(ssgBaseUrl, '/tpg/enrolments')
           .withMethod(HttpMethod.POST)
           .withBody(encryptedPayload)
-          // SSG create-enrolment routinely exceeds the default 30s and aborts even
-          // though SSG created the record — give it 60s (mirrors /api/enrolment/create).
-          .withTimeout(60000);
+          // SSG create-enrolment routinely takes over a minute (2026-12-22: timeouts at 60s). Give it 150s; a timed-out
+          // create is not repeated here, and the look-before-create above stops a second one on the next try.
+          .withTimeout(150000);
 
         if (credentials.certificateContent && credentials.privateKeyContent) {
           builder.withCertificate(credentials.certificateContent, credentials.privateKeyContent);
