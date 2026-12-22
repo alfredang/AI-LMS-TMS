@@ -16,6 +16,15 @@ const DA_COLUMNS = `application_id, invoice_id, invoice_doc_number, grant_invoic
 const isPlaceholderInvoiceId = (id: string | null | undefined) => /^(manual|n\/a|-)$/i.test((id || '').trim());
 
 /**
+ * A warning that starts with this marker is an invoice the safety check KEPT on purpose (payment applied,
+ * group invoice, not the expected one). Finance is alerted and it is handled: it is not a failure to retry.
+ * Anything else is a real failure (QuickBooks error) and the cancellation is retried.
+ */
+export const KEPT_INVOICE_MARKER = '[kept] ';
+export const isKeptInvoiceWarning = (w: string | null | undefined): boolean => !!w && w.startsWith(KEPT_INVOICE_MARKER);
+const withoutKeptMarker = (w: string) => (isKeptInvoiceWarning(w) ? w.slice(KEPT_INVOICE_MARKER.length) : w);
+
+/**
  * Best-effort delete of a QBO invoice. Returns a warning string when the
  * invoice was not deleted (QB error, or refused by a safety check: payment applied,
  * not the expected invoice, group invoice), or `null` when the invoice was deleted
@@ -29,7 +38,9 @@ export async function deleteQboInvoiceIfPresent(
   const id = (invoiceId || '').trim();
   if (!id || isPlaceholderInvoiceId(id)) return null;
   const r = await safeDeleteInvoiceById(id, label, expect);
-  return r.status === 'deleted' || r.status === 'gone' ? null : (r.message || `${label}: not deleted`);
+  if (r.status === 'deleted' || r.status === 'gone') return null;
+  const message = r.message || `${label}: not deleted`;
+  return r.status === 'skipped' ? `${KEPT_INVOICE_MARKER}${message}` : message;
 }
 
 /**
@@ -37,7 +48,7 @@ export async function deleteQboInvoiceIfPresent(
  * and null out only successfully deleted invoice columns. QBO failures are returned
  * as warnings. Database write failures throw so retries retain their references.
  */
-async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoiceIfPresent): Promise<string[]> {
+async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoiceIfPresent): Promise<{ warnings: string[]; kept: string[] }> {
   const [mainW, grantW, sfcW] = await Promise.all([
     removeInvoice(da.invoice_id, 'main', {
       docNumber: isPlaceholderInvoiceId(da.invoice_doc_number) ? null : da.invoice_doc_number,
@@ -46,7 +57,10 @@ async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoi
     removeInvoice(da.grant_invoice_id, 'grant', { wsgCustomer: true }),
     removeInvoice(da.sfc_invoice_id, 'sfc', { docNumber: `SFC-${da.application_id}`, wsgCustomer: true }),
   ]);
-  const warnings = [mainW, grantW, sfcW].filter((w): w is string => !!w);
+  // Kept on purpose (Finance is alerted below): handled, not a failure. Real failures stay in `warnings`.
+  const outcomes = [mainW, grantW, sfcW].filter((w): w is string => !!w);
+  const kept = outcomes.filter(isKeptInvoiceWarning).map(withoutKeptMarker);
+  const warnings = outcomes.filter((w) => !isKeptInvoiceWarning(w));
 
   const client = await pool.connect();
   try {
@@ -84,9 +98,10 @@ async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoi
   } finally { client.release(); }
 
   // Finance is told which invoices were cancelled and which are still in QuickBooks (user rule, 2026-12-16).
-  await alertFinanceOfDaCancellation(da.application_id, daCancelledInvoices(da, { main: mainW, grant: grantW, sfc: sfcW }));
+  const outcome = (w: string | null | undefined) => (w ? withoutKeptMarker(w) : null);
+  await alertFinanceOfDaCancellation(da.application_id, daCancelledInvoices(da, { main: outcome(mainW), grant: outcome(grantW), sfc: outcome(sfcW) }));
 
-  return warnings;
+  return { warnings, kept };
 }
 
 /**
@@ -134,7 +149,7 @@ export async function cleanupDaInvoicesForEnrolment(
   }
   for (const da of rows) {
     const w = await deleteDaInvoices(da);
-    warnings.push(...w.map((x) => (rows.length > 1 ? `${da.application_id} ${x}` : x)));
+    warnings.push(...[...w.warnings, ...w.kept].map((x) => (rows.length > 1 ? `${da.application_id} ${x}` : x)));
   }
   return { found: rows.length > 0 || warnings.length > 0, warnings };
 }
@@ -147,13 +162,14 @@ export async function cleanupDaInvoicesForEnrolment(
 export async function cleanupDaInvoicesForApplicationId(
   applicationId: string,
   removeInvoice = deleteQboInvoiceIfPresent,
-): Promise<{ found: boolean; warnings: string[] }> {
+): Promise<{ found: boolean; warnings: string[]; kept: string[] }> {
   const r = await pool.query(
     `SELECT ${DA_COLUMNS} FROM da_application WHERE application_id = $1 LIMIT 1`,
     [applicationId]
   );
   const da = r.rows[0] as DaInvoiceRow | undefined;
-  if (!da) return { found: false, warnings: [] };
-  const warnings = await deleteDaInvoices(da, removeInvoice);
-  return { found: true, warnings };
+  if (!da) return { found: false, warnings: [], kept: [] };
+  // `warnings` are real failures (retried); `kept` are invoices the safety check left in QuickBooks on purpose.
+  const { warnings, kept } = await deleteDaInvoices(da, removeInvoice);
+  return { found: true, warnings, kept };
 }

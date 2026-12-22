@@ -140,11 +140,17 @@ export async function runDirectApplicationAutomation(
       }
 
       step = 'cancellation';
-      const pending = await pool.query(`SELECT da.id, da.application_id FROM da_application da
-        JOIN da_application_source_sync s USING (application_id)
-        WHERE s.cancellation_pending AND da.course_start_date >= $1::date`, [window.today]);
+      // Every pending cancellation is listed (user rule: nobody is missed). One whose class has already started
+      // is not retried by the job (its invoices and event are a staff decision), but it is reported every run.
+      const pending = await pool.query(`SELECT da.id, da.application_id, (da.course_start_date < $1::date) AS started
+        FROM da_application da JOIN da_application_source_sync s USING (application_id)
+        WHERE s.cancellation_pending`, [window.today]);
       for (const row of pending.rows) {
         if (await stopped()) break;
+        if (row.started) {
+          report.errors.push({ applicationId: row.application_id, step, message: 'Cancelled after the class started: the job does not retry it. Check the learner, the class event and the invoices by hand.' });
+          continue;
+        }
         try {
           const result = await (dependencies.cancel ?? reconcileDirectApplicationCancellation)(row.id);
           await pool.query(`UPDATE da_application_source_sync SET cancellation_pending = $2, cancellation_error = $3
@@ -209,6 +215,35 @@ export async function runDirectApplicationAutomation(
 }
 
 /**
+ * A Direct Application learner still on the Google event of a class cancelled or deleted in the TMS is taken off
+ * it (user rule, 2026-12-22), and the stored flag is cleared only once Google confirms the removal. A failed
+ * removal is reported and tried again on the next run. Only the class's own event is touched (applicationCalendar).
+ */
+async function clearCancelledClassCalendars(report: DaAutomationRun) {
+  const { rows } = await pool.query(`
+    SELECT da.id, da.application_id, da.trainee_email, da.course_run_id
+      FROM da_application da
+      JOIN course_run cr ON (cr.course_run_id = da.course_run_id OR cr.id::text = da.course_run_id)
+     WHERE da.calendar_added IS TRUE AND TRIM(COALESCE(da.trainee_email, '')) <> ''
+       AND (cr.is_deleted IS TRUE OR COALESCE(cr.class_status::text, '') = 'Cancelled')
+       AND NOT EXISTS (SELECT 1 FROM course_run l WHERE (l.course_run_id = da.course_run_id OR l.id::text = da.course_run_id)
+         AND l.is_deleted IS NOT TRUE AND COALESCE(l.class_status::text, '') <> 'Cancelled')
+     LIMIT 200`);
+  if (!rows.length) return;
+  const { applicationCalendar } = await import('./calendar/applicationCalendar');
+  for (const row of rows) {
+    if (await runStopRequested()) { report.stopped = true; report.stopped_step = 'calendar'; return; }
+    try {
+      await applicationCalendar('da', String(row.trainee_email), String(row.course_run_id), 'remove', { throwOnError: true });
+      await pool.query('UPDATE da_application SET calendar_added = false WHERE id = $1', [row.id]);
+    } catch (error) {
+      report.errors.push({ applicationId: row.application_id, step: 'calendar',
+        message: `Taking the learner off the cancelled class's Google event: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
+}
+
+/**
  * Nobody is missed (user rule, 2026-12-21): every confirmed application of a class from `from` on,
  * enrolled or not, is compared with the LIVE guest list of the class's Google event, once per class.
  * `calendar_added` is only a record of the answer, never trusted: until 2026-12-21 it said true for
@@ -217,8 +252,11 @@ export async function runDirectApplicationAutomation(
  * imported first. What cannot be done is reported with its reason and escalated. Nobody is removed here.
  */
 async function syncDirectApplicationCalendars(from: string, fetchedIds: string[] | null, report: DaAutomationRun, failedImports: string[]) {
-  const { rows: [settings] } = await pool.query('SELECT auto_add_learner_to_calendar, sync_google_calendar FROM training_provider LIMIT 1');
-  if (!settings?.auto_add_learner_to_calendar || settings.sync_google_calendar === false) return;
+  await clearCancelledClassCalendars(report);
+  // No Google Calendar sync switch any more (user rule, 2026-12-21): a switch that is off must not make this step
+  // skip silently. Writes are still guarded by calendarWritesAllowed(); a blocked write is reported per learner.
+  const { rows: [settings] } = await pool.query('SELECT auto_add_learner_to_calendar FROM training_provider LIMIT 1');
+  if (!settings?.auto_add_learner_to_calendar) return;
   const { applicationCalendar, daCalendarReadiness } = await import('./calendar/applicationCalendar');
   const { readRunGuests } = await import('./calendar/runAttendees');
   const { missingGuestDays } = await import('./calendar/applicantGuestRule');

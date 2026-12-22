@@ -228,7 +228,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             // itself, but the warning is surfaced back in the response.
             for (const s of succeeded) {
                 try {
-                    const { warnings } = await cleanupDaInvoicesForApplicationId(s.application_id);
+                    const { warnings: failures, kept } = await cleanupDaInvoicesForApplicationId(s.application_id);
+                    const warnings = [...failures, ...kept];
                     if (warnings.length > 0) {
                         s.qbWarnings = warnings;
                         console.warn(`⚠️ [cancel-da-applications] ${s.application_id}: QB invoice delete warnings: ${warnings.join('; ')}`);

@@ -959,6 +959,23 @@ async function processDirectApplicationUnlocked(
     };
   }
 
+  // A class cancelled (or deleted) in the TMS takes no new enrolment (user rule, 2026-12-22). A learner who is
+  // already enrolled is not touched here: staff decide whether to move them or cancel them.
+  if (!row.enrolment_id && !options?.forceInvoice) {
+    const cancelledClass = (await pool.query(
+      `SELECT 1 FROM course_run cr WHERE (cr.course_run_id = $1 OR cr.id::text = $1)
+         AND (cr.is_deleted IS TRUE OR COALESCE(cr.class_status::text, '') = 'Cancelled')
+         AND NOT EXISTS (SELECT 1 FROM course_run l WHERE (l.course_run_id = $1 OR l.id::text = $1)
+           AND l.is_deleted IS NOT TRUE AND COALESCE(l.class_status::text, '') <> 'Cancelled')
+       LIMIT 1`,
+      [String(row.course_run_id || '').trim()],
+    )).rowCount;
+    if (cancelledClass) {
+      const error = 'Class is cancelled in the TMS: not enrolled. Staff to move the learner to another run or cancel the application.';
+      await updateRow(appId, { auto_enrol_status: 'failed', auto_enrol_error: error });
+      return { id: appId, applicationId, success: false, finalStatus: 'failed', error, failedStep: 'class_cancelled' };
+    }
+  }
   const tpRes = await pool.query(
     `SELECT auto_generate_qb_invoice, auto_add_learner_to_calendar, auto_send_invoice_email FROM training_provider LIMIT 1`
   );
@@ -1849,7 +1866,13 @@ export async function processDirectApplication(
           before && { enrolmentId: isRealSsgEnrolmentId(before.enrolment_id) ? before.enrolment_id : null, status: before.status, error: before.error },
           result, outcome)) return;
         reported = true;
-        await reportDaEnrolmentResult(appId, result);
+        const sent = await reportDaEnrolmentResult(appId, result);
+        // Not sent (no Finance address, Gmail not set up, or the send failed): leave it open so the next call tries again
+        // (the final call below in this run, then the next run). A sent or already-sent result is closed.
+        if (sent.email.startsWith('skipped') || sent.email.startsWith('failed')) {
+          reported = false;
+          console.warn(`[da-enrolment-result] ${appId} not sent yet: ${sent.email}`);
+        }
       };
       const result = await processDirectApplicationUnlocked(appId, sharedCtx, options, report);
       // Every exit path must persist its real final status, not leave 'pending'.

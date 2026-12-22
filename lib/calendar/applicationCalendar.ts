@@ -18,6 +18,16 @@ import { daCalendarWait, guestMissingMessage } from './applicantGuestRule';
  */
 export { daCalendarWait, type DaCalendarWait } from './applicantGuestRule';
 
+/** The words of a calendar error that is not an Error object: Google's own message, else the value itself. */
+export function calendarErrorText(error: unknown): string {
+  const e = error as { message?: unknown; response?: { data?: { error?: { message?: unknown } | string; error_description?: unknown } } } | null;
+  const google = e?.response?.data?.error;
+  const detail = (typeof google === 'object' && google?.message) || e?.response?.data?.error_description || e?.message
+    || (typeof error === 'string' ? error : '') || (() => { try { return JSON.stringify(error) ?? ''; } catch { return ''; } })();
+  const text = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return text ? `Calendar: ${text}` : 'Calendar participation requires reconciliation (no detail was given)';
+}
+
 const learnerEmailsSql = (alias: string) => `ARRAY_REMOVE(ARRAY[LOWER(BTRIM(${alias}.email)), LOWER(BTRIM(${alias}.secondary_email))]
   || ARRAY(SELECT LOWER(BTRIM(x)) FROM unnest(COALESCE(${alias}.additional_emails, '{}')) x), NULL)`;
 
@@ -58,7 +68,7 @@ export async function applicationCalendar(source: 'da' | 'ca' | 'native', email:
   options: { throwOnError?: boolean; allowDisabled?: boolean } = {}): Promise<ApplicationCalendarResult> {
   const result: ApplicationCalendarResult = { totalSessions: 0, changed: 0 };
   if (!calendarWritesAllowed()) {
-    if (options.throwOnError && !options.allowDisabled) throw new Error('Calendar removal deferred: writes disabled');
+    if (options.throwOnError && !options.allowDisabled) throw new Error(`Calendar ${action === 'add' ? 'addition' : 'removal'} deferred: writes disabled`);
     return result;
   }
   if (!email || !runId) return result;
@@ -136,7 +146,8 @@ export async function applicationCalendar(source: 'da' | 'ca' | 'native', email:
         .catch((error) => console.warn('[application-calendar] course details not refreshed:', error instanceof Error ? error.message : error));
     }
   } catch (error) {
-    if (options.throwOnError) throw error instanceof Error ? error : new Error('Calendar participation requires reconciliation');
+    // A thrown value that is not an Error used to become a generic message that hid its cause. Name the cause instead.
+    if (options.throwOnError) throw error instanceof Error ? error : new Error(calendarErrorText(error));
     result.reason = error instanceof Error ? error.message : 'Calendar participation requires reconciliation';
   }
   if (result.reason) console.warn('[application-calendar] class', runId, action, '-', result.reason);
