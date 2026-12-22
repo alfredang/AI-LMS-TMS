@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import SignaturePad, { type SignaturePadHandle } from '../../components/attendance/SignaturePad';
+import { roleOnClass, type CheckinProfile, type CheckinRole } from '../../lib/attendance/checkinProfileRule';
 
 // PUBLIC page behind the trainer's Take Attendance QR codes (E-Attendance page): the class-wide
 // Manual Attendance QR in the top card (the clock picks the session: AM 8am–12pm, PM 12pm–6pm)
@@ -27,7 +28,7 @@ import SignaturePad, { type SignaturePadHandle } from '../../components/attendan
 // they can join it; other sessions do not show it (the learner's class page always does).
 
 type Status = 'open' | 'not_yet' | 'closed' | 'no_session';
-type Role = 'learner' | 'trainer';
+type Role = CheckinRole;
 interface Ctx {
   status: Status;
   classWide: boolean;
@@ -39,7 +40,8 @@ interface Ctx {
   me?: { role: Role; name: string; email: string; phone?: string } | null;
 }
 interface Done { name: string; message: string; registered: boolean; trainer: boolean; email: string; session: string; at: string; whatsappGroupLink: string | null }
-interface Profile { name: string; email: string; phone: string; role?: Role }
+type Profile = CheckinProfile;
+const roleOn = roleOnClass;
 
 const STORE = 'lmsCheckinProfiles';
 const loadProfiles = (): Profile[] => {
@@ -122,32 +124,34 @@ export default function CheckinPage() {
     return () => clearInterval(t);
   }, []);
 
-  const fill = (p: Profile) => { setName(p.name); setEmail(p.email); setPhone(p.phone || ''); if (p.role) setRole(p.role); };
+  const runId = ctx?.course.courseRunId;
+  const fill = (p: Profile, as: Role) => { setName(p.name); setEmail(p.email); setPhone(p.phone || ''); setRole(as); };
   // ?as=trainer: opened from Trainer Check In on E-Attendance.
   const asTrainer = router.query.as === 'trainer';
+  // Waits for the class (runId), because a remembered trainer role belongs to one class only.
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady || !runId) return;
     const p = loadProfiles();
     setProfiles(p);
     if (asTrainer) {
       // This phone's last Trainer Check In, until the ticket or the TMS sign-in fills it in.
       const t = router.query.new ? undefined : p.find(x => x.role === 'trainer' && x.email);
-      if (t) { fill(t); setRemembered(true); } else setRole('trainer');
+      if (t) { fill(t, 'trainer'); setRemembered(true); } else setRole('trainer');
       return;
     }
     if (!router.query.new && p.length) {
-      fill(p[0]);
+      fill(p[0], roleOn(p[0], runId));
       // A learner found by phone alone has no email stored: the phone finds them again.
       setRemembered(!!(p[0].name && (p[0].email || p[0].phone)));
     }
-  }, [router.isReady, router.query.new, asTrainer]);
+  }, [router.isReady, router.query.new, asTrainer, runId]);
 
   // A browser signed in to the TMS fills in from that account: the class's trainer on Trainer
   // Check In, a learner account on the learners' form.
   useEffect(() => {
     if (!ctx?.me || router.query.new) return;
     if (ctx.me.role !== (asTrainer ? 'trainer' : 'learner')) return;
-    fill({ name: ctx.me.name, email: ctx.me.email, phone: ctx.me.phone || '', role: ctx.me.role });
+    fill({ name: ctx.me.name, email: ctx.me.email, phone: ctx.me.phone || '' }, ctx.me.role);
     setRemembered(true);
   }, [ctx, router.query.new, asTrainer]);
 
@@ -178,7 +182,7 @@ export default function CheckinPage() {
   const onNameInput = (v: string) => {
     setName(v);
     const hit = profiles.find(p => p.name.toLowerCase() === v.trim().toLowerCase());
-    if (hit) fill(hit);
+    if (hit) fill(hit, roleOn(hit, runId));
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -204,10 +208,23 @@ export default function CheckinPage() {
         }),
       });
       const j = await res.json();
-      if (!res.ok || !j.success) { setError(j.error || 'Check-in failed. Please try again.'); return; }
+      if (!res.ok || !j.success) {
+        // This class's own trainer on the learners' form (e.g. a phone that remembered them from
+        // before trainer check-ins were kept per class): switch to Trainer, keep the signature.
+        if (j.code === 'IS_TRAINER' && role === 'learner') {
+          setRole('trainer');
+          setError('You are the trainer of this class. Tap Check In again to sign as the trainer.');
+          return;
+        }
+        setError(j.error || 'Check-in failed. Please try again.');
+        return;
+      }
       // Found by phone alone: the email was never typed here, so it is not stored on the phone.
       if (j.traqom?.run && j.traqom?.k) saveTraqomTicket(j.traqom.run, j.traqom.k);
-      saveProfile({ name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone: role === 'learner' ? phone : '', role });
+      saveProfile({
+        name: j.name || name, email: j.byPhone ? '' : email.trim().toLowerCase(), phone: role === 'learner' ? phone : '', role,
+        ...(role === 'trainer' && ctx ? { run: ctx.course.courseRunId } : {}),
+      });
       setDone({
         name: j.name || name, message: j.message, registered: !!j.registered, trainer: !!j.trainer,
         email: j.email || '', session: j.session || ctx?.session.label || '', at: nowSgt(),

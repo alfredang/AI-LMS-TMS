@@ -304,6 +304,8 @@ export async function lookupByPhone(ctx: CheckinContext, phone: string): Promise
 export interface CheckinResult {
   ok: boolean;
   message: string;
+  /** Why it was refused, for the form: IS_TRAINER = the class's trainer on the learners' form. */
+  code?: 'IS_TRAINER';
   name?: string;
   registered?: boolean;
   already?: boolean;
@@ -355,7 +357,7 @@ export async function publicCheckIn(
   if (closed) return { ok: false, message: closed };
   // The class's own trainer signs as the trainer, never as a learner.
   if (input.email && await findRunTrainerByEmail(ctx.runUuid, input.email)) {
-    return { ok: false, message: 'You are the trainer of this class, so you are not checked in as a learner. Choose Trainer to sign for this session.' };
+    return { ok: false, code: 'IS_TRAINER', message: 'You are the trainer of this class, so you are not checked in as a learner. Choose Trainer to sign for this session.' };
   }
 
   const roster = await loadRoster(ctx.runUuid, ctx.runCode);

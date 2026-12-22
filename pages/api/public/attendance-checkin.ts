@@ -148,7 +148,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const result = await publicCheckIn(ctx, { name, email, phone, signature });
     console.log(`[checkin] class ${ctx.runCode} ${ctx.sessionLabel}: ${result.ok ? `ok${result.registered ? ' (registered)' : ''}${result.byPhone ? ' (phone)' : ''}${result.signed ? ' (signed)' : ''}` : `FAILED ${result.message}`}`);
-    if (!result.ok) return res.status(409).json({ success: false, error: result.message });
+    if (!result.ok) return res.status(409).json({ success: false, error: result.message, ...(result.code ? { code: result.code } : {}) });
     return res.status(200).json({
       success: true,
       message: result.message,
