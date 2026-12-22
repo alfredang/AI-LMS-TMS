@@ -222,6 +222,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const [enrolmentRecords, setEnrolmentRecords]        = useState<any[]>([]);
   const [isLoadingEnrolments, setIsLoadingEnrolments]  = useState(false);
   const [enrolmentError, setEnrolmentError]            = useState<string | null>(null);
+  // TPGateway could not be read: the enrolments shown are the TMS's stored copy (the reason)
+  const [enrolmentsStoredReason, setEnrolmentsStoredReason] = useState<string | null>(null);
   const [showEnrolNric, setShowEnrolNric]              = useState(false);
   const [showEnrolContact, setShowEnrolContact]        = useState(false);
   const [enrolmentsOpen, setEnrolmentsOpen]            = useState(true);
@@ -1373,6 +1375,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       const records: any[] = Array.isArray(json.data) ? json.data : [];
       if (quiet && selectedRunCodeRef.current !== courseRunCode) return; // trainer moved to another class
       setEnrolmentRecords(records);
+      setEnrolmentsStoredReason(json.source === 'stored' ? String(json.ssgError || 'TPGateway did not answer') : null);
       if (quiet) setEnrolmentError(null);
       if (records.length > 0) checkLearnerAccounts(records, courseOverride ?? selectedCourse);
     } catch (err) {
@@ -2301,6 +2304,11 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
         </div>
         {/* Per-session KPIs — the three numbers should match */}
         <SessionKpis kpis={sessionKpis} />
+        {enrolmentsStoredReason && !sessionKpis.loading && (
+          <p className="text-xs text-warning mt-1">
+            TPGateway could not be read just now ({enrolmentsStoredReason}), so Confirmed Enrolments shows the class&apos;s SSG enrolments as last synced to the TMS. Press Refresh E-Attendance to try TPGateway again.
+          </p>
+        )}
 
         {attendanceError && (
           <p className="text-sm text-danger flex items-center gap-1.5">
