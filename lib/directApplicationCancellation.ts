@@ -16,7 +16,7 @@ export async function reconcileDirectApplicationCancellation(
   dependencies: CancellationDependencies = {
     invoices: cleanupDaInvoicesForApplicationId, calendar: removeDaLearnerFromCalendar,
   },
-): Promise<{ cancelled: boolean; warnings: string[] }> {
+): Promise<{ cancelled: boolean; warnings: string[]; kept: string[] }> {
   const result = await withDaLock(pool, `application:${id}`, async () => {
     const loaded = await pool.query('SELECT * FROM da_application WHERE id = $1', [id]);
     const row = loaded.rows[0];
@@ -66,9 +66,13 @@ export async function reconcileDirectApplicationCancellation(
     } finally { client.release(); }
 
     const warnings: string[] = [];
+    // Invoices the safety check kept (payment applied, etc.) are handled: Finance was alerted, and retrying
+    // would fail the same way on every run. Only real failures keep the cancellation pending.
+    const kept: string[] = [];
     try {
       const invoices = await dependencies.invoices(row.application_id);
       warnings.push(...invoices.warnings);
+      kept.push(...(invoices.kept ?? []));
     } catch (error) { warnings.push(`Invoices: ${error instanceof Error ? error.message : String(error)}`); }
 
     try {
@@ -98,7 +102,7 @@ export async function reconcileDirectApplicationCancellation(
       }
       await pool.query('UPDATE enrollment SET calendar_added = false WHERE id = ANY($1::uuid[])', [enrollmentIds]);
     } catch (error) { warnings.push(`Calendar: ${error instanceof Error ? error.message : String(error)}`); }
-    return { cancelled: warnings.length === 0, warnings };
+    return { cancelled: warnings.length === 0, warnings, kept };
   });
-  return result ?? { cancelled: false, warnings: ['Application is currently processing; cancellation will retry'] };
+  return result ?? { cancelled: false, warnings: ['Application is currently processing; cancellation will retry'], kept: [] };
 }
