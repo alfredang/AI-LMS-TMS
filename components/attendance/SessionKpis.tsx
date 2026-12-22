@@ -9,6 +9,7 @@ export type { SessionKpiData };
  */
 const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
   const { eAttendance, enrolments, manual, missingEAttendance, missingManual, staffSignIns, loading } = kpis;
+  const notEnrolledSignIns = kpis.notEnrolledSignIns ?? [];
   const allMatch = !loading && enrolments > 0 && eAttendance === enrolments && manual === enrolments;
   const tiles: Array<{ label: string; value: number; hint: string }> = [
     { label: 'E-Attendance Taken', value: eAttendance, hint: "Trainees signed in on SSG for this session (the trainer's own sign-in is not counted)" },
@@ -50,7 +51,13 @@ const SessionKpis: React.FC<{ kpis: SessionKpiData }> = ({ kpis }) => {
             {missingManual.length > 0 && (
               <p><span className="font-semibold">Not marked present manually ({missingManual.length}):</span> {missingManual.join(', ')}</p>
             )}
-            {eAttendance > enrolments && (
+            {notEnrolledSignIns.length > 0 && (
+              <p>
+                <span className="font-semibold">Signed in on SSG but not a confirmed enrolment of this class ({notEnrolledSignIns.length}):</span>{' '}
+                {notEnrolledSignIns.join(', ')}. Counted in E-Attendance Taken; check their enrolment on SWDA Enrolment / TPGateway.
+              </p>
+            )}
+            {notEnrolledSignIns.length === 0 && eAttendance > enrolments && (
               <p>More e-attendance than confirmed enrolments: someone signed in without a confirmed SSG enrolment (check SWDA Enrolment).</p>
             )}
             {missingEAttendance.length === 0 && missingManual.length === 0 && manual > enrolments && (

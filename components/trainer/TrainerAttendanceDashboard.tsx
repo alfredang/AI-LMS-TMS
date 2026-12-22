@@ -5,6 +5,7 @@ import { useTrainerCourses } from '../../hooks/useTrainerCourses';
 import { labelSessions, pickCurrentSession, CHECKIN_HOURS_TEXT } from '../../lib/attendance/sessionLabel';
 import SignaturePad, { type SignaturePadHandle } from '../attendance/SignaturePad';
 import SessionKpis, { type SessionKpiData } from '../attendance/SessionKpis';
+import { traineeSignIns } from '../../lib/attendance/sessionKpis';
 import {
   buildEnrolmentUploadRows, UPLOAD_TEMPLATE_SHEET, UPLOAD_TEMPLATE_URL,
 } from '../../lib/ssg/enrolmentUploadTemplate';
@@ -1555,9 +1556,12 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       const at = new Date().toLocaleTimeString('en-SG', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
       // The server merges SSG's live E-Attendance List into the (lagging) TPG answer
       const liveAdded = Number(json.live?.added || 0);
+      const liveUnmatched: string[] = Array.isArray(json.live?.unmatched) ? json.live.unmatched : [];
+      const liveTotal = liveAdded + liveUnmatched.length;
       setAttendanceSuccess(
         `E-attendance updated from SSG at ${at}.` +
-        (liveAdded > 0 ? ` ${liveAdded} sign-in${liveAdded === 1 ? '' : 's'} from SSG's live list (not yet in the SSG API).` : '')
+        (liveTotal > 0 ? ` ${liveTotal} sign-in${liveTotal === 1 ? '' : 's'} from SSG's live list (not yet in the SSG API)` +
+          (liveUnmatched.length > 0 ? `, ${liveUnmatched.length} matching no enrolment of this class: ${liveUnmatched.join(', ')}.` : '.') : '')
       );
     } catch (err) {
       setAttendanceError(err instanceof Error ? err.message : 'Failed to fetch attendance.');
@@ -1715,7 +1719,6 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   // All three should be equal once every learner has signed in; the gaps name who is missing.
   const sessionKpis = React.useMemo((): SessionKpiData => {
     const norm = (v: unknown) => String(v ?? '').trim().toUpperCase();
-    const isPresentStatus = (st: unknown) => ['confirmed', 'present', 'attended'].includes(String(st ?? '').toLowerCase());
 
     // Confirmed SSG enrolments, one per NRIC (the "Confirmed Enrolments" tile)
     const enrolled = new Map<string, string>();
@@ -1728,19 +1731,10 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       if (nric && !enrolled.has(nric)) enrolled.set(nric, trainee?.fullName || trainee?.name || nric);
     }
 
-    // SSG e-attendance for the selected session (trainees only; the trainer's sign-in is listed apart)
-    const eAttendance = new Set<string>();
-    const staffSignIns = new Set<string>();
-    for (const r of attendanceRecords) {
-      if (!isTraineeRecord(r)) {
-        const name = String(r?.trainee?.name || '').trim();
-        if (name) staffSignIns.add(name);
-        continue;
-      }
-      if (!isPresentStatus(r?.status)) continue;
-      const nric = norm(r?.nric || r?.trainee?.id);
-      if (nric) eAttendance.add(nric);
-    }
+    // SSG e-attendance for the selected session: every trainee SSG lists, by NRIC, else by name
+    // (a live sign-in that matches no enrolment); the trainer's sign-in is listed apart
+    const signIns = traineeSignIns(attendanceRecords, new Set(enrolled.keys()));
+    const eAttendance = signIns.keys;
 
     // Manual attendance "present" for the session (enrolled rows + manually added learners)
     const manualRows = [...manualAttendance, ...extraAttendees];
@@ -1754,7 +1748,8 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       manual: manualPresent.size,
       missingEAttendance,
       missingManual,
-      staffSignIns: [...staffSignIns].sort(),
+      notEnrolledSignIns: signIns.notEnrolled,
+      staffSignIns: signIns.staff,
       loading: isLoadingAttendance || isLoadingEnrolments || loadingManualAttendance,
     };
   }, [enrolmentRecords, attendanceRecords, manualAttendance, extraAttendees, isLoadingAttendance, isLoadingEnrolments, loadingManualAttendance]);
