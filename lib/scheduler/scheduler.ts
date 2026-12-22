@@ -737,6 +737,11 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
             const { runAutomation } = await import('../../pages/api/external/sync-missing-grants');
             return runAutomation();
         });
+        // Called in-process, not over HTTP: the HTTP self-call to the public address failed with "fetch failed" (2026-12-22).
+        directHandlers.set('sync_enrolment_ids', async () => {
+            const { reconcileEnrolmentIdsForUpcomingRuns } = await import('../ssg/reconcileEnrolmentIds');
+            return reconcileEnrolmentIdsForUpcomingRuns();
+        });
         directHandlers.set('refresh_tpg_statuses', async () => {
             const { runAutomation } = await import('../../pages/api/external/refresh-tpg-statuses');
             return runAutomation();

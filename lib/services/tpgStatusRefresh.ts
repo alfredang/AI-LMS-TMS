@@ -29,6 +29,8 @@ const RECHECK_AFTER_HOURS = 6;
 
 export interface TpgStatusRefreshResult {
   success: boolean;
+  /** The first failure reasons in words, when any read failed. */
+  error?: string;
   grants: { enrolmentsChecked: number; failed: number };
   claims: { checked: number; changed: number; failed: number };
   failures: Array<{ id: string; error?: string }>;
@@ -129,8 +131,13 @@ async function runNow(grantBatch: number, claimBatch: number): Promise<TpgStatus
       `[tpgStatusRefresh] grants: ${g.checked} enrolment(s), ${g.failures.length} failed | claims: ${c.checked} checked, ${c.changed} changed, ${c.failures.length} failed`
     );
   }
+  // The reason in words, so the scheduler's run and the Execution tab say what failed (not only "success: false").
+  const error = failures.length
+    ? `${failures.length} TPGateway status read(s) failed: ${failures.slice(0, 3).map((f) => `${f.id}: ${f.error || 'no reason given'}`).join('; ')}`.slice(0, 500)
+    : undefined;
   return {
     success: failures.length === 0,
+    ...(error ? { error } : {}),
     grants: { enrolmentsChecked: g.checked, failed: g.failures.length },
     claims: { checked: c.checked, changed: c.changed, failed: c.failures.length },
     failures,
