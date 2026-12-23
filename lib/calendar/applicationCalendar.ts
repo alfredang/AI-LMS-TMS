@@ -75,9 +75,12 @@ export async function applicationCalendar(source: 'da' | 'ca' | 'native', email:
   const guest = email.trim().toLowerCase();
   try {
     // Only a class in the TMS has a Google event; a Direct Application never gets a provisional one.
+    // A deleted or cancelled class keeps its Google event, so a learner can still be taken OFF it (user rule,
+    // 2026-12-22); nothing is ever added to one. Until 2026-12-23 a deleted class threw "not in the TMS" on every run.
     const { rows: [target] } = await pool.query<{ id: string; course_run_id: string | null; cancelled: boolean }>(`SELECT cr.id, cr.course_run_id,
-        COALESCE(cr.class_status::text, '') = 'Cancelled' AS cancelled
-      FROM course_run cr WHERE (cr.id::text = $1 OR cr.course_run_id = $1) AND cr.is_deleted IS NOT TRUE LIMIT 1`, [runId]);
+        (COALESCE(cr.class_status::text, '') = 'Cancelled' OR cr.is_deleted IS TRUE) AS cancelled
+      FROM course_run cr WHERE (cr.id::text = $1 OR cr.course_run_id = $1)
+        AND (cr.is_deleted IS NOT TRUE OR $2 = 'remove') ORDER BY cr.is_deleted IS TRUE, cr.id LIMIT 1`, [runId, action]);
     if (!target || (action === 'add' && target.cancelled)) {
       // Nothing of the TMS's is on Google Calendar for a class it never had.
       if (options.throwOnError && !(action === 'remove' && options.allowDisabled)) throw new Error('The class is not in the TMS');

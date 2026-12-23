@@ -14,5 +14,16 @@ export function jobResultFailure(data: unknown): string | null {
   const message = String(d.message ?? '').trim();
   const error = String(d.error ?? '').trim();
   if (!error && /^skipped\b/i.test(message)) return null;
-  return error || message || 'The job reported success: false';
+  // A job that lists its failures (e.g. Sync Missing Grants: one failure per enrolment) says why, in words (2026-12-22).
+  const failures = Array.isArray((d as { failures?: unknown }).failures) ? (d as { failures: unknown[] }).failures : [];
+  const reasons = failures
+    .map((f) => {
+      const o = (f && typeof f === 'object' ? f : {}) as { enrolmentId?: unknown; id?: unknown; error?: unknown };
+      const id = String(o.enrolmentId ?? o.id ?? '').trim();
+      const why = String(o.error ?? '').trim() || 'no reason given';
+      return id ? `${id}: ${why}` : why;
+    })
+    .slice(0, 3);
+  const listed = failures.length ? `${failures.length} failed: ${reasons.join('; ')}`.slice(0, 500) : '';
+  return error || message || listed || 'The job reported success: false';
 }
