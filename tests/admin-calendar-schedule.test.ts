@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { SpecificViewContentArg } from '@fullcalendar/core';
 import { AdminCalendarSchedule, scheduleDates } from '../components/admin/AdminCalendarSchedule';
-import { classEventSubtitle, renderClassEventContent, viewKeyOf } from '../components/calendar/ClassCalendarKit';
+import { classClashNote, classEventSubtitle, renderClassEventContent, viewKeyOf } from '../components/calendar/ClassCalendarKit';
 import { ADMIN_CALENDAR_STATUSES } from '../lib/calendar/myCalendarRule';
 
 test('Schedule starts on the selected date even across a year boundary', () => {
@@ -29,7 +29,8 @@ test('Schedule groups by date then status then time, includes empty days and sho
   const instances: Record<string, unknown> = {};
   function add(id: string, status: typeof ADMIN_CALENDAR_STATUSES[number], date: string, hour: string, end?: string) {
     const props = { kind: 'runDay', statusOrder: ADMIN_CALENDAR_STATUSES.indexOf(status), classStatus: status,
-      startTime: hour, endTime: '18:00', dayLabel: 'Day 1/2', subtitle: classEventSubtitle(['Danny Choy'], 2, 'Virtual') };
+      startTime: hour, endTime: '18:00', dayLabel: end ? '' : 'Day 3/4', subtitle: classEventSubtitle(['Danny Choy'], 2, 'Virtual'),
+      clashNote: id === 'Morning class' ? classClashNote(['12345', '12346']) : '' };
     defs[id] = { defId: id, publicId: id, title: id, allDay: !!end, extendedProps: props,
       ui: { display: 'block', classNames: ['tms-ev'], constraints: [], allows: [] } };
     instances[id] = { defId: id, range: { start: new Date(date + 'T' + hour + ':00Z'), end: new Date(end || date + 'T18:00:00Z') } };
@@ -49,6 +50,13 @@ test('Schedule groups by date then status then time, includes empty days and sho
   assert.deepEqual(titles, ['Morning class', 'Afternoon class', 'Provisional booking', 'Cancelled first day', 'Next day class']);
   assert.match(html, /9:15am – 6pm/);
   assert.match(html, /<strong>\[Virtual\]<\/strong>/);
-  assert.match(html, /Day 1\/2/);
+  const rows = html.match(/<button.*?<\/button>/gs)!;
+  assert.match(rows[0], /schedule-row tms-ev tms-ev-confirmed tms-ev-clash/);
+  assert.match(rows[0], /9:15am.*schedule-progress">Day 3\/4<.*fc-event-title">Morning class/s);
+  assert.equal(rows[0].match(/Day 3\/4/g)?.length, 1);
+  assert.match(rows[0], /tms-ev-clash-note">⚠ Same trainer also on run 12345, 12346 at this time/);
+  assert.doesNotMatch(rows[1], /tms-ev-clash/);
+  assert.doesNotMatch(rows[2], /Day 3\/4/);
+  assert.match(rows[3], /schedule-row tms-ev tms-ev-cancelled/);
   assert.doesNotMatch(html, /Outside range/);
 });

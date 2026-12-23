@@ -58,16 +58,19 @@ export function AdminCalendarSchedule({ view, onOpen }: ScheduleProps) {
               {!rows.length && <p className="schedule-empty">No classes</p>}
               {rows.map(({ def }) => {
                 const props = def.extendedProps;
+                const { dayLabel, ...details } = props;
+                const classes = classEventClassNames(props.classStatus, props.clashNote ? 'tms-ev-clash' : '');
                 const hours = def.allDay ? 'All day' : [clock(props.startTime), clock(props.endTime)].filter(Boolean).join(' – ');
                 return (
-                  <button type="button" key={def.publicId} className={`schedule-row ${classEventClassNames(props.classStatus).join(' ')}`}
+                  <button type="button" key={def.publicId} className={`schedule-row ${classes.join(' ')}`}
                     onClick={() => onOpen(props)}>
                     <span className="schedule-when">
                       <span className="schedule-dot" aria-hidden="true" />
                       {hours}
                       <span className="schedule-status">{props.classStatus}</span>
                     </span>
-                    {renderClassEventContent({ timeText: hours, event: def })}
+                    <span className="schedule-progress">{dayLabel}</span>
+                    {renderClassEventContent({ timeText: hours, event: { title: def.title, extendedProps: details } })}
                   </button>
                 );
               })}

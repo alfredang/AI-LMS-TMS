@@ -941,14 +941,14 @@ const InAppCalendar: React.FC = () => {
           display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
           font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums;
         }
+        .fc-tms .schedule-rows { display: grid; gap: .375rem; min-width: 0; padding: 2px; }
         .fc-tms .schedule-row.tms-ev {
-          display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); align-items: start;
-          text-align: left; width: 100%; background: transparent !important;
-          border-radius: .65rem; padding: .5rem .75rem; font-size: .875rem; line-height: 1.4;
+          display: grid; grid-template-columns: 10rem 6rem minmax(0, 1fr); align-items: start;
+          text-align: left; width: 100%; min-width: 0; cursor: pointer;
+          border: 1px solid; border-left-width: 3px; border-radius: .5rem;
+          padding: .5rem .75rem; font-size: .875rem; line-height: 1.4;
         }
-        .fc-tms .schedule-row.tms-ev:hover, .fc-tms .schedule-row.tms-ev:focus-visible {
-          background: rgb(var(--c-surface-elevated)) !important;
-        }
+        .fc-tms .schedule-progress { font-weight: 600; font-variant-numeric: tabular-nums; }
         .fc-tms .schedule-row:focus-visible, .fc-tms .admin-schedule:focus-visible {
           outline: 2px solid rgb(var(--c-primary)); outline-offset: -2px;
         }
@@ -962,16 +962,15 @@ const InAppCalendar: React.FC = () => {
         .fc-tms .tms-ev-cancelled .schedule-dot { background: rgb(var(--c-danger)); }
         .fc-tms .schedule-status { grid-column: 2; font-size: .75rem; }
         .fc-tms .schedule-row .fc-event-title { white-space: normal; overflow-wrap: anywhere; }
-        .fc-tms .schedule-row .tms-ev-sub { font-size: .8125rem; margin-top: .125rem; white-space: normal; }
+        .fc-tms .schedule-row .tms-ev-sub { font-size: .8125rem; margin-top: .125rem; white-space: normal; overflow-wrap: anywhere; }
         .fc-tms .schedule-holiday, .fc-tms .schedule-empty { font-size: .875rem; padding: .65rem .75rem; }
         .fc-tms .schedule-holiday { font-weight: 600; background: rgb(var(--c-danger-bg)); border-radius: .5rem; }
         @container (max-width: 42rem) {
           .fc-tms .schedule-day { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
           .fc-tms .schedule-day h3 { background: rgb(var(--c-surface-elevated)); }
-          .fc-tms .schedule-row.tms-ev { grid-template-columns: minmax(0, 1fr); gap: .25rem; padding: .65rem .5rem; scroll-margin-top: 2.5rem; }
-          .fc-tms .schedule-when { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-          .fc-tms .schedule-dot { margin-top: 0; }
-          .fc-tms .schedule-status { margin-left: auto; }
+          .fc-tms .schedule-row.tms-ev { grid-template-columns: minmax(0, 1fr) auto; gap: .25rem; padding: .65rem .5rem; scroll-margin-top: 2.5rem; }
+          .fc-tms .schedule-when { column-gap: .5rem; white-space: normal; }
+          .fc-tms .schedule-row .tms-ev-body { grid-column: 1 / -1; }
         }
         @media (max-width: 640px) {
           .fc-tms .calendar-view-options { margin-left: 0; gap: .25rem; }
