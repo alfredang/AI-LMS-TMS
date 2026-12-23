@@ -2,7 +2,7 @@
  * Data Sanitisation Agentic Flow (Agentic Workflows → Security; user rule, 2026-12-22): once a learner's
  * data is older than the window in Company Settings → Security Setting → Auto Sanitise Data (default 6
  * months), every copy of their NRIC and phone number keeps only its last 4 characters, the front masked
- * with `*` (*****567A, ****3371), inside saved JSON copies too. The tables and their dates are
+ * with `*` (*****567A, ****4567), inside saved JSON copies too. The tables and their dates are
  * ./dataSanitisationTargets.ts, the mask ./piiMaskRule.ts.
  *
  * Job `auto_sanitise_data` (Sunday 2 AM SGT, Scheduler), or POST /api/external/auto-sanitise-data

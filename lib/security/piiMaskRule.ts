@@ -1,17 +1,17 @@
 /**
  * Data Sanitisation: the mask for a learner's NRIC and phone number (user rule, 2026-12-22: "all the data
  * after 6 months, the NRIC and telephone will be sanitized by only [showing] the last 4 digits, the front
- * will be masked with *"; 2026-12-23, the format: "****1234", "****997A"). Always four stars, then the last 4
+ * will be masked with *"; 2026-12-23, the format: "****1234", "****567D"). Always four stars, then the last 4
  * characters, whatever the length, so the mask does not tell how long the number was. Pure: no database.
  * The sweep is lib/security/dataSanitisation.ts.
  *
- *   S1808997A      → ****997A
- *   96983371       → ****3371
- *   +65 9698 3371  → ****3371     (Singapore country code dropped first)
+ *   S1234567D      → ****567D
+ *   91234567       → ****4567
+ *   +65 9123 4567  → ****4567     (Singapore country code dropped first)
  *   +60167309733   → ****9733
  *
- * Older masks are brought to the same shape: Sxxxx997A and xxxxx997A (NRIC) → ****997A; 9xxxx371 (phone,
- * the old sweep kept only 3 digits, so the 4th from the end is gone for good) → *****371.
+ * Older masks are brought to the same shape: Sxxxx567D and xxxxx567D (NRIC) → ****567D; 9xxxx567 (phone,
+ * the old sweep kept only 3 digits, so the 4th from the end is gone for good) → *****567.
  *
  * Idempotent: a masked value (stars, then at most 4 characters) is returned unchanged. A value that is not
  * an ID or a phone number (an `_uid_…` placeholder, "N/A", an email, free text) is never touched.
@@ -39,7 +39,7 @@ export function maskNric(value: string | null | undefined): string | null | unde
   if (compact.length <= VISIBLE_TAIL || FINAL_SHAPE.test(compact)) return value;
   if (!/^[A-Za-z0-9*]+$/.test(compact)) return value;              // a placeholder, an email, free text
   if (!compact.includes('*') && !/\d.*\d.*\d/.test(compact)) return value; // a word ("PENDING"), not an ID
-  const body = compact.replace(/x(?=x*\d)/g, '*');                 // old lowercase mask Sxxxx997A / xxxxx997A
+  const body = compact.replace(/x(?=x*\d)/g, '*');                 // old lowercase mask Sxxxx567D / xxxxx567D
   return MASK_FRONT + body.slice(-VISIBLE_TAIL).toUpperCase();
 }
 

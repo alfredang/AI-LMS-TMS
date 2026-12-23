@@ -959,7 +959,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Data Sanitisation Agentic Flow',
     icon: '🛡️',
     color: 'border-red-500 bg-red-50 dark:bg-red-900/10',
-    description: 'Every Sunday 2 AM: when Auto Sanitise Data is on, every copy of a learner\'s NRIC and phone number whose class ended more than 6 months ago (the window in Company Settings) keeps only its last 4 characters, the front masked with * (S1808997A → ****997A, 96983371 → ****3371), in the TMS tables and their saved JSON copies. Trainers, staff and company contacts are never masked. Cannot be undone.',
+    description: 'Every Sunday 2 AM: when Auto Sanitise Data is on, every copy of a learner\'s NRIC and phone number whose class ended more than 6 months ago (the window in Company Settings) keeps only its last 4 characters, the front masked with * (S1234567D → ****567D, 91234567 → ****4567), in the TMS tables and their saved JSON copies. Trainers, staff and company contacts are never masked. Cannot be undone.',
     flowChart: 'phases',
     phases: DATA_SANITISATION_PHASES,
     chartNote: 'Job Auto Sanitise Old PII (Scheduler, Sunday 2 AM SGT). The switch and the window ("Sanitise data older than", 6 months) are in Company Settings → Security Setting → Auto Sanitise Data. No email is sent.',

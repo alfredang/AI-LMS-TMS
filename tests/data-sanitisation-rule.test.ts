@@ -16,30 +16,30 @@ import { DATA_SANITISATION_PHASES } from '../components/training-provider/securi
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 test('an NRIC or FIN keeps its last 4, the front masked with *', () => {
-  assert.equal(maskNric('S1808997A'), '****997A');
+  assert.equal(maskNric('S1234567D'), '****567D');
   assert.equal(maskNric(' t0123456z '), '****456Z');
   assert.equal(maskNric('E1234567'), '****4567');            // passport-style ID
-  assert.equal(maskNric('S1808-997A'), '****997A');
+  assert.equal(maskNric('S1234-567D'), '****567D');
 });
 
 test('older masks are brought to the same shape', () => {
-  assert.equal(maskNric('Sxxxx997A'), '****997A');          // old weekly sweep
-  assert.equal(maskNric('xxxxx997A'), '****997A');          // old SFC import mask
-  assert.equal(maskPhone('9xxxx371'), '*****371');           // the 4th last digit was already gone
+  assert.equal(maskNric('Sxxxx567D'), '****567D');          // old weekly sweep
+  assert.equal(maskNric('xxxxx567D'), '****567D');          // old SFC import mask
+  assert.equal(maskPhone('9xxxx567'), '*****567');           // the 4th last digit was already gone
   assert.equal(maskPhone('+6016xxxx733'), '*****733');
 });
 
 test('a phone number keeps its last 4, a Singapore +65 dropped first', () => {
-  assert.equal(maskPhone('96983371'), '****3371');
-  assert.equal(maskPhone('+65 9698 3371'), '****3371');
-  assert.equal(maskPhone('+6596983371'), '****3371');
-  assert.equal(maskPhone('9698-3371'), '****3371');
+  assert.equal(maskPhone('91234567'), '****4567');
+  assert.equal(maskPhone('+65 9123 4567'), '****4567');
+  assert.equal(maskPhone('+6591234567'), '****4567');
+  assert.equal(maskPhone('9123-4567'), '****4567');
   assert.equal(maskPhone('+60167309733'), '****9733');
-  assert.equal(maskPhone(96983371), '****3371');
+  assert.equal(maskPhone(91234567), '****4567');
 });
 
 test('masking twice changes nothing, and anything that is not an ID or phone is left alone', () => {
-  for (const v of ['****997A', '*****997A', '****3371', '*****371']) {
+  for (const v of ['****567D', '*****567D', '****4567', '*****567']) {
     assert.equal(maskNric(v), v);
     assert.equal(maskPhone(v), v);
   }
@@ -51,8 +51,8 @@ test('masking twice changes nothing, and anything that is not an ID or phone is 
 });
 
 test('a colliding mask takes one more star and still shows only the last 4', () => {
-  const once = withExtraStar('****997A');
-  assert.equal(once, '*****997A');
+  const once = withExtraStar('****567D');
+  assert.equal(once, '*****567D');
   assert.equal(maskNric(once), once);
 });
 

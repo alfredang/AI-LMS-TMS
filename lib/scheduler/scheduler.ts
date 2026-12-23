@@ -500,7 +500,7 @@ async function seedDefaults() {
         {
             id: 'auto_sanitise_data',
             name: 'Auto Sanitise Old PII',
-            description: 'Data Sanitisation Agentic Flow (Agentic Workflows → Security): weekly, every copy of a learner\'s NRIC and phone number whose class ended longer ago than the window in Company Settings → Security Setting → Auto Sanitise Data (default 6 months) keeps only its last 4 characters behind four stars (S1808997A → ****997A, 96983371 → ****3371), in 23 tables and their saved JSON copies. Trainers and staff are never masked. Off when the switch is off. Stops after 40 minutes, the rest at the next run. Default Sunday 02:00 SGT. Rule: lib/security/dataSanitisation.ts.',
+            description: 'Data Sanitisation Agentic Flow (Agentic Workflows → Security): weekly, every copy of a learner\'s NRIC and phone number whose class ended longer ago than the window in Company Settings → Security Setting → Auto Sanitise Data (default 6 months) keeps only its last 4 characters behind four stars (S1234567D → ****567D, 91234567 → ****4567), in 23 tables and their saved JSON copies. Trainers and staff are never masked. Off when the switch is off. Stops after 40 minutes, the rest at the next run. Default Sunday 02:00 SGT. Rule: lib/security/dataSanitisation.ts.',
             cron_expression: '0 2 * * 0', // 2:00 AM SGT every Sunday
             api_endpoint: '/api/external/auto-sanitise-data',
         },
