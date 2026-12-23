@@ -1252,12 +1252,16 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
    * their own phone to sign the session as Trainer. The link carries a 12-hour ticket naming the
    * trainer (lib/attendance/trainerTicket.ts), so the phone's form is filled in with their name
    * and email without a TMS sign-in. "Open on this computer" signs here instead.
+   * The trainer takes both attendances, so on a computer screen it opens side by side as for
+   * learners: SSG's e-attendance page on the left, this QR on the right.
    */
   const openTrainerCheckin = async (scope: 'class' | 'session') => {
     const url = scope === 'class'
       ? (selectedCourse?.courseRunId ? `/api/trainer/class-checkin-link?courseRunId=${encodeURIComponent(selectedCourse.courseRunId)}&as=trainer` : '')
       : (selectedManualSession ? `/api/trainer/session-checkin-link?sessionId=${encodeURIComponent(selectedManualSession)}&as=trainer` : '');
     if (!url) return;
+    // Before the fetch: a browser only lets a window open while it is handling the click.
+    if (window.innerWidth >= 1024) openSsgSideBySide();
     setCheckinMode(scope);
     setCheckinAs('trainer');
     setCheckinSessionText('');
@@ -1275,6 +1279,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
       setCheckinUrl(`${window.location.origin}${json.path}?as=trainer${k}`);
       if (scope === 'class') setCheckinSessionText(json.session || `No session open now (${json.hours || CHECKIN_HOURS_TEXT})`);
     } catch (err) {
+      closeCheckinZoom();
       setCheckinError(err instanceof Error ? err.message : 'Could not load the Trainer Check In QR');
     } finally {
       setCheckinLoading(false);
@@ -3208,7 +3213,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 </button>
               </div>
             )}
-            {ssgPageUrl && checkinAs === 'learner' && (
+            {ssgPageUrl && (
               <div className="space-y-1">
                 <button
                   type="button"
@@ -3218,7 +3223,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 >
                   Show SSG QR side by side
                 </button>
-                <p className="text-xs text-muted">Learners do both: 1. SSG e-attendance (Singpass sign-in) on the left, 2. Manual attendance (signature and check-in) on the right. Choose Trainer on SSG&apos;s page for its live QR.</p>
+                <p className="text-xs text-muted">{checkinAs === 'trainer' ? 'Trainers' : 'Learners'} do both: 1. SSG e-attendance (Singpass sign-in) on the left, 2. Manual attendance (signature and check-in) on the right. Choose Trainer on SSG&apos;s page for its live QR.</p>
               </div>
             )}
             {checkinUrl && (
@@ -3271,7 +3276,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
           {checkinSplit && (
             <div className="w-1/2 flex flex-col items-center justify-center gap-4 p-8 border-r border-strong text-center cursor-default" onClick={e => e.stopPropagation()}>
               <p className="text-2xl md:text-3xl font-bold text-on-surface">1. SSG E-Attendance</p>
-              <p className="text-lg md:text-xl font-semibold text-primary">Learners sign in with Singpass</p>
+              <p className="text-lg md:text-xl font-semibold text-primary">{checkinAs === 'trainer' ? 'Trainer signs in' : 'Learners sign in'} with Singpass</p>
               <p className="text-base md:text-lg text-on-surface-secondary max-w-md">
                 {ssgWindowBlocked
                   ? 'The browser blocked the SSG window. Allow pop-ups for this site, then open it again.'
@@ -3285,7 +3290,7 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
               ? <p className="text-2xl md:text-3xl font-bold text-on-surface">2. Manual Attendance</p>
               : <p className="text-base md:text-xl font-semibold text-primary">{checkinTitle}</p>}
             {checkinSplit
-              ? <p className="text-lg md:text-xl font-semibold text-primary">Learners Sign and Register to TMS</p>
+              ? <p className="text-lg md:text-xl font-semibold text-primary">{checkinAs === 'trainer' ? 'Trainer Signs and Checks In' : 'Learners Sign and Register to TMS'}</p>
               : selectedCourse?.title && <h2 className="text-2xl md:text-4xl font-bold text-on-surface max-w-6xl">{selectedCourse.title}</h2>}
             {!checkinSplit && selectedCourse?.courseCode && <p className="text-lg md:text-2xl text-on-surface">Course Code: {selectedCourse.courseCode}</p>}
             <p className={`${checkinSplit ? 'text-lg md:text-xl' : 'text-xl md:text-4xl'} font-bold text-primary`}>{checkinMode === 'class' ? checkinSessionText : selectedSessionLabel}</p>
@@ -3324,7 +3329,14 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
                 <p className="text-3xl md:text-5xl font-bold text-on-surface">{selectedCourse.courseRunCode}</p>
               </div>
             )}
-            <p className="text-xs md:text-base text-on-surface-secondary break-all max-w-3xl">{checkinUrl}</p>
+            {checkinAs === 'trainer' ? (
+              // The trainer's link names them, so it is not printed on a screen the class can read.
+              <button type="button" onClick={e => { e.stopPropagation(); window.open(checkinUrl, '_blank', 'noopener'); }} className="btn btn-outline">
+                Open on this computer
+              </button>
+            ) : (
+              <p className="text-xs md:text-base text-on-surface-secondary break-all max-w-3xl">{checkinUrl}</p>
+            )}
           </div>
         </div>
       )}
