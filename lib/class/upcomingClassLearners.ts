@@ -30,7 +30,7 @@ export function splitBookingSql(tables: BookingTables, contacts = true) {
       ${contacts ? 'r.trainee_name AS name, r.email, r.contact_number AS phone,' : ''} r.enrolment_ref AS ref
       FROM enrolment_detail_request r WHERE r.status <> 'dismissed' AND r.order_intake_id IS NOT NULL`,
     tables.companyOrderLinks && `SELECT a.id, 'company' AS kind, a.order_intake_id, cr.id AS course_run_uuid,
-      ${contacts ? "COALESCE(NULLIF(a.trainee_full_name,''),a.trainee_name) AS name, a.trainee_email AS email, a.trainee_phone AS phone," : ''}
+      ${contacts ? "COALESCE(NULLIF(a.trainee_full_name,''),to_jsonb(a)->>'trainee_name') AS name, a.trainee_email AS email, a.trainee_phone AS phone," : ''}
       a.enrolment_id AS ref
       FROM company_application a JOIN course_run cr ON cr.course_run_id = a.course_run_id
       WHERE a.order_intake_id IS NOT NULL AND to_jsonb(a)->>'ca_cancelled_at' IS NULL`,
@@ -134,7 +134,7 @@ export function upcomingLearnerCountsSql(tables: BookingTables, details = false)
                              FROM enrolment_detail_request r WHERE r.order_intake_id = b.intake_id`,
     companyOrderLinks && `SELECT lower(btrim(a.trainee_email)) AS email, a.enrolment_id AS ref,
                                  NULL::uuid AS roster_id, (to_jsonb(a)->>'ca_cancelled_at' IS NOT NULL OR COALESCE(NULLIF(a.course_run_id,''),cr.course_run_id) <> cr.course_run_id) AS removed
-                                 ${details ? ", a.id, 'company' AS kind, COALESCE(NULLIF(a.trainee_full_name,''),a.trainee_name) AS name, a.trainee_phone AS phone" : ''}
+                                 ${details ? ", a.id, 'company' AS kind, COALESCE(NULLIF(a.trainee_full_name,''),to_jsonb(a)->>'trainee_name') AS name, a.trainee_phone AS phone" : ''}
                             FROM company_application a WHERE a.order_intake_id = b.intake_id`,
   ].filter(Boolean).join('\nUNION ALL\n');
 

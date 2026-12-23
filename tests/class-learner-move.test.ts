@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classRoster } from '../lib/class/classRoster';
+import { classBreakdownSql, classRoster } from '../lib/class/classRoster';
 import { moveLearnerCalendar } from '../lib/calendar/moveLearnerCalendar';
 
 const booked = {
@@ -11,6 +11,13 @@ const local = {
   enrollment_uuid: 'A', enrolment_status: 'Confirmed', enrolment_id: 'ENR-1',
   email: 'a@example.org', full_name: 'A',
 };
+
+test('company rosters support the deployed schema with trainee_full_name only', () => {
+  const sql = classBreakdownSql({ orderIntake: true, legacyReceipts: true, personalOrderLinks: true,
+    companyOrderLinks: true, tentativeBookings: false });
+  assert.match(sql, /a\.trainee_full_name/);
+  assert.doesNotMatch(sql, /\ba\.trainee_name\b/);
+});
 
 test('pending seats use submitted names before numbered placeholders and never substitute the company contact', () => {
   const { enrolled, pending } = classRoster([local, {

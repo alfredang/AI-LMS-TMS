@@ -42,11 +42,11 @@ async function moveLinks(db: PoolClient, tables: BookingTables, source: Run, tar
   recordLinks(personal.rows, kind === 'personal');
 
   const company = await db.query(`UPDATE company_application a SET course_run_id = $2,
-      course_start_date = to_char($3::date,'DD-MM-YYYY'), course_end_date = $4, updated_at = now()
+      course_start_date = to_char($3::date,'DD-MM-YYYY'), updated_at = now()
     WHERE course_run_id = $1 AND to_jsonb(a)->>'ca_cancelled_at' IS NULL
-      AND (id = $5 OR enrolment_id = $6 OR native_enrollment_id = $7)
+      AND (id = $4 OR enrolment_id = $5 OR to_jsonb(a)->>'native_enrollment_id' = $6)
     RETURNING ${tables.companyOrderLinks ? 'order_intake_id' : 'NULL'} AS order_id`,
-    [source.code, target.code, target.start, target.end, kind === 'company' ? id : null, ref,
+    [source.code, target.code, target.start, kind === 'company' ? id : null, ref,
       kind === 'enrollment' ? id : null]);
   recordLinks(company.rows, kind === 'company');
   if (ref) {
