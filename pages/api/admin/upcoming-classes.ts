@@ -9,7 +9,7 @@ import { deriveClassStatus, runHasLearnersSql } from '@lib/class/confirmedClassR
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { BOOKING_TABLES_SQL, UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql, upcomingLearnerCountsSql } from '@lib/class/upcomingClassLearners';
 import { queryWithoutJit } from '@lib/dbSchemaGuard';
-import { parseUpcomingColumnFilters, upcomingColumnResults } from '@lib/class/upcomingClassColumns';
+import { CLASS_TYPES, parseUpcomingColumnFilters, upcomingColumnResults } from '@lib/class/upcomingClassColumns';
 
 interface UpcomingClass {
   id: string;
@@ -110,9 +110,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
 
       if (class_type) {
-        const validTypes = ['Physical', 'Virtual', 'Hybrid', 'External'];
-        if (!validTypes.includes(class_type)) {
-          return res.status(400).json({ success: false, error: `Invalid type. Must be one of: ${validTypes.join(', ')}` });
+        if (!CLASS_TYPES.includes(class_type)) {
+          return res.status(400).json({ success: false, error: `Invalid type. Must be one of: ${CLASS_TYPES.join(', ')}` });
         }
         // Ensure column exists
         await pool.query('ALTER TABLE course_run ADD COLUMN IF NOT EXISTS class_type TEXT DEFAULT \'Physical\'');

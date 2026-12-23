@@ -1,8 +1,15 @@
 import type { BasicSession } from './basicClassCalendar';
 
+/** Older events placed the tag after the day or funding label. Keep all other wording. */
+export function classTitleForMode(summary: string, virtual: boolean): string {
+  const prefixes = /^(?:\s*\*|\s*\[virtual\]\s*|\s*(?:Day\s+\d+|WSQ|CASL|IBF)\s*-\s*)+/i;
+  const title = summary.replace(prefixes, labels => labels.replace(/\[virtual\]\s*/gi, ''));
+  return virtual ? `[VIRTUAL] ${title.trimStart()}` : title;
+}
+
 /** Compare content, ignoring only Calendar's presentation prefixes. */
 export const calendarCourseTitle = (title: string) => title.normalize('NFKC').trim()
-  .replace(/^\*+\s*/, '').replace(/^Day\s+\d+\s*-\s*/i, '')
+  .replace(/^\[VIRTUAL\]\s*/i, '').replace(/^\*+\s*/, '').replace(/^Day\s+\d+\s*-\s*/i, '')
   .replace(/^\[(?:VIRTUAL|HYBRID|PHYSICAL|EXTERNAL)\]\s*/i, '')
   .replace(/^(?:(?:WSQ|CASL|IBF)\s*-\s*)+/i, '').replace(/^\[(?:VIRTUAL|HYBRID|PHYSICAL|EXTERNAL)\]\s*/i, '')
   .replace(/\s+/g, ' ').trim().toLowerCase();

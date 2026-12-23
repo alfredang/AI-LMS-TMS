@@ -188,7 +188,7 @@ test('new events label only Virtual and retain WSQ and Day N wording without cha
     {mode:'Virtual',courseCode:'C1097',single:'[VIRTUAL] Power Query',days:['Day 1 - [VIRTUAL] Power Query','Day 2 - [VIRTUAL] Power Query']},
     {mode:'Physical',courseCode:'TGS-2025052468',single:'WSQ - Power Query',days:['Day 1 - WSQ - Power Query','Day 2 - WSQ - Power Query']},
     {mode:'Hybrid',courseCode:'TGS-2025052468',single:'WSQ - Power Query',days:['Day 1 - WSQ - Power Query','Day 2 - WSQ - Power Query']},
-    {mode:'Virtual',courseCode:'TGS-2025052468',single:'[VIRTUAL] WSQ - Power Query',days:['Day 1 - [VIRTUAL] WSQ - Power Query','Day 2 - [VIRTUAL] WSQ - Power Query']},
+    {mode:'Virtual',courseCode:'TGS-2025052468',single:'[VIRTUAL] WSQ - Power Query',days:['[VIRTUAL] Day 1 - WSQ - Power Query','[VIRTUAL] Day 2 - WSQ - Power Query']},
   ];
   for (const {mode,courseCode,single,days} of cases) for (const titles of [[single],days]) {
     const f=fixture();

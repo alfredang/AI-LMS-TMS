@@ -114,10 +114,15 @@ export const uniqueTrainerNames = (names: Array<string | null | undefined>): str
   return out;
 };
 
-/** The chip's second line on every calendar: "Trainer: <names>" and "No of Learners: <n>". */
-export const classEventSubtitle = (trainers: Array<string | null | undefined>, learners?: number | null): string[] => {
+/** The Admin Calendar passes its class type for the compact trainer and learner line. */
+export const classEventSubtitle = (trainers: Array<string | null | undefined>, learners?: number | null, adminClassType?: string): string[] => {
   const names = uniqueTrainerNames(trainers);
-  return [`Trainer: ${names.length ? names.join(', ') : 'Not assigned'}`, ...(learners == null ? [] : [`No of Learners: ${learners}`])];
+  const trainer = `Trainer: ${names.length ? names.join(', ') : 'Not assigned'}`;
+  if (adminClassType) {
+    const prefix = adminClassType.trim().toLowerCase() === 'virtual' ? '[Virtual] ' : '';
+    return learners == null ? [prefix + trainer] : [`${prefix}${trainer};`, `Learners: ${learners}`];
+  }
+  return [trainer, ...(learners == null ? [] : [`No of Learners: ${learners}`])];
 };
 
 /** Plain-words note for a trainer clash (the red dashed chip). */
@@ -128,7 +133,7 @@ export const classClashNote = (runIds: string[] | undefined): string =>
  * Chip content shared by the calendars (user request, 2026-12-14), from the event's extendedProps:
  *   line 1  "<run ID> <course title>", then `dayLabel` ("Day 1/2", never cut off); the time is
  *           in the tooltip (and is the chip's position in Week / Day, its own column in List)
- *   line 2  `subtitle`: "Trainer: <names>" and "No of Learners: <n>", which wrap onto two
+ *   line 2  `subtitle`: trainer names and the learner count, which wrap onto two
  *           lines in a narrow Month cell so neither is cut off
  *   line 3  `clashNote`, only when the trainer has another class at the same time
  * Pass as FullCalendar's `eventContent`.

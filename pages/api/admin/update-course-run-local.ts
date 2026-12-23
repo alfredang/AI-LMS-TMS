@@ -2,7 +2,8 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
-import { onAdminClassStatusSaved } from '@lib/class/updateAdminClassRun';
+import { onAdminClassStatusSaved, onAdminClassTypeSaved } from '@lib/class/updateAdminClassRun';
+import { CLASS_TYPES } from '@lib/class/upcomingClassColumns';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (cors(req, res)) return;
@@ -35,6 +36,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   if (!courseRunId || String(courseRunId).trim() === '') {
     return res.status(400).json({ success: false, error: 'courseRunId is required' });
+  }
+  if (classType && !CLASS_TYPES.includes(classType)) {
+    return res.status(400).json({ success: false, error: 'Invalid class type' });
   }
 
   try {
@@ -70,9 +74,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    const result = await pool.query<{ id: string; class_status: string; previous_class_status: string | null }>(
+    const result = await pool.query<{ id: string; class_status: string; previous_class_status: string | null;
+      class_type: string | null; previous_class_type: string | null }>(
       `WITH previous AS (
-         SELECT id, class_status FROM course_run WHERE course_run_id = $18 ORDER BY id FOR UPDATE
+         SELECT id, class_status, class_type FROM course_run WHERE course_run_id = $18 ORDER BY id FOR UPDATE
        )
        UPDATE course_run cr
        SET start_date                = COALESCE($1, start_date),
@@ -91,10 +96,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
            course_vacancy_description = $14,
            course_admin_email        = $15,
            class_status              = COALESCE($16, cr.class_status),
-           class_type                = COALESCE($17, class_type),
+           class_type                = COALESCE($17, cr.class_type),
            updated_at                = NOW()
        FROM previous WHERE cr.id = previous.id
-       RETURNING cr.id, cr.class_status, previous.class_status AS previous_class_status`,
+       RETURNING cr.id, cr.class_status, previous.class_status AS previous_class_status,
+                 cr.class_type, previous.class_type AS previous_class_type`,
       [
         courseStartDate || null,
         courseEndDate || null,
@@ -128,7 +134,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         calendar.push(await onAdminClassStatusSaved(row));
       }
     }
-    return res.status(200).json({ success: true, message: 'Course run updated locally', calendar });
+    let calendarTitleWarning;
+    for (const row of result.rows) {
+      const warning = await onAdminClassTypeSaved(row);
+      if (warning) calendarTitleWarning = warning;
+    }
+    return res.status(200).json({ success: true, message: 'Course run updated locally', calendar, calendarTitleWarning });
   } catch (error) {
     console.error('Error updating course run locally:', error);
     return res.status(500).json({

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
-import { UPCOMING_COLUMNS, upcomingColumnOptionLabel, type UpcomingColumn, type UpcomingColumnFilters, type UpcomingColumnOptions } from '@lib/class/upcomingClassColumns';
+import { CLASS_TYPES, UPCOMING_COLUMNS, upcomingColumnOptionLabel, type UpcomingColumn, type UpcomingColumnFilters, type UpcomingColumnOptions } from '@lib/class/upcomingClassColumns';
+import { saveClassType } from '@lib/class/saveClassType';
 import ReactDOM from 'react-dom';
 import { useLms } from '@contexts/LmsContext';
 import { Card } from './ui/Card';
@@ -321,6 +322,42 @@ function LearnerCountCells({ run }: { run: UpcomingClass }) {
             <span className="text-muted px-0.5" aria-hidden="true">/</span>
             <span className="text-danger" title="Provisional"><span className="sr-only">Provisional: </span>{run.provisionalLearners}</span>
         </td>
+    </>;
+}
+
+function ClassTypeSelect({ run, onSaved }: { run: UpcomingClass; onSaved: (type: string, warning?: string) => void }) {
+    const [saving, setSaving] = useState('');
+    const [message, setMessage] = useState('');
+    const value = saving || run.classType || 'Physical';
+    const colour = value === 'Virtual' ? 'bg-info-bg text-info'
+        : value === 'Hybrid' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300'
+        : value === 'External' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300'
+        : 'bg-surface-elevated text-on-surface-secondary';
+    return <>
+        <select
+            aria-label={`Class type for ${run.courseRunId || run.courseTitle}`}
+            value={value}
+            disabled={!!saving}
+            aria-busy={!!saving}
+            className={`text-xs font-semibold rounded-full pl-2 pr-6 py-1 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 disabled:cursor-wait disabled:opacity-60 ${colour}`}
+            onChange={async e => {
+                const type = e.target.value;
+                setSaving(type);
+                setMessage('');
+                try {
+                    const warning = await saveClassType(run.id, type);
+                    setMessage(warning || '');
+                    onSaved(type, warning);
+                } catch (error) {
+                    setMessage(error instanceof Error ? error.message : 'Could not save the class type.');
+                } finally {
+                    setSaving('');
+                }
+            }}
+        >
+            {CLASS_TYPES.map(type => <option key={type} value={type} className="bg-surface text-on-surface">{type}</option>)}
+        </select>
+        {message && <div role="alert" className="mt-1 w-44 whitespace-normal text-xs text-danger">{message}</div>}
     </>;
 }
 
@@ -899,6 +936,16 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     };
 
     const hasColumnFilters = Object.values(columnFilters).some(Boolean);
+    const classTypeCell = (run: UpcomingClass) => (
+        <ClassTypeSelect run={run} onSaved={(classType, warning) => {
+            setUpcomingClasses(prev => prev.map(row => row.id === run.id ? { ...row, classType } : row));
+            if (selectedClassType !== 'all' || columnFilters.classType) {
+                // The edited row will leave the filtered list. Keep its warning visible.
+                if (warning) setActionMessage({ type: 'error', text: `${run.courseRunId || run.courseTitle} — ${warning}` });
+                void fetchUpcomingClasses();
+            }
+        }} />
+    );
     const showFilterTable = filterableHeaders && (columnOptions !== null || hasColumnFilters);
     const headerRow = (
         <tr className="border-b dark:border-gray-700">
@@ -1253,10 +1300,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 className="w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:text-white"
                                             >
                                                 <option value="all">All</option>
-                                                <option value="Physical">Physical</option>
-                                                <option value="Virtual">Virtual</option>
-                                                <option value="Hybrid">Hybrid</option>
-                                                <option value="External">External</option>
+                                                {CLASS_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
                                             </select>
                                         </div>
 
@@ -1515,12 +1559,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     </tr>
                                 </thead>
                                 <tbody className="bg-surface divide-y divide-default">
-                                    {upcomingClasses.map((classItem, index) => {
+                                    {upcomingClasses.map((classItem) => {
                                         // Use API-derived status directly (considers junction table, legacy scalar, and TPG trainer).
                                         const status = classItem.classStatus;
-                                        const classType = classItem.classType || 'Physical';
                                         return (
-                                            <React.Fragment key={index}>
+                                            <React.Fragment key={classItem.id}>
                                             <tr className="border-b dark:border-gray-700 hover:bg-surface-hover">
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">
                                                     <button type="button" onClick={() => toggleSessionExpand(classItem.id)} title="Show sessions for this class" className={`mr-2 inline-flex items-center justify-center w-5 h-5 rounded border align-middle transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 ${expandedSessionsId.has(classItem.id) ? 'bg-info-bg border-blue-300 text-primary dark:border-blue-700' : 'bg-surface-elevated border-strong text-on-surface-secondary hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300'}`}>
@@ -1531,7 +1574,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 <td className="px-4 py-2 text-sm font-medium min-w-[350px]"><button type="button" onClick={() => handleViewDetails(classItem)} className="text-left text-primary hover:underline">{classItem.courseTitle}</button></td>
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseCode}</td>
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm">
-                                                    <span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${classType === 'Virtual' ? 'bg-info-bg text-info' : classType === 'Hybrid' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300' : classType === 'External' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300' : 'bg-surface-elevated text-on-surface-secondary'}`}>{classType}</span>
+                                                    {classTypeCell(classItem)}
                                                 </td>
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.startDate)}</td>
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.endDate)}</td>
@@ -1676,10 +1719,9 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     {!loading && upcomingClasses.length === 0 && <tr>
                                         <td colSpan={15} className="px-4 py-8 text-center text-muted">No upcoming classes match these filters.</td>
                                     </tr>}
-                                    {upcomingClasses.map((classItem, index) => {
-                                        const classType = classItem.classType || 'Physical';
+                                    {upcomingClasses.map((classItem) => {
                                         return (
-                                        <React.Fragment key={index}>
+                                        <React.Fragment key={classItem.id}>
                                         <tr className="border-b dark:border-gray-700 hover:bg-surface-hover">
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">
                                                 <button type="button" onClick={() => toggleSessionExpand(classItem.id)} title="Show sessions for this class" className={`mr-2 inline-flex items-center justify-center w-5 h-5 rounded border align-middle transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 ${expandedSessionsId.has(classItem.id) ? 'bg-info-bg border-blue-300 text-primary dark:border-blue-700' : 'bg-surface-elevated border-strong text-on-surface-secondary hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300'}`}>
@@ -1744,7 +1786,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 </select>
                                             </td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
-                                                <span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${classType === 'Virtual' ? 'bg-info-bg text-info' : classType === 'Hybrid' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300' : classType === 'External' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300' : 'bg-surface-elevated text-on-surface-secondary'}`}>{classType}</span>
+                                                {classTypeCell(classItem)}
                                             </td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.startDate)}</td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{formatDate(classItem.endDate)}</td>

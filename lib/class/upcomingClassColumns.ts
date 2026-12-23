@@ -20,9 +20,10 @@ export type UpcomingColumnFilters = Partial<Record<UpcomingColumn, string>>;
 export type UpcomingColumnOptions = Partial<Record<UpcomingColumn, string[]>>;
 
 const columnKeys = Object.keys(UPCOMING_COLUMNS) as UpcomingColumn[];
+export const CLASS_TYPES = ['Physical', 'Virtual', 'Hybrid', 'External'];
 const fixedOptions: UpcomingColumnOptions = {
   classStatus: ['Confirmed', 'Pending', 'Cancelled', 'Unconfirmed'],
-  classType: ['Physical', 'Virtual', 'Hybrid', 'External'],
+  classType: CLASS_TYPES,
   enrolment: ['enrolled', 'provisional'],
   calendar: ['matched', 'unmatched', 'unchecked'],
   invitation: ['accepted', 'pending'],

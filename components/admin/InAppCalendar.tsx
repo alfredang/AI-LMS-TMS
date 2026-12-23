@@ -42,6 +42,7 @@ import ProcessingOverlay from '../ui/ProcessingOverlay';
 
 interface ClassDayEvent {
   courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string;
+  classType?: string;
   classStatus: string; sessionDate: string; startTime: string; endTime: string;
   dayNumber: number; allSessionDates: string[]; numLearners: number; calendarLearners?: number;
   hasLearners?: boolean; // shown: a learner, and once ended Cancelled or attendance taken (adminCalendarClassShownSql)
@@ -399,7 +400,7 @@ const InAppCalendar: React.FC = () => {
           ? [teachingTime, 'Tentative corporate booking']
           : r.provisionalBookingCount
           ? [teachingTime, `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`]
-          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners);
+          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners, r.classType || 'Physical');
         if (r.noSessions) {
           const isCancelledBooking = Boolean(r.cancelledBookingRun);
           const end = !isCancelledBooking && r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
@@ -869,6 +870,8 @@ const InAppCalendar: React.FC = () => {
         .fc-tms.is-dragging .fc-popover { display: none !important; }
         /* Make adjacent-month days clearly droppable (Google-style cross-month drop). */
         .fc-tms .fc-day-other .fc-daygrid-day-top { opacity: 0.75; }
+        .fc-tms .tms-ev-facts { column-gap: 0.35em; }
+        .fc-tms .tms-ev-facts > span:first-child { white-space: normal; overflow-wrap: anywhere; }
         /* Non-WSQ course: yellow left edge on the status chip. */
         .fc-tms .tms-ev.tms-ev-nonwsq { border-left-color: #eab308 !important; border-left-width: 4px !important; }
 

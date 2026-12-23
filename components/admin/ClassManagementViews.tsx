@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { saveClassType } from '@/lib/class/saveClassType';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ClassLearners } from './ClassLearners';
 import { Card } from '../ui/Card';
@@ -297,6 +298,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         courseToEdit = { ...courseToEdit, ...trainerPanelData };
     }
     const [coursewareEmailDisabled, setCoursewareEmailDisabled] = useState(!!(courseToEdit as any)?.coursewareEmailDisabled);
+    const [savingClassType, setSavingClassType] = useState(false);
     const [classType, setClassType] = useState(() => {
         // Use DB class_type first, then fallback to modeOfTraining
         if (courseToEdit?.classType && courseToEdit.classType !== 'Physical') return courseToEdit.classType;
@@ -1414,7 +1416,10 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             }
 
             // ── Step 3: Show combined result ──
-            if (ssgSuccess) {
+            const { calendarTitleWarning } = await localRes.json();
+            if (calendarTitleWarning) {
+                showWarningPopup([calendarTitleWarning, ssgError].filter(Boolean).join('\n\n'), 'Partial Save');
+            } else if (ssgSuccess) {
                 showSuccessPopup('Course run updated on both SSG and local database.');
             } else if (ssgError) {
                 showWarningPopup(`Local database saved, but SSG update failed:\n\n${ssgError}`, 'Partial Save');
@@ -2288,17 +2293,21 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                         <label className="block text-sm font-bold text-on-surface-secondary mb-1">Class Type *</label>
                                         <select
                                             value={classType}
+                                            disabled={savingClassType}
                                             onChange={async (e) => {
                                                 const newType = e.target.value;
                                                 setClassType(newType);
                                                 if (courseToEdit?.id) {
+                                                    setSavingClassType(true);
                                                     try {
-                                                        await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-                                                            method: 'PUT',
-                                                            headers: { 'Content-Type': 'application/json' },
-                                                            body: JSON.stringify({ id: courseToEdit.id, class_type: newType }),
-                                                        });
-                                                    } catch { /* silent */ }
+                                                        const warning = await saveClassType(courseToEdit.id, newType);
+                                                        if (warning) showWarningPopup(warning);
+                                                    } catch (error) {
+                                                        setClassType(classType);
+                                                        showErrorPopup(error instanceof Error ? error.message : 'Could not save the class type.');
+                                                    } finally {
+                                                        setSavingClassType(false);
+                                                    }
                                                 }
                                             }}
                                             className={inputClasses}

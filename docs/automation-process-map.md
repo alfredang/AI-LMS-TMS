@@ -68,3 +68,25 @@ individual and group moves, unchanged statuses, and rollback on a simulated
 TPGateway refusal. Local browser and Calendar fixtures exercised the picker,
 event reuse and creation, and failed guest confirmation. No production move
 or external write was performed.
+
+### Staff changes to a class's Virtual status
+
+Source review on 23 December 2026 covered TMS revision `217be2d2` and the
+local edits. Upcoming Classes, View Class by Date and Edit Class save through
+`/api/admin/upcoming-classes` or `/api/admin/update-course-run-local`.
+`onAdminClassTypeSaved` handles transitions into and out of Virtual.
+`syncClassCalendarTitle` in `lib/calendar/ensureClassCalendarEvent.ts` uses
+the tenant's configured Google Calendar and the run's event mappings, with
+an exact run label for an unmapped day. It patches only the title and
+requests no guest notifications. C-code classes remain with MMS. The local
+n8n exports and the prior Add Orders to Calendar review did not identify a
+separate owner for staff type changes. Live external triggers were not verified.
+Schedules and the paused writer cutover are unchanged.
+
+Execution evidence on 23 December 2026. Production reported version
+`23-12-2026` without a commit hash. The scheduler returned 53 tasks and no
+Calendar sync job. The enabled trainer setup task last ran at 05:25 UTC.
+Local PostgreSQL checks covered both save routes and all four types. A
+localhost browser check covered the dropdown, failed saves, warnings and
+Admin Calendar display. Simulated Google events verified the per-day title
+changes, version checks and readback. No live event or class was edited.

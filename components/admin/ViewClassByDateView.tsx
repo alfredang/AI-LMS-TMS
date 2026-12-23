@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useLms } from '@contexts/LmsContext';
 import { AdminPage } from '@app-types';
 import { getApiUrl } from '@lib/urlHelpers';
+import { saveClassType } from '@lib/class/saveClassType';
 import UpsertFromSsgModal from './UpsertFromSsgModal';
 import { ClassSessionsCard } from './ClassSessionsCard';
 import MmsSyncControl from './MmsSyncControl';
@@ -826,15 +827,15 @@ const ViewClassByDateView: React.FC = () => {
   }, []);
 
   const handleChangeClassType = useCallback(async (courseRunUuid: string, newType: 'Physical' | 'Virtual' | 'Hybrid' | 'External') => {
-    setEvents((prev) => prev.map((e) =>
-      e.courseRunUuid === courseRunUuid ? { ...e, classType: newType } : e
-    ));
     try {
-      await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: courseRunUuid, class_type: newType }),
-      });
+      const warning = await saveClassType(courseRunUuid, newType);
+      setEvents((prev) => prev.map((e) =>
+        e.courseRunUuid === courseRunUuid ? { ...e, classType: newType } : e
+      ));
+      if (warning) {
+        setToast(warning);
+        setTimeout(() => setToast(null), 6000);
+      }
     } catch (err) {
       console.error('[ViewClassByDateView] Failed to update class type:', err);
       setToast('Failed to update class type');

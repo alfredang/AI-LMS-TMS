@@ -16,6 +16,7 @@ import { ensureEventMeet } from './eventMeet';
 import { ensureMeetAutoRecording } from './meetRecording';
 import { calendarWsqCourseSql } from './myCalendarRule';
 import { bookingClassKey, pendingFundedCalendar } from './mmsCalendarResolution';
+import { classTitleForMode } from './ssgCalendarSchedule';
 
 /**
  * Single, idempotent "make the class's calendar events exist" helper + its
@@ -55,7 +56,7 @@ async function loadRun(courseRunId: string): Promise<RunMeta | null> {
 
 async function sessionDates(db: PoolClient, runUuid: string, fallbackStart: string | null): Promise<string[]> {
   const sess = (await db.query(
-    `SELECT DISTINCT start_date FROM course_session WHERE course_run_id = $1 AND (deleted IS NOT TRUE)`,
+    `SELECT DISTINCT start_date::text AS start_date FROM course_session WHERE course_run_id = $1 AND (deleted IS NOT TRUE)`,
     [runUuid]
   )).rows;
   let dates = sess.map(r => sessionIso(r.start_date)).filter(Boolean) as string[];
@@ -73,6 +74,75 @@ async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Promise<T
     await client.query(`SELECT pg_advisory_unlock(hashtext($1))`, [`class-cal:${runUuid}`]).catch(() => {});
     client.release();
   }
+}
+
+/** A staff type change edits only the existing event titles. Target mapped occurrences
+ * individually so each keeps its day number, including when a series is shared. */
+export async function syncClassCalendarTitle(runUuid: string): Promise<string | undefined> {
+  const review = 'Class type saved. Check Google Calendar because some event titles could not be verified.';
+  try {
+    const client = await getCalendarClient();
+    if (!client) return 'Class type saved. Google Calendar sync is disabled.';
+    const { calendar, calendarId } = client;
+    return await withRunLock(runUuid, async db => {
+      // Read the latest committed mode under the same lock as event creation and moves.
+      const run = (await db.query(`
+        SELECT cr.course_run_id, cr.class_type, cr.start_date::text
+          FROM course_run cr WHERE cr.id = $1 AND cr.is_deleted IS NOT TRUE
+           AND cr.class_status IS DISTINCT FROM 'Cancelled' AND ${calendarWsqCourseSql('cr')}`, [runUuid])).rows[0];
+      if (!run) return;
+      const mapped = (await db.query<{ google_event_id: string; day: string }>(`
+        SELECT google_event_id, event_date::text AS day FROM course_run_calendar_event
+         WHERE course_run_id = $1 ORDER BY event_date`, [runUuid])).rows;
+      const targets = new Map(mapped.map(row => [row.day, row.google_event_id]));
+      const dates = await sessionDates(db, runUuid, run.start_date);
+      let failed = false;
+      // Older events may have a run label but no mapping. Never match by title alone.
+      if (run.course_run_id && dates.some(date => !targets.has(date))) {
+        try {
+          const matches = new Map<string, string[]>();
+          let pageToken: string | undefined;
+          do {
+            const page = (await calendar.events.list({ calendarId, q: run.course_run_id, singleEvents: true,
+              timeZone: 'Asia/Singapore', timeMin: dates[0] + 'T00:00:00+08:00',
+              timeMax: dates[dates.length - 1] + 'T23:59:59+08:00', pageToken })).data;
+            for (const event of page.items || []) {
+              const day = event.start?.date || event.start?.dateTime?.slice(0, 10);
+              if (!event.id || !day || event.status === 'cancelled' || targets.has(day) || !dates.includes(day)) continue;
+              if (!readCalendarCourseInfo(event.description || '').courseRunId.includes(run.course_run_id)) continue;
+              matches.set(day, [...(matches.get(day) || []), event.id]);
+            }
+            pageToken = page.nextPageToken || undefined;
+          } while (pageToken);
+          for (const [date, ids] of matches) {
+            if (ids.length === 1) targets.set(date, ids[0]);
+            else failed = true;
+          }
+        } catch { failed = true; }
+      }
+      const get = async (eventId: string) => (await calendar.events.get({ calendarId, eventId })).data;
+      for (const eventId of new Set(targets.values())) {
+        try {
+          const event = await get(eventId);
+          const info = readCalendarCourseInfo(event.description || '');
+          if (event.status === 'cancelled' || !event.summary || event.recurrence?.length ||
+              (!mapped.some(row => row.google_event_id === eventId) && !info.courseRunId.includes(run.course_run_id)) ||
+              info.courseRunId.some(id => id !== run.course_run_id) || info.mmsClassId.length) {
+            failed = true;
+            continue;
+          }
+          const summary = classTitleForMode(event.summary, run.class_type?.trim().toLowerCase() === 'virtual');
+          if (summary === event.summary) continue;
+          if (!event.etag) { failed = true; continue; }
+          await calendar.events.patch({ calendarId, eventId, sendUpdates: 'none', requestBody: { summary } },
+            { headers: { 'If-Match': event.etag } });
+          if ((await get(eventId)).summary !== summary) failed = true;
+        } catch { failed = true; }
+      }
+      if (failed || (targets.size && dates.some(date => !targets.has(date)))) return review;
+      if (!targets.size) return 'Class type saved. No matching Google Calendar event was found.';
+    });
+  } catch { return review; }
 }
 
 export interface EnsureResult { status: 'ok' | 'skipped'; created: number; adopted: number; kept: number; errors: number; reason?: string;

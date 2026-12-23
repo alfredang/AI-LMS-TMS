@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { calendar_v3 } from 'googleapis';
 import { addCalendarMeetDescription, calendarCoursewareLoginUrl, enrichCalendarCourseDescription, pendingRunLabel, readCalendarCourseInfo, stampCalendarDescriptionUpdate } from './courseInfoDescription';
-import { calendarCourseTitle } from './ssgCalendarSchedule';
+import { calendarCourseTitle, classTitleForMode } from './ssgCalendarSchedule';
 import { ensureEventMeet, eventGoogleMeet } from './eventMeet';
 import { findEventOnDate } from './eventMatch';
 
@@ -63,9 +63,12 @@ function updateBookingRunLabel(event: calendar_v3.Schema$Event, input: BasicCale
 }
 function desiredSnapshot(input: BasicCalendarClass, session: BasicSession, index: number): BasicSnapshot {
   // Only Virtual has a delivery label; Physical and Hybrid keep the course/day wording.
-  const prefix = session.mode === 'Virtual' ? '[VIRTUAL] ' : '';
+  const day = input.sessions.length > 1 ? `Day ${index + 1} - ` : '';
+  const virtual = session.mode === 'Virtual';
   return { start: startOf(session), end: endOf(session),
-    summary: `${input.sessions.length > 1 ? `Day ${index + 1} - ` : ''}${prefix}${input.courseCode.startsWith('TGS-') ? 'WSQ - ' : ''}${input.title}`,
+    summary: input.courseCode.startsWith('TGS-')
+      ? classTitleForMode(`${day}WSQ - ${input.title}`, virtual)
+      : `${day}${virtual ? '[VIRTUAL] ' : ''}${input.title}`,
     location: session.mode === 'Virtual' ? 'Virtual Classroom' : session.venue, colorId: session.mode === 'Virtual' ? '5' : /\bexternal\b/i.test(input.title) ? '8' : '9' };
 }
 const snapshotMatches = (event: calendar_v3.Schema$Event, snapshot: BasicSnapshot) => Date.parse(event.start?.dateTime || event.start?.date || '') === Date.parse(snapshot.start)
@@ -520,7 +523,10 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         // change the clock fields; retain title, venue, notes, guests and Meet.
         update.start = startField(session);
         update.end = endField(session);
-      } else if (basicChanged && snapshotMatches(event, binding.snapshot!)) {
+      } else if (basicChanged && (snapshotMatches(event, binding.snapshot!) ||
+        // A staff class-type change can already have patched just the title.
+        (input.usesSsgSchedule && snapshotMatches(event, { ...binding.snapshot!,
+          summary: classTitleForMode(binding.snapshot!.summary, session.mode === 'Virtual') })))) {
         update.summary = desired.summary; update.location = desired.location; update.colorId = desired.colorId;
         update.start = startField(session);
         update.end = endField(session);
