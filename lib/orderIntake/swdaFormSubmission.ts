@@ -3,6 +3,7 @@ import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
+import { reopenForRegistration } from '../class/reopenForRegistration';
 import { alertOrdersInReview } from './orderReviewAlert';
 import {
   INTAKE_COLUMNS, loadIntake, onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, processOrderIntake, type IntakeRow,
@@ -122,11 +123,13 @@ type ClassStep = { ok: true; runUuid: string } | { ok: false; state: 'class_pend
 /** Step 1 of the order flow, done now: the class in the TMS, imported from TPGateway when it is only there. */
 async function intakeClass(row: IntakeRow, settings: OrderIntakeSettings): Promise<ClassStep> {
   if (row.course_run_uuid) return { ok: true, runUuid: row.course_run_uuid };
+  const newRegistration = !row.historical_calendar_only && ['received', 'class_pending'].includes(row.state);
   const resolved = await resolveOrderClass(
     { courseCode: row.course_code, startDate: row.start_date, endDate: row.end_date, externalRunId: row.external_run_id },
-    { dryRun: false, autoCreateRun: settings.autoCreateRun, pendingRequest: row.run_request });
+    { dryRun: false, newRegistration, autoCreateRun: settings.autoCreateRun, pendingRequest: row.run_request });
   if (resolved.status === 'found') {
-    await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
+    if (newRegistration) await reopenForRegistration(resolved.courseRunUuid, { orderId: row.id });
+    else await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
     return { ok: true, runUuid: resolved.courseRunUuid };
   }
   if (resolved.status === 'review') { await setState(row.id, 'review', resolved.reason); return { ok: false, state: 'review', detail: resolved.reason }; }

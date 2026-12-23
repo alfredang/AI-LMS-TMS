@@ -245,6 +245,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const queuedIds: string[] = [];
+    const newApplications = new Set<string>();
     const queuedIdsByGroup = new Map<string, string[]>();
     let inserted = 0;
     let updated = 0;
@@ -343,6 +344,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           );
           if (result.rows[0]?.id) {
             inserted++;
+            newApplications.add(result.rows[0].id);
             queueId(result.rows[0].id);
           }
         } catch (insertErr: any) {
@@ -430,7 +432,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       setImmediate(async () => {
         try {
           const { bulkProcessCompanyApplications } = await import('../../../lib/autoEnrolCompanyApplications');
-          await bulkProcessCompanyApplications(queuedIds);
+          await bulkProcessCompanyApplications(queuedIds, { newApplications });
         } catch (err) {
           console.error('company application background auto-enrol failed:', err);
           const message = err instanceof Error ? err.message : String(err);

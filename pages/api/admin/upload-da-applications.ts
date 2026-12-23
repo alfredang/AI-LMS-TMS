@@ -8,6 +8,7 @@ import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdent
 import { addDaLearnerToCalendarGuarded, bulkProcessDirectApplications } from '../../../lib/autoEnrolDirectApplications';
 import { removeDaLearnerFromCalendar } from '../../../lib/google-calendar/da-calendar-sync';
 import { isEnrollableDaStatus } from '../../../lib/da-status';
+import { reopenForDirectApplication } from '../../../lib/class/reopenForRegistration';
 import { isSyntheticDaApplicationId } from '../../../lib/services/daApplicationFromEnrolment';
 
 // Increase body size limit to 50MB (default is 1MB, which causes HTTP 413 for large Excel uploads)
@@ -654,6 +655,11 @@ export async function importDirectApplications(data: Record<string, any>[], opti
             }
         }
 
+        // Reopen before the enrolment and calendar workers check for a live run.
+        // Re-importing an already active application must respect a later cancellation.
+        for (const record of [...insertedRecords, ...updatedRecords]) {
+            await reopenForDirectApplication(record, record.old_status);
+        }
         console.log(`✅ Successfully inserted ${insertedCount} records, updated ${updatedCount} records`);
 
         // Process webhook queue (single batch call)

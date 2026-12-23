@@ -1,6 +1,8 @@
 import bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import pool from '../db';
+import { REOPENABLE_RUN_SQL, reopenForRegistration } from '../class/reopenForRegistration';
+import { STOREFRONT_ORDER_SOURCE } from '../orderIntake/orderIntakeRule';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
 import { emailService } from '../services/emailService';
@@ -36,7 +38,7 @@ export async function findCourseRun(courseRunId: string, { enforceWindow }: { en
      JOIN course c ON c.id = cr.course_id
      WHERE LOWER(cr.course_run_id) = LOWER($1)
        AND COALESCE(cr.is_deleted, false) = false
-       AND cr.class_status IS DISTINCT FROM 'Cancelled'
+       AND (cr.class_status IS DISTINCT FROM 'Cancelled' OR (${REOPENABLE_RUN_SQL}))
        AND ($2::boolean = false OR (
              (cr.start_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date >= cr.start_date - 14)
          AND (cr.end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= cr.end_date + 30)))
@@ -166,6 +168,9 @@ export async function enrolLearner(
     // The class has a learner now: its Google event and Meet (one event, one Meet for every day) and
     // the Virtual Class Link, as for a Direct Application (user rule, 2026-12-17). Never blocks.
     if (!deferClassSettle) {
+      // Storefront placement can be a replay or historical repair. Its initial
+      // order binding owns reopening. Only a new local enrolment gets here.
+      if (source !== STOREFRONT_ORDER_SOURCE) await reopenForRegistration(run.id);
       triggerClassCalendarSync(run.id);
       // Trainer Assignment Agentic Flow, event trigger: a class with no confirmed trainer gets its invitation now.
       inviteTrainerForClassSoon(run.id, `learner enrolled (${source})`);

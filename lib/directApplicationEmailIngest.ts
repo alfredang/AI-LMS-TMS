@@ -1,4 +1,5 @@
 import pool from './db';
+import { reopenForDirectApplication } from './class/reopenForRegistration';
 import { getLocalYMD } from './dateHelpers';
 import { processDirectApplication } from './autoEnrolDirectApplications';
 import { inferIdType } from './utils/id-type';
@@ -143,6 +144,7 @@ export async function ingestDirectApplicationEmail(payload: DirectApplicationEma
   };
 
   const { row, action } = await upsertDaApplication(rowForUpsert, identity);
+  if (action === 'inserted' || existing) await reopenForDirectApplication(row, existing?.application_status);
 
   if (shouldSkipEmailTriggeredAutomation(row)) {
     await logIngest({

@@ -1,6 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { reopenForRegistration } from '../../../lib/class/reopenForRegistration';
+import { isCancelledEnrolmentStatus } from '../../../lib/services/enrolmentEligibility';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { inferIdType } from '../../../lib/utils/id-type';
@@ -250,6 +252,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     await client.query('COMMIT');
+    if (!isCancelledEnrolmentStatus(enrolmentStatus)) await reopenForRegistration(courseRunUuid);
     // Trainer Assignment Agentic Flow, event trigger: one invitation per class, however many rows.
     inviteTrainerForClassSoon(courseRunUuid, 'bulk enrolment');
 

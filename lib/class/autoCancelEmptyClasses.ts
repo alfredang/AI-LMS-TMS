@@ -1,7 +1,7 @@
 import pool from '../db';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { removeClassCalendarEvents, restoreClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
-import { decideEmptyClassAction, emptyClassCandidatesSql, reinstateStatus } from './emptyClassRule';
+import { decideEmptyClassAction, emptyClassCandidatesSql, pendingRegistrationSql, reinstateStatus } from './emptyClassRule';
 
 /**
  * Job `auto_cancel_empty_classes`: cancels a class nobody is in on its start date,
@@ -69,8 +69,10 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
   await ensureClassMembershipTables();
   await ensureClassAutoCancelTable();
 
-  const hasSsgRecords = (await pool.query(`SELECT to_regclass('public.ssg_enrolment_record') IS NOT NULL AS ok`)).rows[0]?.ok;
-  const rows = (await pool.query<Row>(emptyClassCandidatesSql(!!hasSsgRecords))).rows;
+  const tables = (await pool.query(`SELECT to_regclass('public.ssg_enrolment_record') AS ssg,
+    to_regclass('public.order_intake') AS orders, to_regclass('public.company_application') AS company`)).rows[0];
+  const pending = pendingRegistrationSql(!!tables.orders, !!tables.company);
+  const rows = (await pool.query<Row>(emptyClassCandidatesSql(!!tables.ssg, pending))).rows;
 
   const summary: AutoCancelSummary = { dryRun, checked: rows.length, cancelled: [], reinstated: [], errors: [] };
 
@@ -92,8 +94,8 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
         if (!dryRun) {
           // Only if nobody changed the status since it was read.
           const upd = await pool.query(
-            `UPDATE course_run SET class_status = 'Cancelled', updated_at = NOW()
-              WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2`,
+            `UPDATE course_run cr SET class_status = 'Cancelled', updated_at = NOW()
+              WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2 AND NOT ${pending}`,
             [r.id, r.class_status]
           );
           if (!upd.rowCount) continue;

@@ -4,6 +4,7 @@ import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { withOrderIntakeLock } from './orderIntakeLock';
 import { loadOrderIntakeSettings, type OrderIntakeSettings } from './orderIntakeSettings';
 import { resolveOrderClass } from './orderIntakeClass';
+import { reopenForRegistration } from '../class/reopenForRegistration';
 import { alertOrdersInReview } from './orderReviewAlert';
 import { sendEnrolmentResultEmail, sendFormRequestEmail, sendSfecApplyGuideEmail, sendStaffFormEmail, siteUrl, type OrderEmailContext, type OrderEmailResult } from './orderIntakeEmail';
 import { sfecClaimFormLink, sfecClaimQrUrl } from '../finance/sfecClaimFormRule';
@@ -445,9 +446,10 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
 
   // 1. The class.
   if (!row.course_run_uuid) {
+    const newRegistration = !calendarOnly && !promoted && ['received', 'class_pending'].includes(row.state);
     const resolved = await resolveOrderClass(
       { courseCode: row.course_code, startDate: row.start_date, endDate: row.end_date, externalRunId: row.external_run_id },
-      { dryRun, autoCreateRun: !calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
+      { dryRun, newRegistration, autoCreateRun: !calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
     );
     if (resolved.status === 'review') { if (calendarOnly) await syncOrderCalendar(row, report, dryRun); return stop('review', resolved.reason); }
     if (resolved.status === 'waiting') { if (calendarOnly) await syncOrderCalendar(row, report, dryRun); report.steps.push(resolved.detail); return stop('class_pending', null); }
@@ -461,12 +463,15 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
     report.steps.push(resolved.how === 'imported'
       ? `Course run ${resolved.courseRunId} imported from TPGateway` : `Class found: course run ${resolved.courseRunId}`);
     row = { ...row, course_run_uuid: resolved.courseRunUuid };
-    if (!dryRun) await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
+    if (!dryRun && newRegistration) {
+      const calendar = await reopenForRegistration(resolved.courseRunUuid, { orderId: row.id });
+      if (calendar) report.steps.push(`Class reopened as Pending. Google Calendar ${calendar.status}${calendar.reason ? ' — ' + calendar.reason : ''}`);
+    } else if (!dryRun) {
+      await pool.query(`UPDATE order_intake SET course_run_uuid = $2, updated_at = NOW() WHERE id = $1`, [row.id, resolved.courseRunUuid]);
+    }
   }
-  // The class in the TMS (learner on the class, Admin Calendar, Google event, trainer invitation) is
-  // settled only after a learner is enrolled on TPGateway AND the enrolment result has been emailed to
-  // the Finance and Operations teams (settleClassNow, user rules 2026-12-17): until then the order
-  // holds only the course run it will be enrolled on.
+  // Reopening the class restores its event immediately. Placing the learner
+  // and inviting the trainer still wait for enrolment and the result email.
   if (calendarOnly) { await syncOrderCalendar(row, report, dryRun); return report; }
   if (row.state === 'enrolled') {
     // A company order's learners whose class set-up did not finish (safe to repeat): only with the result

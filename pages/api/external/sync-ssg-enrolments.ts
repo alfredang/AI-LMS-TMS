@@ -1,5 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { reopenForRegistration } from '../../../lib/class/reopenForRegistration';
+import { isCancelledEnrolmentStatus } from '../../../lib/services/enrolmentEligibility';
 import { triggerClassCalendarSync } from '../../../lib/calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '../../../lib/trainers/trainerInvitationTrigger';
 import { createSSGEnrolmentAPI } from '../../../lib/ssg/api/enrolment-api';
@@ -123,7 +125,13 @@ async function _runAutomationInner(): Promise<{ success: boolean; inserted: numb
           // A new SSG enrolment: its class gets its Google event and Meet like a Direct Application's
           // (user rule, 2026-12-17). Once per class per sync; the trigger never blocks.
           const runId = String(enr?.course?.run?.id || '');
-          if (added.rowCount && runId && !runsWithNewLearners.has(runId)) { runsWithNewLearners.add(runId); triggerClassCalendarSync(runId); inviteTrainerForClassSoon(runId, 'new SSG enrolment'); }
+          const active = !isCancelledEnrolmentStatus(enr?.status);
+          if (added.rowCount && active && runId && !runsWithNewLearners.has(runId)) {
+            runsWithNewLearners.add(runId);
+            await reopenForRegistration(runId);
+            triggerClassCalendarSync(runId);
+            inviteTrainerForClassSoon(runId, 'new SSG enrolment');
+          }
         } catch (dbErr: any) {
           if (dbErr.code === '23505') {
             // Unique constraint violation — already exists

@@ -1,4 +1,5 @@
 import pool from '../db';
+import { REOPENABLE_RUN_SQL } from '../class/reopenForRegistration';
 import { enrolLearner } from './selfEnrolment';
 import { isIbfCourseType } from '../forms/ibfFormRule';
 import { maskedValueSql } from '../security/piiMaskRule';
@@ -84,7 +85,7 @@ export interface EnrolmentRunContext {
   ssgEnrolable: boolean;
   /** An IBF course: the form is the IBF Personal / Company Form (lib/forms/ibfFormRule.ts). */
   ibf: boolean;
-  /** Class is live: not deleted or cancelled, from 14 days before it starts to 30 days after it ends. */
+  /** The normal QR window applies. A cancelled run can reopen only through its last day. */
   open: boolean;
 }
 
@@ -94,7 +95,7 @@ export async function getEnrolmentRunContext(courseRunUuid: string): Promise<Enr
     `SELECT cr.id, cr.course_id, cr.course_run_id, cr.start_date::text AS start_date, cr.end_date::text AS end_date,
             c.title, c.course_code, c.course_type::text AS course_type,
             (COALESCE(cr.is_deleted, false) = false
-              AND cr.class_status IS DISTINCT FROM 'Cancelled'
+              AND (cr.class_status IS DISTINCT FROM 'Cancelled' OR (${REOPENABLE_RUN_SQL}))
               AND (cr.start_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date >= cr.start_date - 14)
               AND (cr.end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= cr.end_date + 30)) AS open
        FROM course_run cr JOIN course c ON c.id = cr.course_id

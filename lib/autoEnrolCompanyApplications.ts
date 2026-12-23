@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import pool from './db';
+import { reopenForRegistration } from './class/reopenForRegistration';
 import { extractCourseReferenceNumber } from './courseTitleMatch';
 import { ensureCompanyApplicationsTable, appendPipelineWarning } from './companyApplicationsTable';
 import { buildEnrolmentPayload } from './ssg/buildEnrolmentPayload';
@@ -849,7 +850,8 @@ export async function setUpCompanyOrderClass(orderIntakeId: string, options: { d
 
 export async function processCompanyApplication(
   appId: string,
-  sharedCtx?: SSGContext
+  sharedCtx?: SSGContext,
+  newRegistration = false,
 ): Promise<{
   id: string;
   success: boolean;
@@ -990,6 +992,7 @@ export async function processCompanyApplication(
     course_run_id: run.courseRunId,
   });
 
+  if (newRegistration) await reopenForRegistration(run.courseRunUuid);
   let enrolmentReference: string | null = row.enrolment_id || null;
   let enrolmentError: string | null = null;
   let caRecord = buildCompanyApplicationRecord(row, run, enrolmentReference);
@@ -1267,7 +1270,7 @@ export async function processCompanyApplication(
 
 export async function bulkProcessCompanyApplications(
   applicationIds: string[],
-  options: { resumeConfirmed?: boolean } = {},
+  options: { resumeConfirmed?: boolean; newApplications?: ReadonlySet<string> } = {},
 ): Promise<void> {
   let uniqueIds = await withoutStoppedCompanyApplications(Array.from(new Set(applicationIds.filter(Boolean))));
   if (!uniqueIds.length) return;
@@ -1277,7 +1280,7 @@ export async function bulkProcessCompanyApplications(
       const batch = uniqueIds.slice(i, i + BATCH_SIZE);
 
       for (const id of batch) {
-        await processCompanyApplication(id).catch(err => markFailed(id, 'pipeline', err));
+        await processCompanyApplication(id, undefined, options.newApplications?.has(id)).catch(err => markFailed(id, 'pipeline', err));
       }
     }
   }

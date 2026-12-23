@@ -959,8 +959,8 @@ async function processDirectApplicationUnlocked(
     };
   }
 
-  // A class cancelled (or deleted) in the TMS takes no new enrolment (user rule, 2026-12-22). A learner who is
-  // already enrolled is not touched here: staff decide whether to move them or cancel them.
+  // New active applications reopen their class on receipt. A cancellation still
+  // present here (e.g. staff cancelled after receipt) must survive pipeline retries.
   if (!row.enrolment_id && !options?.forceInvoice) {
     const cancelledClass = (await pool.query(
       `SELECT 1 FROM course_run cr WHERE (cr.course_run_id = $1 OR cr.id::text = $1)

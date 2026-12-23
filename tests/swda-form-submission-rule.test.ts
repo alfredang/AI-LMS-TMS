@@ -75,7 +75,7 @@ test('the endpoint is service-key only and takes the three kinds', () => {
 test('Finance holds the two flows, each with a status entry, its emails and its chart', () => {
   assert.deepEqual(SOP_SIDEBAR_ITEMS.finance.slice(0, 2).map((i) => i.id), ['swda-personal-form', 'swda-company-form']);
   assert.ok(!('wsq' in SOP_SIDEBAR_ITEMS), 'no WSQ Processes category');
-  const view = read('components/training-provider/WorkflowGuidesView.tsx');
+  const view = read('components/training-provider/WorkflowGuidesView.tsx').replace(/\r\n/g, '\n');
   for (const id of ['swda-personal-form', 'swda-company-form']) {
     assert.deepEqual(SOP_FLOW_JOBS[id], [], `${id}: the website calls it, no job`);
     const names = SOP_EMAILS[id].map((e) => e.name);

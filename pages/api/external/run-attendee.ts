@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { REOPENABLE_RUN_SQL, reopenForRegistration } from '../../../lib/class/reopenForRegistration';
 import { pushEnrolmentToSsgForLearner } from '../../../lib/ssg/pushEnrolmentToSsgForLearner';
 import { cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
 import { patchRunAttendee } from '../../../lib/calendar/runAttendees';
@@ -95,20 +96,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const runRow = (await pool.query(
-      `SELECT id, course_id, course_run_id, class_status,
+      `SELECT id, course_id, course_run_id, class_status, is_deleted, (${REOPENABLE_RUN_SQL}) AS can_reopen,
               to_char(end_date, 'YYYY-MM-DD') AS end_ymd,
               to_char(NOW() AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS today_ymd
-         FROM course_run WHERE course_run_id = $1 OR id::text = $1 LIMIT 1`,
+         FROM course_run cr WHERE course_run_id = $1 OR id::text = $1 LIMIT 1`,
       [run_id.trim()]
     )).rows[0];
     if (!runRow) return res.status(404).json({ success: false, error: `Run ${run_id} not found in LMS` });
     const runUuid = runRow.id as string;
     const courseId = runRow.course_id as string;
 
-    // Guard (ADD only): refuse enrolment into cancelled or past runs
+    // Only a successful add can reopen a cancelled run.
     if (action === 'add') {
-      if (String(runRow.class_status || '').toLowerCase() === 'cancelled') {
-        return res.status(409).json({ success: false, error: `Run ${run_id} has been cancelled and cannot accept new enrolments` });
+      if (runRow.is_deleted || (runRow.class_status === 'Cancelled' && !runRow.can_reopen)) {
+        return res.status(409).json({ success: false, error: `Run ${run_id} cannot accept new enrolments` });
       }
       // Calendar days in Singapore, compared as text: a class is open for adding until the end of its
       // last day. (A Date built from the column at the server's midnight against a UTC midnight refused
@@ -189,6 +190,7 @@ async function handleAdd({
     enrollmentId = insertRes.id as string;
   }
   const lms = { enrolled: true, enrollment_id: enrollmentId, reactivated: !!removedRow };
+  await reopenForRegistration(runUuid, { syncCalendar });
 
   console.log(`[external/run-attendee] ADD ${emailNorm} to run ${runUuid}${removedRow ? ' (reactivated)' : ''}${notes ? ` (${notes})` : ''}`);
 

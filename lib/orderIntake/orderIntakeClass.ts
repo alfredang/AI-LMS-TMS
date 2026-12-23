@@ -1,5 +1,6 @@
 import pool from '../db';
 import { resolveCourseIdByCode } from '../courseCode';
+import { REOPENABLE_RUN_SQL } from '../class/reopenForRegistration';
 import { getSSGCredentialsService } from '../ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../ssg/api/course-api';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
@@ -48,25 +49,28 @@ async function internalPost(path: string, body: unknown): Promise<{ status: numb
 }
 
 /** The TMS class for a course on a start date. More than one is never guessed between. */
-export async function findTmsClass(order: OrderClassInput): Promise<
+export async function findTmsClass(order: OrderClassInput, newRegistration = false): Promise<
   { status: 'found'; courseRunUuid: string; courseRunId: string } | { status: 'none' } | { status: 'review'; reason: string }
 > {
   const courseId = await resolveCourseIdByCode(order.courseCode);
   if (!courseId) return { status: 'review', reason: `Course ${order.courseCode} is not in the TMS. Add the course, then retry the order.` };
   if (!order.startDate) return { status: 'review', reason: 'The order has no readable class date.' };
-  const rows = (await pool.query<{ id: string; course_run_id: string }>(
-    `SELECT cr.id, cr.course_run_id
+  const candidates = (await pool.query<{ id: string; course_run_id: string; cancelled: boolean }>(
+    `SELECT cr.id, cr.course_run_id, cr.class_status = 'Cancelled' AS cancelled
        FROM course_run cr
       WHERE cr.course_id = $1 AND cr.start_date::date = $2::date
         AND COALESCE(cr.is_deleted, false) = false
-        AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+        AND (cr.class_status IS DISTINCT FROM 'Cancelled' OR ($3 AND ${REOPENABLE_RUN_SQL}))
         AND cr.course_run_id NOT LIKE 'STAGED-%'
       ORDER BY cr.created_at, cr.id`,
-    [courseId, order.startDate],
+    [courseId, order.startDate, newRegistration],
   )).rows;
-  if (rows.length === 0) return { status: 'none' };
-  const named = order.externalRunId ? rows.find((r) => r.course_run_id === order.externalRunId) : undefined;
+  if (candidates.length === 0) return { status: 'none' };
+  const named = order.externalRunId ? candidates.find((r) => r.course_run_id === order.externalRunId) : undefined;
   if (named) return { status: 'found', courseRunUuid: named.id, courseRunId: named.course_run_id };
+  // A cancelled sibling must not displace a live match for an unpinned booking.
+  const live = candidates.filter(r => !r.cancelled);
+  const rows = live.length ? live : candidates;
   if (rows.length > 1) {
     return { status: 'review', reason: `${rows.length} classes of ${order.courseCode} start on ${order.startDate} (runs ${rows.map((r) => r.course_run_id).join(', ')}). Choose the class for this order.` };
   }
@@ -111,9 +115,9 @@ export async function findSsgRunId(order: OrderClassInput): Promise<{ ok: true; 
 }
 
 export async function resolveOrderClass(
-  order: OrderClassInput, options: { dryRun: boolean; autoCreateRun: boolean; pendingRequest?: { jobId?: number | null; requestedAt?: string } | null },
+  order: OrderClassInput, options: { dryRun: boolean; autoCreateRun: boolean; newRegistration?: boolean; pendingRequest?: { jobId?: number | null; requestedAt?: string } | null },
 ): Promise<ClassResolution> {
-  const local = await findTmsClass(order);
+  const local = await findTmsClass(order, options.newRegistration);
   if (local.status === 'found') return { ...local, how: 'tms' };
   if (local.status === 'review') return local;
 

@@ -1,5 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { reopenForRegistration } from '../../../lib/class/reopenForRegistration';
+import { isCancelledEnrolmentStatus } from '../../../lib/services/enrolmentEligibility';
 
 /**
  * External API — Enrollments
@@ -202,11 +204,14 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
          course_sponsorship = EXCLUDED.course_sponsorship,
          payment_status = EXCLUDED.payment_status,
          updated_at = NOW()
-       RETURNING id, enrolment_date, enrolment_status, course_sponsorship, payment_status`,
+       RETURNING id, enrolment_date, enrolment_status, course_sponsorship, payment_status, (xmax = 0) AS inserted`,
       [userId, courseRun.course_id, courseRun.id, enrolment_status, sponsorship_type, payment_status, learnerEmail]
     );
 
     const enrollment = result.rows[0];
+    if (enrollment.inserted && !isCancelledEnrolmentStatus(enrollment.enrolment_status)) {
+      await reopenForRegistration(courseRun.id);
+    }
 
     return res.status(201).json({
       success: true,

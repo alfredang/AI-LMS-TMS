@@ -39,6 +39,7 @@ export const TPG_ENROLMENT_PHASES: FlowPhase[] = [
     ] } },
     { id: 't-run', kind: 'decision', who: 'SSG TPGateway', title: 'Course run on TPGateway?', lines: [
       'The enrolment needs the course run ID',
+      'A new registration for a cancelled class reopens the same run as Pending and requests Google Calendar restoration.',
     ], no: { title: 'Course run made first', lines: [
       'A website order: the run is imported from TPGateway, else created there with its sessions, when the order arrives',
       'A failed read of TPGateway is never taken as "no run"',

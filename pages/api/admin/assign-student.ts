@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
+import { reopenForRegistration } from '@lib/class/reopenForRegistration';
 import { inviteTrainerForClassSoon } from '@lib/trainers/trainerInvitationTrigger';
 import { autoShareLearnerMaterials } from '@lib/google-drive/drive-helpers';
 import { pushEnrolmentToSsgForLearner } from '@lib/ssg/pushEnrolmentToSsgForLearner';
@@ -186,6 +187,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     await client.query('COMMIT');
+    await reopenForRegistration(courseRunUuid, { syncCalendar: req.body?.syncCalendar === true });
 
     // No proforma here: the proforma is made only on the SWDA / IBF Personal Form, for the SkillsFuture
     // Credit claim (user rule, 2026-12-18).

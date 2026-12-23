@@ -15,6 +15,7 @@ point to them, including Google Apps Script and n8n.
 | MMS application invitations (prepared 3 December update; cutover held) | `lib/calendar/mmsCalendarService.ts`, `mmsCalendarResolution.ts`, `basicClassCalendar.ts`; booking email is exposed by MMS `TmsRegistrationFeed.php` for Calendar-purpose reads | Add Orders to Calendar; `detectNewOrders`; old writer remains retained pending cutover. New rules prefer SSG timing, fall back to booking events and record enrichment issues without withholding guests. |
 | Calendar editing, reschedules and cancellations | `lib/rescheduleHelpers.ts`, `lib/directApplicationCancellation.ts`, `lib/calendar/operationalCalendarWriter.ts`, `lib/calendar/operationalCalendarProjection.ts` | `setTime`, `setDescription`, `setTitle`, `deleteEvent`, `Calendar.Events.patch`, `Calendar.Events.update` |
 | Restore a cancelled TMS class | `lib/class/updateAdminClassRun.ts` and `lib/class/autoCancelEmptyClasses.ts` call `restoreClassCalendarEvents` after the stored class status leaves Cancelled. The Google Calendar restore uses the class's original event when recoverable and the native class writer when a replacement is needed. | TMS status transition |
+| New registration for a cancelled class | `lib/class/reopenForRegistration.ts` sets the existing funded run to Pending on a new registration and invokes the same Google restore. The order and application workers continue normally. | TMS registration intake |
 | Trainer assignment and Calendar invitations | `lib/calendar/addTrainerToCalendar.ts`, `lib/calendar/confirmTrainerOnCalendar.ts` | `addGuest`, `removeGuest`, trainer, invite |
 | Course confirmations and reminders | `lib/scheduler/scheduler.ts`, relevant `/api/external/` task route and configured email template | Course Confirmation Email; First Reminder; `sendEmail`, `GmailApp`, `MailApp` |
 | Courseware and Meet details | `lib/calendar/courseInfoRefresh.ts` (description refresh creates/reuses one Meet per verified SSG run or MMS class ID), `lib/calendar/ensureClassCalendarEvent.ts`, `pages/api/external/auto-send-courseware-attendance.ts`, `lib/learner/coursewareEmailTemplate.ts`, `lib/learner/coursewareMasterTemplate.ts` | Add Orders to Calendar; Courseware Delivery Automation; Google Meet Details to Learners; `conferenceData`, `sendEmail` |
@@ -34,6 +35,33 @@ Update this map when an authorized change establishes or changes ownership.
 Do not infer active trigger coverage from source alone.
 
 ### TMS class restoration
+
+Registration policy confirmed on 23 December 2026. A new registration reopens
+the existing cancelled class as Pending. Admin Calendar follows the usual
+class management rules after reactivation, so a class with a learner and an
+assigned trainer can show Confirmed. Google Calendar restores the original
+event when possible. If the original event is missing or no longer recoverable,
+the existing automatic replacement process stays enabled. A failed verification
+requires review and does not reverse the registration.
+
+Source review on 23 December 2026 covered TMS `8f1e235e` plus the local changes,
+MMS `06bf1d84` (`LmsOrderPush.php`), the local n8n exports and the earlier Add
+Orders to Calendar investigation. TMS handles funded orders, standalone forms,
+new active Direct Applications, new company uploads, new SSG enrolments and
+local registrations. A new booking can reopen a current or future cancelled
+run before the usual learner placement. The Admin Calendar still uses the
+trainer and learner rule. MMS keeps C-code classes. External trigger state
+was not verified. Schedules and the paused writer cutover are unchanged.
+
+Execution evidence on 23 December 2026. Production returned version
+`23-12-2026` without a commit. Order intake and Google sync were enabled.
+The scheduler reported successful Direct Application, SSG sync and empty-class
+runs at 07:02, 07:03 and 08:05 UTC. Read-only checks found 30 upcoming
+cancelled funded runs, six with trainers. Two had Google cancellation records,
+21 others had potential legacy matches and seven had neither. These counts
+do not establish recovery of any live event. Disposable PostgreSQL and a
+simulated Google Calendar exercised both storefront sponsorships, Direct
+Applications, status changes, event restoration and replays. No live writes.
 
 Source reviewed on 23 December 2026 at `a372a1e3`. The existing TMS empty-class
 job can reinstate a class after a learner joins. The manual Reactivate action
