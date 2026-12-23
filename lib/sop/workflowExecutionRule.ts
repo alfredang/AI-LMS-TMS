@@ -196,8 +196,11 @@ export function stepsFromJobResult(jobName: string, data: unknown, error?: strin
   const steps: ExecutionStep[] = [{ name: 'Job started', status: 'completed' }];
   const counters: string[] = [];
   const problems: string[] = [];
+  const notes: string[] = [];
   const read = (o: Record<string, unknown>, depth: number) => {
     for (const [key, value] of Object.entries(o)) {
+      // A staff note is shown as a note, never as a failed step (the run itself is not failed by it).
+      if (key === 'staffNotes') { if (Array.isArray(value)) notes.push(...value.filter((x): x is string => typeof x === 'string')); continue; }
       if (FAILED_KEY.test(key)) { if (!(typeof value === 'number' && problems.length)) problems.push(...errorTexts(value)); continue; }
       if (typeof value === 'number' && Number.isFinite(value) && !HIDDEN_COUNTER.test(words(key))) counters.push(`${value} ${words(key)}`);
       else if (Array.isArray(value)) {
@@ -216,6 +219,7 @@ export function stepsFromJobResult(jobName: string, data: unknown, error?: strin
   }
   steps.push({ name: jobName, status: 'completed', detail: maskPersonalIds((counters.slice(0, 12).join(' · ') || message || 'Finished').slice(0, 1000)) });
   if (list.length) steps.push({ name: 'Items that need attention', status: 'failed', detail: maskPersonalIds(list.slice(0, 30).join('\n').slice(0, 3000)) });
+  if (notes.length) steps.push({ name: 'Staff to check', status: 'completed', detail: maskPersonalIds([...new Set(notes)].slice(0, 30).join('\n').slice(0, 3000)) });
   return steps;
 }
 
@@ -231,13 +235,16 @@ const DA_RUN_STEPS: { name: string; steps: string[] }[] = [
 
 export interface DaRunRow {
   status: string; fetched?: number; imported?: number; unchanged?: number; attempted?: number; enrolled?: number;
-  already_enrolled?: number; cancelled?: number; errors?: { step?: string; message?: string; applicationId?: string }[] | null;
+  already_enrolled?: number; cancelled?: number; errors?: { step?: string; message?: string; applicationId?: string; note?: boolean }[] | null;
   /** The step staff stopped the run on: it ended there, so the later steps were not reached. */
   stopped_step?: string | null;
 }
 
 export function daRunSteps(run: DaRunRow): ExecutionStep[] {
-  const errors = Array.isArray(run.errors) ? run.errors : [];
+  const all = Array.isArray(run.errors) ? run.errors : [];
+  // Notes are for staff to check: they are shown as a note, never as a failed step.
+  const errors = all.filter((e) => !e.note);
+  const notes = all.filter((e) => e.note).map((e) => [e.applicationId, e.message].filter(Boolean).join(': '));
   const known = new Set(DA_RUN_STEPS.flatMap((s) => s.steps));
   const running = run.status === 'running';
   const detail = [`${run.fetched ?? 0} changed on TPGateway`, `${run.imported ?? 0} saved, ${run.unchanged ?? 0} unchanged`, `${run.cancelled ?? 0} cancelled`,
@@ -256,6 +263,7 @@ export function daRunSteps(run: DaRunRow): ExecutionStep[] {
   if ((run.status === 'failed' || run.status === 'interrupted') && !steps.some((s) => s.status === 'failed')) {
     steps[0] = { ...steps[0], status: 'failed', detail: run.status === 'interrupted' ? 'The run was cut off by an app restart.' : 'The run failed.' };
   }
+  if (notes.length) steps.push({ name: 'Staff to check', status: 'completed', detail: maskPersonalIds([...new Set(notes)].slice(0, 30).join('\n').slice(0, 3000)) });
   return steps;
 }
 
