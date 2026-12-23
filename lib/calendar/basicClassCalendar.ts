@@ -3,6 +3,7 @@ import type { calendar_v3 } from 'googleapis';
 import { addCalendarMeetDescription, calendarCoursewareLoginUrl, enrichCalendarCourseDescription, pendingRunLabel, readCalendarCourseInfo, stampCalendarDescriptionUpdate } from './courseInfoDescription';
 import { calendarCourseTitle } from './ssgCalendarSchedule';
 import { ensureEventMeet, eventGoogleMeet } from './eventMeet';
+import { findEventOnDate } from './eventMatch';
 
 export interface BasicSession { key: string; date: string; endDate?: string; allDay?: boolean; startTime: string; endTime: string; mode: 'Physical' | 'Virtual' | 'Hybrid' | 'Unspecified'; venue: string }
 export interface BasicCalendarClass {
@@ -25,6 +26,12 @@ export interface BasicCalendarResult {
   warnings: string[];
   meetLink?: string;
   suppressedSessionKeys?: string[];
+}
+export interface BasicCalendarWriteOptions {
+  notify?: boolean;
+  dryRun?: boolean;
+  restoring?: boolean;
+  missingDates?: ReadonlySet<string>;
 }
 export const emptyBasicResult = (): BasicCalendarResult => ({ status: 'ok', created: 0, adopted: 0, kept: 0, updated: 0,
   attendeesAdded: 0, notificationRequests: 0, errors: 0, reviews: 0, eventIds: [], reasons: [], addedEmails: [], attendeesRemoved: 0, unchanged:0, warnings:[] });
@@ -161,7 +168,8 @@ export function validateBasicClass(input: BasicCalendarClass): void {
 
 /** Use the parent for shared details and the occurrences for SSG hours and roster exceptions. */
 async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarDependencies,
-  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, dryRun: boolean, restoring: boolean) {
+  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, options: BasicCalendarWriteOptions) {
+  const { dryRun, restoring, missingDates } = options;
   if (!input.usesSsgSchedule || !input.courseRunId || input.sessions.length < 2 || !deps.events.instances) return false;
   const [first, ...later] = input.sessions;
   const { calendarId, events } = deps;
@@ -183,10 +191,11 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
   }
   const get = async (eventId: string) => (await events.get({ calendarId, eventId })).data;
   let parent = await get(parentId).catch(error => {
-    if (errorCode(error) === 404 || (restoring && errorCode(error) === 410)) return undefined;
+    if (errorCode(error) === 404 || ((restoring || missingDates) && errorCode(error) === 410)) return undefined;
     throw error;
   });
-  if (restoring && !parent && firstBinding) return false;
+  if (missingDates && parent) return false;
+  if (!parent && firstBinding && (restoring || (missingDates && (firstBinding.seriesId || firstBinding.eventId.includes('_'))))) return false;
   if (parent && (parent.status === 'cancelled' || !identity(parent, input) || protectedEvent(parent, firstBinding?.owner || owner))) return false;
   if (!parent && (input.removeAttendees?.length || inventory.some(event => unresolvedNearbyClass(event, input, first)))) return false;
 
@@ -249,14 +258,20 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
       await events.insert({ calendarId, sendUpdates: 'none', requestBody: { id: parentId, summary: snapshot.summary,
         description: stampCalendarDescriptionUpdate(description), location: snapshot.location, colorId: snapshot.colorId,
         start: startField(first), end: endField(first), recurrence, guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false,
+        ...(missingDates ? { attendees: (input.attendees || []).map(email => ({ email })) } : {}),
         extendedProperties: { private: { lmsClassOwner: owner } } } });
     } catch (error) {
       parent = await get(parentId).catch(() => { throw error; });
+      if (missingDates && (parent.status === 'cancelled' || !exactSchedule(parent, first) ||
+          JSON.stringify(parent.recurrence) !== JSON.stringify(recurrence))) throw new Error('created_event_readback_mismatch');
     }
     parent ||= await get(parentId);
     if (parent.id !== parentId || parent.extendedProperties?.private?.lmsClassOwner !== owner || !identity(parent, input)) throw new Error('created_event_readback_mismatch');
   }
   const parentGuests = attendeesFor(parent);
+  if (missingDates) {
+    out.attendeesAdded += parent.attendees?.filter(guest => input.attendees?.includes(guest.email?.toLowerCase() || '')).length || 0;
+  }
   const parentUpdate: calendar_v3.Schema$Event = {};
   const parentDescription = updateBookingRunLabel(parent, input);
   if (parentDescription) parentUpdate.description = parentDescription;
@@ -309,9 +324,11 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
  * A deterministic reserved event ID survives a lost insert response without creating another event.
  */
 export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: BasicCalendarDependencies,
-  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}): Promise<BasicCalendarResult> {
+  options: BasicCalendarWriteOptions = {}): Promise<BasicCalendarResult> {
   validateBasicClass(input);
   const out = emptyBasicResult();out.warnings=[...(input.warnings || [])];
+  const { missingDates } = options;
+  if (missingDates && !input.sessions.some(session => missingDates.has(session.date))) return out;
   const dates = input.sessions.map(s => s.date).sort();
   const inventory: calendar_v3.Schema$Event[] = [];
   let pageToken: string | undefined;
@@ -333,10 +350,29 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       seriesStarts.set(event.recurringEventId,eventDate(parent));
     }catch(error){if(!input.registrationFirst)throw error;out.warnings.push('series_start_unavailable');}
   }
-  if (await writeFundedSeries(input, deps, inventory, seriesStarts, out, !!options.dryRun, !!options.restoring)) return out;
+  const alreadyMatched = new Map<string, calendar_v3.Schema$Event>();
+  const activeEvents = missingDates ? inventory.filter(event => event.status !== 'cancelled') : [];
+  if (missingDates) {
+    for (const session of input.sessions) {
+      if (!missingDates.has(session.date)) continue;
+      const match = findEventOnDate(activeEvents, { courseRunId: input.courseRunId || '', courseTitle: input.title, dateIso: session.date });
+      if (match?.id) alreadyMatched.set(session.date, match);
+    }
+  }
+  if ((!missingDates || !alreadyMatched.size && input.sessions.every(session => missingDates.has(session.date))) &&
+      await writeFundedSeries(input, deps, inventory, seriesStarts, out, options)) return out;
+  const existingMeetEvent = activeEvents.find(event =>
+    identity(event, input) && readCalendarCourseInfo(event.description || '').courseRunId.includes(input.courseRunId || '') &&
+    !!eventGoogleMeet(event));
+  const existingMeet = existingMeetEvent && eventGoogleMeet(existingMeetEvent);
+  const existingConference = existingMeetEvent?.conferenceData?.conferenceSolution && existingMeetEvent.conferenceData.entryPoints?.length
+    ? existingMeetEvent.conferenceData : undefined;
   const owner = basicHash([deps.calendarId, input.key]);
   const pendingSsgSchedule = input.warnings?.includes('ssg_schedule_pending');
   for (const [index, session] of input.sessions.entries()) {
+    if (missingDates && !missingDates.has(session.date)) continue;
+    const matched = alreadyMatched.get(session.date);
+    if (matched?.id) { out.kept++; out.eventIds.push(matched.id); continue; }
     try {
       let createdHere = false;
       const desired = desiredSnapshot(input, session, index);
@@ -353,10 +389,22 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         try { event = (await deps.events.get({ calendarId: deps.calendarId, eventId: binding.eventId })).data; }
         catch (error) {
           const code = errorCode(error);
-          if (options.restoring && [404, 410].includes(code)) {
+          const vanished = (options.restoring && [404, 410].includes(code)) ||
+            (missingDates && (code === 410 || (code === 404 && (binding.seriesId || binding.eventId.includes('_')))));
+          if (vanished) {
             displacedEventId = binding.eventId;
             binding = null;
           } else if (code !== 404) throw error;
+        }
+        if (missingDates && event?.id && event.status !== 'cancelled') {
+          if (identity(event, input) && eventDate(event) === session.date) {
+            out.kept++;
+            out.eventIds.push(event.id);
+          } else {
+            out.reviews++;
+            out.reasons.push('mapped_schedule_changed');
+          }
+          continue;
         }
         if(input.registrationFirst && event && !registrationEvent(event,input,session,seriesStarts,true)) {
           out.warnings.push('mapped_identity_for_human_review');displacedEventId=event.id || undefined;event=undefined;binding=null;
@@ -364,7 +412,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           if (event?.status === 'cancelled') {
             // The class is live in the TMS and has someone to add, so it gets a new event: Google Calendar
             // follows the TMS (one way). An event staff cancelled in the TMS is manuallyCancelled, above.
-            const expired = options.restoring && (!event.start || !event.end);
+            const expired = (options.restoring || missingDates) && (!event.start || !event.end);
             if (!input.lmsRunId || input.registrationFirst || (!expired && !input.attendees?.length)) { out.reviews++; out.reasons.push('mapped_event_cancelled'); continue; }
             displacedEventId = event.id || binding!.eventId; event = undefined; binding = null;
           }
@@ -382,6 +430,11 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           out.warnings.push('duplicate_events_for_human_review');
         }
         if (matches.length) {
+          if (missingDates && matches[0].id) {
+            out.kept++;
+            out.eventIds.push(matches[0].id);
+            continue;
+          }
           if (protectedEvent(matches[0],owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
           event = matches[0]; binding = { eventId: event.id!, owned: false, scheduleHash: scheduleHash(session), ...replaces };
           if (!options.dryRun) await deps.save(session, binding);
@@ -417,9 +470,12 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
               + (input.registrationFirst && !input.usesSsgSchedule ? '\nSchedule: booking details; pending staff verification' : '');
           }
           try {
-            event = (await deps.events.insert({ calendarId: deps.calendarId, sendUpdates: 'none', requestBody: {
+            if (existingMeet) description = addCalendarMeetDescription(description, existingMeet);
+            event = (await deps.events.insert({ calendarId: deps.calendarId, sendUpdates: 'none',
+              ...(existingConference ? { conferenceDataVersion: 1 } : {}), requestBody: {
               id: eventId, summary: desired.summary, description: pendingSsgSchedule ? stampCalendarDescriptionUpdate(description) : description, location: desired.location,
               colorId: desired.colorId, start:startField(session),end:endField(session), guestsCanInviteOthers: false, guestsCanModify: false, guestsCanSeeOtherGuests: false,
+              ...(missingDates ? { attendees: (input.attendees || []).map(email => ({ email })), conferenceData: existingConference } : {}),
               extendedProperties: { private: { lmsClassOwner: owner,...(input.registrationFirst?{lmsBookingClassKey:input.key,lmsClassStartDate:input.classStartDate || input.sessions[0].date}:{}) } },
             } })).data;
           } catch (error) {
@@ -429,6 +485,10 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           }
           event = (await deps.events.get({ calendarId: deps.calendarId, eventId })).data;
           if (!event?.id || event.status === 'cancelled' || event.extendedProperties?.private?.lmsClassOwner !== owner || !identity(event, input) || !exactSchedule(event, session)) throw new Error('created_event_readback_mismatch');
+          if (missingDates) {
+            const acceptedEmails = new Set(event.attendees?.map(guest => guest.email?.toLowerCase()));
+            out.attendeesAdded += (input.attendees || []).filter(email => acceptedEmails.has(email)).length;
+          }
           out.created++; createdHere=true; inventory.push(event);
         }
       } else out.kept++;

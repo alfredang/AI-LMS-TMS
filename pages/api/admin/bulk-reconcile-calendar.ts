@@ -1,110 +1,61 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { reconcileRunCalendar } from '../../../lib/calendar/reconcileRunCalendar';
+import { calendarReasonText } from '../../../lib/calendar/applicantGuestRule';
+import { ensureClassCalendarEvent } from '../../../lib/calendar/ensureClassCalendarEvent';
 
-/**
- * POST /api/admin/bulk-reconcile-calendar
- *
- * Bulk counterpart to /api/admin/reconcile-run-calendar — runs the same
- * per-class reconcile (create missing events + sync attendees, sendUpdates:'none')
- * across every course run UUID passed in, instead of one at a time.
- *
- * Intended caller: the "⚠ N not on GCal" control on the in-app Calendar tab —
- * the client already knows which runs are unmatched in the visible range
- * (via /api/admin/calendar-match) and passes that list here. Deliberately NOT a
- * "sweep everything ever" endpoint: scope is whatever the caller sends.
- *
- * Runs sequentially (not parallel) to stay gentle on the Google Calendar API
- * and keep per-run errors isolated — one failing run never stops the rest.
- * Guarded the same as the single-run path: reconcileRunCalendar no-ops with
- * status:'skipped' when this environment's ENABLE_CALENDAR_WRITES guard is off
- * (see lib/calendar/calendarGuard.ts) or the tenant's sync toggle is off.
- *
- * Body: { courseRunUuids: string[] }   (course_run UUIDs, not the SSG run id)
- *
- * Capped small on purpose: this is meant to be called with small chunks from a
- * client-side loop (see the date-range "Sync all to Google Calendar" control on
- * the Calendar tab), not one giant request for an entire backlog — a single
- * request processing hundreds of classes sequentially against the Google
- * Calendar API is exactly the shape a reverse proxy / serverless timeout kills
- * mid-flight, which surfaces to the browser as a bare "Failed to fetch" with no
- * useful error. Small chunks keep each call fast and let the caller show
- * progress across many calls instead of guessing why one huge one died.
- */
+// The grid sends only flagged run-days that pass its current filters. Each run is
+// checked again by the Calendar writer before it can create anything.
 const MAX_RUNS_PER_CALL = 20;
+const MAX_DATES_PER_RUN = 31;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-interface RunOutcome {
-  courseRunUuid: string;
-  status: 'ok' | 'skipped' | 'error';
-  reason?: string;
-  created: number;
-  attendeesAdded: number;
-  errors: number;
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
+}
+
+function parseRuns(value: unknown): Map<string, Set<string>> | null {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_RUNS_PER_CALL) return null;
+  const runs = new Map<string, Set<string>>();
+  for (const run of value) {
+    if (typeof run?.courseRunUuid !== 'string' || !UUID.test(run.courseRunUuid) ||
+        !Array.isArray(run.dates) || !run.dates.length || run.dates.length > MAX_DATES_PER_RUN ||
+        !run.dates.every(isIsoDate)) return null;
+    const uuid = run.courseRunUuid.toLowerCase();
+    const dates = runs.get(uuid) ?? new Set<string>();
+    for (const date of run.dates) dates.add(date);
+    if (dates.size > MAX_DATES_PER_RUN) return null;
+    runs.set(uuid, dates);
+  }
+  return runs;
 }
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
+  const runs = parseRuns(req.body?.runs);
+  if (!runs) return res.status(400).json({ success: false, error: 'Supply the course run and visible missing dates for each class' });
 
-  const { courseRunUuids } = (req.body || {}) as { courseRunUuids?: unknown };
-  if (!Array.isArray(courseRunUuids) || courseRunUuids.length === 0) {
-    return res.status(400).json({ success: false, error: 'courseRunUuids (non-empty array) is required' });
-  }
-  const uuids = [...new Set(courseRunUuids.filter((v): v is string => typeof v === 'string' && v.length > 0))];
-  if (uuids.length === 0) {
-    return res.status(400).json({ success: false, error: 'courseRunUuids contained no valid entries' });
-  }
-  if (uuids.length > MAX_RUNS_PER_CALL) {
-    return res.status(400).json({
-      success: false,
-      error: `Too many runs in one call (${uuids.length}) — max is ${MAX_RUNS_PER_CALL}. Narrow the visible range and retry.`,
-    });
-  }
-
-  const results: RunOutcome[] = [];
-  let totalCreated = 0;
-  let totalAttendeesAdded = 0;
-  let succeeded = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const uuid of uuids) {
+  const results: { courseRunUuid: string; verifiedDays: number; reason?: string }[] = [];
+  let verifiedDays = 0, totalEventsCreated = 0, totalAttendeesAdded = 0;
+  for (const [courseRunUuid, missingDates] of runs) {
     try {
-      const r = await reconcileRunCalendar(uuid);
-      const outcome: RunOutcome = {
-        courseRunUuid: uuid,
-        status: r.status === 'ok' ? 'ok' : 'skipped',
-        reason: r.reason,
-        created: r.created,
-        attendeesAdded: r.attendeesAdded,
-        errors: r.errors,
-      };
-      results.push(outcome);
-      totalCreated += r.created;
-      totalAttendeesAdded += r.attendeesAdded;
-      if (r.status === 'ok') succeeded++; else skipped++;
-    } catch (err) {
-      failed++;
-      results.push({
-        courseRunUuid: uuid,
-        status: 'error',
-        reason: err instanceof Error ? err.message : 'Reconcile failed',
-        created: 0,
-        attendeesAdded: 0,
-        errors: 1,
-      });
+      const result = await ensureClassCalendarEvent(courseRunUuid, { missingDates });
+      const verified = result.eventIds?.length ?? 0;
+      const reason = verified < missingDates.size
+        ? calendarReasonText(result.reason || result.reasons?.[0]) || 'Some class days changed or need Calendar review'
+        : undefined;
+      verifiedDays += verified;
+      totalEventsCreated += result.created;
+      totalAttendeesAdded += result.attendeesAdded ?? 0;
+      results.push({ courseRunUuid, verifiedDays: verified, reason });
+    } catch (error) {
+      console.error('[bulk-reconcile-calendar]', courseRunUuid, error);
+      results.push({ courseRunUuid, verifiedDays: 0, reason: 'Calendar request failed' });
     }
   }
 
-  return res.status(200).json({
-    success: true,
-    totalRuns: uuids.length,
-    succeeded,
-    skipped,
-    failed,
-    totalEventsCreated: totalCreated,
-    totalAttendeesAdded,
-    results,
-  });
+  return res.status(200).json({ success: true, verifiedDays, totalEventsCreated, totalAttendeesAdded, results });
 }
 
 export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });

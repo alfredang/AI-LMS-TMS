@@ -56,6 +56,9 @@ interface ClassDayEvent {
   tentativeBookings?: import('@/lib/class/tentativeClassBooking').TentativeClassBooking[];
   cancelledBookingRun?: { uuid: string; id: string };
 }
+interface MissingCalendarRun { courseRunUuid: string; dates: string[] }
+const SYNC_MISSING_LABEL = 'Sync Missing to G Calendar';
+const BULK_CHUNK_SIZE = 20;
 interface DrillSession {
   ssgSessionId?: string; id?: string; sessionNumber?: string | number;
   startDate: string | null; endDate?: string | null; startTime?: string | null; endTime?: string | null;
@@ -169,13 +172,13 @@ const InAppCalendar: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState<{ start: string; end: string } | null>(null);
+  const currentRange = useRef(range);
 
   // Google-Calendar match map for the visible range: "<runUuid>|<YYYY-MM-DD>" → matched.
   // null = not checked (calendar off/unreachable) → no highlights (fail soft).
   const [gcalMatches, setGcalMatches] = useState<Record<string, boolean> | null>(null);
   const [onlyUnmatched, setOnlyUnmatched] = useState(false);
   const [bulkSyncing, setBulkSyncing] = useState(false);
-  const gcalReqSeq = useRef(0);
   const eventsReqSeq = useRef(0); // the latest classes-by-date request: an older answer is dropped
   const shownRangeKey = useRef(''); // the range rawEvents belongs to
 
@@ -273,16 +276,19 @@ const InAppCalendar: React.FC = () => {
     // before shows its last copy (lib/calendar/adminRangeCache) instead of an empty grid; a
     // slower answer for a range the user has already left is dropped (req).
     const req = ++eventsReqSeq.current;
+    setGcalMatches(null);
     const key = adminRangeKey(startIso, endIso);
     const lastCopy = getAdminRange<ClassDayEvent>(key);
     if (lastCopy && shownRangeKey.current !== key) setRawEvents(lastCopy);
     shownRangeKey.current = key;
     setLoading(true);
+    let hasFreshRows = false;
     try {
       const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso, includeProvisional: '1' });
       const res = await fetch(getApiUrl(`/api/admin/classes-by-date?${params}`));
       const data = await res.json();
       const fresh: ClassDayEvent[] | null = data?.success ? (data.data?.events || []) : null;
+      hasFreshRows = fresh !== null;
       if (fresh) setAdminRange(key, fresh);
       if (req === eventsReqSeq.current) setRawEvents(fresh || lastCopy || []);
     } catch {
@@ -292,17 +298,19 @@ const InAppCalendar: React.FC = () => {
     }
     // Google-Calendar match for the same range — fire-and-forget so the grid never
     // waits on Google; a stale response (fast month-hopping) is dropped via seq.
-    const seq = ++gcalReqSeq.current;
+    if (!hasFreshRows || req !== eventsReqSeq.current) return;
     fetch(getApiUrl(`/api/admin/calendar-match?start=${startIso}&end=${endIso}`))
       .then((r) => r.json())
-      .then((d) => { if (seq === gcalReqSeq.current) setGcalMatches(d?.success && d?.calendarChecked ? (d.matches || {}) : null); })
-      .catch(() => { if (seq === gcalReqSeq.current) setGcalMatches(null); });
+      .then((d) => { if (req === eventsReqSeq.current) setGcalMatches(d?.success && d?.calendarChecked ? (d.matches || {}) : null); })
+      .catch(() => { if (req === eventsReqSeq.current) setGcalMatches(null); });
   }, []);
 
   const handleDatesSet = useCallback((arg: DatesSetArg) => {
     const start = arg.startStr.slice(0, 10);
     const end = arg.endStr.slice(0, 10);
-    setRange({ start, end });
+    const nextRange = { start, end };
+    currentRange.current = nextRange;
+    setRange(nextRange);
     const cur = arg.view.currentStart;
     setViewYM({ y: cur.getFullYear(), m: cur.getMonth() });
     setCalTitle(arg.view.title);
@@ -342,15 +350,11 @@ const InAppCalendar: React.FC = () => {
   }), [rawEvents]);
 
   const isGcalUnmatched = useCallback((r: ClassDayEvent): boolean => (
-    !!gcalMatches && !r.noSessions && !isNonWsq(r.courseCode) && r.classStatus !== 'Cancelled' &&
-    isInViewedMonth(r.sessionDate) &&
+    !!gcalMatches && !!range && !r.noSessions && !isNonWsq(r.courseCode) && r.classStatus !== 'Cancelled' &&
+    r.sessionDate >= range.start && r.sessionDate < range.end &&
+    (calView !== 'month' || isInViewedMonth(r.sessionDate)) &&
     gcalMatches[`${r.courseRunUuid}|${r.sessionDate}`] === false
-  ), [gcalMatches, isInViewedMonth]);
-
-  const unmatchedCount = useMemo(
-    () => calendarRows.filter(isGcalUnmatched).length,
-    [calendarRows, isGcalUnmatched]
-  );
+  ), [gcalMatches, range, calView, isInViewedMonth]);
 
   // A trainer teaches one class at a time (user rule, 2026-12-14): class days whose
   // assigned trainer has another class at overlapping times that day are marked
@@ -366,10 +370,10 @@ const InAppCalendar: React.FC = () => {
       trainers: assignedTrainersOf(r.taggedTrainers).map((x) => (x.email || x.name || '').trim().toLowerCase()).filter(Boolean),
     }))), [calendarRows]);
 
-  const allEvents = useMemo<EventInput[]>(() => {
+  const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     // Each facet NARROWS; an empty facet imposes no constraint. A run shows iff it passes all.
-    const evs = calendarRows
+    return calendarRows
       .filter((r) => !onlyUnmatched || isGcalUnmatched(r))
       .filter((r) => enabledStatuses.size === 0 || enabledStatuses.has(r.classStatus))
       .filter((r) => {
@@ -378,8 +382,14 @@ const InAppCalendar: React.FC = () => {
         return trainerAssign === 'assigned' ? has : !has;
       })
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
-      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || r.cancelledBookingRun?.id || '').toLowerCase().includes(q))
-      .map((r) => {
+      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || r.cancelledBookingRun?.id || '').toLowerCase().includes(q));
+  }, [calendarRows, enabledStatuses, trainerAssign, trainerFilter, search, onlyUnmatched, isGcalUnmatched]);
+
+  const missingRows = useMemo(() => visibleRows.filter(isGcalUnmatched), [visibleRows, isGcalUnmatched]);
+  const unmatchedCount = missingRows.length;
+
+  const allEvents = useMemo<EventInput[]>(() => {
+    const evs = visibleRows.map((r) => {
         const clashWith = clashes.get(`${r.courseRunUuid}|${r.sessionDate}`);
         const clashNote = classClashNote(clashWith);
         const te = to24h(r.endTime);
@@ -433,7 +443,7 @@ const InAppCalendar: React.FC = () => {
       } as EventInput);
     }
     return evs;
-  }, [calendarRows, enabledStatuses, trainerAssign, trainerFilter, search, pendingGhost, onlyUnmatched, isGcalUnmatched, clashes]);
+  }, [visibleRows, pendingGhost, isGcalUnmatched, clashes]);
   const calendarEvents = useMemo(() => withPublicHolidays(allEvents), [allEvents]);
 
   // Confirmed / total classes of each day, shown at the bottom right of the day box (user
@@ -565,110 +575,70 @@ const InAppCalendar: React.FC = () => {
     finally { setCreatingEvents(false); }
   }, [refetchModalSessions, range, fetchRange]);
 
-  // ── Bulk "Sync all to Google Calendar" — date-range, chunked, with progress ──
-  // A single request processing hundreds of classes sequentially against the
-  // Google Calendar API is exactly the shape a reverse proxy / serverless
-  // timeout kills mid-flight ("Failed to fetch", no useful error). Instead:
-  // fetch the unmatched list for the CHOSEN range once, then feed it to the
-  // bulk-reconcile endpoint in small chunks from the client, updating a
-  // progress readout between calls. Same server-side action either way
-  // (reconcileRunCalendar, sendUpdates:'none' — no emails).
-  const BULK_CHUNK_SIZE = 20;
-  const [bulkPanelOpen, setBulkPanelOpen] = useState(false);
-  const [bulkFrom, setBulkFrom] = useState('');
-  const [bulkTo, setBulkTo] = useState('');
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
-  // Defaults to the ACTUAL month being viewed (matching what the badge now
-  // counts), not FullCalendar's padded grid range — so the dialog's preview
-  // count lines up with the badge that opened it, instead of silently pulling
-  // in a different, wider window again.
-  const openBulkPanel = useCallback(() => {
-    const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    setBulkFrom(fmt(new Date(viewYM.y, viewYM.m, 1)));
-    setBulkTo(fmt(new Date(viewYM.y, viewYM.m + 1, 0)));
-    setBulkPanelOpen(true);
-  }, [viewYM]);
-
-  // Resolve the unmatched course_run_uuids for an arbitrary [start,end] — same
-  // predicate as isGcalUnmatched, but against a freshly fetched range instead
-  // of whatever FullCalendar happens to have rendered.
-  const resolveUnmatchedForRange = useCallback(async (start: string, end: string): Promise<string[]> => {
-    const [evRes, matchRes] = await Promise.all([
-      fetch(getApiUrl(`/api/admin/classes-by-date?monthStart=${start}&monthEnd=${end}`)).then((r) => r.json()),
-      fetch(getApiUrl(`/api/admin/calendar-match?start=${start}&end=${end}`)).then((r) => r.json()),
-    ]);
-    const events: ClassDayEvent[] = evRes?.success ? (evRes.data?.events || []) : [];
-    const matches: Record<string, boolean> | null = matchRes?.success && matchRes?.calendarChecked ? (matchRes.matches || {}) : null;
-    if (!matches) return [];
-    const unmatched = events.filter((r) =>
-      !r.noSessions && !isNonWsq(r.courseCode) && r.classStatus !== 'Cancelled' &&
-      matches[`${r.courseRunUuid}|${r.sessionDate}`] === false
-    );
-    return [...new Set(unmatched.map((r) => r.courseRunUuid))];
-  }, []);
-
-  const processBulkList = useCallback(async (uuids: string[]) => {
+  const processBulkList = async (runs: MissingCalendarRun[], totalDays: number) => {
     setBulkSyncing(true);
-    setBulkProgress({ done: 0, total: uuids.length });
-    let succeeded = 0, skipped = 0, failed = 0, eventsCreated = 0, attendeesAdded = 0;
+    setBulkProgress({ done: 0, total: totalDays });
+    let done = 0, verified = 0, eventsCreated = 0, attendeesAdded = 0;
+    const reasons = new Set<string>();
     try {
-      for (let i = 0; i < uuids.length; i += BULK_CHUNK_SIZE) {
-        const chunk = uuids.slice(i, i + BULK_CHUNK_SIZE);
+      for (let i = 0; i < runs.length; i += BULK_CHUNK_SIZE) {
+        const chunk = runs.slice(i, i + BULK_CHUNK_SIZE);
         try {
-          const r = await fetch(getApiUrl('/api/admin/bulk-reconcile-calendar'), {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunUuids: chunk }),
+          const response = await fetch(getApiUrl('/api/admin/bulk-reconcile-calendar'), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ runs: chunk }),
           });
-          const j = await r.json();
-          if (j?.success) {
-            succeeded += j.succeeded || 0; skipped += j.skipped || 0; failed += j.failed || 0;
-            eventsCreated += j.totalEventsCreated || 0; attendeesAdded += j.totalAttendeesAdded || 0;
-          } else {
-            failed += chunk.length;
+          const result = await response.json();
+          if (!result?.success) throw new Error(result?.error || 'Calendar request failed');
+          verified += result.verifiedDays;
+          eventsCreated += result.totalEventsCreated;
+          attendeesAdded += result.totalAttendeesAdded;
+          for (const outcome of result.results) {
+            if (outcome.reason) reasons.add(outcome.reason);
           }
         } catch {
-          failed += chunk.length;
+          reasons.add('Calendar request failed');
         }
-        setBulkProgress({ done: Math.min(i + BULK_CHUNK_SIZE, uuids.length), total: uuids.length });
+        done += chunk.reduce((count, run) => count + run.dates.length, 0);
+        setBulkProgress({ done, total: totalDays });
       }
-      showSuccessPopup(
-        `Synced ${succeeded}/${uuids.length} class(es) — ${eventsCreated} event(s) created, ${attendeesAdded} attendee(s) added.` +
-        (skipped ? ` ${skipped} skipped (calendar sync disabled here).` : '') +
-        (failed ? ` ⚠ ${failed} failed — safe to run again, only the failed ones will retry (already-synced classes are no-ops).` : '')
-      );
-      if (range) void fetchRange(range.start, range.end);
-      setBulkPanelOpen(false);
+      const message = `Verified ${verified} of ${totalDays} class days on Google Calendar. ${eventsCreated} events created and ${attendeesAdded} attendees added.`;
+      if (verified < totalDays) {
+        const reasonText = [...reasons].join('. ');
+        showErrorPopup(`${message}${reasonText ? ` ${reasonText}.` : ''}`);
+      } else {
+        showSuccessPopup(message);
+      }
+      const shown = currentRange.current;
+      if (shown) void fetchRange(shown.start, shown.end);
     } finally {
       setBulkSyncing(false);
       setBulkProgress(null);
     }
-  }, [range, fetchRange]);
+  };
 
-  const prepareBulkSync = useCallback(async () => {
-    if (!bulkFrom || !bulkTo || bulkFrom > bulkTo) {
-      showErrorPopup('Pick a valid "from" date on or before the "to" date.');
-      return;
+  const prepareBulkSync = () => {
+    const datesByRun = new Map<string, Set<string>>();
+    for (const row of missingRows) {
+      const dates = datesByRun.get(row.courseRunUuid) ?? new Set<string>();
+      dates.add(row.sessionDate);
+      datesByRun.set(row.courseRunUuid, dates);
     }
-    setBulkSyncing(true);
-    try {
-      const uuids = await resolveUnmatchedForRange(bulkFrom, bulkTo);
-      setBulkSyncing(false);
-      if (uuids.length === 0) {
-        showSuccessPopup(`Nothing to sync — every class between ${bulkFrom} and ${bulkTo} already matches Google Calendar.`);
-        return;
-      }
-      showConfirmPopup(
-        `This will create missing Google Calendar events for ${uuids.length} class(es) between ${bulkFrom} and ${bulkTo}, and sync their attendees. Runs in small batches with a progress readout; no emails are sent (sendUpdates: none). Continue?`,
-        () => void processBulkList(uuids),
-        'Sync all to Google Calendar',
-        'Sync now',
-        'Cancel'
-      );
-    } catch (e) {
-      setBulkSyncing(false);
-      showErrorPopup('Could not check the range: ' + (e instanceof Error ? e.message : 'unknown error'));
-    }
-  }, [bulkFrom, bulkTo, resolveUnmatchedForRange, processBulkList]);
+    const runs = [...datesByRun].map(([courseRunUuid, dates]) => ({ courseRunUuid, dates: [...dates] }));
+    const totalDays = runs.reduce((count, run) => count + run.dates.length, 0);
+    if (!totalDays) return;
+    const days = totalDays === 1 ? '1 class day' : `${totalDays} class days`;
+    const classes = runs.length === 1 ? '1 run' : `${runs.length} runs`;
+    showConfirmPopup(
+      `Sync ${days} across ${classes} flagged on this Admin Calendar view. Google Calendar won't send emails.`,
+      () => void processBulkList(runs, totalDays),
+      SYNC_MISSING_LABEL,
+      'Sync now',
+      'Cancel'
+    );
+  };
 
   const goToClass = useCallback(async () => {
     const m = eventModalRef.current;
@@ -971,53 +941,17 @@ const InAppCalendar: React.FC = () => {
           </button>
         )}
           {gcalMatches !== null && (
-            <button type="button" onClick={openBulkPanel} disabled={bulkSyncing}
-            title="Pick a date range and create the missing Google Calendar events (+ sync attendees) for every flagged class in it. No emails are sent."
+            <button type="button" onClick={prepareBulkSync} disabled={bulkSyncing || !unmatchedCount}
+            title="Sync the flagged class days shown with the current Calendar filters. No emails are sent."
             className="px-2 py-1 rounded-md text-xs font-medium border border-blue-300 dark:border-blue-700 text-primary hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 flex items-center gap-1">
             {bulkSyncing && <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-blue-500" />}
-            {bulkProgress ? `Syncing ${bulkProgress.done}/${bulkProgress.total}…` : 'Sync all to Google Calendar'}
+            {bulkProgress ? `Syncing ${bulkProgress.done}/${bulkProgress.total}…` : SYNC_MISSING_LABEL}
           </button>
         )}
 
           </div>
         </div>
 
-        {/* Bulk sync dialog — centred modal (not anchored to the toolbar button) so it's
-            never clipped by the horizontally-scrolling filter row it's triggered from. */}
-        {bulkPanelOpen && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
-            onClick={() => !bulkSyncing && setBulkPanelOpen(false)}>
-            <div onClick={(e) => e.stopPropagation()}
-              className="bg-surface rounded-lg shadow-xl w-full max-w-sm border dark:border-gray-700">
-              <div className="p-4 border-b border-default flex items-start justify-between gap-3">
-                <h3 className="text-sm font-semibold text-on-surface">Sync all to Google Calendar</h3>
-                <button type="button" onClick={() => !bulkSyncing && setBulkPanelOpen(false)} disabled={bulkSyncing}
-                  className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-xl leading-none disabled:opacity-30">×</button>
-              </div>
-              <div className="p-4 space-y-3">
-                <p className="text-xs text-muted">Creates the missing Google Calendar event (and syncs attendees) for every WSQ/IBF/CASL class in this date range that isn't matched yet. No emails are sent.</p>
-                <div className="flex items-center gap-2">
-                  <input type="date" value={bulkFrom} onChange={(e) => setBulkFrom(e.target.value)} disabled={bulkSyncing}
-                    className={`${inputCls} flex-1 min-w-0`} />
-                  <span className="text-xs text-muted shrink-0">to</span>
-                  <input type="date" value={bulkTo} onChange={(e) => setBulkTo(e.target.value)} disabled={bulkSyncing}
-                    className={`${inputCls} flex-1 min-w-0`} />
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <button type="button" onClick={() => setBulkPanelOpen(false)} disabled={bulkSyncing}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium border border-strong text-on-surface-secondary hover:bg-surface-hover disabled:opacity-50">
-                    Cancel
-                  </button>
-                  <button type="button" onClick={prepareBulkSync} disabled={bulkSyncing}
-                    className="flex-1 px-3 py-1.5 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-1.5">
-                    {bulkSyncing && <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-white" />}
-                    {bulkSyncing ? (bulkProgress ? `Syncing ${bulkProgress.done}/${bulkProgress.total}…` : 'Checking range…') : 'Check & sync'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       <CalendarCard className={`fc-tms ${dragging ? 'is-dragging' : ''}`}>

@@ -3,7 +3,7 @@ import path from 'node:path';
 import pool from '../db';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import type { CalendarClient } from './calendarClient';
-import { basicHash, emptyBasicResult, ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicSession } from './basicClassCalendar';
+import { basicHash, emptyBasicResult, ensureBasicClassCalendar, type BasicCalendarClass, type BasicBinding, type BasicCalendarWriteOptions, type BasicSession } from './basicClassCalendar';
 import { fetchSsgSessions } from '../ssg/syncRunSessions';
 import { ssgCalendarSessions, calendarCourseTitle } from './ssgCalendarSchedule';
 
@@ -14,7 +14,7 @@ export function ensureMmsCalendarSchema() {
 }
 
 export async function writeBasicCalendar(input: BasicCalendarClass, client: CalendarClient,
-  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}) {
+  options: BasicCalendarWriteOptions = {}) {
   if (!options.dryRun) await ensureMmsCalendarSchema();
   // Same lock used by the legacy attendee/description helpers for native runs.
   const lock = `class-cal:${input.lmsRunId || input.key}`;
@@ -35,6 +35,15 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
       return !!input.sourceFingerprint && fresh?.sourceFingerprint===input.sourceFingerprint;
     };
     if (!await checkSource()) throw new Error('class_source_changed');
+    if (options.missingDates) {
+      const days = await db.query<{ date: string }>(
+        `SELECT DISTINCT start_date AS date FROM course_session
+         WHERE course_run_id = $1 AND deleted IS NOT TRUE AND start_date = ANY($2::text[])`,
+        [input.lmsRunId, [...options.missingDates].map(date => date.replace(/-/g, ''))],
+      );
+      const stillScheduled = new Set(days.rows.map(row => `${row.date.slice(0, 4)}-${row.date.slice(4, 6)}-${row.date.slice(6, 8)}`));
+      options = { ...options, missingDates: stillScheduled };
+    }
     const result = await ensureBasicClassCalendar(input, {
       calendarId: client.calendarId, events: client.calendar.events,
       binding: async session => {

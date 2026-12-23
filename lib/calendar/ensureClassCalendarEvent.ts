@@ -1,4 +1,4 @@
-import type { BasicCalendarClass } from './basicClassCalendar';
+import type { BasicCalendarClass, BasicCalendarWriteOptions } from './basicClassCalendar';
 import { loadBasicLmsClass, writeBasicCalendar } from './basicCalendarRuntime';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
@@ -109,13 +109,18 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
  * Callers run syncExistingCalendarCourseInfo for description/Meet enrichment.
  */
 export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
-  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
+  options: BasicCalendarWriteOptions = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
   const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
   const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
   if (!client) return { ...empty, reason: 'calendar sync disabled' };
   try {
     const resolved = typeof input === 'string' ? await loadBasicLmsClass(input) : input;
     if (!resolved) return { ...empty, reason: 'course run not found' };
+    if (options.missingDates) {
+      if (!resolved.lmsRunId || !resolved.usesSsgSchedule) return { ...empty, reason: 'class is managed outside the TMS Calendar' };
+      const { desired } = await loadClassCalendarGuests(resolved.lmsRunId, false);
+      resolved.attendees = [...desired].filter(address => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address) && address.length <= 254);
+    }
     if (resolved.sessions.some(session => session.mode !== 'Virtual' && !session.venue)) {
       let address='';
       try { address=(await getTrainingPartnerIdentifiers()).companyAddress || ''; }
@@ -486,6 +491,32 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
 
 export interface AttendeeSyncResult { status: 'ok' | 'skipped'; added: number; removed: number; errors: number; reason?: string; }
 
+async function loadClassCalendarGuests(runId: string, includeTpgTrainer: boolean) {
+  await ensureClassMembershipTables();
+
+  // Desired = confirmed learners + local trainers (+ the TPG trainer only if opted in).
+  const desiredRows = await pool.query<{ email: string }>(
+    `SELECT lower(btrim(au.email)) AS email
+       FROM enrollment e JOIN app_user au ON au.id = e.user_id
+      WHERE e.course_run_id = $1 AND ${classMemberSql('e')} AND nullif(btrim(au.email),'') IS NOT NULL
+      UNION
+     SELECT lower(btrim(t.trainer_email)) AS email
+       FROM course_run_trainer t WHERE t.course_run_id = $1 AND nullif(btrim(t.trainer_email),'') IS NOT NULL
+      UNION
+     SELECT lower(btrim(cr.tpg_assigned_trainer_email)) AS email
+       FROM course_run cr WHERE cr.id = $1 AND $2::boolean AND nullif(btrim(cr.tpg_assigned_trainer_email),'') IS NOT NULL`,
+    [runId, includeTpgTrainer]
+  );
+  const desired = new Set(desiredRows.rows.map(r => r.email));
+  // Received MMS bookings can be invited before formal SSG enrolment. An unrelated
+  // native reconciliation must not remove them merely because they are not Confirmed.
+  const receiptTable = (await pool.query("SELECT to_regclass('public.mms_calendar_receipt') AS present")).rows[0]?.present;
+  const websiteRows = receiptTable ? (await pool.query(`SELECT receipt#>>'{person,email}' AS email,result,state,receipt->>'sourceStatus' AS source_status
+    FROM mms_calendar_receipt WHERE result->>'lmsRunId'=$1`, [runId])).rows : [];
+  for (const row of websiteRows) if (row.source_status === 'Received' && row.email) desired.add(row.email.toLowerCase());
+  return { desired, websiteRows };
+}
+
 /**
  * Reconcile each event's attendees to the class's desired set =
  * confirmed learners + accepted trainers. Adds anyone missing; removes only
@@ -507,28 +538,7 @@ export async function syncClassAttendees(
   // by the old 02:00 auto-assign TPG still holds an unconfirmed approved-list #1,
   // which this sync used to add to the event. includeTpgTrainer:true restores it.
   const tpg = opts.includeTpgTrainer === true;
-  await ensureClassMembershipTables();
-
-  // Desired = confirmed learners + local trainers (+ the TPG trainer only if opted in).
-  const desiredRows = await pool.query<{ email: string }>(
-    `SELECT lower(btrim(au.email)) AS email
-       FROM enrollment e JOIN app_user au ON au.id = e.user_id
-      WHERE e.course_run_id = $1 AND ${classMemberSql('e')} AND nullif(btrim(au.email),'') IS NOT NULL
-      UNION
-     SELECT lower(btrim(t.trainer_email)) AS email
-       FROM course_run_trainer t WHERE t.course_run_id = $1 AND nullif(btrim(t.trainer_email),'') IS NOT NULL
-      UNION
-     SELECT lower(btrim(cr.tpg_assigned_trainer_email)) AS email
-       FROM course_run cr WHERE cr.id = $1 AND $2::boolean AND nullif(btrim(cr.tpg_assigned_trainer_email),'') IS NOT NULL`,
-    [run.id, tpg]
-  );
-  const desired = new Set(desiredRows.rows.map(r => r.email));
-  // Received MMS bookings can be invited before formal SSG enrolment. An unrelated
-  // native reconciliation must not remove them merely because they are not Confirmed.
-  const receiptTable = (await pool.query("SELECT to_regclass('public.mms_calendar_receipt') AS present")).rows[0]?.present;
-  const websiteRows = receiptTable ? (await pool.query(`SELECT receipt#>>'{person,email}' AS email,result,state,receipt->>'sourceStatus' AS source_status
-    FROM mms_calendar_receipt WHERE result->>'lmsRunId'=$1`, [run.id])).rows : [];
-  for (const row of websiteRows) if (row.source_status === 'Received' && row.email) desired.add(row.email.toLowerCase());
+  const { desired, websiteRows } = await loadClassCalendarGuests(run.id, tpg);
 
   // Known LMS-managed emails (any enrollment status + any current/invited trainer)
   // — only these may be removed if not desired; everyone else on the event is left

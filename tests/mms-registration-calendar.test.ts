@@ -93,6 +93,45 @@ test('catch-up uses the effective class start date, including transfers, indepen
   assert.equal(scope({ facts: { quantity: '1', currentAssignment: { schedule: { startDate: '2026-12-10' } } } }), true);
   assert.equal(scope({ startDate: '2026-12-10', facts: { quantity: '1', currentAssignment: { schedule: { startDate: '2026-12-03' } } } }), false);
 });
+
+test('Admin Calendar sync creates only selected missing class days and reuses the run meeting', async () => {
+  const f = fixture();
+  const input: BasicCalendarClass = {
+    ...base, key: 'scoped-sync', title: 'Calendar Sync', courseCode: 'TGS-2023036653', mmsClassId: undefined,
+    courseRunId: '1513627', usesSsgSchedule: true, canUpdateBasicFields: true,
+    sessions: ['2026-12-30', '2027-01-04', '2027-02-02'].map(date => ({ ...base.sessions[0], key: date, date })),
+  };
+  const original = {
+    ...existing('already-on-calendar'),
+    description: 'Course Code: TGS-2023036653\nCourse Run ID: 1513627\nTrainer notes',
+    start: { dateTime: '2026-12-30T10:15:00+08:00' }, end: { dateTime: '2026-12-30T16:45:00+08:00' },
+    conferenceData: {
+      conferenceSolution: { key: { type: 'hangoutsMeet' } },
+      entryPoints: [{ entryPointType: 'video', uri: 'https://meet.google.com/abc-defg-hij' }],
+    },
+  };
+  f.remote.set(original.id, structuredClone(original));
+  f.deps.events.instances = (async () => assert.fail('A partial sync must not expand or rewrite a series')) as any;
+  const options = { missingDates: new Set(['2026-12-30', '2027-01-04']) };
+  const result = await ensureBasicClassCalendar(input, f.deps, options);
+  assert.equal(result.created, 1);
+  assert.equal(result.attendeesAdded, 1);
+  assert.equal(result.eventIds.length, 2);
+  assert.equal(f.writes.length, 1);
+  const insert = f.writes[0];
+  assert.equal(insert.op, 'insert');
+  assert.equal(insert.request.sendUpdates, 'none');
+  assert.equal(insert.request.requestBody.summary, 'Day 2 - WSQ - Calendar Sync');
+  assert.equal(insert.request.requestBody.start.dateTime, '2027-01-04T10:00:00+08:00');
+  assert.equal(insert.request.requestBody.recurrence, undefined);
+  assert.deepEqual(insert.request.requestBody.conferenceData, original.conferenceData);
+  assert.deepEqual(f.remote.get(original.id), original);
+  assert.deepEqual([...f.bindings.keys()], ['2027-01-04']);
+  const retry = await ensureBasicClassCalendar(input, f.deps, options);
+  assert.equal(retry.eventIds.length, 2);
+  assert.equal(f.writes.length, 1);
+});
+
 test('MMS event uses actual session times; basic stage does not generate Meet or enrichment footer', async()=>{
   const f=fixture(); const out=await ensureBasicClassCalendar(base,f.deps,{notify:true});
   assert.equal(out.created,1); assert.equal(out.attendeesAdded,1); assert.equal(out.notificationRequests,0); // learners are never notified (rule 2026-12-14)
