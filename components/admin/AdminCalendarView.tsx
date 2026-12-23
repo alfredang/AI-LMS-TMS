@@ -14,7 +14,7 @@ import InAppCalendar from './InAppCalendar';
 import { CalendarPageHeader } from '@components/calendar/ClassCalendarKit';
 
 const AdminCalendarView: React.FC = () => (
-  <div className="space-y-4">
+  <div className="admin-calendar-page space-y-4">
     <CalendarPageHeader title="Admin Calendar" />
     <InAppCalendar />
   </div>

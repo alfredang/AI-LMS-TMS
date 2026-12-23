@@ -258,7 +258,18 @@ const PAGE_LABELS: Partial<Record<AdminPage, string>> = {
 const AdminLayout: React.FC = () => {
   const { currentView, adminPage, selectedCourse, editingCourse, selectedCourseRunId, editingCourseRun, setAdminPage } = useLms();
   const appVersion = useAppVersion();
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const desktopSidebar = useState(true);
+  const calendarRail = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 640px)');
+    const resize = () => setNarrow(media.matches);
+    resize();
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  // Give the calendar the available width on phones without changing other pages' menus.
+  const [isSidebarOpen, setIsSidebarOpen] = narrow && adminPage === AdminPage.Calendar ? calendarRail : desktopSidebar;
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<string | null>(null);
 
   const tpgSubDashboards: Partial<Record<AdminPage, NavBoxProps[]>> = {

@@ -23,13 +23,14 @@ import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
-export type CalendarViewKey = 'day' | 'week' | 'month' | 'list';
+export type CalendarViewKey = 'day' | 'week' | 'month' | 'list' | 'schedule';
 
 export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
   day: { fc: 'timeGridDay', label: 'Day' },
   week: { fc: 'timeGridWeek', label: 'Week' },
   month: { fc: 'dayGridMonth', label: 'Month' },
   list: { fc: 'listMonth', label: 'List' },
+  schedule: { fc: 'schedule', label: 'Schedule' },
 };
 
 export const viewKeyOf = (fcView: string): CalendarViewKey =>
@@ -151,7 +152,11 @@ export const renderClassEventContent = (arg: { timeText: string; event: { title:
         <span className="fc-event-title">{arg.event.title}</span>
         {day ? <span className="tms-ev-day">{day}</span> : null}
       </div>
-      {sub.length ? <div className="tms-ev-sub tms-ev-facts">{sub.map((x) => <span key={x}>{x}</span>)}</div> : null}
+      {sub.length ? <div className="tms-ev-sub tms-ev-facts">{sub.map((x) => (
+        <span key={x}>{x.startsWith('[Virtual] ')
+          ? <><strong>[Virtual]</strong>{x.slice('[Virtual]'.length)}</>
+          : x}</span>
+      ))}</div> : null}
       {clash ? <div className="tms-ev-sub tms-ev-clash-note">{clash}</div> : null}
     </div>
   );
@@ -271,12 +276,13 @@ interface CalendarToolbarProps {
   view: CalendarViewKey;
   /** Click on the period title (Admin: month/year quick-jump). */
   onTitleClick?: () => void;
+  periodControl?: React.ReactNode;
   views?: CalendarViewKey[];
   /** Between the period and the view buttons (Admin: the add-to-calendar buttons). */
   center?: React.ReactNode;
 }
 
-export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, views = ['day', 'week', 'month', 'list'], center }) => {
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, periodControl, views = ['day', 'week', 'month', 'list'], center }) => {
   const api = () => calRef.current?.getApi();
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
@@ -284,16 +290,16 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title,
         <button type="button" onClick={() => api()?.prev()} className="btn btn-secondary btn-sm" aria-label="Previous">← Prev</button>
         <button type="button" onClick={() => api()?.today()} className="btn btn-secondary btn-sm">Today</button>
         <button type="button" onClick={() => api()?.next()} className="btn btn-secondary btn-sm" aria-label="Next">Next →</button>
-        {onTitleClick ? (
+        {periodControl ?? (onTitleClick ? (
           <button type="button" onClick={onTitleClick} className="ml-2 text-lg font-bold text-on-surface hover:underline" title="Jump to a month">
             {title} <span className="text-xs text-muted align-middle">▾</span>
           </button>
         ) : (
           <h2 className="ml-2 text-lg font-bold text-on-surface">{title}</h2>
-        )}
+        ))}
       </div>
       {center}
-      <div className="flex items-center gap-2" role="group" aria-label="Calendar view">
+      <div className="calendar-view-options flex items-center gap-2" role="group" aria-label="Calendar view">
         {views.map((k) => (
           <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
             className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{CALENDAR_VIEWS[k].label}</button>
