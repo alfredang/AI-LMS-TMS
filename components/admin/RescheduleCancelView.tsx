@@ -367,8 +367,19 @@ const RescheduleCancelView: React.FC = () => {
   })(); };
 
   const reactivateClass = (run: ClassRow) => showConfirmPopup(
-    `Reactivate "${run.courseTitle}" (run ${run.courseRunId})?\n\nThis sets the class status back to Confirmed and (if it has learners) restores its Google Calendar events.`,
-    () => { void (async () => { const ok = await setClassStatus(run, 'Confirmed'); if (ok) showSuccessPopup('Class reactivated (Confirmed).'); })(); }, 'Reactivate class', 'Reactivate', 'Keep cancelled',
+    `Reactivate "${run.courseTitle}" (run ${run.courseRunId})?\n\nThis restores the class in Admin Calendar and triggers Google Calendar restoration.`,
+    () => { void (async () => {
+      const result = await setClassStatus(run, 'Confirmed');
+      if (!result) return;
+      const status = result.data?.class_status || 'Pending';
+      if (result.calendar?.status === 'review') {
+        showErrorPopup(`Class reactivated in TMS (${status}). Google Calendar needs review.\n\n${result.calendar.reason}`);
+      } else {
+        const calendar = result.calendar?.reason ? ` ${result.calendar.reason}.`
+          : result.calendar?.status === 'restored' ? ' Google Calendar restored.' : '';
+        showSuccessPopup(`Class reactivated (${status}).${calendar}`);
+      }
+    })(); }, 'Reactivate class', 'Reactivate', 'Keep cancelled',
   );
 
   const statusBadge = (status: string) => {

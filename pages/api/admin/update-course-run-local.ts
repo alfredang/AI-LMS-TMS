@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
+import { onAdminClassStatusSaved } from '@lib/class/updateAdminClassRun';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (cors(req, res)) return;
@@ -69,8 +70,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    const result = await pool.query(
-      `UPDATE course_run
+    const result = await pool.query<{ id: string; class_status: string; previous_class_status: string | null }>(
+      `WITH previous AS (
+         SELECT id, class_status FROM course_run WHERE course_run_id = $18 ORDER BY id FOR UPDATE
+       )
+       UPDATE course_run cr
        SET start_date                = COALESCE($1, start_date),
            end_date                  = COALESCE($2, end_date),
            registration_opening_date = $3,
@@ -86,10 +90,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
            course_vacancy_code       = $13,
            course_vacancy_description = $14,
            course_admin_email        = $15,
-           class_status              = COALESCE($16, class_status),
+           class_status              = COALESCE($16, cr.class_status),
            class_type                = COALESCE($17, class_type),
            updated_at                = NOW()
-       WHERE course_run_id = $18`,
+       FROM previous WHERE cr.id = previous.id
+       RETURNING cr.id, cr.class_status, previous.class_status AS previous_class_status`,
       [
         courseStartDate || null,
         courseEndDate || null,
@@ -116,7 +121,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(404).json({ success: false, error: 'Course run not found' });
     }
 
-    return res.status(200).json({ success: true, message: 'Course run updated locally' });
+    const calendar = [];
+    if (classStatus) {
+      for (const row of result.rows) {
+        if (row.previous_class_status !== 'Cancelled' || row.class_status === 'Cancelled') continue;
+        calendar.push(await onAdminClassStatusSaved(row));
+      }
+    }
+    return res.status(200).json({ success: true, message: 'Course run updated locally', calendar });
   } catch (error) {
     console.error('Error updating course run locally:', error);
     return res.status(500).json({

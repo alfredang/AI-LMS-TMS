@@ -40,7 +40,7 @@ export function triggerClassCalendarSync(courseRunId: string): void {
       // losing learners or a trainer. Reschedules remove empty days separately
       // via reconcileRunCalendar (also UI-triggered).
       if (row.class_status === 'Cancelled') {
-        await removeClassCalendarEvents(row.id, { reason: 'class cancelled' });
+        await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
       } else if (row.has_learner && row.funded) {
         const applied = await ensureClassCalendarEvent(row.id);
         if (applied.meetLink) await storeClassMeetIfMissing(row.id, applied.meetLink);

@@ -1,7 +1,6 @@
 import pool from '../db';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
-import { removeClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
-import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
+import { removeClassCalendarEvents, restoreClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
 import { decideEmptyClassAction, emptyClassCandidatesSql, reinstateStatus } from './emptyClassRule';
 
 /**
@@ -106,7 +105,7 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
             [r.id, r.class_status]
           );
           // Same as a manual Cancel: the class's calendar events go (no emails sent).
-          const cal = await removeClassCalendarEvents(r.id, { reason: 'no learners on the start date' }).catch((e) => ({
+          const cal = await removeClassCalendarEvents(r.id, { reason: 'no learners on the start date', requireCancelled: true }).catch((e) => ({
             status: 'error', reason: e instanceof Error ? e.message : String(e),
           } as any));
           change.calendar = cal?.status === 'ok' ? `removed ${cal.removed ?? 0}` : `${cal?.status}${cal?.reason ? `: ${cal.reason}` : ''}`;
@@ -115,16 +114,20 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
       } else {
         const to = reinstateStatus(r.previous_status);
         const learners = r.members + r.present_marks + r.pending_requests + r.ssg_enrolments;
+        const change: EmptyClassChange = { ...base, to, learners };
         if (!dryRun) {
           const upd = await pool.query(
-            `UPDATE course_run SET class_status = $2, updated_at = NOW() WHERE id = $1 AND class_status = 'Cancelled'`,
+            `UPDATE course_run SET class_status = $2, updated_at = NOW() WHERE id = $1 AND class_status = 'Cancelled'
+              RETURNING class_status`,
             [r.id, to]
           );
           if (!upd.rowCount) continue;
           await pool.query(`UPDATE class_auto_cancel SET reinstated_at = NOW() WHERE course_run_id = $1`, [r.id]);
-          triggerClassCalendarSync(r.id);
+          change.to = upd.rows[0].class_status;
+          const calendar = await restoreClassCalendarEvents(r.id);
+          change.calendar = calendar.reason ? `${calendar.status}: ${calendar.reason}` : calendar.status;
         }
-        summary.reinstated.push({ ...base, to, learners });
+        summary.reinstated.push(change);
       }
     } catch (e) {
       summary.errors.push({ courseRunId: r.course_run_id, error: e instanceof Error ? e.message : String(e) });

@@ -2,7 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { classHasLearnersSql } from '@lib/class/classListDefaults';
-import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
+import { updateAdminClassRun } from '@lib/class/updateAdminClassRun';
 
 interface OngoingClass {
   courseRunId: string;
@@ -59,13 +59,8 @@ async function handler(
       if (!class_status || !validStatuses.includes(class_status)) {
         return res.status(400).json({ success: false, error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
       }
-      await pool.query(
-        `UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`,
-        [class_status, id]
-      );
-      // A status set by hand overrides the empty-class job (lib/class/emptyClassRule.ts).
-      await forgetAutoCancel(id);
-      return res.status(200).json({ success: true });
+      const result = await updateAdminClassRun(id, ['class_status = $1', 'updated_at = NOW()'], [class_status], { statusChanged: true });
+      return res.status(200).json({ success: true, ...result });
     } catch (err) {
       console.error('Error updating ongoing class status:', err);
       return res.status(500).json({ success: false, error: 'Failed to update' });

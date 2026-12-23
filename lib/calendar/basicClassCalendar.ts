@@ -161,7 +161,7 @@ export function validateBasicClass(input: BasicCalendarClass): void {
 
 /** Use the parent for shared details and the occurrences for SSG hours and roster exceptions. */
 async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarDependencies,
-  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, dryRun: boolean) {
+  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, dryRun: boolean, restoring: boolean) {
   if (!input.usesSsgSchedule || !input.courseRunId || input.sessions.length < 2 || !deps.events.instances) return false;
   const [first, ...later] = input.sessions;
   const { calendarId, events } = deps;
@@ -182,7 +182,11 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     return false;
   }
   const get = async (eventId: string) => (await events.get({ calendarId, eventId })).data;
-  let parent = await get(parentId).catch(error => { if (errorCode(error) === 404) return undefined; throw error; });
+  let parent = await get(parentId).catch(error => {
+    if (errorCode(error) === 404 || (restoring && errorCode(error) === 410)) return undefined;
+    throw error;
+  });
+  if (restoring && !parent && firstBinding) return false;
   if (parent && (parent.status === 'cancelled' || !identity(parent, input) || protectedEvent(parent, firstBinding?.owner || owner))) return false;
   if (!parent && (input.removeAttendees?.length || inventory.some(event => unresolvedNearbyClass(event, input, first)))) return false;
 
@@ -305,7 +309,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
  * A deterministic reserved event ID survives a lost insert response without creating another event.
  */
 export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: BasicCalendarDependencies,
-  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<BasicCalendarResult> {
+  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}): Promise<BasicCalendarResult> {
   validateBasicClass(input);
   const out = emptyBasicResult();out.warnings=[...(input.warnings || [])];
   const dates = input.sessions.map(s => s.date).sort();
@@ -329,7 +333,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       seriesStarts.set(event.recurringEventId,eventDate(parent));
     }catch(error){if(!input.registrationFirst)throw error;out.warnings.push('series_start_unavailable');}
   }
-  if (await writeFundedSeries(input, deps, inventory, seriesStarts, out, !!options.dryRun)) return out;
+  if (await writeFundedSeries(input, deps, inventory, seriesStarts, out, !!options.dryRun, !!options.restoring)) return out;
   const owner = basicHash([deps.calendarId, input.key]);
   const pendingSsgSchedule = input.warnings?.includes('ssg_schedule_pending');
   for (const [index, session] of input.sessions.entries()) {
@@ -347,15 +351,22 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       let displacedEventId:string | undefined;
       if (binding) {
         try { event = (await deps.events.get({ calendarId: deps.calendarId, eventId: binding.eventId })).data; }
-        catch (error) { if (errorCode(error) !== 404) throw error; }
+        catch (error) {
+          const code = errorCode(error);
+          if (options.restoring && [404, 410].includes(code)) {
+            displacedEventId = binding.eventId;
+            binding = null;
+          } else if (code !== 404) throw error;
+        }
         if(input.registrationFirst && event && !registrationEvent(event,input,session,seriesStarts,true)) {
           out.warnings.push('mapped_identity_for_human_review');displacedEventId=event.id || undefined;event=undefined;binding=null;
         } else {
           if (event?.status === 'cancelled') {
             // The class is live in the TMS and has someone to add, so it gets a new event: Google Calendar
             // follows the TMS (one way). An event staff cancelled in the TMS is manuallyCancelled, above.
-            if (!input.lmsRunId || input.registrationFirst || !input.attendees?.length) { out.reviews++; out.reasons.push('mapped_event_cancelled'); continue; }
-            displacedEventId = event.id || binding.eventId; event = undefined; binding = null;
+            const expired = options.restoring && (!event.start || !event.end);
+            if (!input.lmsRunId || input.registrationFirst || (!expired && !input.attendees?.length)) { out.reviews++; out.reasons.push('mapped_event_cancelled'); continue; }
+            displacedEventId = event.id || binding!.eventId; event = undefined; binding = null;
           }
           if (event && binding && protectedEvent(event,binding.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
           if (event && !identity(event, input) && !input.registrationFirst) { out.reviews++; out.reasons.push('mapped_identity_conflict'); continue; }
@@ -363,7 +374,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         }
       }
       if (!event) {
-        const replaces = displacedEventId && !input.registrationFirst ? { replacesEventId: displacedEventId } : {};
+        const replaces = displacedEventId && (!input.registrationFirst || options.restoring) ? { replacesEventId: displacedEventId } : {};
         const matches = inventory.filter(item => candidate(item, input, session, seriesStarts))
           .sort((a,b)=>(a.created || '').localeCompare(b.created || '') || (a.id || '').localeCompare(b.id || ''));
         if (matches.length > 1) {

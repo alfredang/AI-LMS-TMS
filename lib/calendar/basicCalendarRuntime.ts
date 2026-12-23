@@ -14,7 +14,7 @@ export function ensureMmsCalendarSchema() {
 }
 
 export async function writeBasicCalendar(input: BasicCalendarClass, client: CalendarClient,
-  options: { notify?: boolean; dryRun?: boolean } = {}) {
+  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}) {
   if (!options.dryRun) await ensureMmsCalendarSchema();
   // Same lock used by the legacy attendee/description helpers for native runs.
   const lock = `class-cal:${input.lmsRunId || input.key}`;
@@ -26,6 +26,10 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
       WHERE calendar_id=$1 AND class_key=$2 AND manual_cancelled_at IS NOT NULL LIMIT 1`, [client.calendarId, input.key]);
     if (cancelled.rowCount) return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(session => session.key) };
     const checkSource=async()=>{
+      if (options.restoring && input.registrationFirst && input.lmsRunId) {
+        return !!(await db.query(`SELECT 1 FROM course_run
+          WHERE id = $1 AND is_deleted IS NOT TRUE AND class_status IS DISTINCT FROM 'Cancelled'`, [input.lmsRunId])).rowCount;
+      }
       if (!input.lmsRunId || input.registrationFirst) return true;
       const fresh=await loadBasicLmsClass(input.lmsRunId);
       return !!input.sourceFingerprint && fresh?.sourceFingerprint===input.sourceFingerprint;

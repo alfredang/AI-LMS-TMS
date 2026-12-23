@@ -515,7 +515,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       if (row.class_status !== derivedStatus && !statusWriteBackDone.has(row.course_run_uuid)) {
         statusWriteBackDone.add(row.course_run_uuid);
         pool.query(
-          `UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`,
+          `UPDATE course_run SET class_status = $1, updated_at = NOW()
+            WHERE id = $2 AND class_status IS DISTINCT FROM 'Cancelled'`,
           [derivedStatus, row.course_run_uuid]
         ).catch((err) => {
           console.error('[classes-by-date] sticky status write-back failed for', row.course_run_uuid, err);

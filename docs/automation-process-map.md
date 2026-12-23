@@ -14,6 +14,7 @@ point to them, including Google Apps Script and n8n.
 | Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` links the booking to the TMS run and uses the shared SSG course-run writer for new dates. Upcoming Classes and Admin Calendar read `tentative_class_booking`. The existing session gap-fill handles pending SSG schedules. | TMS staff entry. Storefront intake and Google Calendar use their existing routes. |
 | MMS application invitations (prepared 3 December update; cutover held) | `lib/calendar/mmsCalendarService.ts`, `mmsCalendarResolution.ts`, `basicClassCalendar.ts`; booking email is exposed by MMS `TmsRegistrationFeed.php` for Calendar-purpose reads | Add Orders to Calendar; `detectNewOrders`; old writer remains retained pending cutover. New rules prefer SSG timing, fall back to booking events and record enrichment issues without withholding guests. |
 | Calendar editing, reschedules and cancellations | `lib/rescheduleHelpers.ts`, `lib/directApplicationCancellation.ts`, `lib/calendar/operationalCalendarWriter.ts`, `lib/calendar/operationalCalendarProjection.ts` | `setTime`, `setDescription`, `setTitle`, `deleteEvent`, `Calendar.Events.patch`, `Calendar.Events.update` |
+| Restore a cancelled TMS class | `lib/class/updateAdminClassRun.ts` and `lib/class/autoCancelEmptyClasses.ts` call `restoreClassCalendarEvents` after the stored class status leaves Cancelled. The Google Calendar restore uses the class's original event when recoverable and the native class writer when a replacement is needed. | TMS status transition |
 | Trainer assignment and Calendar invitations | `lib/calendar/addTrainerToCalendar.ts`, `lib/calendar/confirmTrainerOnCalendar.ts` | `addGuest`, `removeGuest`, trainer, invite |
 | Course confirmations and reminders | `lib/scheduler/scheduler.ts`, relevant `/api/external/` task route and configured email template | Course Confirmation Email; First Reminder; `sendEmail`, `GmailApp`, `MailApp` |
 | Courseware and Meet details | `lib/calendar/courseInfoRefresh.ts` (description refresh creates/reuses one Meet per verified SSG run or MMS class ID), `lib/calendar/ensureClassCalendarEvent.ts`, `pages/api/external/auto-send-courseware-attendance.ts`, `lib/learner/coursewareEmailTemplate.ts`, `lib/learner/coursewareMasterTemplate.ts` | Add Orders to Calendar; Courseware Delivery Automation; Google Meet Details to Learners; `conferenceData`, `sendEmail` |
@@ -31,3 +32,18 @@ For each investigated process, record:
 
 Update this map when an authorized change establishes or changes ownership.
 Do not infer active trigger coverage from source alone.
+
+### TMS class restoration
+
+Source reviewed on 23 December 2026 at `a372a1e3`. The existing TMS empty-class
+job can reinstate a class after a learner joins. The manual Reactivate action
+used the Upcoming Classes status endpoint, and the old Google Calendar
+reconciliation required a learner. The TMS and MMS source keeps funded classes
+with TMS and C-code classes with MMS. The n8n workflow exports and the recorded
+Add Orders to Calendar script investigation describe intake and email work.
+
+Execution evidence on 23 December 2026. A local PostgreSQL fixture confirmed the
+status write returns the previous and stored values, including when the
+confirmation rule stores Pending. A Google Calendar fixture verified a recurring
+event's status-only restoration and failed readback. The production version and
+live scheduler settings were unreachable from this workspace.

@@ -3,6 +3,7 @@ import { loadBasicLmsClass, writeBasicCalendar } from './basicCalendarRuntime';
 import { classMemberSql } from '../enrolment/classMembership';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import type { calendar_v3 } from 'googleapis';
+import type { PoolClient } from 'pg';
 import pool from '../db';
 import { getCalendarClient, getCalendarReadClient } from './calendarClient';
 import { eventBelongsToRun } from './eventMatch';
@@ -13,6 +14,8 @@ import { calendarCoursewareLoginUrl, enrichCalendarCourseDescription, readCalend
 import { emptyCourseInfoRefresh, refreshExistingCalendarCourseInfo, type CourseInfoRun, type CourseInfoRefreshResult } from './courseInfoRefresh';
 import { ensureEventMeet } from './eventMeet';
 import { ensureMeetAutoRecording } from './meetRecording';
+import { calendarWsqCourseSql } from './myCalendarRule';
+import { bookingClassKey, pendingFundedCalendar } from './mmsCalendarResolution';
 
 /**
  * Single, idempotent "make the class's calendar events exist" helper + its
@@ -50,8 +53,8 @@ async function loadRun(courseRunId: string): Promise<RunMeta | null> {
   return r.rows[0] ?? null;
 }
 
-async function sessionDates(runUuid: string, fallbackStart: string | null): Promise<string[]> {
-  const sess = (await pool.query(
+async function sessionDates(db: PoolClient, runUuid: string, fallbackStart: string | null): Promise<string[]> {
+  const sess = (await db.query(
     `SELECT DISTINCT start_date FROM course_session WHERE course_run_id = $1 AND (deleted IS NOT TRUE)`,
     [runUuid]
   )).rows;
@@ -61,11 +64,11 @@ async function sessionDates(runUuid: string, fallbackStart: string | null): Prom
 }
 
 /** Run `fn` while holding a per-course-run advisory lock (cross-request safe). */
-async function withRunLock<T>(runUuid: string, fn: () => Promise<T>): Promise<T> {
+async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query(`SELECT pg_advisory_lock(hashtext($1))`, [`class-cal:${runUuid}`]);
-    return await fn();
+    return await fn(client);
   } finally {
     await client.query(`SELECT pg_advisory_unlock(hashtext($1))`, [`class-cal:${runUuid}`]).catch(() => {});
     client.release();
@@ -106,7 +109,7 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
  * Callers run syncExistingCalendarCourseInfo for description/Meet enrichment.
  */
 export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
-  options: { notify?: boolean; dryRun?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
+  options: { notify?: boolean; dryRun?: boolean; restoring?: boolean } = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
   const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
   const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
   if (!client) return { ...empty, reason: 'calendar sync disabled' };
@@ -254,6 +257,150 @@ export function triggerCalendarCourseInfoRefresh(courseRunId: string): void {
 
 export interface RemoveResult { status: 'ok' | 'skipped'; removed: number; errors: number; reason?: string; }
 
+let cancellationSchema: Promise<unknown> | undefined;
+function ensureCalendarCancellationSchema() {
+  return cancellationSchema ||= pool.query(`
+    CREATE TABLE IF NOT EXISTS course_run_calendar_cancellation (
+      course_run_id uuid NOT NULL REFERENCES course_run(id) ON DELETE CASCADE,
+      calendar_id text NOT NULL,
+      event_id text NOT NULL,
+      previous_status text NOT NULL,
+      PRIMARY KEY (course_run_id, calendar_id, event_id)
+    )
+  `).catch(error => { cancellationSchema = undefined; throw error; });
+}
+
+export interface CalendarRestoreResult { status: 'restored' | 'review' | 'skipped'; reason?: string }
+
+/** Restore the original Google event with a status-only patch. The app's class
+ * status is already committed, and always wins over the Calendar result. */
+export async function restoreClassCalendarEvents(courseRunId: string): Promise<CalendarRestoreResult> {
+  try {
+    const run = await loadRun(courseRunId);
+    if (!run) return { status: 'skipped', reason: 'course run not found' };
+    const client = await getCalendarClient();
+    if (!client) return { status: 'skipped', reason: 'Google Calendar sync is disabled' };
+    await ensureCalendarCancellationSchema();
+    const { calendar, calendarId } = client;
+    const originals = await withRunLock(run.id, async db => {
+      const current = (await db.query<{ active: boolean; funded: boolean }>(`
+        SELECT cr.is_deleted IS NOT TRUE AND cr.class_status IS DISTINCT FROM 'Cancelled' AS active,
+               ${calendarWsqCourseSql('cr')} AS funded
+          FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0];
+      if (!current?.active || !current.funded) return null;
+      const recorded = (await db.query<{ event_id: string; previous_status: string }>(`
+        SELECT event_id, previous_status FROM course_run_calendar_cancellation
+         WHERE course_run_id = $1 AND calendar_id = $2`, [run.id, calendarId])).rows;
+      // Older full-class cancels cleared the native mapping. The basic writer's
+      // existing class binding can still identify the previous Google event.
+      let legacy: string[] = [];
+      if (!recorded.length && run.course_code && run.start_date && (await db.query(
+        "SELECT to_regclass('public.calendar_class_event') IS NOT NULL AS present"
+      )).rows[0]?.present) {
+        const key = bookingClassKey(run.course_code, run.title, run.start_date);
+        legacy = (await db.query<{ event_id: string }>(`
+          SELECT event_id FROM calendar_class_event
+           WHERE calendar_id = $1 AND class_key = $2 AND manual_cancelled_at IS NULL`, [calendarId, key])).rows
+          .map(row => row.event_id);
+      }
+      const seen = new Set<string>();
+      const get = async (eventId: string) => calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(error => {
+        if ([404, 410].includes(Number(error.response?.status || error.code))) return null;
+        throw error;
+      });
+      let restored = 0;
+      let missing = 0;
+      let unverified = 0;
+      for (const candidate of recorded.length ? recorded : legacy.map(event_id => ({ event_id, previous_status: 'confirmed' }))) {
+        try {
+          let id = candidate.event_id;
+          let event = await get(id);
+          if (!recorded.length && event?.recurringEventId) {
+            id = event.recurringEventId;
+            event = await get(id);
+          }
+          if (seen.has(id)) continue;
+          seen.add(id);
+          if (!event?.start || !event.end) { missing++; continue; }
+          const labels = readCalendarCourseInfo(event.description || '').courseRunId;
+          if (labels.some(label => label !== run.course_run_id)) throw new Error('Calendar event now identifies a different run');
+          if (!recorded.length && !labels.includes(run.course_run_id)) continue;
+          if (event.status === 'cancelled') {
+            if (!event.etag) throw new Error('Calendar event is missing a version');
+            await calendar.events.patch({ calendarId, eventId: id, sendUpdates: 'none',
+              requestBody: { status: candidate.previous_status } }, { headers: { 'If-Match': event.etag } });
+            const verified = await get(id);
+            if (verified?.status !== candidate.previous_status) throw new Error('Google Calendar restore readback failed');
+          }
+          restored++;
+        } catch (error) {
+          unverified++;
+          console.warn('[class-restored] Google Calendar event needs review for', run.id, error);
+        }
+      }
+      if (restored && !missing && !unverified && recorded.length) {
+        await db.query(`DELETE FROM course_run_calendar_cancellation
+          WHERE course_run_id = $1 AND calendar_id = $2`, [run.id, calendarId]);
+      }
+      return { restored, missing, unverified };
+    });
+    if (!originals) return { status: 'skipped', reason: 'class is inactive or managed in MMS' };
+    if (originals.unverified) return { status: 'review', reason: 'Google Calendar could not verify all original class events' };
+    if (originals.restored && !originals.missing) return { status: 'restored' };
+
+    let applied = await ensureClassCalendarEvent(run.id, { restoring: true });
+    let provisional = false;
+    if (applied.reason === 'ssg_sessions_unavailable' || applied.reason === 'ssg_session_schedule_requires_review') {
+      const booking = await loadRestoreBooking(run);
+      if (booking) {
+        provisional = true;
+        applied = await ensureClassCalendarEvent(booking, { restoring: true });
+      }
+    }
+    if (applied.status !== 'ok' || applied.errors || applied.reviews || applied.suppressedSessionKeys?.length || !applied.eventIds?.length) {
+      return { status: 'review', reason: applied.reason || applied.reasons?.[0] || 'Google Calendar could not verify all class events' };
+    }
+    if (!provisional) {
+      try {
+        await syncClassAttendees(run.id, { addOnly: true });
+        if (applied.meetLink) await storeClassMeetIfMissing(run.id, applied.meetLink);
+        if (!originals.restored) await syncExistingCalendarCourseInfo({ courseRunId: run.id });
+      } catch (error) {
+        console.warn('[class-restored] Google Calendar enrichment failed for', run.id, error);
+      }
+    }
+    await pool.query(`DELETE FROM course_run_calendar_cancellation
+      WHERE course_run_id = $1 AND calendar_id = $2
+        AND EXISTS (SELECT 1 FROM course_run cr WHERE cr.id = $1 AND cr.class_status IS DISTINCT FROM 'Cancelled')`,
+    [run.id, calendarId]);
+    return provisional
+      ? { status: 'restored', reason: 'Google Calendar uses provisional booking dates pending SSG verification' }
+      : { status: 'restored' };
+  } catch (error) {
+    console.error('[class-restored] Google Calendar restore failed for', courseRunId, error);
+    return { status: 'review', reason: 'Google Calendar could not verify the restore' };
+  }
+}
+
+async function loadRestoreBooking(run: RunMeta): Promise<BasicCalendarClass | null> {
+  if (!run.course_code?.startsWith('TGS-') || !run.start_date) return null;
+  if (!(await pool.query("SELECT to_regclass('public.order_intake') IS NOT NULL AS present")).rows[0]?.present) return null;
+  const bookings = (await pool.query<{ buyer_email: string; end_date: string | null }>(`
+    SELECT DISTINCT lower(btrim(buyer_email)) AS buyer_email, end_date::text
+      FROM order_intake
+     WHERE course_run_uuid = $1 AND start_date = $2::date
+       AND state NOT IN ('cancelled', 'skipped')
+       AND buyer_email ~ '^[^[:space:]@<>]+@[^[:space:]@<>]+[.][^[:space:]@<>]+$'
+       AND length(buyer_email) <= 254
+     ORDER BY end_date DESC NULLS LAST`, [run.id, run.start_date])).rows;
+  if (!bookings.length) return null;
+  const provisional = pendingFundedCalendar({
+    courseCode: run.course_code, title: run.title, startDate: run.start_date,
+    endDate: bookings[0].end_date, email: bookings[0].buyer_email,
+  });
+  return { ...provisional, lmsRunId: run.id, attendees: [...new Set(bookings.map(row => row.buyer_email))] };
+}
+
 /**
  * Remove all calendar events for a class (cancellation / last-learner-removed).
  *
@@ -262,24 +409,30 @@ export interface RemoveResult { status: 'ok' | 'skipped'; removed: number; error
  *   (b) every event in the run's date window whose description/location carries the
  *       run id (`eventBelongsToRun`) — catches events whose map row drifted or was
  *       lost, so a cancel can't silently orphan them.
- * cancel-patches events that had attendees, hard-deletes empty ones, clears rows.
+ * Preserves the mapping and prior event status for a whole funded class cancellation.
  */
-export async function removeClassCalendarEvents(courseRunId: string, _opts: { reason?: string } = {}): Promise<RemoveResult> {
+export async function removeClassCalendarEvents(courseRunId: string, _opts: { reason?: string; requireCancelled?: boolean } = {}): Promise<RemoveResult> {
   const out: RemoveResult = { status: 'ok', removed: 0, errors: 0 };
   const client = await getCalendarClient();
   if (!client) return { ...out, status: 'skipped', reason: 'calendar sync disabled' };
   const run = await loadRun(courseRunId);
   if (!run) return { ...out, status: 'skipped', reason: 'course run not found' };
   const { calendar, calendarId } = client;
+  await ensureCalendarCancellationSchema();
 
-  return withRunLock(run.id, async () => {
+  return withRunLock(run.id, async db => {
+    const state = (await db.query<{ cancelled: boolean; funded: boolean }>(`
+      SELECT cr.class_status = 'Cancelled' AS cancelled, ${calendarWsqCourseSql('cr')} AS funded
+        FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0];
+    if (_opts.requireCancelled && !state?.cancelled) return { ...out, status: 'skipped', reason: 'class is no longer cancelled' };
+    const restorable = state?.cancelled && state.funded;
     // (a) Mapped event ids — removed by id, regardless of where they now live.
-    const mapped = (await pool.query<{ google_event_id: string; base_event_id: string | null }>(
+    const mapped = (await db.query<{ google_event_id: string; base_event_id: string | null }>(
       `SELECT google_event_id,base_event_id FROM course_run_calendar_event WHERE course_run_id = $1`,
       [run.id]
     )).rows;
     const seriesIds = [...new Set(mapped.flatMap(row => row.base_event_id ? [row.base_event_id] : []))];
-    const shared = new Set((await pool.query<{ base_event_id: string }>(
+    const shared = new Set((await db.query<{ base_event_id: string }>(
       `SELECT DISTINCT base_event_id FROM course_run_calendar_event
        WHERE course_run_id <> $1 AND base_event_id = ANY($2::text[])`, [run.id, seriesIds],
     )).rows.map(row => row.base_event_id));
@@ -288,7 +441,7 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
     // (b) Live-match: any event in the run's window carrying the run id but NOT in
     //     the map (a drifted / orphaned event). Best-effort; falls back to (a) only.
     try {
-      const dates = await sessionDates(run.id, run.start_date);
+      const dates = await sessionDates(db, run.id, run.start_date);
       const loBase = dates[0] || (run.start_date ? String(run.start_date).slice(0, 10) : null);
       const hiBase = (run.end_date ? String(run.end_date).slice(0, 10) : null) || dates[dates.length - 1] || loBase;
       if (loBase && hiBase) {
@@ -311,6 +464,12 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
           throw error;
         });
         if (evt && evt.status !== 'cancelled') {
+          if (restorable) {
+            await db.query(`INSERT INTO course_run_calendar_cancellation (course_run_id, calendar_id, event_id, previous_status)
+              VALUES ($1, $2, $3, $4) ON CONFLICT (course_run_id, calendar_id, event_id)
+              DO UPDATE SET previous_status = EXCLUDED.previous_status`,
+            [run.id, calendarId, eventId, evt.status === 'tentative' ? 'tentative' : 'confirmed']);
+          }
           if ((evt.attendees || []).length > 0) {
             await calendar.events.patch({ calendarId, eventId, requestBody: { status: 'cancelled' }, sendUpdates: 'none' });
           } else {
@@ -318,7 +477,7 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
           }
           out.removed++;
         }
-        await pool.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND (google_event_id = $2 OR base_event_id = $2)`, [run.id, eventId]);
+        if (!restorable) await db.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND (google_event_id = $2 OR base_event_id = $2)`, [run.id, eventId]);
       } catch (e) { out.errors++; }
     }
     return out;
@@ -335,7 +494,7 @@ export interface AttendeeSyncResult { status: 'ok' | 'skipped'; added: number; r
  */
 export async function syncClassAttendees(
   courseRunId: string,
-  opts: { includeTpgTrainer?: boolean } = {}
+  opts: { includeTpgTrainer?: boolean; addOnly?: boolean } = {}
 ): Promise<AttendeeSyncResult> {
   const out: AttendeeSyncResult = { status: 'ok', added: 0, removed: 0, errors: 0 };
   const client = await getCalendarClient();
@@ -405,7 +564,7 @@ export async function syncClassAttendees(
     for (const eventId of eventIds) {
       try {
         const evt = await calendar.events.get({ calendarId, eventId }).then(r => r.data).catch(() => null);
-        if (!evt) continue;
+        if (!evt || evt.status === 'cancelled') continue;
         const current = evt.attendees || [];
         const currentEmails = new Set(current.map(a => (a.email || '').toLowerCase()));
 
@@ -414,7 +573,7 @@ export async function syncClassAttendees(
         // This drops only known-LMS emails that are no longer desired (departed).
         const kept = current.filter(a => {
           const em = (a.email || '').toLowerCase();
-          return desired.has(em) || !known.has(em);
+          return opts.addOnly || desired.has(em) || !known.has(em);
         });
         const removedCount = current.length - kept.length;
         if (toAdd.length === 0 && removedCount === 0) continue; // no change

@@ -3,9 +3,8 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import type { QueryResultRow } from 'pg';
 import pool from '../../../lib/db';
 import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
-import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
 import { cancelEnrolmentForLearnerOnRun } from '@lib/ssg/mutateEnrolmentForLearner';
-import { forgetAutoCancel } from '@lib/class/autoCancelEmptyClasses';
+import { updateAdminClassRun } from '@lib/class/updateAdminClassRun';
 import { deriveClassStatus, runHasLearnersSql } from '@lib/class/confirmedClassRule';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql, upcomingLearnerCountsSql } from '@lib/class/upcomingClassLearners';
@@ -165,23 +164,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         return res.status(400).json({ success: false, error: 'No fields to update' });
       }
 
-      values.push(id);
-      const result = await pool.query(
-        `UPDATE course_run SET ${setClauses.join(', ')} WHERE id = $${paramIdx}
-         RETURNING id, class_status, virtual_meeting_link, virtual_meeting_host_link, virtual_meeting_provider`,
-        values
-      );
+      const result = await updateAdminClassRun(id, setClauses, values, {
+        statusChanged: Boolean(class_status), syncOtherStatuses: true,
+      });
 
-      if (result.rowCount === 0) {
+      if (!result) {
         return res.status(404).json({ success: false, error: 'Course run not found' });
       }
-
-      // Calendar: a status change may require creating or removing the class's
-      // events (Cancelled -> remove; Confirmed/Pending/Unconfirmed -> ensure if it
-      // still has confirmed learners). Fire-and-forget; never blocks the response.
-      if (class_status) triggerClassCalendarSync(id);
-      // A status set by hand overrides the empty-class job (lib/class/emptyClassRule.ts).
-      if (class_status) await forgetAutoCancel(id);
 
       // TPGateway enrolments — OPT-IN ONLY (UI sends cancelEnrolmentsOnTpg:true after a
       // confirm step). Never automatic: cancelling a class can cancel every active learner's
@@ -215,7 +204,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }
       }
 
-      return res.status(200).json({ success: true, data: result.rows[0], tpgEnrolments });
+      return res.status(200).json({ success: true, ...result, tpgEnrolments });
     } catch (err) {
       console.error('Error updating course run:', err);
       return res.status(500).json({ success: false, error: 'Failed to update' });
@@ -887,7 +876,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     for (const run of upcomingClasses) {
       // As before, only persist status for classes shown on the page.
       if (sourceRows.get(run.id)?.class_status !== run.classStatus) {
-        pool.query(`UPDATE course_run SET class_status = $1, updated_at = NOW() WHERE id = $2`, [run.classStatus, run.id]).catch(() => {});
+        pool.query(`UPDATE course_run SET class_status = $1, updated_at = NOW()
+          WHERE id = $2 AND class_status IS DISTINCT FROM 'Cancelled'`, [run.classStatus, run.id]).catch(() => {});
       }
     }
 
