@@ -561,7 +561,7 @@ const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background font-sans text-on-surface">
+    <div className="admin-layout min-h-screen flex flex-col bg-background font-sans text-on-surface">
       <Header />
 
       {/* Main Layout Container */}
@@ -589,7 +589,7 @@ const AdminLayout: React.FC = () => {
         </div>
 
         {/* Main Content Area */}
-        <main className="flex-1 min-w-0 overflow-x-hidden">
+        <main className={`flex-1 min-w-0 ${adminPage === AdminPage.Calendar ? 'overflow-x-clip' : 'overflow-x-hidden'}`}>
           <div className={`w-full px-4 sm:px-6 lg:px-8 ${editingCourse ? 'pt-3 pb-8' : 'py-8'}`}>
             {[AdminPage.CreateNewClass, AdminPage.EditClass, AdminPage.ClassDetail, AdminPage.ViewClassByDate, AdminPage.SearchCourseRuns, AdminPage.ViewCourseRun, AdminPage.EditCourseRun, AdminPage.UploadCourseRuns, AdminPage.DeleteCourseRun, AdminPage.DuplicateCourseRuns, AdminPage.AddSessions, AdminPage.CourseSessionTiming, AdminPage.CourseSessions, AdminPage.EnrollLearners, AdminPage.UploadEnrolments, AdminPage.SearchEnrolment, AdminPage.ViewEnrolment, AdminPage.UpdateEnrolment, AdminPage.CancelEnrolment, AdminPage.UpdateEnrolmentFees, AdminPage.CourseSessionAttendance, AdminPage.CheckAttendance, AdminPage.SubmitAssessment, AdminPage.UpdateAssessment, AdminPage.BulkUpdateAssessment, AdminPage.SearchAssessments, AdminPage.ViewAssessment, AdminPage.SearchGrant, AdminPage.ViewGrantStatus].includes(adminPage) && <SsgAppSelector />}
             {renderContent()}

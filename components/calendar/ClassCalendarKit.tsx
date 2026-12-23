@@ -280,16 +280,26 @@ interface CalendarToolbarProps {
   views?: CalendarViewKey[];
   /** Between the period and the view buttons (Admin: the add-to-calendar buttons). */
   center?: React.ReactNode;
+  /** Controls that should wrap together with the view selector. */
+  beforeViews?: React.ReactNode;
 }
 
-export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, periodControl, views = ['day', 'week', 'month', 'list'], center }) => {
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, periodControl, views = ['day', 'week', 'month', 'list'], center, beforeViews }) => {
   const api = () => calRef.current?.getApi();
+  const viewOptions = (
+    <div className="calendar-view-options flex items-center gap-2" role="group" aria-label="Calendar view">
+      {views.map((k) => (
+        <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
+          className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{CALENDAR_VIEWS[k].label}</button>
+      ))}
+    </div>
+  );
   return (
-    <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-      <div className="flex items-center gap-2 flex-wrap">
-        <button type="button" onClick={() => api()?.prev()} className="btn btn-secondary btn-sm" aria-label="Previous">← Prev</button>
+    <div className="calendar-toolbar flex items-center justify-between gap-3 flex-wrap mb-3">
+      <div className="calendar-navigation flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={() => api()?.prev()} className="btn btn-secondary btn-sm" aria-label="Previous"><span>←<span className="nav-text"> Prev</span></span></button>
         <button type="button" onClick={() => api()?.today()} className="btn btn-secondary btn-sm">Today</button>
-        <button type="button" onClick={() => api()?.next()} className="btn btn-secondary btn-sm" aria-label="Next">Next →</button>
+        <button type="button" onClick={() => api()?.next()} className="btn btn-secondary btn-sm" aria-label="Next"><span><span className="nav-text">Next </span>→</span></button>
         {periodControl ?? (onTitleClick ? (
           <button type="button" onClick={onTitleClick} className="ml-2 text-lg font-bold text-on-surface hover:underline" title="Jump to a month">
             {title} <span className="text-xs text-muted align-middle">▾</span>
@@ -299,12 +309,12 @@ export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title,
         ))}
       </div>
       {center}
-      <div className="calendar-view-options flex items-center gap-2" role="group" aria-label="Calendar view">
-        {views.map((k) => (
-          <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
-            className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{CALENDAR_VIEWS[k].label}</button>
-        ))}
-      </div>
+      {beforeViews ? (
+        <div className="calendar-selectors flex items-center flex-wrap gap-3">
+          {beforeViews}
+          {viewOptions}
+        </div>
+      ) : viewOptions}
     </div>
   );
 };

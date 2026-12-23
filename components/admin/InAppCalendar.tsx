@@ -188,6 +188,28 @@ const InAppCalendar: React.FC = () => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [calTitle, setCalTitle] = useState('');
   const [calView, setCalView] = useState<CalendarViewKey>('month');
+  const scheduleActive = calView === 'schedule';
+  const scheduleStart = scheduleActive ? range?.start : null;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+
+  // The toolbar wraps as the sidebar or viewport changes. Keep sticky dates just below it.
+  useEffect(() => {
+    const bar = toolbarRef.current;
+    const card = bar?.parentElement;
+    if (!scheduleActive || !bar || !card) return;
+    const observer = new ResizeObserver(() => {
+      card.style.setProperty('--schedule-toolbar-height', `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [scheduleActive]);
+
+  // Return to the first date when paging through a scrolled schedule.
+  useEffect(() => {
+    const card = toolbarRef.current?.parentElement;
+    if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+  }, [scheduleStart]);
+
   const [viewYM, setViewYM] = useState<{ y: number; m: number }>(() => { const n = new Date(); return { y: n.getFullYear(), m: n.getMonth() }; });
   const jumpTo = (y: number, m: number) => { calRef.current?.getApi().gotoDate(new Date(y, m, 1)); setPickerOpen(false); };
   const pickerYears = useMemo(() => {
@@ -891,17 +913,17 @@ const InAppCalendar: React.FC = () => {
         .admin-calendar-page .page-title, .admin-calendar-page .calendar-help { color: black; }
         [data-theme="dark"] .admin-calendar-page .page-title,
         [data-theme="dark"] .admin-calendar-page .calendar-help { color: rgb(var(--c-text)); }
-        .fc-tms .calendar-view-options { margin-left: auto; flex-wrap: wrap; }
-        .fc-tms .fc-day-other .fc-daygrid-day-top, .fc-tms .tms-ev-sub,
-        .admin-calendar-filters button[aria-pressed] { opacity: 1; }
+        .fc-tms .fc-day-other .fc-daygrid-day-top, .fc-tms .tms-ev-sub { opacity: 1; }
         .fc-tms .btn-primary, .fc-tms .fc-day-today .fc-daygrid-day-number,
         .fc-tms .schedule-day time[aria-current] b {
           background: rgb(var(--c-primary) / .14); box-shadow: inset 0 0 0 1px rgb(var(--c-primary) / .55);
         }
         .fc-tms .btn-primary:hover { background: rgb(var(--c-primary) / .22); }
-        .admin-calendar-filters button[aria-pressed="true"] { font-weight: 600; }
+        .fc-tms .calendar-status button { color: black !important; }
+        .fc-tms .calendar-status button[aria-pressed="true"] { font-weight: 600; }
         .admin-calendar-filters .only-unmatched { background: rgb(var(--c-danger-bg)); }
         .fc-tms .tms-ev-facts { column-gap: 0.35em; }
+        .fc-tms .tms-ev-facts strong { color: rgb(var(--c-danger)) !important; } /* [Virtual] */
         .fc-tms .tms-ev-facts > span:first-child { white-space: normal; overflow-wrap: anywhere; }
         /* Non-WSQ course: yellow left edge on the status chip. */
         .fc-tms .tms-ev.tms-ev-nonwsq { border-left-color: #eab308 !important; border-left-width: 4px !important; }
@@ -921,18 +943,28 @@ const InAppCalendar: React.FC = () => {
           background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.10), rgb(var(--c-muted) / 0.10) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-nosession .fc-event-title { font-style: italic; }
 
-        .fc-tms .admin-schedule {
-          max-height: clamp(20rem, 65vh, 60rem); overflow-y: auto;
-          border-block: 1px solid rgb(var(--c-border)); scrollbar-gutter: stable;
-          container-type: inline-size;
+        /* Schedule uses the page scroller so the filters and application header can scroll away. */
+        .admin-layout:has(.fc-tms.is-schedule) > header { position: relative; }
+        .admin-layout:has(.fc-tms.is-schedule) aside { top: 0; height: 100dvh; }
+        .fc-tms:not(.is-schedule) { scroll-margin-top: 4rem; }
+        .fc-tms.is-schedule { padding: 0 .5rem; }
+        .fc-tms .admin-calendar-toolbar { container-type: inline-size; }
+        .fc-tms.is-schedule .admin-calendar-toolbar {
+          position: sticky; top: 0; z-index: 10; padding-block: .5rem;
+          background: rgb(var(--c-surface)); border-bottom: 1px solid rgb(var(--c-border));
         }
+        .fc-tms .calendar-toolbar { gap: .5rem; justify-content: flex-start; }
+        .fc-tms.is-schedule .calendar-toolbar { margin-bottom: 0; }
+        .fc-tms .calendar-selectors { margin-left: auto; }
+        .fc-tms .calendar-status, .fc-tms .calendar-view-options { flex-wrap: wrap; }
+        .fc-tms .admin-schedule { container-type: inline-size; }
         .fc-tms .schedule-day {
           display: grid; grid-template-columns: 8rem minmax(0, 1fr);
-          padding-block: .5rem; border-bottom: 1px solid rgb(var(--c-border));
+          padding-block: .25rem; border-bottom: 1px solid rgb(var(--c-border));
         }
         .fc-tms .schedule-day:last-child { border-bottom: 0; }
         .fc-tms .schedule-day h3 {
-          position: sticky; top: 0; align-self: start; padding: .25rem;
+          position: sticky; top: var(--schedule-toolbar-height, 3rem); align-self: start; padding: .25rem;
           font-size: .75rem; font-weight: 600; text-transform: uppercase;
           letter-spacing: .03em; background: rgb(var(--c-surface)); z-index: 1;
         }
@@ -941,12 +973,13 @@ const InAppCalendar: React.FC = () => {
           display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
           font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums;
         }
-        .fc-tms .schedule-rows { display: grid; gap: .375rem; min-width: 0; padding: 2px; }
+        .fc-tms .schedule-rows { display: grid; gap: .25rem; min-width: 0; padding: 2px; }
         .fc-tms .schedule-row.tms-ev {
           display: grid; grid-template-columns: 10rem 6rem minmax(0, 1fr); align-items: start;
           text-align: left; width: 100%; min-width: 0; cursor: pointer;
           border: 1px solid; border-left-width: 3px; border-radius: .5rem;
-          padding: .5rem .75rem; font-size: .875rem; line-height: 1.4;
+          padding: .25rem .625rem; font-size: .875rem; line-height: 1.35;
+          scroll-margin-top: calc(var(--schedule-toolbar-height, 3rem) + .25rem);
         }
         .fc-tms .schedule-progress { font-weight: 600; font-variant-numeric: tabular-nums; }
         .fc-tms .schedule-row:focus-visible, .fc-tms .admin-schedule:focus-visible {
@@ -968,15 +1001,37 @@ const InAppCalendar: React.FC = () => {
         @container (max-width: 42rem) {
           .fc-tms .schedule-day { grid-template-columns: minmax(0, 1fr); padding-top: 0; }
           .fc-tms .schedule-day h3 { background: rgb(var(--c-surface-elevated)); }
-          .fc-tms .schedule-row.tms-ev { grid-template-columns: minmax(0, 1fr) auto; gap: .25rem; padding: .65rem .5rem; scroll-margin-top: 2.5rem; }
+          .fc-tms .schedule-row.tms-ev { grid-template-columns: minmax(0, 1fr) auto; gap: .125rem; padding: .375rem .5rem; scroll-margin-top: calc(var(--schedule-toolbar-height, 3rem) + 2.5rem); }
           .fc-tms .schedule-when { column-gap: .5rem; white-space: normal; }
           .fc-tms .schedule-row .tms-ev-body { grid-column: 1 / -1; }
         }
-        @media (max-width: 640px) {
-          .fc-tms .calendar-view-options { margin-left: 0; gap: .25rem; }
-          .fc-tms .calendar-view-options button, .admin-calendar-filters button[aria-pressed] { padding-inline: .4rem; }
-          .fc-tms .schedule-period { flex-wrap: wrap; }
-          .fc-tms .schedule-period .input { max-width: 9rem; }
+        @container (max-width: 90rem) {
+          .fc-tms .calendar-toolbar .btn, .fc-tms .calendar-status button { padding-inline: .4rem; }
+          .fc-tms .calendar-navigation, .fc-tms .calendar-view-options, .fc-tms .calendar-feed, .fc-tms .schedule-period { gap: .25rem; }
+          .fc-tms .schedule-period { font-size: .8125rem; }
+          .fc-tms .schedule-period .input { padding-inline: .25rem; }
+        }
+        @container (max-width: 79rem) {
+          .fc-tms .calendar-feed .feed-extra { display: none; }
+        }
+        @container (min-width: 54rem) and (max-width: 71rem) {
+          .fc-tms .calendar-toolbar .btn, .fc-tms .calendar-status button { padding-inline: .275rem; }
+          .fc-tms .schedule-period, .fc-tms .schedule-period .input { font-size: .75rem; }
+          .fc-tms .schedule-from { display: none; }
+          .fc-tms .calendar-toolbar { gap: .375rem; }
+          .fc-tms .calendar-selectors { gap: .5rem; }
+        }
+        @container (min-width: 54rem) and (max-width: 63rem) {
+          .fc-tms .calendar-navigation .nav-text { display: none; }
+          .fc-tms .calendar-navigation button[aria-label] { min-width: 1.625rem; }
+          .fc-tms .calendar-toolbar { gap: .25rem; }
+        }
+        @container (max-width: 32rem) {
+          .fc-tms .calendar-selectors { margin-left: 0; }
+          .fc-tms .calendar-toolbar, .fc-tms .calendar-selectors { gap: .25rem; }
+          .fc-tms .calendar-toolbar .btn, .fc-tms .calendar-status button { padding: .25rem .375rem; }
+          .fc-tms .schedule-period { flex-wrap: wrap; font-size: .75rem; }
+          .fc-tms .schedule-period .input { max-width: 8rem; font-size: .75rem; }
         }
       `}</style>
 
@@ -1003,15 +1058,6 @@ const InAppCalendar: React.FC = () => {
               <option value="none">No trainer yet</option>
             </select>
           </label>
-          <div className="flex flex-col gap-1">
-            <span className={labelCls}>Class status</span>
-            <div className="flex items-center gap-1">
-              {STATUS_TABS.map((s) => (
-                <button key={s} type="button" onClick={() => toggleStatus(s)} aria-pressed={enabledStatuses.has(s)}
-                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${enabledStatuses.has(s) ? classStatusClass(s) : 'border-default text-muted line-through opacity-60'}`}>{s}</button>
-              ))}
-            </div>
-          </div>
         </div>
         <div className="flex items-center justify-between gap-3 flex-wrap border-t border-default pt-3">
           <div className="flex items-center gap-4 flex-wrap">
@@ -1046,28 +1092,39 @@ const InAppCalendar: React.FC = () => {
 
       </div>
 
-      <CalendarCard className={`fc-tms ${dragging ? 'is-dragging' : ''}`} data-theme="light">
-        <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month', 'schedule']}
-          periodControl={calView === 'schedule' && range ? (
-            <label className="schedule-period flex items-center gap-2 text-sm font-medium">
-              From
-              <input type="date" aria-label="Schedule start date" value={range.start}
-                className="input py-1 text-sm w-auto"
-                onChange={e => { if (e.target.value) calRef.current?.getApi().gotoDate(e.target.value); }} />
-              <span className="whitespace-nowrap">to {sgtDate(scheduleDates(range.start)[SCHEDULE_DAYS - 1])}</span>
-            </label>
-          ) : undefined}
-          center={feedUrl ? (
-            <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Add this calendar to another calendar">
-              <a className="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer"
-                href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(feedUrl.replace(/^https?:\/\//i, 'webcal://'))}`}
-                title="Subscribe in Google Calendar: every class on the Admin Calendar shows there and stays up to date">Add all to Google Calendar</a>
-              <a className="btn btn-secondary btn-sm" href={feedUrl.replace(/^https?:\/\//i, 'webcal://')}
-                title="Subscribe in Apple Calendar or Outlook">Apple or Outlook</a>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={copyFeedUrl}
-                title="Copy the calendar feed link, to paste into any calendar app">{feedCopied ? 'Link copied' : 'Copy ICS link'}</button>
-            </div>
-          ) : undefined} />
+      <CalendarCard className={`fc-tms ${scheduleActive ? 'is-schedule' : ''} ${dragging ? 'is-dragging' : ''}`} data-theme="light">
+        <div ref={toolbarRef} className="admin-calendar-toolbar">
+          <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month', 'schedule']}
+            beforeViews={(
+              <div className="calendar-status flex items-center gap-1" role="group" aria-label="Class status">
+                {STATUS_TABS.map((s) => (
+                  <button key={s} type="button" onClick={() => toggleStatus(s)} aria-pressed={enabledStatuses.has(s)}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${enabledStatuses.has(s) ? classStatusClass(s) : 'border-default text-muted line-through'}`}>{s}</button>
+                ))}
+              </div>
+            )}
+            periodControl={scheduleActive && range ? (
+              <label className="schedule-period flex items-center gap-2 text-sm font-medium">
+                <span className="schedule-from">From</span>
+                <input type="date" aria-label="Schedule start date" value={range.start}
+                  className="input py-1 text-sm w-auto"
+                  onChange={e => { if (e.target.value) calRef.current?.getApi().gotoDate(e.target.value); }} />
+                <span className="whitespace-nowrap">to {sgtDate(scheduleDates(range.start)[SCHEDULE_DAYS - 1])}</span>
+              </label>
+            ) : undefined}
+            center={feedUrl ? (
+              <div className="calendar-feed flex items-center gap-2 flex-wrap" role="group" aria-label="Add this calendar to another calendar">
+                <a className="btn btn-primary btn-sm" target="_blank" rel="noopener noreferrer"
+                  href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(feedUrl.replace(/^https?:\/\//i, 'webcal://'))}`}
+                  aria-label="Add all to Google Calendar"
+                  title="Subscribe in Google Calendar: every class on the Admin Calendar shows there and stays up to date"><span><span className="feed-extra">Add all to </span>Google<span className="feed-extra"> Calendar</span></span></a>
+                <a className="btn btn-secondary btn-sm" href={feedUrl.replace(/^https?:\/\//i, 'webcal://')}
+                  title="Subscribe in Apple Calendar or Outlook">Apple or Outlook</a>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={copyFeedUrl}
+                  title="Copy the calendar feed link, to paste into any calendar app">{feedCopied ? 'Link copied' : <span>Copy ICS<span className="feed-extra"> link</span></span>}</button>
+              </div>
+            ) : undefined} />
+        </div>
         {/* Month/year quick-jump (click the title) */}
         {pickerOpen && (
           <>
@@ -1110,15 +1167,17 @@ const InAppCalendar: React.FC = () => {
           eventReceive={(info) => info.event.remove()}
         />
       </CalendarCard>
-      <p className="calendar-help text-xs flex items-center gap-1">
-        How to use this calendar
-        <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows classes with learners and upcoming bookings: <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
-      </p>
-      <p className="calendar-help text-xs leading-relaxed">
-        Select a date on the calendar to open a seven-day schedule. Use <strong>Previous</strong> or <strong>Next</strong> to move by seven days.
-        {' '}Open a class to see its details. Class changes flow from TMS to Google Calendar without emailing guests.
-        {' '}Calendar subscription links are personal. Keep yours private.
-      </p>
+      {!scheduleActive && <>
+        <p className="calendar-help text-xs flex items-center gap-1">
+          How to use this calendar
+          <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows classes with learners and upcoming bookings: <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
+        </p>
+        <p className="calendar-help text-xs leading-relaxed">
+          Select a date on the calendar to open a seven-day schedule. Use <strong>Previous</strong> or <strong>Next</strong> to move by seven days.
+          {' '}Open a class to see its details. Class changes flow from TMS to Google Calendar without emailing guests.
+          {' '}Calendar subscription links are personal. Keep yours private.
+        </p>
+      </>}
 
       {/* Drag hint */}
       {dragging && (

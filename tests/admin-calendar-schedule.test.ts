@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { SpecificViewContentArg } from '@fullcalendar/core';
 import { AdminCalendarSchedule, scheduleDates } from '../components/admin/AdminCalendarSchedule';
-import { classClashNote, classEventSubtitle, renderClassEventContent, viewKeyOf } from '../components/calendar/ClassCalendarKit';
+import { CalendarToolbar, classClashNote, classEventSubtitle, renderClassEventContent, viewKeyOf } from '../components/calendar/ClassCalendarKit';
 import { ADMIN_CALENDAR_STATUSES } from '../lib/calendar/myCalendarRule';
 
 test('Schedule starts on the selected date even across a year boundary', () => {
@@ -12,6 +12,18 @@ test('Schedule starts on the selected date even across a year boundary', () => {
   assert.deepEqual(scheduleDates('2026-12-30'), [
     '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05',
   ]);
+});
+
+test('the admin toolbar groups the status selector before Day without changing the personal toolbar', () => {
+  const props = { calRef: { current: null }, title: 'December', view: 'month' as const };
+  const admin = renderToStaticMarkup(createElement(CalendarToolbar, {
+    ...props, center: createElement('button', null, 'Copy ICS link'),
+    beforeViews: createElement('div', { 'aria-label': 'Class status' }, 'Confirmed'),
+  }));
+  assert.match(admin, /Copy ICS link.*calendar-selectors.*Class status.*Confirmed.*Calendar view.*>Day</);
+  const personal = renderToStaticMarkup(createElement(CalendarToolbar, props));
+  assert.doesNotMatch(personal, /calendar-selectors|Class status/);
+  assert.match(personal, /Calendar view.*>Day<.*>List</);
 });
 
 test('all calendar chips emphasise only the Virtual marker and keep the trainer and learner lines', () => {
