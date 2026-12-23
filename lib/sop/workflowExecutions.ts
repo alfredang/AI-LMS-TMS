@@ -230,8 +230,7 @@ async function personalForms(): Promise<WorkflowExecution[]> {
 async function companyForms(): Promise<WorkflowExecution[]> {
   const { rows } = await pool.query(`
     SELECT s.id::text, 'order:' || s.order_intake_id::text AS stop_key, s.company_name, s.learner_count, s.submitted_at AS started_at, s.drive_folder_link, s.staff_email_sent_at, s.staff_email_status, o.order_number, o.external_run_id, o.course_title, o.source,
-           a.total, a.enrolled, a.failed, a.why, a.invoice, a.invoiced_at,
-           (SELECT COALESCE(t.ca_auto_send_invoice_email, false) FROM training_provider t LIMIT 1) AS invoice_email_on
+           a.total, a.enrolled, a.failed, a.why, a.invoice, a.invoiced_at
       FROM order_intake_company_submission s LEFT JOIN order_intake o ON o.id = s.order_intake_id
       LEFT JOIN LATERAL (SELECT COUNT(*)::int AS total, COUNT(NULLIF(TRIM(ca.enrolment_id), ''))::int AS enrolled, COUNT(*) FILTER (WHERE ca.auto_enrol_status = 'failed')::int AS failed,
                                 MAX(ca.auto_enrol_error) AS why, MAX(ca.invoice_doc_number) AS invoice, MAX(ca.invoice_sent_at) AS invoiced_at
@@ -244,8 +243,7 @@ async function companyForms(): Promise<WorkflowExecution[]> {
       { name: 'Emailed to Finance and Operations', done: r.staff_email_sent_at, failed: !r.staff_email_sent_at && /fail|error/i.test(text(r.staff_email_status)) ? r.staff_email_status : '' },
       { name: 'Learners enrolled on TPGateway', done: r.total > 0 && r.enrolled === r.total, failed: r.failed ? text(r.why) || `${r.failed} learner(s) failed` : '', detail: `${r.enrolled ?? 0} of ${r.total ?? 0}` },
       { name: 'Company invoice', done: r.invoice && true, detail: r.invoice },
-      { name: 'Invoice emailed', done: r.invoiced_at,
-        detail: r.invoiced_at || !r.invoice ? '' : r.invoice_email_on ? 'Waiting for the invoice email to go' : 'Held: the company invoice email switch is off (Company Settings)' },
+      { name: 'Invoice emailed', done: r.invoiced_at },
     ], r.invoiced_at));
 }
 
