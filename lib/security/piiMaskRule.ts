@@ -1,14 +1,16 @@
 /**
  * Data Sanitisation: the mask for a learner's NRIC and phone number (user rule, 2026-12-22: "all the data
  * after 6 months, the NRIC and telephone will be sanitized by only [showing] the last 4 digits, the front
- * will be masked with *"). Pure: no database. The sweep is lib/security/dataSanitisation.ts.
+ * will be masked with *"; 2026-12-23, the format: "****1234", "****997A"). Always four stars, then the last 4
+ * characters, whatever the length, so the mask does not tell how long the number was. Pure: no database.
+ * The sweep is lib/security/dataSanitisation.ts.
  *
- *   S1808997A      → *****997A
+ *   S1808997A      → ****997A
  *   96983371       → ****3371
  *   +65 9698 3371  → ****3371     (Singapore country code dropped first)
- *   +60167309733   → ********9733
+ *   +60167309733   → ****9733
  *
- * Older masks are brought to the same shape: Sxxxx997A and xxxxx997A (NRIC) → *****997A; 9xxxx371 (phone,
+ * Older masks are brought to the same shape: Sxxxx997A and xxxxx997A (NRIC) → ****997A; 9xxxx371 (phone,
  * the old sweep kept only 3 digits, so the 4th from the end is gone for good) → *****371.
  *
  * Idempotent: a masked value (stars, then at most 4 characters) is returned unchanged. A value that is not
@@ -18,6 +20,8 @@
  */
 
 export const VISIBLE_TAIL = 4;
+/** The front of every mask: four stars, whatever the length of the number. */
+export const MASK_FRONT = '****';
 
 /** Already in the final shape: one or more stars, then at most the last 4 characters. */
 const FINAL_SHAPE = /^\*+[^*]{0,4}$/;
@@ -28,7 +32,7 @@ export function isMaskedValue(value: unknown): boolean {
   return s.includes('*') || /x{4}/.test(s);
 }
 
-/** NRIC, FIN or another ID number: every character but the last 4 becomes `*`. */
+/** NRIC, FIN or another ID number: four stars, then the last 4 characters. */
 export function maskNric(value: string | null | undefined): string | null | undefined {
   if (value == null) return value;
   const compact = String(value).trim().replace(/[\s-]/g, '');
@@ -36,10 +40,10 @@ export function maskNric(value: string | null | undefined): string | null | unde
   if (!/^[A-Za-z0-9*]+$/.test(compact)) return value;              // a placeholder, an email, free text
   if (!compact.includes('*') && !/\d.*\d.*\d/.test(compact)) return value; // a word ("PENDING"), not an ID
   const body = compact.replace(/x(?=x*\d)/g, '*');                 // old lowercase mask Sxxxx997A / xxxxx997A
-  return '*'.repeat(body.length - VISIBLE_TAIL) + body.slice(-VISIBLE_TAIL).toUpperCase();
+  return MASK_FRONT + body.slice(-VISIBLE_TAIL).toUpperCase();
 }
 
-/** Phone number: separators dropped, a Singapore +65 dropped, then every character but the last 4 becomes `*`. */
+/** Phone number: separators dropped, a Singapore +65 dropped, then four stars and the last 4 digits. */
 export function maskPhone(value: string | number | null | undefined): string | null | undefined {
   if (value == null) return value as null | undefined;
   const original = String(value);
@@ -50,7 +54,7 @@ export function maskPhone(value: string | number | null | undefined): string | n
   const sg = /^\+?65(\d{8})$/.exec(compact);
   if (sg) compact = sg[1];
   const body = compact.replace(/[xX]/g, '*');
-  return '*'.repeat(body.length - VISIBLE_TAIL) + body.slice(-VISIBLE_TAIL);
+  return MASK_FRONT + body.slice(-VISIBLE_TAIL);
 }
 
 /** One more star in front: used only when the masked value collides on a unique index. */

@@ -1,12 +1,19 @@
 /**
  * Data Sanitisation Agentic Flow: every place a learner's NRIC or phone number is kept, and when that copy
- * is old enough to mask (user rule, 2026-12-22). Pure data: the sweep is ./dataSanitisation.ts, the mask
- * ./piiMaskRule.ts. A new table that keeps a learner's NRIC or phone number is added here.
+ * is old enough to mask (user rules, 2026-12-22 and 2026-12-23: "only mask those old enrollment > 6 months
+ * ago"; "do not mask any new enrollment or registration that are less than 6 months"). Pure data: the sweep
+ * is ./dataSanitisation.ts, the mask ./piiMaskRule.ts. A new table that keeps a learner's NRIC or phone
+ * number is added here.
  *
- * "Older than the window" (Company Settings → Security Setting → Auto Sanitise Data, default 6 months) means
- * the learner's class ended before the cutoff; a copy with no class falls back to its own date (when the
- * application, form, import or log row was made). A learner's own profile and signature are masked only
- * when the learner has no class ending after the cutoff and is not a trainer.
+ * Old enough (Company Settings → Security Setting → Auto Sanitise Data, default 6 months) means:
+ *   - the class of the enrolment ended before the cutoff;
+ *   - a copy whose class is not known: its own date (application, form, import, log) is OWN_DATE_MARGIN_DAYS
+ *     older still, so a class that ran some weeks after the copy was made has also ended before the cutoff;
+ *   - and in every case the row itself was made before the cutoff: a registration of the last 6 months is
+ *     never masked, whatever class it names;
+ *   - a learner's own profile and signature: the learner has no class ending after the cutoff, and no form,
+ *     Direct Application or SSG enrolment of the last 6 months.
+ * A row with no date at all is never masked.
  *
  * Never masked: trainers, assessors and staff (trainer_profile, the trainer's NRIC on an ASR, staff
  * profiles), and company contacts (employer phone numbers): the rule is for learners.
@@ -25,79 +32,114 @@ export interface SanitiseTarget {
   /** JOINs (optional) and the WHERE condition that says the copy is older than the cutoff. */
   join?: string;
   aged: string;
+  /** Other tables the age test reads; without one of them the table is skipped (never masked unchecked). */
+  requires?: string[];
+}
+
+/** How much older than the cutoff a copy's own date must be when its class end date is not known. */
+export const OWN_DATE_MARGIN_DAYS = 90;
+
+/**
+ * The age test. `classEnd`: the class end date, when the row can name its class. `own`: the row's own date,
+ * used only when the class end is not known, with the margin. `made`: when the row was made; it must be
+ * before the cutoff too.
+ */
+export function agedSql(classEnd: string | null, own: string, made?: string): string {
+  const byOwn = `(${own})::date + ${OWN_DATE_MARGIN_DAYS} < $1::date`;
+  const age = classEnd ? `(CASE WHEN (${classEnd}) IS NOT NULL THEN (${classEnd})::date < $1::date ELSE ${byOwn} END)` : `(${byOwn})`;
+  return made ? `(${age} AND (${made})::date < $1::date)` : age;
 }
 
 /** The end date of the TMS class with this TPGateway course run ID (one hash join, not a lookup per row). */
 const RUN_END_JOIN = (col: string) =>
-  `LEFT JOIN (SELECT course_run_id AS run_no, MAX(end_date) AS end_date FROM course_run GROUP BY course_run_id) cre ON cre.run_no = ${col}`;
+  `LEFT JOIN (SELECT course_run_id::text AS run_no, MAX(end_date) AS end_date FROM course_run GROUP BY course_run_id) cre ON cre.run_no = (${col})::text`;
 /** The end date of the TMS class by its uuid. */
 const RUN_BY_ID_JOIN = (col: string) => `LEFT JOIN course_run cre ON cre.id = ${col}`;
 
 /** A learner with no class ending on or after the cutoff, an account older than it, and no trainer profile. */
-const learnerIdle = (userCol: string) => `
+const learnerIdle = (userCol: string, nricCol: string) => `
   NOT EXISTS (SELECT 1 FROM trainer_profile tp WHERE tp.user_id = ${userCol})
   AND NOT EXISTS (SELECT 1 FROM enrollment e JOIN course_run r ON r.id = e.course_run_id
-                   WHERE e.user_id = ${userCol} AND (r.end_date IS NULL OR r.end_date >= $1::date))
+                   WHERE e.user_id = ${userCol} AND (r.end_date IS NULL OR r.end_date >= $1::date OR e.created_at >= $1::date))
   AND COALESCE((SELECT MAX(r.end_date) FROM enrollment e JOIN course_run r ON r.id = e.course_run_id WHERE e.user_id = ${userCol}),
-               (SELECT au.created_at::date FROM app_user au WHERE au.id = ${userCol})) < $1::date`;
+               (SELECT au.created_at::date FROM app_user au WHERE au.id = ${userCol})) < $1::date
+  AND (SELECT au.created_at::date FROM app_user au WHERE au.id = ${userCol}) < $1::date
+  AND (${nricCol} IS NULL OR (
+    NOT EXISTS (SELECT 1 FROM enrolment_detail_request r WHERE upper(r.nric) = upper(${nricCol}) AND r.submitted_at >= $1::date)
+    AND NOT EXISTS (SELECT 1 FROM da_application d WHERE upper(d.trainee_id) = upper(${nricCol})
+                     AND (d.created_at >= $1::date OR d.course_end_date >= $1::date OR d.course_end_date IS NULL))
+    AND NOT EXISTS (SELECT 1 FROM ssg_enrolment_record s WHERE upper(s.learner_nric) = upper(${nricCol})
+                     AND COALESCE(s.start_date, s.enrolment_date, $1::date) >= $1::date)))`;
+const LEARNER_GUARD_TABLES = ['trainer_profile', 'enrollment', 'course_run', 'app_user', 'enrolment_detail_request', 'da_application', 'ssg_enrolment_record'];
+
+/** A DD/MM/YYYY text date (the SkillsFuture Credit import's course start), else NULL. */
+const ddmmyyyy = (col: string) => `(CASE WHEN ${col} ~ '^\\d{2}/\\d{2}/\\d{4}$' THEN to_date(${col}, 'DD/MM/YYYY') END)`;
 
 export const SANITISE_TARGETS: SanitiseTarget[] = [
   { table: 'enrollment', label: 'Class enrolments', key: 'id', keyType: 'uuid',
     columns: [{ name: 'nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
-    join: 'JOIN course_run cr ON cr.id = t.course_run_id', aged: 'cr.end_date < $1::date' },
+    join: 'JOIN course_run cr ON cr.id = t.course_run_id', aged: 'cr.end_date < $1::date AND COALESCE(t.created_at::date, cr.end_date) < $1::date' },
   { table: 'course_attendance', label: 'Attendance marks', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'nric', kind: 'nric' }],
+    columns: [{ name: 'nric', kind: 'nric' }], requires: ['course_session'],
     join: 'JOIN course_session cs ON cs.id = t.session_id JOIN course_run cr ON cr.id = cs.course_run_id', aged: 'cr.end_date < $1::date' },
   { table: 'ssg_enrolments', label: 'SSG enrolments', key: 'id', keyType: 'uuid',
     columns: [{ name: 'trainee_nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
-    join: RUN_END_JOIN('t.course_run_id'), aged: 'COALESCE(cre.end_date, t.completion_date::date, t.enrolment_date::date) < $1::date' },
+    join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 'COALESCE(t.completion_date, t.enrolment_date)', 'COALESCE(t.enrolment_date, t.completion_date)') },
   { table: 'ssg_enrolment_record', label: 'SSG enrolment records', key: 'id', keyType: 'uuid',
     columns: [{ name: 'learner_nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
-    join: RUN_END_JOIN('t.course_run_id'), aged: 'COALESCE(cre.end_date, t.start_date, t.enrolment_date) < $1::date' },
+    join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 'COALESCE(t.start_date, t.enrolment_date)', 'COALESCE(t.enrolment_date, t.start_date)') },
   { table: 'ssg_claims', label: 'SkillsFuture Credit claims', key: 'id', keyType: 'uuid',
     columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
-    aged: 'COALESCE(t.course_start_date, t.submission_date, t.imported_at)::date < $1::date' },
+    aged: agedSql(null, 'COALESCE(t.course_start_date, t.submission_date, t.imported_at)', 'COALESCE(t.submission_date, t.created_date, t.imported_at)') },
   { table: 'da_application', label: 'Direct Applications', key: 'id', keyType: 'uuid',
     columns: [{ name: 'trainee_id', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }],
-    aged: 'COALESCE(t.course_end_date, t.course_start_date, t.created_at::date) < $1::date' },
+    aged: agedSql('t.course_end_date', 'COALESCE(t.course_start_date, t.created_at)', 't.created_at') },
   { table: 'company_application', label: 'Company applications', key: 'id', keyType: 'uuid',
     columns: [{ name: 'trainee_nric', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'ca_cancellation_snapshot', kind: 'json' }],
-    join: RUN_END_JOIN('t.course_run_id'), aged: 'COALESCE(cre.end_date, t.created_at::date) < $1::date' },
+    join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'enrolment_detail_request', label: 'SWDA / IBF Personal Forms', key: 'id', keyType: 'uuid',
     columns: [{ name: 'nric', kind: 'nric' }, { name: 'contact_number', kind: 'phone' }],
-    join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: 'COALESCE(cre.end_date, t.submitted_at::date) < $1::date' },
+    join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: agedSql('cre.end_date', 't.submitted_at', 't.submitted_at') },
   { table: 'order_intake', label: 'Website orders', key: 'id', keyType: 'uuid',
     columns: [{ name: 'buyer_phone', kind: 'phone' }, { name: 'source_payload', kind: 'json' }],
-    aged: 'COALESCE(t.end_date, t.start_date, t.created_at::date) < $1::date' },
+    aged: agedSql('t.end_date', 'COALESCE(t.start_date, t.created_at)', 't.created_at') },
   { table: 'order_intake_company_submission', label: 'Company Form document checks', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'document_check', kind: 'json' }], aged: 't.submitted_at::date < $1::date' },
+    columns: [{ name: 'document_check', kind: 'json' }], requires: ['order_intake'],
+    join: 'LEFT JOIN order_intake oi ON oi.id = t.order_intake_id', aged: agedSql('oi.end_date', 't.submitted_at', 't.submitted_at') },
   { table: 'order_intake_document', label: 'Company Form documents', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'learner_nric', kind: 'nric' }], aged: 't.created_at::date < $1::date' },
+    columns: [{ name: 'learner_nric', kind: 'nric' }], requires: ['order_intake_company_submission', 'order_intake'],
+    join: 'LEFT JOIN order_intake_company_submission s ON s.id = t.submission_id LEFT JOIN order_intake oi ON oi.id = s.order_intake_id',
+    aged: agedSql('oi.end_date', 't.created_at', 't.created_at') },
   { table: 'proforma_invoice', label: 'Proforma invoices', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'nric', kind: 'nric' }], join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: 'COALESCE(cre.end_date, t.created_at::date) < $1::date' },
+    columns: [{ name: 'nric', kind: 'nric' }], join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'sfec_claim_trainee', label: 'Enhanced SFEC claim learners', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'trainee_nric', kind: 'nric' }], aged: 't.created_at::date < $1::date' },
+    columns: [{ name: 'trainee_nric', kind: 'nric' }], requires: ['sfec_claim'],
+    join: 'LEFT JOIN sfec_claim c ON c.id = t.sfec_claim_id', aged: agedSql('c.course_end_date', 'COALESCE(c.course_start_date, t.created_at)', 't.created_at') },
   { table: 'assessment_summary_record', label: 'Assessment Summary Records (learner)', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'learner_nric', kind: 'nric' }], join: RUN_BY_ID_JOIN('t.course_run_id'), aged: 'COALESCE(cre.end_date, t.created_at::date) < $1::date' },
-  // Per learner: only when none of the learner's classes ends after the cutoff.
-  { table: 'learner_profile', label: 'Learner profiles', key: 'user_id', keyType: 'uuid',
-    columns: [{ name: 'nric', kind: 'nric' }, { name: 'tel', kind: 'phone' }], aged: learnerIdle('t.user_id') },
-  { table: 'learner_signature', label: 'Learner saved signatures', key: 'user_id', keyType: 'uuid',
-    columns: [{ name: 'nric', kind: 'nric' }], aged: learnerIdle('t.user_id') },
+    columns: [{ name: 'learner_nric', kind: 'nric' }], join: RUN_BY_ID_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
+  // Per learner: only when nothing of the learner's is newer than the cutoff.
+  { table: 'learner_profile', label: 'Learner profiles', key: 'user_id', keyType: 'uuid', requires: LEARNER_GUARD_TABLES,
+    columns: [{ name: 'nric', kind: 'nric' }, { name: 'tel', kind: 'phone' }], aged: learnerIdle('t.user_id', 't.nric') },
+  { table: 'learner_signature', label: 'Learner saved signatures', key: 'user_id', keyType: 'uuid', requires: LEARNER_GUARD_TABLES,
+    columns: [{ name: 'nric', kind: 'nric' }], aged: learnerIdle('t.user_id', 't.nric') },
   { table: 'signin_help_request', label: 'Sign-in help requests', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'phone', kind: 'phone' }], aged: 't.created_at::date < $1::date' },
+    columns: [{ name: 'phone', kind: 'phone' }], join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'storefront_class_change', label: 'Website reschedule and withdrawal requests', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'learner_phone', kind: 'phone' }], aged: 't.received_at::date < $1::date' },
+    columns: [{ name: 'learner_phone', kind: 'phone' }], join: RUN_END_JOIN('COALESCE(t.target_run_id, t.current_run_id)'),
+    aged: agedSql('cre.end_date', 't.received_at', 't.received_at') },
   { table: 'masterlist_table', label: 'Master List', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'contact_no', kind: 'phone' }], aged: 'COALESCE(t.list_date, t.created_at::date) < $1::date' },
+    columns: [{ name: 'contact_no', kind: 'phone' }], join: RUN_END_JOIN('t.course_run_no'),
+    aged: agedSql('cre.end_date', 'COALESCE(t.list_date, t.created_at)', 't.created_at') },
   // Logs and import rows last: the bulk of the rows, so a run that hits its time limit has masked the learners first.
   { table: 'auto_create_certificates_log', label: 'Certificate log', key: 'id', keyType: 'int4',
-    columns: [{ name: 'nric', kind: 'nric' }], aged: 't.created_at::date < $1::date' },
+    columns: [{ name: 'nric', kind: 'nric' }], join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'enrolment_sync_log', label: 'Enrolment sync log', key: 'id', keyType: 'int4',
-    columns: [{ name: 'nric', kind: 'nric' }], aged: 't.created_at::date < $1::date' },
+    columns: [{ name: 'nric', kind: 'nric' }], join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'sfc_import_rows', label: 'SkillsFuture Credit import rows', key: 'id', keyType: 'int4',
-    columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'validation_errors', kind: 'json' }], aged: 't.created_at::date < $1::date' },
-  { table: 'grant_import_rows', label: 'Grant import rows', key: 'id', keyType: 'uuid',
+    columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'validation_errors', kind: 'json' }],
+    aged: agedSql(null, `COALESCE(${ddmmyyyy('t.course_start_date')}, t.created_at::date)`, 't.created_at') },
+  // A grant is paid after the class has ended, so a batch uploaded before the cutoff is of classes that ended before it.
+  { table: 'grant_import_rows', label: 'Grant import rows', key: 'id', keyType: 'uuid', requires: ['grant_import_batches'],
     columns: [{ name: 'trainee_id', kind: 'nric' }, { name: 'raw_row_json', kind: 'json' }, { name: 'validation_errors', kind: 'json' }],
     join: 'JOIN grant_import_batches b ON b.id = t.batch_id', aged: 'b.uploaded_at::date < $1::date' },
 ];

@@ -98,6 +98,12 @@ async function sweepTarget(t: SanitiseTarget, cutoff: string, dryRun: boolean, d
   const base = { table: t.table, label: t.label, rowsScanned: 0, rowsUpdated: 0, extraStars: 0 };
   const { rows: [exists] } = await pool.query(`SELECT to_regclass($1) IS NOT NULL AS ok`, [`public.${t.table}`]);
   if (!exists?.ok) return { ...base, status: 'skipped', message: 'Table not on this system' };
+  // The age test reads other tables (a learner's recent forms, a claim's class): without one of them nothing
+  // can show the row is old enough, so the table is left alone.
+  for (const other of t.requires ?? []) {
+    const { rows: [has] } = await pool.query(`SELECT to_regclass($1) IS NOT NULL AS ok`, [`public.${other}`]);
+    if (!has?.ok) return { ...base, status: 'skipped', message: `Needs table ${other}, not on this system` };
+  }
   const cols = await presentColumns(t);
   if (!cols.length) return { ...base, status: 'skipped', message: 'Columns not on this system' };
   const from = `FROM ${t.table} t ${t.join ?? ''} WHERE (${t.aged}) AND (${predicate(cols)})`;

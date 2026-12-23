@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { maskJsonPii, maskNric, maskPhone, withExtraStar, textNeedsMaskSql, jsonNeedsMaskSql, maskedValueSql } from '../lib/security/piiMaskRule';
-import { SANITISE_EXEMPT, SANITISE_TARGETS } from '../lib/security/dataSanitisationTargets';
+import { SANITISE_EXEMPT, SANITISE_TARGETS, agedSql, OWN_DATE_MARGIN_DAYS } from '../lib/security/dataSanitisationTargets';
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 import { SOP_EMAILS } from '../lib/sop/sopEmailRule';
 import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS } from '../lib/sop/sopSidebarItems';
@@ -16,17 +16,17 @@ import { DATA_SANITISATION_PHASES } from '../components/training-provider/securi
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 test('an NRIC or FIN keeps its last 4, the front masked with *', () => {
-  assert.equal(maskNric('S1808997A'), '*****997A');
-  assert.equal(maskNric(' t0123456z '), '*****456Z');
+  assert.equal(maskNric('S1808997A'), '****997A');
+  assert.equal(maskNric(' t0123456z '), '****456Z');
   assert.equal(maskNric('E1234567'), '****4567');            // passport-style ID
-  assert.equal(maskNric('S1808-997A'), '*****997A');
+  assert.equal(maskNric('S1808-997A'), '****997A');
 });
 
 test('older masks are brought to the same shape', () => {
-  assert.equal(maskNric('Sxxxx997A'), '*****997A');          // old weekly sweep
-  assert.equal(maskNric('xxxxx997A'), '*****997A');          // old SFC import mask
+  assert.equal(maskNric('Sxxxx997A'), '****997A');          // old weekly sweep
+  assert.equal(maskNric('xxxxx997A'), '****997A');          // old SFC import mask
   assert.equal(maskPhone('9xxxx371'), '*****371');           // the 4th last digit was already gone
-  assert.equal(maskPhone('+6016xxxx733'), '*********733');
+  assert.equal(maskPhone('+6016xxxx733'), '*****733');
 });
 
 test('a phone number keeps its last 4, a Singapore +65 dropped first', () => {
@@ -34,12 +34,12 @@ test('a phone number keeps its last 4, a Singapore +65 dropped first', () => {
   assert.equal(maskPhone('+65 9698 3371'), '****3371');
   assert.equal(maskPhone('+6596983371'), '****3371');
   assert.equal(maskPhone('9698-3371'), '****3371');
-  assert.equal(maskPhone('+60167309733'), '********9733');
+  assert.equal(maskPhone('+60167309733'), '****9733');
   assert.equal(maskPhone(96983371), '****3371');
 });
 
 test('masking twice changes nothing, and anything that is not an ID or phone is left alone', () => {
-  for (const v of ['*****997A', '******997A', '****3371', '*****371']) {
+  for (const v of ['****997A', '*****997A', '****3371', '*****371']) {
     assert.equal(maskNric(v), v);
     assert.equal(maskPhone(v), v);
   }
@@ -51,8 +51,8 @@ test('masking twice changes nothing, and anything that is not an ID or phone is 
 });
 
 test('a colliding mask takes one more star and still shows only the last 4', () => {
-  const once = withExtraStar('*****997A');
-  assert.equal(once, '******997A');
+  const once = withExtraStar('****997A');
+  assert.equal(once, '*****997A');
   assert.equal(maskNric(once), once);
 });
 
@@ -67,13 +67,13 @@ test('saved JSON copies: NRICs anywhere, phone numbers under phone keys, nothing
   const out = maskJsonPii(raw);
   assert.equal(out.changed, true);
   const v = out.value as typeof raw;
-  assert.equal(v.trainee.id, '*****567D');
+  assert.equal(v.trainee.id, '****567D');
   assert.equal(v.trainee.contactNumber.mobile, '****4567');
   assert.equal(v.trainee.contactNumber.countryCode, 65);
   assert.equal(v.course.run.id, '1234567');                  // a course run ID is not a phone number
   assert.equal(v.fees.amount, 12345678);
-  assert.equal(v.notes, 'Learner *****321Z asked for a refund');
-  assert.equal(v.nric, '*****321Z');
+  assert.equal(v.notes, 'Learner ****321Z asked for a refund');
+  assert.equal(v.nric, '****321Z');
   assert.equal(v.trainee.fullName, 'Tan Ah Kow');
   assert.deepEqual(maskJsonPii(out.value), { value: out.value, changed: false });
   assert.deepEqual(maskJsonPii(['a', 1, null]), { value: ['a', 1, null], changed: false });
@@ -132,4 +132,25 @@ test('the Execution tab shows the steps the run names, one per table', () => {
   ] });
   assert.deepEqual(steps.map((s) => s.status), ['completed', 'completed', 'completed', 'failed']);
   assert.equal(steps[3].detail, '*****567D: boom');
+});
+
+test('only old enrolments are masked: nothing registered in the last 6 months (user rule, 2026-12-23)', () => {
+  // The class end decides; with no class, the row's own date needs the margin; the row must be made before the cutoff.
+  const sql = agedSql('cre.end_date', 't.created_at', 't.created_at');
+  assert.match(sql, /\(cre\.end_date\)::date < \$1::date/);
+  assert.match(sql, new RegExp(`\\+ ${OWN_DATE_MARGIN_DAYS} < \\$1::date`));
+  assert.match(sql, /AND \(t\.created_at\)::date < \$1::date/);
+  assert.ok(OWN_DATE_MARGIN_DAYS >= 60);
+  for (const t of SANITISE_TARGETS) {
+    // Every age test compares against the cutoff and never masks on a date that may be missing.
+    assert.match(t.aged, /\$1::date/, `${t.table}: compares against the cutoff`);
+    assert.doesNotMatch(t.aged, /IS NULL OR [^)]*< \$1/, `${t.table}: a missing date never counts as old`);
+  }
+  for (const name of ['learner_profile', 'learner_signature']) {
+    const t = SANITISE_TARGETS.find((x) => x.table === name)!;
+    for (const guard of ['enrolment_detail_request', 'da_application', 'ssg_enrolment_record']) {
+      assert.ok(t.aged.includes(guard), `${name}: a recent ${guard} keeps the learner unmasked`);
+      assert.ok(t.requires?.includes(guard), `${name}: skipped when ${guard} is missing`);
+    }
+  }
 });
