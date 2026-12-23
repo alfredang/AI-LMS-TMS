@@ -260,6 +260,52 @@ export function enhancedSfecOf(v: unknown): boolean | null {
   return null;
 }
 
+/** A person's name as a key: its words in capitals, sorted ("Soon Heng Goh" = "GOH SOON HENG"). */
+const nameKeySql = (expr: string) =>
+  `array_to_string(ARRAY(SELECT w FROM unnest(regexp_split_to_array(upper(regexp_replace(COALESCE(${expr}, ''), '[^A-Za-z ]', ' ', 'g')), '\\s+')) w WHERE w <> '' ORDER BY w), ' ')`;
+
+/**
+ * A backfilled order (`historical_calendar_only`, the one-time Admin Calendar backfill of storefront
+ * bookings placed before the order flow) whose learner is already enrolled for its class: on TPGateway
+ * (an SSG enrolment on the run, matched by the buyer's email or name), through a Direct Application, an
+ * enrolled SWDA form or a company application. SQL over `oi` (order_intake) and `cr` (its course_run).
+ * Every other upcoming backfilled order joins the normal flow (promoteHistoricalOrdersSql): the learner
+ * is enrolled from the order's own details or, without them, gets the SWDA / company form, and the
+ * invoices follow (user rule, 2026-12-23: "make sure always enrol learners in the future"; Goh Soon Heng,
+ * order 100042755, run 1361800, was on the class with no TPGateway enrolment and no invoice).
+ */
+export const historicalOrderLearnerEnrolledSql = `(
+  EXISTS (SELECT 1 FROM ssg_enrolment_record s
+           WHERE s.course_run_id = cr.course_run_id::text AND COALESCE(s.status, '') NOT IN ('Cancelled', 'Withdrawn')
+             AND (lower(s.learner_email) = lower(oi.buyer_email)
+               OR (${nameKeySql('oi.buyer_name')} <> '' AND ${nameKeySql('s.learner_name')} = ${nameKeySql('oi.buyer_name')})
+               -- A company order: a learner of that company (the enrolment's employer UEN or contact email).
+               OR (NULLIF(oi.company->>'uen', '') IS NOT NULL
+                   AND upper(s.raw_data #>> '{enrolment,trainee,employer,uen}') = upper(oi.company->>'uen'))
+               OR lower(s.raw_data #>> '{enrolment,trainee,employer,contact,email,full}') = lower(oi.buyer_email)))
+  OR EXISTS (SELECT 1 FROM da_application d
+           WHERE d.course_run_id::text = cr.course_run_id::text AND lower(d.trainee_email) = lower(oi.buyer_email))
+  OR EXISTS (SELECT 1 FROM enrolment_detail_request r
+           WHERE r.course_run_uuid = oi.course_run_uuid AND r.status = 'enrolled' AND lower(r.email) = lower(oi.buyer_email))
+  OR EXISTS (SELECT 1 FROM company_application ca
+           WHERE ca.course_run_id = cr.course_run_id::text
+             AND (lower(ca.employer_contact_email) = lower(oi.buyer_email) OR lower(ca.trainee_email) = lower(oi.buyer_email)
+               OR (NULLIF(oi.company->>'uen', '') IS NOT NULL AND upper(ca.employer_uen) = upper(oi.company->>'uen'))))
+)`;
+
+/**
+ * The backfilled orders that still owe an enrolment: class not started (SGT date $1), not cancelled,
+ * not enrolled, learner not found enrolled (historicalOrderLearnerEnrolledSql); `$2` (uuid[] or NULL)
+ * narrows it to some orders. Selects `oi.id`.
+ */
+export const historicalOrdersOwedEnrolmentSql = `SELECT oi.id FROM order_intake oi
+  LEFT JOIN course_run cr ON cr.id = oi.course_run_uuid
+  WHERE oi.historical_calendar_only AND oi.cancelled_at IS NULL
+    AND oi.state NOT IN ('cancelled', 'skipped', 'enrolled')
+    AND oi.start_date >= $1::date
+    AND ($2::uuid[] IS NULL OR oi.id = ANY($2::uuid[]))
+    AND NOT ${historicalOrderLearnerEnrolledSql}`;
+
 /**
  * When the order's class is settled in the TMS: the learner on the class (so it shows on the Admin
  * Calendar), its Google Calendar event and the trainer invitation. Two things come first (user rules,

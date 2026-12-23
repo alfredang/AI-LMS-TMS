@@ -12,7 +12,7 @@ import {
   type EnrolmentResultDecision, type LearnerGrant, type OrderLearnerResult,
 } from './orderEnrolmentResultRule';
 import {
-  checkoutChoiceRows, companyInvoiceReviewReason, courseDatesLabel, enhancedSfecChoiceLabel, formKindFor, htmlFactTable, orderDirectEnrol, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
+  checkoutChoiceRows, companyInvoiceReviewReason, historicalOrdersOwedEnrolmentSql, courseDatesLabel, enhancedSfecChoiceLabel, formKindFor, htmlFactTable, orderDirectEnrol, normaliseIncomingOrder, orderFormLink, orderFormQrUrl, settleClassNow, orderHandledHere, orderLearnerPrefill, OPEN_ORDER_STATES, RESULT_NOT_REPORTED_REASON, STOREFRONT_ORDER_SOURCE,
   type IncomingOrder, type OrderIntakeState, type OrderLearnerPrefill, type Sponsorship,
 } from './orderIntakeRule';
 import { ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, REQUEST_COLUMNS } from '../learner/enrolmentDetailRequest';
@@ -409,10 +409,18 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   const settings = options.settings ?? await loadOrderIntakeSettings();
   let row = await loadIntake({ id });
   if (!row) return { id, orderNumber: null, courseCode: '', startDate: null, sponsorship: 'unknown', state: 'review', steps: [], error: 'Order not found' };
+  // A backfilled order whose learner is not enrolled yet runs the normal flow (form, enrolment, invoices),
+  // also when it is reached directly (a submitted form, a staff Retry): user rule, 2026-12-23.
+  let promoted = false;
+  if (row.historical_calendar_only && !options.calendarOnly && (await promoteHistoricalOrders({ dryRun, ids: [row.id] })).length) {
+    promoted = true;
+    row = { ...row, historical_calendar_only: false };
+  }
   const calendarOnly = options.calendarOnly || row.historical_calendar_only;
   const report: IntakeStepReport = {
     id: row.id, orderNumber: row.order_number, courseCode: row.course_code, startDate: row.start_date,
-    sponsorship: row.sponsorship, state: row.state, steps: [],
+    sponsorship: row.sponsorship, state: row.state, steps: promoted
+      ? [dryRun ? 'Backfilled order with no enrolment: would join the enrolment flow' : 'Backfilled order with no enrolment: joined the enrolment flow'] : [],
   };
   const stop = async (state: OrderIntakeState, error: string | null, extra: Record<string, unknown> = {}) => {
     report.state = state;
@@ -838,6 +846,8 @@ export interface OrderIntakeRunReport {
    * not (user rule, 2026-12-17). Absent on a preview.
    */
   savedItemIds?: number[];
+  /** Backfilled orders whose learner was not enrolled, moved into the normal flow by this run (would be, on a preview). */
+  promotedHistorical?: number;
   /** The Needs attention alert of this run: how many orders are waiting and whether the email went. */
   reviewAlert?: { open: number; sendNow: number; email: string; to: string | null; cc: string[] };
 }
@@ -848,6 +858,27 @@ interface OrderIntakeOptions {
   pull?: boolean;
   intakeId?: string;
   calendarOnly?: boolean;
+}
+
+/**
+ * Backfilled orders (calendar-only) whose class has not started and whose learner is not enrolled for
+ * it join the normal flow: the learner is enrolled from the order's details or gets the SWDA / company
+ * form, then the invoices follow (historicalOrdersOwedEnrolmentSql; user rule, 2026-12-23). A preview
+ * changes nothing and returns the orders it would move. Never throws: a failed check moves none.
+ */
+export async function promoteHistoricalOrders(opts: { dryRun: boolean; ids?: string[] }): Promise<string[]> {
+  try {
+    await ensureOrderIntakeSchema();
+    const params = [sgtToday(), opts.ids?.length ? opts.ids : null];
+    if (opts.dryRun) return (await pool.query<{ id: string }>(historicalOrdersOwedEnrolmentSql, params)).rows.map((r) => r.id);
+    const moved = await pool.query<{ id: string }>(
+      `UPDATE order_intake SET historical_calendar_only = false, updated_at = NOW()
+        WHERE id IN (${historicalOrdersOwedEnrolmentSql}) RETURNING id`, params);
+    return moved.rows.map((r) => r.id);
+  } catch (e: any) {
+    console.error('[order-intake] backfilled order check failed:', e?.message);
+    return [];
+  }
 }
 
 /**
@@ -973,6 +1004,13 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
     await pool.query(`UPDATE order_intake_setting SET feed_cursor=$1::jsonb,updated_at=NOW()
       WHERE id=1 AND feed_cursor=$2::jsonb`, [checkpoint.next, checkpoint.previous]);
   }
+  // Backfilled orders still owed an enrolment join the normal flow before the sweep picks the open orders.
+  if (!options.calendarOnly) {
+    const promoted = await promoteHistoricalOrders({ dryRun, ids: options.intakeId ? [options.intakeId] : undefined });
+    report.promotedHistorical = promoted.length;
+    // A preview cannot change the flag, so it previews those orders as the normal flow would run them.
+    if (dryRun && !options.intakeId) ids = Array.from(new Set([...ids, ...promoted]));
+  }
   if (options.intakeId) ids = [options.intakeId];
   else if (!options.calendarOnly) {
     const open = await pool.query<{ id: string }>(
@@ -1055,7 +1093,9 @@ export async function onOrderSwdaFormSubmitted(intakeId: string, requestId: stri
     await ensureOrderIntakeSchema();
     await pool.query(`UPDATE enrolment_detail_request SET order_intake_id = $2 WHERE id = $1`, [requestId, intakeId]);
     await pool.query(
-      `UPDATE order_intake SET state = 'form_submitted', form_submitted_at = COALESCE(form_submitted_at, NOW()), last_error = NULL, updated_at = NOW()
+      // A submitted form puts a backfilled (calendar-only) order into the flow: enrolment, result, invoices (2026-12-23).
+      `UPDATE order_intake SET state = 'form_submitted', form_submitted_at = COALESCE(form_submitted_at, NOW()), last_error = NULL,
+              historical_calendar_only = false, updated_at = NOW()
         WHERE id = $1 AND state IN ('received', 'class_pending', 'form_sent', 'form_submitted', 'review')`, [intakeId]);
     const row = await loadIntake({ id: intakeId });
     let request = (await pool.query(`SELECT ${REQUEST_COLUMNS} FROM enrolment_detail_request WHERE id = $1`, [requestId])).rows[0];
@@ -1171,6 +1211,29 @@ export interface OrderFormAccess {
 }
 
 /** The order behind `?order=<token>` on /enrol/<class>, when the token belongs to that class. */
+/**
+ * The open website order of this class for a learner who filled in the plain SWDA Personal Form (no
+ * order link): the order whose buyer email is the form's, self or unknown sponsorship, not enrolled or
+ * cancelled. Its flow then enrols and bills the learner like an order-link submission (user rule, 2026-12-23).
+ * Only one such order: two are left for staff. Never throws.
+ */
+export async function openOrderForLearnerEmail(runUuid: string, email: string): Promise<string | null> {
+  if (!email || !email.includes('@')) return null;
+  try {
+    await ensureOrderIntakeSchema();
+    const rows = (await pool.query<{ id: string }>(
+      `SELECT id FROM order_intake
+        WHERE course_run_uuid = $1 AND lower(buyer_email) = lower($2) AND cancelled_at IS NULL
+          AND state NOT IN ('cancelled', 'skipped', 'enrolled') AND COALESCE(sponsorship, 'unknown') <> 'company'
+          AND COALESCE(form_kind, '') <> 'company'
+        LIMIT 2`, [runUuid, email.trim()])).rows;
+    return rows.length === 1 ? rows[0].id : null;
+  } catch (e: any) {
+    console.error('[order-intake] order lookup by email failed:', e?.message);
+    return null;
+  }
+}
+
 export async function orderForSwdaForm(token: string, runUuid: string): Promise<OrderFormAccess | null> {
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(token)) return null;
   try {

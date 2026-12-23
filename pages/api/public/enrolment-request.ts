@@ -7,7 +7,7 @@ import {
 } from '../../../lib/learner/enrolmentDetailRequest';
 import { maskEmail } from '../../../lib/attendance/checkin';
 import { validateIbfPersonal } from '../../../lib/forms/ibfFormRule';
-import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
+import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, openOrderForLearnerEmail, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
 import { daForSwdaForm, onDaIdentityFormSubmitted } from '../../../lib/directApplicationIdentityRequest';
 import { claimCheck, claimIdFormatValid, cleanClaimId, mySkillsFutureCourseUrl } from '../../../lib/proforma/proformaRule';
 import { createProforma, formProformaFor, linkProformaToUser, recordProformaClaim } from '../../../lib/proforma/proformaStore';
@@ -243,7 +243,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           [ref, r.local.enrollmentUuid, d.nric]
         ).catch((e) => console.warn('[public enrolment-request] could not store the ref:', e?.message));
       }
-      if (order) void onOrderLearnerAlreadyEnrolled(order.id);
+      // A plain-link form (no order link) of a learner with an open website order closes that order too.
+      const orderId = order?.id ?? (!da ? await openOrderForLearnerEmail(run.id, d.email) : null);
+      if (orderId) void onOrderLearnerAlreadyEnrolled(orderId);
       // The application still needs the ID: its own run then finds the enrolment that is already on SSG.
       if (da) setImmediate(() => { void onDaIdentityFormSubmitted(da.id, { nric: d.nric, dateOfBirth: d.dateOfBirth, contactNumber: d.contactNumber }); });
       return res.status(200).json({ success: true, enrolled: true, enrolmentRef: ref || null, registered: r.registered, ...r.signIn });
@@ -303,7 +305,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     // From a storefront order: enrol a self-sponsored learner on TPGateway and email staff, after
     // the learner has their answer.
+    // The plain form (no order link) from a learner who has an open website order for this class: the
+    // order's flow enrols them on TPGateway and bills them, as if they had used the order link (2026-12-23).
+    const plainFormOrderId = !order && !da && row ? await openOrderForLearnerEmail(run.id, d.email) : null;
     if (order && row) setImmediate(() => { void onOrderSwdaFormSubmitted(order.id, row.id); });
+    else if (plainFormOrderId && row) setImmediate(() => { void onOrderSwdaFormSubmitted(plainFormOrderId, row.id); });
     // From a Direct Application with no NRIC / ID: the application now has it, so its automation carries on.
     else if (da && row) setImmediate(() => { void onDaIdentityFormSubmitted(da.id, { nric: d.nric, dateOfBirth: d.dateOfBirth, contactNumber: d.contactNumber }, row.id); });
     return res.status(200).json({ success: true, enrolled: false, submitted: true, registered: r.registered, ...r.signIn });

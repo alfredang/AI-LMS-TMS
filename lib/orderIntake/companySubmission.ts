@@ -223,7 +223,7 @@ export async function submitCompanyForm(
   await pool.query(
     `UPDATE order_intake
         SET state = 'form_submitted', form_kind = 'company', form_submitted_at = COALESCE(form_submitted_at, NOW()), last_error = NULL,
-            company = $2::jsonb, updated_at = NOW()
+            company = $2::jsonb, historical_calendar_only = false, updated_at = NOW()
       WHERE id = $1 AND state NOT IN ('cancelled', 'skipped')`,
     [intake.id, JSON.stringify({ name: data.companyName, uen: data.uen, contactName: data.contactName, contactEmail: data.contactEmail, contactPhone: data.contactPhone })]);
 

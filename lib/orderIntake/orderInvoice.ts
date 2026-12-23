@@ -455,7 +455,12 @@ export async function billOrderAfterEnrolment(
   try {
     await ensureOrderIntakeSchema();
     const settings = options.settings ?? await loadOrderIntakeSettings();
-    const savedOn = new Date(order.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
+    // The day the order came into the flow: a backfilled order whose learner joined later (its SWDA form
+    // submitted after the switch, promoteHistoricalOrders) is billed like any new order (user rule, 2026-12-23).
+    const joined = (await pool.query<{ at: Date | null }>(
+      `SELECT MIN(submitted_at) AS at FROM enrolment_detail_request WHERE order_intake_id = $1`, [order.id])).rows[0]?.at;
+    const savedAt = joined && new Date(joined) > new Date(order.created_at) ? new Date(joined) : new Date(order.created_at);
+    const savedOn = savedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
     const gate = orderBillingGate({
       enabled: settings.orderInvoiceEnabled, from: settings.orderInvoiceFrom ?? (options.dryRun ? sgtToday() : null),
       orderSavedOn: savedOn, formKind: order.form_kind, cancelled: !!order.cancelled_at,
@@ -583,7 +588,8 @@ export function billOrderAgainSoon(orderId: string, attempt = 0): void {
 export const ordersToBillSql = (fromParam: string) => `oi.cancelled_at IS NULL AND NOT oi.historical_calendar_only
         AND oi.state IN ('enrolled', 'form_submitted') AND COALESCE(oi.form_kind, '') <> 'company'
         AND oi.created_at > NOW() - INTERVAL '60 days'
-        AND (${fromParam}::date IS NULL OR oi.created_at >= (${fromParam}::date::timestamp AT TIME ZONE 'Asia/Singapore'))
+        AND (${fromParam}::date IS NULL OR GREATEST(oi.created_at, COALESCE((SELECT MIN(q.submitted_at) FROM enrolment_detail_request q
+              WHERE q.order_intake_id = oi.id), oi.created_at)) >= (${fromParam}::date::timestamp AT TIME ZONE 'Asia/Singapore'))
         AND EXISTS (SELECT 1 FROM enrolment_detail_request r
                      WHERE r.order_intake_id = oi.id AND r.status = 'enrolled' AND r.sponsorship_type = 'Individual'
                        AND r.invoiced_at IS NULL)`;
