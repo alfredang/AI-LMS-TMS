@@ -18,7 +18,7 @@ import {
 } from '../lib/finance/sfecClaimFormRule';
 import { sfecApplyStepsHtml } from '../lib/finance/sfecApplyGuideRule';
 
-const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
 
 test('the storefront\'s Enhanced SFEC tick is read leniently and stays unknown when not sent', () => {
   for (const v of [true, 1, 'yes', 'Yes', 'true', '1', 'y']) assert.equal(enhancedSfecOf(v), true, String(v));
@@ -155,7 +155,8 @@ test('the claim form is public by token, the camera is optional, and the claim r
 
 test('the company invoice is Cc\'d to Finance and Operations; Enrolled reaches the storefront only after the class', () => {
   assert.match(read('lib/quickbooks/sendCompanyApplicationInvoiceEmails.ts'), /ccWithTeams\('ca_invoice_company'/);
-  assert.match(read('lib/orderIntake/storefrontEnrolled.ts'), /oi\.form_kind IS DISTINCT FROM 'company' OR oi\.calendar_result IS NOT NULL/);
+  assert.match(read('lib/orderIntake/storefrontEnrolled.ts'),
+    /CASE WHEN oi\.form_kind = 'company'\s+THEN oi\.calendar_result IS NOT NULL AND \$\{companyOrderOnAdminCalendarSql\(\)\}/);
 });
 
 test('every Yes/No side answer that carries on names the box it returns to (2026-12-20)', () => {

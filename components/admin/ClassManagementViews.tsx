@@ -2104,7 +2104,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                         : 'border-transparent text-muted hover:text-on-surface hover:border-gray-300 dark:hover:border-gray-500'
                                 }`}
                             >
-                                {tab === 'courseRun' ? 'Course Run' : tab === 'sessions' ? 'Sessions' : tab === 'enrollments' ? 'Enrolled Learners' : tab === 'trainer' ? 'Trainer' : tab === 'assessment' ? 'Assessment' : tab === 'records' ? 'Class Records' : 'Rescheduling'}
+                                {tab === 'courseRun' ? 'Course Run' : tab === 'sessions' ? 'Sessions' : tab === 'enrollments' ? 'Learners' : tab === 'trainer' ? 'Trainer' : tab === 'assessment' ? 'Assessment' : tab === 'records' ? 'Class Records' : 'Rescheduling'}
                             </button>
                         ))}
                     </nav>

@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { calendarWsqCourseSql } from '../calendar/myCalendarRule';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { BOOKING_TABLES_SQL, type BookingTables } from './upcomingClassLearners';
@@ -23,6 +25,39 @@ export interface LearnerMove {
 interface MoveServices {
   attended: (run: string, row: ClassLearner) => Promise<boolean>;
   repoint: (ref: string, run: string) => Promise<{ ok: boolean; message?: string }>;
+}
+
+async function moveSeat(db: PoolClient, tables: BookingTables, from: string, to: string, key: string) {
+  const [kind, item, number] = key.split('/');
+  if (kind === 'tentative') {
+    // Retain the booking's contact and UEN, even if this employer has other bookings.
+    const result = await db.query(`UPDATE tentative_class_booking
+      SET quantity = greatest(quantity - 1, 1), course_run_uuid = CASE WHEN quantity = 1 THEN $3 ELSE course_run_uuid END
+      WHERE id = $1 AND course_run_uuid = $2 AND quantity = $4`, [item, from, to, number]);
+    if (!result.rowCount) throw new MoveConflict('This booking changed. Refresh the list.');
+    if (Number(number) > 1) await db.query(`INSERT INTO tentative_class_booking
+        (id, course_run_uuid, company_name, company_uen, contact_name, contact_email, contact_phone, quantity, created_by)
+      SELECT gen_random_uuid(), $2, company_name, company_uen, contact_name, contact_email, contact_phone, 1, created_by
+        FROM tentative_class_booking WHERE id = $1`, [item, to]);
+    return;
+  }
+  if (!tables.seatMoves) {
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('corporate_booking_seat_schema'))");
+    await db.query(await readFile(path.join(process.cwd(), 'database/migrations/corporate_booking_seat.sql'), 'utf8'));
+  }
+  const { rows: [existing] } = await db.query(`SELECT original_run, target_run, application_id
+    FROM corporate_booking_seat WHERE item_id = $1 AND seat_no = $2 FOR UPDATE`, [item, number]);
+  if (existing && (existing.target_run !== from || existing.application_id))
+    throw new MoveConflict('This seat changed. Refresh the list.');
+  if (existing?.original_run === to) {
+    await db.query('DELETE FROM corporate_booking_seat WHERE item_id = $1 AND seat_no = $2', [item, number]);
+  } else if (existing) {
+    await db.query('UPDATE corporate_booking_seat SET target_run = $3, updated_at = now() WHERE item_id = $1 AND seat_no = $2',
+      [item, number, to]);
+  } else {
+    await db.query(`INSERT INTO corporate_booking_seat (item_id, seat_no, original_run, target_run)
+      VALUES ($1, $2, $3, $4)`, [item, number, from, to]);
+  }
 }
 
 async function moveLinks(db: PoolClient, tables: BookingTables, source: Run, target: Run,
@@ -101,13 +136,16 @@ export async function moveClassLearner(pool: Pool, from: string, to: string, key
     const [kind, id] = key.split('/');
     const email = learner.email?.trim().toLowerCase() || '';
     const ref = learner.enrolment_id || null;
-    const destination = await loadClassRoster(db, to, tables);
-    if ([...destination.enrolled, ...destination.pending].some(other =>
-      (learner.user_id && learner.user_id === other.user_id) || (ref && ref === other.enrolment_id) ||
-      (learner.nric && learner.nric.toUpperCase() === other.nric?.toUpperCase()) ||
-      (email && email === other.email?.trim().toLowerCase() && (other.moveKey || other.user_id))))
-      throw new MoveConflict('This learner is already on the selected run.');
-    if (await services.attended(from, learner)) throw new MoveConflict('This learner has attendance on the original run.');
+    // A company contact may represent several seats. It is not a learner identity.
+    if (!learner.corporateSeat || ref) {
+      const destination = await loadClassRoster(db, to, tables);
+      if ([...destination.enrolled, ...destination.pending].some(other =>
+        (learner.user_id && learner.user_id === other.user_id) || (ref && ref === other.enrolment_id) ||
+        (learner.nric && learner.nric.toUpperCase() === other.nric?.toUpperCase()) ||
+        (!other.corporateSeat && email && email === other.email?.trim().toLowerCase() && (other.moveKey || other.user_id))))
+        throw new MoveConflict('This learner is already on the selected run.');
+      if (await services.attended(from, learner)) throw new MoveConflict('This learner has attendance on the original run.');
+    }
 
     if (kind === 'enrollment') {
       const result = await db.query(`UPDATE enrollment SET course_run_id = $2, updated_at = now(),
@@ -120,12 +158,14 @@ export async function moveClassLearner(pool: Pool, from: string, to: string, key
         ON CONFLICT (session_id, nric) DO NOTHING`, [to, learner.nric || '_uid_' + user, user]);
       await db.query('UPDATE app_user SET courses_updated_at = now() WHERE id = $1', [user]);
     }
-    await moveLinks(db, tables, source, target, learner, kind, id);
+    if (kind === 'seat' || kind === 'tentative') await moveSeat(db, tables, from, to, key);
+    else await moveLinks(db, tables, source, target, learner, kind, id);
     const shared = await db.query(`SELECT 1 FROM course_run_trainer WHERE course_run_id = $1 AND lower(trim(trainer_email)) = $2
       UNION ALL SELECT 1 FROM course_run WHERE id = $1 AND lower(trim(tpg_assigned_trainer_email)) = $2
       ${tables.orderIntake ? `UNION ALL SELECT 1 FROM order_intake WHERE course_run_uuid = $1
-        AND lower(trim(buyer_email)) = $2 AND cancelled_at IS NULL AND state NOT IN ('cancelled','skipped')` : ''}
-      LIMIT 1`, [from, email]);
+        AND lower(trim(buyer_email)) = $2 AND cancelled_at IS NULL AND state NOT IN ('cancelled','skipped')
+        AND order_item_id IS DISTINCT FROM $3::bigint` : ''}
+      LIMIT 1`, tables.orderIntake ? [from, email, kind === 'seat' ? id : null] : [from, email]);
     const keepSourceGuest = !!shared.rowCount || [...current.enrolled, ...current.pending].some(row =>
       row !== learner && row.email?.trim().toLowerCase() === email);
     if (ref) {

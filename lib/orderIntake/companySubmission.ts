@@ -4,6 +4,7 @@ import { getDriveClient, findSubfolder, createSubfolder } from '../google-drive/
 import { getEnrolmentRunContext } from '../learner/enrolmentDetailRequest';
 import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { claimCompanySeats, companySeatRuns } from './companySeatRuns';
 import { AUTO_DOC_CHECK_VERIFIER, checkSupportingDocuments, docCheckHtml, documentsCoverEveryLearner, type DocCheckResult } from './supportingDocCheckRule';
 import { bulkProcessCompanyApplications } from '../autoEnrolCompanyApplications';
 import { enrolmentFormName, ibfCompanyRows, type IbfCompanyInfo } from '../forms/ibfFormRule';
@@ -91,6 +92,11 @@ export async function submitCompanyForm(
   const settings = await loadOrderIntakeSettings();
   const run = intake.course_run_uuid ? await getEnrolmentRunContext(intake.course_run_uuid) : null;
   if (!run) throw new CompanyFormError('The class for this order is not ready yet. Please try again later.');
+  const seatRuns = await companySeatRuns(pool, intake.order_item_id, run.id);
+  for (const [number, target] of seatRuns) {
+    if (number <= data.learners.length && !target.available)
+      throw new CompanyFormError(`The class for learner ${number} is no longer available. Please contact the training provider.`);
+  }
   if (docs.length && !settings.driveParentFolderId) {
     throw new CompanyFormError('Documents cannot be received at the moment. Please contact us.');
   }
@@ -139,13 +145,14 @@ export async function submitCompanyForm(
       [submission.id, doc.fileId, doc.name, doc.mimeType, doc.size, doc.link, doc.learnerNric ?? null]);
   }
 
-  const startDmy = toDmy(run.start_date);
   const general = stored.find((d) => !d.learnerNric) ?? null;
   const applicationIds: string[] = [];
   // Per learner (same order as data.learners): their application and, when already enrolled, the enrolment ID.
   const learnerApps: Array<{ id: string | null; enrolmentId: string | null }> = [];
   let created = 0, updated = 0, alreadyEnrolled = 0;
-  for (const learner of data.learners) {
+  for (const [index, learner] of data.learners.entries()) {
+    const placement = seatRuns.get(index + 1) ?? run;
+    const startDmy = toDmy(placement.start_date);
     // The document staff check this learner against: their own, else the company's first one.
     const doc = stored.find((d) => d.learnerNric === learner.nric) ?? general;
     const fields: Record<string, unknown> = {
@@ -170,7 +177,7 @@ export async function submitCompanyForm(
       declaration_truthful: 'Yes',
       consent_marketing: data.consentMarketing ? 'Yes' : 'No',
       course_reference_number: intake.course_code,
-      course_run_id: run.course_run_id,
+      course_run_id: placement.course_run_id,
       order_intake_id: intake.id,
     };
     if (doc) {
@@ -188,7 +195,7 @@ export async function submitCompanyForm(
           AND LOWER(TRIM(COALESCE(course_title, ''))) = LOWER(TRIM($3))
           AND LOWER(TRIM(COALESCE(course_start_date, ''))) = ANY($4::text[]) AND ca_cancelled_at IS NULL
         ORDER BY created_at LIMIT 1`,
-      [learner.nric, data.uen, run.title, [startDmy, String(run.start_date || '').slice(0, 10), startDmy.replace(/-/g, '/')]]);
+      [learner.nric, data.uen, run.title, [startDmy, String(placement.start_date || '').slice(0, 10), startDmy.replace(/-/g, '/')]]);
     const update = async (id: string) => {
       await pool.query(
         `UPDATE public.company_application SET ${columns.map((c, i) => `${c} = $${i + 2}`).join(', ')},
@@ -219,6 +226,7 @@ export async function submitCompanyForm(
       await update(raced.id);
     }
   }
+  if (seatRuns.size) await claimCompanySeats(pool, intake.order_item_id, run.id, applicationIds);
   await pool.query(`UPDATE order_intake_company_submission SET application_ids = $2::uuid[] WHERE id = $1`, [submission.id, applicationIds]);
   await pool.query(
     `UPDATE order_intake
@@ -271,7 +279,8 @@ export async function submitCompanyForm(
           note: state === 'enrolled' ? 'Already enrolled before this form'
             : state === 'enrolling' ? 'Being enrolled on TPGateway now: the enrolment result follows in its own email'
             : `Waiting for staff to enrol${notReleasedReason ? `: ${notReleasedReason}` : ''} (review page: Enrol all learners)`,
-          extra: docCheckCoverage(docCheck, l.nric),
+          extra: [...docCheckCoverage(docCheck, l.nric),
+            ...(seatRuns.size ? [['Assigned course run', seatRuns.get(i + 1)?.course_run_id ?? run.course_run_id] as [string, string]] : [])],
         };
       }),
     };

@@ -69,6 +69,25 @@ TPGateway refusal. Local browser and Calendar fixtures exercised the picker,
 event reuse and creation, and failed guest confirmation. No production move
 or external write was performed.
 
+### Moving an unnamed corporate seat
+
+Source review on 23 December 2026 covered TMS revision `217be2d2` and the
+local changes. The same staff action moves one pending place. For a group,
+`corporate_booking_seat` records the original sales item and form row.
+`lib/orderIntake/companySeatRuns.ts` resolves the row when the company
+submits names. The roster and Admin Calendar read those assignments. Google
+Calendar uses the existing guest update and keeps a shared booking contact on
+the source event while other seats still need it. TMS and MMS retain their
+existing responsibilities. Schedules and the writer cutover are unchanged.
+
+Execution evidence on 23 December 2026 included a local browser check of the
+selected seat and PostgreSQL tests of single and group moves, return moves,
+shared contacts, form submission mapping, tentative bookings and receipts.
+Read-only production queries checked three upcoming runs with 2, 4 and 4
+pending places. Simulating an empty assignment table returned identical
+counts. The Admin Calendar query returned 21 rows in both cases for
+1–3 January 2027. No production seats or Google events were changed.
+
 ### Staff changes to a class's Virtual status
 
 Source review on 23 December 2026 covered TMS revision `217be2d2` and the

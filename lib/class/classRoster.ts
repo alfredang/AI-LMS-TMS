@@ -19,6 +19,8 @@ export interface ClassLearner {
   grant_amount?: number | null;
   sf_claim_amount?: number | null;
   moveKey?: string;
+  corporateSeat?: boolean;
+  formSeat?: number;
 }
 interface LocalLearner extends ClassLearner {
   enrollment_uuid: string;
@@ -33,6 +35,9 @@ interface Person {
   email: string | null;
 }
 interface Booking {
+  item: string;
+  away?: number[] | null;
+  seat_no?: number | null;
   intake_id: string | null;
   seats: number;
   quantity: number;
@@ -84,18 +89,36 @@ export function classRoster(rows: LocalLearner[], details: Breakdown) {
   }
   let corporate = 0;
   for (const booking of details.bookings || []) {
+    // Submitted and covered learners use the first slots. The display number is
+    // local to this list. A move always addresses the original item and slot.
+    const away = new Set(booking.away);
+    let slot = 0;
+    let covered = booking.quantity - booking.seats - away.size;
+    const nextSlot = () => {
+      do { slot++; } while (away.has(slot));
+      return slot;
+    };
+    if (!booking.seat_no) while (covered-- > 0) nextSlot();
     for (let i = 0; i < booking.seats; i++) {
+      const seat = booking.seat_no ?? nextSlot();
       const person = booking.people?.[i];
       const company = person?.kind === 'company' || booking.company || booking.quantity > 1;
       const name = person?.name?.trim() || (!company && !person ? booking.name?.trim() : '');
-      const key = person ? person.kind + '/' + person.id : booking.intake_id && booking.quantity === 1
-        ? 'order/' + booking.intake_id : undefined;
+      const corporateSeat = company && !name;
+      let key: string | undefined;
+      if (person) key = person.kind + '/' + person.id;
+      else if (booking.intake_id && booking.quantity === 1 && !booking.seat_no) key = 'order/' + booking.intake_id;
+      else if (corporateSeat && booking.item.startsWith('tentative:')) {
+        key = 'tentative/' + booking.item.slice('tentative:'.length) + '/' + booking.quantity + '/' + seat;
+      } else if (corporateSeat) key = 'seat/' + booking.item + '/' + seat;
       pending.push({
         full_name: name || (company ? 'Corporate booking ' + (++corporate) : 'Name pending'),
         email: person?.email || booking.email, tel: person?.phone || booking.phone,
         enrolment_id: person?.ref?.trim() || null,
         sponsorship_type: company ? 'Employer' : 'Individual',
-        moveKey: details.managed && name ? key : undefined,
+        corporateSeat,
+        formSeat: key?.startsWith('seat/') ? seat : undefined,
+        moveKey: details.managed && (name || corporateSeat) ? key : undefined,
       });
     }
   }

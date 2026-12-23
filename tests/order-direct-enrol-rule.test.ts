@@ -178,7 +178,8 @@ test('the enrolled learner\'s class place is tagged as the order\'s, so the clas
   // 2026-12-20, order 100043051: the place made by the enrolment step kept source enrolment-request, which
   // calendarHasLearnersSql does not count, so the storefront was not told Enrolled until the 3-hourly sync.
   const flow = read('lib/orderIntake/orderIntake.ts');
-  assert.match(flow, /if \(!dryRun && row\.form_kind !== 'company'\) await tagOrderClassPlaces\(row\);\n  if \(!row\.start_date/);
+  assert.match(flow, /const company = row\.form_kind === 'company'/);
+  assert.match(flow, /if \(!company\) \{\s+if \(!dryRun\) await tagOrderClassPlaces\(row\);\s+if \(!row\.start_date/);
   const sql = flow.slice(flow.indexOf('export const TAG_ORDER_CLASS_PLACES_SQL'), flow.indexOf('async function tagOrderClassPlaces'));
   assert.match(sql, /r\.status = 'enrolled'/);
   assert.match(sql, /enrolment_ref[^\n]*IS NOT NULL/);

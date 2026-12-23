@@ -1,4 +1,4 @@
-import { BOOKING_TABLES_SQL, splitBookingSql, type BookingTables } from '../class/upcomingClassLearners';
+import { activeBookingsSql, BOOKING_TABLES_SQL, splitBookingSql, type BookingTables } from '../class/upcomingClassLearners';
 import type { Pool } from 'pg';
 import { bookingClassKey } from './mmsCalendarResolution';
 
@@ -19,6 +19,7 @@ export function calendarBookingKeys({ runUuid, courseCode, renewalCode, title, s
 }
 
 export interface StorefrontBookingRow {
+  seats?: number;
   runUuid: string | null;
   courseCode: string;
   title: string;
@@ -85,7 +86,7 @@ export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], sche
     for (const classKey of calendarBookingKeys(row)) group.classKeys.add(classKey);
     if (row.runUuid) group.linkedRuns.set(row.runUuid, row.cancelledRunId ?? null);
     if (row.endDate > group.endDate) group.endDate = row.endDate;
-    group.count++;
+    group.count += row.seats ?? 1;
     const email = row.buyerEmail?.trim();
     if (email && !group.contacts.has(email.toLowerCase())) {
       group.contacts.set(email.toLowerCase(), { name: row.buyerName?.trim() || email, email });
@@ -99,9 +100,16 @@ export async function loadStorefrontCalendarBookings(
   db: Pick<Pool, 'query'>, from: string, until: string, includeContacts = false,
 ): Promise<StorefrontBookingRow[]> {
   const { rows: [tables] } = await db.query<BookingTables>(`SELECT ${BOOKING_TABLES_SQL}`);
-  if (!tables.orderIntake) return [];
+  if (!tables.orderIntake && !tables.seatMoves) return [];
   const split = splitBookingSql(tables, includeContacts);
+  const moved = tables.seatMoves;
+  const sources = [
+    moved && activeBookingsSql(tables, false, includeContacts),
+    split && `split_places AS MATERIALIZED (${split})`,
+  ].filter(Boolean).join(', ');
   const { rows } = await db.query<StorefrontBookingRow>(`
+    ${sources ? 'WITH ' + sources : ''}
+    ${tables.orderIntake ? `
     SELECT course_run_uuid AS "runUuid", UPPER(BTRIM(course_code)) AS "courseCode",
            COALESCE(NULLIF(BTRIM(course_title), ''), course_code) AS title,
            start_date::text AS "startDate",
@@ -114,16 +122,30 @@ export async function loadStorefrontCalendarBookings(
                                    AND cr.class_status = 'Cancelled' AND NOT COALESCE(cr.is_deleted, false)
                                    AND cr.course_run_id NOT LIKE 'STAGED-%'
                                    AND UPPER(BTRIM(booking.course_code)) IN (UPPER(BTRIM(c.course_code)), UPPER(BTRIM(c.new_course_code))))`
-             : 'NULL::text'} AS "cancelledRunId"
+             : 'NULL::text'} AS "cancelledRunId",
+           greatest(booking.quantity,1) - away.n AS seats
       FROM order_intake booking
+      CROSS JOIN LATERAL (SELECT
+        ${moved ? '(SELECT count(*)::int FROM moved_seats s WHERE s.item_id = booking.order_item_id)' : '0'}
+        + ${split ? '(SELECT count(*)::int FROM split_places p WHERE p.order_intake_id = booking.id)' : '0'} AS n
+      ) away
      WHERE cancelled_at IS NULL AND state <> 'cancelled'
+       AND away.n < greatest(booking.quantity,1)
        AND UPPER(BTRIM(course_code)) LIKE 'TGS-%'
        AND start_date < $2::date AND GREATEST(start_date, end_date) >= $1::date
+    ` : ''}
+    ${moved ? `${tables.orderIntake ? 'UNION ALL' : ''}
+       SELECT cr.id AS "runUuid", UPPER(BTRIM(m.course_code)) AS "courseCode", COALESCE(m.course_title,c.title) AS title,
+              cr.start_date::text AS "startDate", COALESCE(cr.end_date,cr.start_date)::text AS "endDate",
+              NULL::text AS "buyerName", m.email AS "buyerEmail", NULL::text AS "cancelledRunId", 1 AS seats
+         FROM moved_seats m JOIN course_run cr ON cr.id = m.target_run JOIN course c ON c.id = cr.course_id
+        WHERE cr.is_deleted IS NOT TRUE AND cr.start_date < $2::date AND COALESCE(cr.end_date,cr.start_date) >= $1::date
+          AND UPPER(BTRIM(m.course_code)) LIKE 'TGS-%'` : ''}
      ${split ? `UNION ALL
        SELECT cr.id, UPPER(BTRIM(p.course_code)), COALESCE(p.course_title,p.course_code),
               cr.start_date::text, COALESCE(cr.end_date,cr.start_date)::text,
-              ${includeContacts ? 'p.name, COALESCE(p.email,p.buyer_email)' : 'NULL::text, NULL::text'}, NULL::text
-       FROM (${split}) p JOIN course_run cr ON cr.id = p.course_run_uuid
+              ${includeContacts ? 'p.name, COALESCE(p.email,p.buyer_email)' : 'NULL::text, NULL::text'}, NULL::text, 1
+       FROM split_places p JOIN course_run cr ON cr.id = p.course_run_uuid
        WHERE cr.is_deleted IS NOT TRUE AND cr.start_date < $2::date AND COALESCE(cr.end_date,cr.start_date) >= $1::date
          AND UPPER(BTRIM(p.course_code)) LIKE 'TGS-%'` : ''}
      ORDER BY "startDate", "runUuid"

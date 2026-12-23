@@ -7,11 +7,13 @@ export interface BookingTables {
   personalOrderLinks: boolean;
   companyOrderLinks: boolean;
   tentativeBookings: boolean;
+  seatMoves?: boolean;
 }
 
 export const BOOKING_TABLES_SQL = `to_regclass('public.order_intake') IS NOT NULL AS "orderIntake",
   to_regclass('public.mms_calendar_receipt') IS NOT NULL AS "legacyReceipts",
   to_regclass('public.tentative_class_booking') IS NOT NULL AS "tentativeBookings",
+  to_regclass('public.corporate_booking_seat') IS NOT NULL AS "seatMoves",
   EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.enrolment_detail_request')
           AND attname = 'order_intake_id' AND NOT attisdropped) AS "personalOrderLinks",
   EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.company_application')
@@ -41,12 +43,13 @@ export function splitBookingSql(tables: BookingTables, contacts = true) {
       AND o.cancelled_at IS NULL AND o.state NOT IN ('cancelled','skipped')` : '';
 }
 
-/** One active booking per sales item, assigned to one TMS run. An intake row supersedes its older receipt. */
-export function upcomingBookingsCteSql({ orderIntake, legacyReceipts }: BookingTables, details = false): string {
+/** An intake row supersedes its older receipt. An unnamed seat stays tied to the sales item across that transition. */
+export function activeBookingsSql({ orderIntake, legacyReceipts, seatMoves }: BookingTables, details = false, contacts = true): string {
   const intake = orderIntake ? `
     SELECT o.id AS intake_id, o.course_run_uuid::text AS run_uuid, o.external_run_id AS run_id,
            o.course_code, o.course_title, o.start_date::text AS start_date,
-           lower(btrim(o.buyer_email)) AS email, greatest(o.quantity, 1) AS seats,
+           ${contacts ? 'lower(btrim(o.buyer_email))' : 'NULL::text'} AS email, greatest(o.quantity, 1) AS seats,
+           o.order_item_id AS item_id,
            o.state = 'enrolled' AS completed
            ${details ? `, o.buyer_name AS name, o.buyer_phone AS phone, o.sponsorship = 'company' OR o.form_kind = 'company' AS company,
              o.order_item_id::text AS item` : ''}
@@ -62,10 +65,10 @@ export function upcomingBookingsCteSql({ orderIntake, legacyReceipts }: BookingT
                 THEN m.receipt->>'externalRunId' END AS run_id,
            m.receipt->>'courseCode' AS course_code, m.receipt->>'courseTitle' AS course_title,
            COALESCE(m.receipt#>>'{facts,currentAssignment,schedule,startDate}', m.receipt->>'startDate') AS start_date,
-           lower(btrim(m.receipt#>>'{person,email}')) AS email,
+           ${contacts ? "lower(btrim(m.receipt#>>'{person,email}'))" : 'NULL::text'} AS email,
            CASE WHEN m.receipt#>>'{facts,quantity}' ~ '^[0-9]{1,8}([.][0-9]+)?$'
                 THEN greatest(round((m.receipt#>>'{facts,quantity}')::numeric)::int, 1) ELSE 1 END AS seats,
-           false AS completed
+           m.item_id AS item_id, false AS completed
            ${details ? `, m.receipt#>>'{person,name}' AS name, NULL::text AS phone,
              COALESCE(m.receipt#>>'{facts,sponsorship}',m.receipt#>>'{facts,deliveryLabels,Sponsorship}','')
                ~* 'employer|company|corporate' AS company, m.item_id::text AS item` : ''}
@@ -80,9 +83,19 @@ export function upcomingBookingsCteSql({ orderIntake, legacyReceipts }: BookingT
   ), ` : ''}active_bookings AS MATERIALIZED (
     ${sources || `SELECT NULL::uuid AS intake_id, NULL::text AS run_uuid, NULL::text AS run_id,
       NULL::text AS course_code, NULL::text AS course_title, NULL::text AS start_date, NULL::text AS email,
-      0 AS seats, false AS completed
+      0 AS seats, NULL::bigint AS item_id, false AS completed
       ${details ? ', NULL::text AS name, NULL::text AS phone, false AS company, NULL::text AS item' : ''} WHERE false`}
-  ), bookings_by_run AS MATERIALIZED (
+  )${seatMoves ? `, moved_seats AS MATERIALIZED (
+    SELECT b.*, s.seat_no, s.original_run, s.target_run
+      FROM corporate_booking_seat s JOIN active_bookings b ON b.item_id = s.item_id
+      JOIN course_run original ON original.id = s.original_run
+     WHERE s.application_id IS NULL AND s.seat_no <= b.seats
+       AND original.start_date::text = b.start_date
+  )` : ''}`;
+}
+
+export function upcomingBookingsCteSql(tables: BookingTables, details = false): string {
+  return `${activeBookingsSql(tables, details)}, bookings_by_run AS MATERIALIZED (
     SELECT b.*, matched.id AS course_run_uuid
       FROM active_bookings b
       CROSS JOIN LATERAL (
@@ -154,10 +167,13 @@ export function upcomingLearnerCountsSql(tables: BookingTables, details = false)
         AND NOT EXISTS (SELECT 1 FROM roster WHERE ref = s.ref AND NOT active)
     ), outstanding AS (
       SELECT CASE WHEN b.completed AND covered.seats = 0 THEN 0
-                  ELSE greatest(b.seats - covered.seats, 0) END AS seats
+                  ELSE greatest(b.seats - covered.seats - cardinality(away.numbers), 0) END AS seats
              ${details ? `, b.intake_id, b.name, b.phone, b.email, b.company, b.seats AS quantity, b.item,
-               ${orderLearners ? 'submitted.people' : 'NULL::jsonb'} AS people` : ''}
+               ${orderLearners ? 'submitted.people' : 'NULL::jsonb'} AS people,
+               away.numbers AS away, NULL::int AS seat_no` : ''}
       FROM bookings_by_run b
+      CROSS JOIN LATERAL (SELECT ${tables.seatMoves ? `ARRAY(SELECT seat_no FROM moved_seats m
+        WHERE m.item_id = b.item_id AND m.original_run = cr.id)` : 'ARRAY[]::int[]'} AS numbers) away
       ${orderLearners ? `CROSS JOIN LATERAL (
         SELECT count(*) FILTER (WHERE consumed) AS seats
           ${details ? `, jsonb_agg(jsonb_build_object('id', id, 'kind', kind, 'name', name, 'email', email, 'phone', phone, 'ref', ref)
@@ -177,18 +193,24 @@ export function upcomingLearnerCountsSql(tables: BookingTables, details = false)
         ) THEN 1 ELSE 0 END
       ) AS seats) covered
       WHERE b.course_run_uuid = cr.id
+      ${tables.seatMoves ? `UNION ALL
+        SELECT 1 ${details ? ', m.intake_id, m.name, m.phone, m.email, true, m.seats, m.item, NULL::jsonb, NULL::int[], m.seat_no' : ''}
+        FROM moved_seats m WHERE m.target_run = cr.id` : ''}
       ${split ? `UNION ALL
         SELECT 1 ${details ? `, p.order_intake_id, p.name, p.phone, p.email, p.kind = 'company', 1, p.id::text,
-            jsonb_build_array(jsonb_build_object('id', p.id, 'kind', p.kind, 'name', p.name, 'email', p.email, 'phone', p.phone, 'ref', p.ref))` : ''}
+            jsonb_build_array(jsonb_build_object('id', p.id, 'kind', p.kind, 'name', p.name, 'email', p.email, 'phone', p.phone, 'ref', p.ref)),
+            NULL::int[], NULL::int` : ''}
         FROM (${split}) p WHERE p.course_run_uuid = cr.id
           AND NOT EXISTS (SELECT 1 FROM roster r WHERE r.ref = upper(btrim(p.ref)) OR r.email = lower(btrim(p.email)))
           AND NOT EXISTS (SELECT 1 FROM official s WHERE s.ref = upper(btrim(p.ref)) OR s.email = lower(btrim(p.email)))` : ''}
       ${tentativeBookings ? `UNION ALL
-        SELECT greatest(company.seats - (SELECT count(DISTINCT o.ref) FROM official o WHERE o.employer_uen = company.uen), 0)
-          ${details ? ', NULL::uuid, NULL::text, phone, email, true, company.seats, company.uen, NULL::jsonb' : ''}
-        FROM (SELECT NULLIF(upper(btrim(b.company_uen)), '') AS uen, SUM(b.quantity) AS seats
-                ${details ? ', min(b.contact_email) AS email, min(b.contact_phone) AS phone' : ''}
-                FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id GROUP BY 1) company` : ''}
+        SELECT least(company.quantity, greatest(company.running_total - (SELECT count(DISTINCT o.ref)
+          FROM official o WHERE o.employer_uen = company.uen), 0))
+          ${details ? `, NULL::uuid, NULL::text, contact_phone, contact_email, true, company.quantity,
+             'tentative:' || company.id, NULL::jsonb, NULL::int[], NULL::int` : ''}
+        FROM (SELECT b.*, NULLIF(upper(btrim(b.company_uen)), '') AS uen,
+                     sum(b.quantity) OVER (PARTITION BY upper(btrim(b.company_uen)) ORDER BY b.created_at, b.id) AS running_total
+                FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id) company` : ''}
     ), pending AS (
       SELECT r.id FROM roster r WHERE ${needsSsgEnrolment} AND r.member AND NOT EXISTS (
         SELECT 1 FROM official s WHERE s.ref = r.ref OR s.email = r.email OR s.nric = r.nric
@@ -202,7 +224,7 @@ export function upcomingLearnerCountsSql(tables: BookingTables, details = false)
                 ELSE (SELECT count(*)::int FROM roster WHERE member) END AS enrolled,
            (SELECT COALESCE(sum(seats), 0)::int FROM outstanding) + (SELECT count(*)::int FROM pending) AS provisional
            ${details ? `, ARRAY(SELECT id FROM pending) AS pending_ids,
-             (SELECT jsonb_agg(o ORDER BY item) FROM outstanding o WHERE seats > 0) AS bookings,
+             (SELECT jsonb_agg(o ORDER BY item, seat_no) FROM outstanding o WHERE seats > 0) AS bookings,
              (SELECT jsonb_agg(s) FROM official s) AS official_people` : ''}
   ) learners`;
 }

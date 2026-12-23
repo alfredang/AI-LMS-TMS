@@ -99,9 +99,13 @@ function MoveDialog({ learner, runId, close, done }: {
   }
   return <dialog ref={dialog} aria-labelledby="move-title" onCancel={e => { e.preventDefault(); if (!saving) close(); }}
     className="m-auto w-full max-w-lg rounded-xl p-6 bg-surface text-on-surface shadow-xl backdrop:backdrop-brightness-75">
-    <h3 id="move-title" className="text-xl font-bold mb-3">Move learner</h3>
-    <p className="text-sm">Move <strong>{learner.full_name}</strong> to another run of this course.
-      Their enrollment status will stay the same.</p>
+    <h3 id="move-title" className="text-xl font-bold mb-3">{learner.corporateSeat ? 'Move corporate booking' : 'Move learner'}</h3>
+    {learner.corporateSeat
+      ? <p className="text-sm">Move only <strong>{learner.full_name}</strong> to another run of this course.
+        This seat will stay pending. Other seats will stay on their current runs.
+        {learner.formSeat && <> The company should enter this learner on row {learner.formSeat} of its booking form.</>}</p>
+      : <p className="text-sm">Move <strong>{learner.full_name}</strong> to another run of this course.
+        Their enrollment status will stay the same.</p>}
     <label className="block mt-5 mb-2 text-sm font-semibold" htmlFor="move-destination">Upcoming course run</label>
     <select id="move-destination" value={target} disabled={saving || !runs?.length}
       className="w-full p-2 text-sm border border-default rounded-md bg-surface" onChange={e => setTarget(e.target.value)}>
@@ -109,7 +113,8 @@ function MoveDialog({ learner, runId, close, done }: {
       {runs?.map(r => <option key={r.id} value={r.id}>{date(r.startDate)}
         {r.endDate && r.endDate !== r.startDate ? ' – ' + date(r.endDate) : ''} · {r.courseRunId} · {r.enrolledCount} enrolled</option>)}
     </select>
-    <p className="text-sm text-muted mt-4">This updates the Admin Calendar and adds the learner to the Google Calendar event,
+    <p className="text-sm text-muted mt-4">This updates the Admin Calendar and adds {learner.corporateSeat
+      ? learner.email || 'the booking contact' : 'the learner'} to the Google Calendar event,
       creating it if needed.{learner.enrolment_id && ' The existing TPGateway enrollment will move with them.'}</p>
     {error && <p role="alert" className="text-sm text-error mt-3">{error}</p>}
     <div className="flex justify-end gap-2 mt-6">
