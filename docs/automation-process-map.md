@@ -47,3 +47,24 @@ status write returns the previous and stored values, including when the
 confirmation rule stores Pending. A Google Calendar fixture verified a recurring
 event's status-only restoration and failed readback. The production version and
 live scheduler settings were unreachable from this workspace.
+
+### Individual learner moves from Class Details
+
+Source review on 23 December 2026 used TMS revision `c7d838a9` and the local
+changes. Staff initiate `/api/admin/move-class-learner`. The route uses
+`lib/class/moveClassLearner.ts` for one learner's existing placement and
+TPGateway reference, and `lib/calendar/moveLearnerCalendar.ts` for the Google
+guest change after the Admin Calendar data commits. It uses the same class
+event writer as Assign Student. C-code calendars remain with MMS. The local
+n8n workflow exports and the prior Add Orders to Calendar investigation did
+not establish a separate owner for staff moves. Live external triggers were
+not verified. This change adds no schedule and leaves the writer cutover held.
+
+Execution evidence on 23 December 2026. The Tertiary production version endpoint
+returned `23-12-2026`, which does not identify a commit. The authenticated
+scheduler listed no Calendar sync task and reported the enabled SSG enrolment
+sync last ran at 04:03 UTC on 23 December. A local PostgreSQL fixture verified
+individual and group moves, unchanged statuses, and rollback on a simulated
+TPGateway refusal. Local browser and Calendar fixtures exercised the picker,
+event reuse and creation, and failed guest confirmation. No production move
+or external write was performed.

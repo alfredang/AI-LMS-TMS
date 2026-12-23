@@ -175,7 +175,8 @@ export function calendarHasLearnersSql(alias = 'cr'): string {
                          OR LOWER(TRIM(cal_da.application_status)) LIKE 'confirmed%'))
       OR EXISTS (SELECT 1 FROM enrollment cal_oe
                   WHERE cal_oe.course_run_id = ${r}.id
-                    AND cal_oe.raw_data->>'source' = '${STOREFRONT_ORDER_ENROLMENT_SOURCE}'
+                    AND (cal_oe.raw_data->>'source' = '${STOREFRONT_ORDER_ENROLMENT_SOURCE}'
+                         OR cal_oe.raw_data->>'movedToRun' = ${r}.id::text)
                     AND COALESCE(cal_oe.enrolment_status::text, '') NOT IN ('Cancelled', 'Withdrawn', 'Admin Removed'))
     ) ELSE ${runHasLearnersSql(r)} END)`;
 }

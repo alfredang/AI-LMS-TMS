@@ -303,6 +303,11 @@ export async function cancelEnrolmentByRef(ref: string, ssgRunId: string): Promi
   }
 }
 
+/** Move the exact locked roster reference. Never cancel or replace it on refusal. */
+export function repointEnrolmentReference(ref: string, targetRunId: string) {
+  return postEnrolmentDetailsAction(ref, 'Update', targetRunId);
+}
+
 /**
  * Re-point a learner's SSG enrolment from source run to target run,
  * calling BEFORE the local LMS move (enrollment.course_run_id still = sourceRunUuid).
@@ -333,7 +338,7 @@ export async function repointEnrolmentPreMove(
 
     // Try the stored ref first
     if (row.enrolment_id) {
-      const r = await postEnrolmentDetailsAction(row.enrolment_id, 'Update', targetSsgRunId);
+      const r = await repointEnrolmentReference(row.enrolment_id, targetSsgRunId);
       if (r.ok) {
         return { status: 'synced', message: `Re-pointed on TPGateway to ${targetSsgRunId} (${row.enrolment_id})`, action: 'Update', enrolmentRef: row.enrolment_id, ssgStatus: r.status };
       }
@@ -347,7 +352,7 @@ export async function repointEnrolmentPreMove(
     if (!liveRef) {
       return { status: 'skipped_no_enrolment_id', message: 'No active TPGateway enrolment found (none stored locally or found on SSG)', action: 'Update' };
     }
-    const r2 = await postEnrolmentDetailsAction(liveRef, 'Update', targetSsgRunId);
+    const r2 = await repointEnrolmentReference(liveRef, targetSsgRunId);
     if (!r2.ok) {
       return { status: 'error', message: r2.message, action: 'Update', enrolmentRef: liveRef, ssgStatus: r2.status };
     }

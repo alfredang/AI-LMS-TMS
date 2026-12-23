@@ -34,7 +34,7 @@ test('booking queries exclude cancellations and keep buyer contacts out of feed 
   const queries: Array<{ sql: string; params?: string[] }> = [];
   const db = { query: async (sql: string, params?: string[]) => {
     queries.push({ sql, params });
-    return { rows: sql.includes('to_regclass') ? [{ present: true }] : [booking] };
+    return { rows: sql.includes('to_regclass') ? [{ orderIntake: true }] : [booking] };
   } } as Pick<Pool, 'query'>;
   assert.deepEqual(await loadStorefrontCalendarBookings(db, '2026-12-28', '2027-01-04'), [booking]);
   assert.deepEqual(queries[1].params, ['2026-12-28', '2027-01-04']);

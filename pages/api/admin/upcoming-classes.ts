@@ -7,7 +7,7 @@ import { cancelEnrolmentForLearnerOnRun } from '@lib/ssg/mutateEnrolmentForLearn
 import { updateAdminClassRun } from '@lib/class/updateAdminClassRun';
 import { deriveClassStatus, runHasLearnersSql } from '@lib/class/confirmedClassRule';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
-import { UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql, upcomingLearnerCountsSql } from '@lib/class/upcomingClassLearners';
+import { BOOKING_TABLES_SQL, UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql, upcomingLearnerCountsSql } from '@lib/class/upcomingClassLearners';
 import { queryWithoutJit } from '@lib/dbSchemaGuard';
 import { parseUpcomingColumnFilters, upcomingColumnResults } from '@lib/class/upcomingClassColumns';
 
@@ -225,13 +225,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       companyOrderLinks: boolean;
       tentativeBookings: boolean;
     }>(`SELECT to_regclass('public.trainer_invitation') IS NOT NULL AS invitations,
-              to_regclass('public.order_intake') IS NOT NULL AS "orderIntake",
-              to_regclass('public.mms_calendar_receipt') IS NOT NULL AS "legacyReceipts",
-              to_regclass('public.tentative_class_booking') IS NOT NULL AS "tentativeBookings",
-              EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.enrolment_detail_request')
-                         AND attname = 'order_intake_id' AND NOT attisdropped) AS "personalOrderLinks",
-              EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.company_application')
-                         AND attname = 'order_intake_id' AND NOT attisdropped) AS "companyOrderLinks"`);
+              ${BOOKING_TABLES_SQL}`);
     const hasInvitationTable = tables.invitations;
 
     // TPG column shows ONLY tpg_assigned_trainer_* (no fallback to assigned_trainer_*).

@@ -1,3 +1,4 @@
+import { BOOKING_TABLES_SQL, splitBookingSql, type BookingTables } from '../class/upcomingClassLearners';
 import type { Pool } from 'pg';
 import { bookingClassKey } from './mmsCalendarResolution';
 
@@ -97,8 +98,9 @@ export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], sche
 export async function loadStorefrontCalendarBookings(
   db: Pick<Pool, 'query'>, from: string, until: string, includeContacts = false,
 ): Promise<StorefrontBookingRow[]> {
-  const exists = await db.query<{ present: boolean }>("SELECT to_regclass('public.order_intake') IS NOT NULL AS present");
-  if (!exists.rows[0]?.present) return [];
+  const { rows: [tables] } = await db.query<BookingTables>(`SELECT ${BOOKING_TABLES_SQL}`);
+  if (!tables.orderIntake) return [];
+  const split = splitBookingSql(tables, includeContacts);
   const { rows } = await db.query<StorefrontBookingRow>(`
     SELECT course_run_uuid AS "runUuid", UPPER(BTRIM(course_code)) AS "courseCode",
            COALESCE(NULLIF(BTRIM(course_title), ''), course_code) AS title,
@@ -117,7 +119,14 @@ export async function loadStorefrontCalendarBookings(
      WHERE cancelled_at IS NULL AND state <> 'cancelled'
        AND UPPER(BTRIM(course_code)) LIKE 'TGS-%'
        AND start_date < $2::date AND GREATEST(start_date, end_date) >= $1::date
-     ORDER BY start_date, order_item_id
+     ${split ? `UNION ALL
+       SELECT cr.id, UPPER(BTRIM(p.course_code)), COALESCE(p.course_title,p.course_code),
+              cr.start_date::text, COALESCE(cr.end_date,cr.start_date)::text,
+              ${includeContacts ? 'p.name, COALESCE(p.email,p.buyer_email)' : 'NULL::text, NULL::text'}, NULL::text
+       FROM (${split}) p JOIN course_run cr ON cr.id = p.course_run_uuid
+       WHERE cr.is_deleted IS NOT TRUE AND cr.start_date < $2::date AND COALESCE(cr.end_date,cr.start_date) >= $1::date
+         AND UPPER(BTRIM(p.course_code)) LIKE 'TGS-%'` : ''}
+     ORDER BY "startDate", "runUuid"
   `, [from, until]);
   return rows;
 }

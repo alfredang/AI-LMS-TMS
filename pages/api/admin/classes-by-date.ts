@@ -694,7 +694,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const noSessionRows = ongoingResult.rows.filter((r: any) =>
       parseInt(r.total_sessions || '0', 10) === 0 &&
       !tentative.has(r.course_run_uuid) &&
-      (parseInt(r.num_learners || '0', 10) > 0 || (r.tpg_assigned_trainer_name || '').trim() || (r.legacy_assigned_trainer_name || '').trim()) &&
+      (r.has_learners || parseInt(r.num_learners || '0', 10) > 0 || (r.tpg_assigned_trainer_name || '').trim() || (r.legacy_assigned_trainer_name || '').trim()) &&
       (!provisionalKeys.size || !calendarBookingKeys({ runUuid: r.course_run_uuid, courseCode: r.course_code,
         renewalCode: r.new_course_code, title: r.course_title || '', startDate: r.start_date }).some(key => provisionalKeys.has(key)))
     ).slice(0, 100);

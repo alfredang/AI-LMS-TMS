@@ -1,5 +1,7 @@
-import { withAuth } from '@lib/auth/withAuth';
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { BOOKING_TABLES_SQL, type BookingTables } from '@lib/class/upcomingClassLearners';
+import { loadClassRoster } from '@lib/class/classRoster';
+import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
+import type { NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
@@ -7,20 +9,23 @@ import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTable
 // GET ?courseRunId=UUID
 // Returns the learners in a class (rule: classMemberSql, lib/enrolment/classMembership.ts —
 // a Cancelled TPGateway enrolment still counts when the learner attended or self-registered)
-async function handler(req: NextApiRequest, res: NextApiResponse) {
+async function handler(req: AuthedApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
   const { courseRunId } = req.query;
-  if (!courseRunId) {
+  if (!courseRunId || typeof courseRunId !== 'string') {
     return res.status(400).json({ success: false, error: 'courseRunId is required' });
   }
 
   try {
     await ensureClassMembershipTables();
+    const details = req.query.details === '1' && (req.authUser?.isService ||
+      ['admin','trainingProvider','developer'].some(role => req.authUser?.roles.has(role)));
     const result = await pool.query(
       `SELECT
+         ${details ? 'e.id AS enrollment_uuid, e.enrolment_status,' : ''}
          au.id AS user_id,
          au.full_name,
          au.email,
@@ -40,6 +45,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
        ORDER BY au.full_name ASC`,
       [courseRunId]
     );
+    if (details) {
+      const { rows: [tables] } = await pool.query<BookingTables>(`SELECT ${BOOKING_TABLES_SQL}`);
+      const roster = await loadClassRoster(pool, courseRunId, tables, result.rows);
+      return res.status(200).json({ success: true, data: roster.enrolled, pending: roster.pending });
+    }
     return res.status(200).json({ success: true, data: result.rows });
   } catch (error) {
     console.error('Error fetching enrollments:', error);

@@ -1,5 +1,6 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { ClassLearners } from './ClassLearners';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { useLms } from '@contexts/LmsContext';
@@ -157,15 +158,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     } | null>(null);
     const [assessmentLinksLoading, setAssessmentLinksLoading] = useState(false);
     const [assessmentLinksError, setAssessmentLinksError] = useState<string | null>(null);
-    const [enrolledLearners, setEnrolledLearners] = useState<Array<{
-        user_id: string; full_name: string; email: string; secondary_email: string | null;
-        nric: string | null; tel: string | null; sponsorship_type: string | null;
-        enrolment_id: string | null; grant_id: string | null; grant_amount: number | null;
-        sf_claim_amount: number | null;
-    }>>([]);
-    const [enrollmentsLoading, setEnrollmentsLoading] = useState(false);
-    const [visibleNrics, setVisibleNrics] = useState<Set<string>>(new Set());
-
     // Form state management
     const [courseRunId, setCourseRunId] = useState('');
     const [courseReferenceNumber, setCourseReferenceNumber] = useState('');
@@ -854,23 +846,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             return `${year}-${month}-${day}`;
         }
         return '';
-    };
-
-    // Function to fetch enrolled learners
-    const fetchEnrolledLearners = async () => {
-        if (!courseToEdit?.id) return;
-        setEnrollmentsLoading(true);
-        try {
-            const res = await fetch(getApiUrl(`/api/admin/course-run-enrollments?courseRunId=${courseToEdit.id}`));
-            const data = await res.json();
-            if (data.success) {
-                setEnrolledLearners(data.data);
-            }
-        } catch (error) {
-            console.error('Error fetching enrollments:', error);
-        } finally {
-            setEnrollmentsLoading(false);
-        }
     };
 
     // Function to fetch existing sessions
@@ -2056,13 +2031,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         return () => { cancelled = true; };
     }, [isEditMode, activeTab, reschedSyncCalendar, reschedTargetRunId, courseToEdit?.id]);
 
-    // Fetch enrolled learners when Enrollments tab is activated
-    useEffect(() => {
-        if (isEditMode && activeTab === 'enrollments' && courseToEdit?.id) {
-            fetchEnrolledLearners();
-        }
-    }, [activeTab, courseToEdit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
     return (
         <div>
             <div className="flex justify-between items-center mb-6">
@@ -3206,99 +3174,8 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                     </FormSection>
                 )}
 
-                {/* Enrolled Learners Tab */}
-                {isEditMode && activeTab === 'enrollments' && (
-                    <FormSection title="Enrolled Learners">
-                        {enrollmentsLoading ? (
-                            <div className="flex items-center justify-center py-8">
-                                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500 mr-3"></div>
-                                Loading enrollments...
-                            </div>
-                        ) : enrolledLearners.length === 0 ? (
-                            <p className="text-muted py-4">No learners enrolled in this course run.</p>
-                        ) : (
-                            <div>
-                                <p className="text-sm text-muted mb-4">
-                                    {enrolledLearners.length} learner{enrolledLearners.length !== 1 ? 's' : ''} enrolled
-                                </p>
-                                <div className="overflow-x-auto">
-                                    <table className="text-sm whitespace-nowrap min-w-max w-full">
-                                        <thead className="bg-surface-elevated">
-                                            <tr>
-                                                <th className="text-left py-3 px-3 font-semibold">#</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Name</th>
-                                                <th className="text-left py-3 px-3 font-semibold">NRIC</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Email</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Tel</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Sponsorship</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Enrollment ID</th>
-                                                <th className="text-left py-3 px-3 font-semibold">Grant ID</th>
-                                                <th className="text-right py-3 px-3 font-semibold">Grant Amt</th>
-                                                <th className="text-right py-3 px-3 font-semibold">SF Claim Amt</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {enrolledLearners.map((learner, idx) => {
-                                                const nric = learner.nric || '';
-                                                const isVisible = visibleNrics.has(learner.user_id);
-                                                const maskedNric = nric.length >= 5
-                                                    ? `${nric[0]}${'X'.repeat(nric.length - 5)}${nric.slice(-4)}`
-                                                    : nric || '-';
-                                                return (
-                                                <tr key={`${learner.user_id}-${idx}`} className="border-b border-default">
-                                                    <td className="py-3 px-3 text-muted">{idx + 1}</td>
-                                                    <td className="py-3 px-3">{learner.full_name}</td>
-                                                    <td className="py-3 px-3 font-mono">
-                                                        <span className="inline-flex items-center gap-1.5">
-                                                            {isVisible ? nric || '-' : maskedNric}
-                                                            {nric && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setVisibleNrics(prev => {
-                                                                        const next = new Set(Array.from(prev));
-                                                                        if (next.has(learner.user_id)) next.delete(learner.user_id);
-                                                                        else next.add(learner.user_id);
-                                                                        return next;
-                                                                    })}
-                                                                    className="text-muted hover:text-gray-600 dark:hover:text-gray-200"
-                                                                    title={isVisible ? 'Hide NRIC' : 'Show NRIC'}
-                                                                >
-                                                                    {isVisible ? (
-                                                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21" /></svg>
-                                                                    ) : (
-                                                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
-                                                                    )}
-                                                                </button>
-                                                            )}
-                                                        </span>
-                                                    </td>
-                                                    <td className="py-3 px-3">
-                                                        <div>{learner.email}</div>
-                                                        {learner.secondary_email && <div className="text-xs text-muted">{learner.secondary_email}</div>}
-                                                    </td>
-                                                    <td className="py-3 px-3">{learner.tel || '-'}</td>
-                                                    <td className="py-3 px-3">
-                                                        {learner.sponsorship_type === 'Employer' ? (
-                                                            <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-info-bg text-info">Employer</span>
-                                                        ) : learner.sponsorship_type === 'Individual' ? (
-                                                            <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-success-bg text-success">Self</span>
-                                                        ) : (
-                                                            <span className="text-muted">-</span>
-                                                        )}
-                                                    </td>
-                                                    <td className="py-3 px-3 font-mono text-xs">{learner.enrolment_id || '-'}</td>
-                                                    <td className="py-3 px-3 font-mono text-xs">{learner.grant_id || '-'}</td>
-                                                    <td className="py-3 px-3 text-right">{learner.grant_amount != null ? `$${Number(learner.grant_amount).toFixed(2)}` : '-'}</td>
-                                                    <td className="py-3 px-3 text-right">{`$${Number(learner.sf_claim_amount || 0).toFixed(2)}`}</td>
-                                                </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        )}
-                    </FormSection>
+                {isEditMode && activeTab === 'enrollments' && courseToEdit?.id && (
+                    <ClassLearners key={courseToEdit.id} runId={courseToEdit.id} />
                 )}
 
                 {/* Trainer Tab */}

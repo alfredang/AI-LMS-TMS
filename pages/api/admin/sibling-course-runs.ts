@@ -36,7 +36,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
          FROM course_run cr
         WHERE cr.course_id = (SELECT course_id FROM course_run WHERE id = $1)
           AND cr.id <> $1
-          ${includeHistorical ? '' : 'AND cr.start_date >= CURRENT_DATE'}
+          ${req.query.forLearner === '1' ? `AND cr.is_deleted IS NOT TRUE AND cr.class_status IS DISTINCT FROM 'Cancelled'
+            AND cr.course_run_id NOT LIKE 'STAGED-%'
+            AND cr.start_date >= (now() AT TIME ZONE 'Asia/Singapore')::date
+            AND cr.start_date IS DISTINCT FROM (SELECT start_date FROM course_run WHERE id = $1)` : ''}
+          ${includeHistorical || req.query.forLearner === '1' ? '' : 'AND cr.start_date >= CURRENT_DATE'}
         ORDER BY cr.start_date ASC`,
       [courseRunUuid]
     );
