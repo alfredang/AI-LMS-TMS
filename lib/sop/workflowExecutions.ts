@@ -10,6 +10,7 @@
 import pool from '@/lib/db';
 import {
   CUT_OFF_REASON, applyStop, buildExecution, daRunSteps, executionCutOff, executionJobs, newestFirst, settleSteps, stopKindOf,
+  sanitisedSummary, sanitiseLogSteps, type SanitiseLogRow,
   type ExecutionStep, type StepFact, type WorkflowExecution,
 } from './workflowExecutionRule';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
@@ -54,11 +55,13 @@ async function jobRuns(workflowId: string): Promise<WorkflowExecution[]> {
     const steps: ExecutionStep[] = cutOff ? [{ name: 'Job started', status: 'completed' }, { name: text(r.job_name) || r.job_id, status: 'failed', detail: CUT_OFF_REASON }]
       : r.steps?.length ? r.steps : [{ name: 'Job started', status: 'completed' }, { name: text(r.job_name) || r.job_id, status: 'processing' }];
     return { ...buildExecution({ id: r.id, kind: 'run', title: text(r.job_name) || r.job_id, trigger: r.trigger === 'manual' ? 'Run now' : 'Schedule',
+      subtitle: r.job_id === SANITISE_JOB ? sanitisedSummary(steps) : undefined,
       startedAt: r.started_at, finishedAt: r.finished_at, steps }), stopKeys: [`run:${r.id}`] };
   });
   // The last run before runs were recorded, so a job is not blank until its next slot.
   for (const c of config as Row[]) {
-    if (!c.last_run_at || rows.some((r: Row) => r.job_id === c.id)) continue;
+    // Data Sanitisation's earlier runs come from its own log (sanitiseHistory), each with its count.
+    if (!c.last_run_at || c.id === SANITISE_JOB || rows.some((r: Row) => r.job_id === c.id)) continue;
     const error = /^(error|failed)/i.test(text(c.last_status)) ? text(c.last_status).replace(/^(error|failed)\s*:?\s*/i, '') : '';
     const started = c.last_started_at && c.last_started_at <= c.last_run_at ? c.last_started_at : null;
     out.push(buildExecution({ id: `last:${c.id}`, kind: 'run', title: text(c.name) || c.id, trigger: 'Schedule', startedAt: started ?? c.last_run_at,
@@ -85,6 +88,37 @@ async function classEmailRuns(): Promise<WorkflowExecution[]> {
     { name: 'Class due for this email', done: r.started_at },
     { name: 'Email sent', done: !r.failed && r.finished_at, failed: r.failed ? `${r.failed} of ${r.n} not sent. ${text(r.error)}` : '', detail: `${r.n} recipient${r.n === 1 ? '' : 's'}` },
   ], r.finished_at));
+}
+
+/* ---------- Data Sanitisation: the runs logged before the Execution tab recorded them ---------- */
+
+const SANITISE_JOB = 'auto_sanitise_data';
+
+/**
+ * One run each from auto_sanitise_data_log (a row per table), with the records it masked, for the runs from
+ * before workflow_execution recorded the job: the runs since then come from jobRuns, so none shows twice.
+ */
+async function sanitiseHistory(): Promise<WorkflowExecution[]> {
+  if (!(await pool.query(`SELECT to_regclass('public.auto_sanitise_data_log') IS NOT NULL AS ok`)).rows[0]?.ok) return [];
+  await ensureWorkflowExecutionTable();
+  const { SANITISE_TARGETS } = await import('../security/dataSanitisationTargets');
+  const labels = new Map(SANITISE_TARGETS.map((t) => [t.table, t.label]));
+  const { rows: runs } = await pool.query(`
+    SELECT run_id, MIN(created_at) AS started_at, MAX(created_at) AS finished_at,
+           EXTRACT(ISODOW FROM MIN(created_at) AT TIME ZONE 'Asia/Singapore')::int AS dow,
+           EXTRACT(HOUR FROM MIN(created_at) AT TIME ZONE 'Asia/Singapore')::int AS hour
+      FROM auto_sanitise_data_log
+     GROUP BY run_id
+    HAVING MIN(created_at) < COALESCE((SELECT MIN(started_at) FROM workflow_execution WHERE job_id = $1), 'infinity')
+     ORDER BY MIN(created_at) DESC LIMIT ${LIMIT}`, [SANITISE_JOB]);
+  if (!runs.length) return [];
+  const { rows } = await pool.query(`SELECT run_id, table_name, rows_scanned, rows_updated, status, message FROM auto_sanitise_data_log
+     WHERE run_id = ANY($1) ORDER BY id`, [runs.map((r: Row) => r.run_id)]);
+  return runs.map((r: Row) => {
+    const steps = sanitiseLogSteps(rows.filter((x: Row) => x.run_id === r.run_id).map((x: Row) => ({ ...x, label: labels.get(x.table_name) }) as SanitiseLogRow));
+    return buildExecution({ id: `log:${r.run_id}`, kind: 'run', title: 'Auto Sanitise Old PII', subtitle: sanitisedSummary(steps),
+      trigger: r.dow === 7 && r.hour === 2 ? 'Schedule' : 'Run now', startedAt: r.started_at, finishedAt: r.finished_at, steps });
+  });
 }
 
 /* ---------- Direct Applications ---------- */
@@ -498,7 +532,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'class-processes': [classEmailRuns], certificate: [certificates],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)],
-  payroll: [payrollRows], 'support-ticketing': [supportTickets],
+  payroll: [payrollRows], 'support-ticketing': [supportTickets], 'data-sanitisation': [sanitiseHistory],
 };
 
 /** Marks what staff stopped: every record behind the execution is stopped, or (trainer) the class's invitations are paused. */

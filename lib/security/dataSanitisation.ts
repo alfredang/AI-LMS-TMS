@@ -231,6 +231,8 @@ export async function runDataSanitisation(options: { dryRun?: boolean; budgetMin
     ...empty, totalScanned, totalUpdated, results, finished, stopped, message,
     success: failed.length === 0,
     ...(failed.length ? { error: failed.map((r) => `${r.label}: ${r.message}`).join('; ').slice(0, 1000) } : {}),
-    executionSteps: [...head, ...results.map(stepFor)],
+    executionSteps: [...head, ...results.map(stepFor), dryRun
+      ? { name: `Total: ${totalScanned.toLocaleString('en-SG')} record(s) to check`, status: 'completed' as const, detail: 'Dry run: nothing changed' }
+      : { name: `Total: ${totalUpdated.toLocaleString('en-SG')} record(s) sanitised`, status: 'completed' as const, detail: `of ${totalScanned.toLocaleString('en-SG')} checked` }],
   };
 }

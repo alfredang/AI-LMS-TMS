@@ -7,7 +7,7 @@ import { SANITISE_EXEMPT, SANITISE_TARGETS, agedSql, OWN_DATE_MARGIN_DAYS } from
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 import { SOP_EMAILS } from '../lib/sop/sopEmailRule';
 import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS } from '../lib/sop/sopSidebarItems';
-import { stepsFromJobResult } from '../lib/sop/workflowExecutionRule';
+import { stepsFromJobResult, sanitisedSummary, sanitiseLogSteps } from '../lib/sop/workflowExecutionRule';
 import { DATA_SANITISATION_PHASES } from '../components/training-provider/securityFlowPhases';
 
 // User rule, 2026-12-22: "all the data after 6 months, the NRIC and telephone will be sanitized by only [showing]
@@ -153,4 +153,25 @@ test('only old enrolments are masked: nothing registered in the last 6 months (u
       assert.ok(t.requires?.includes(guard), `${name}: skipped when ${guard} is missing`);
     }
   }
+});
+
+test('each Data Sanitisation execution says how many records it sanitised (user request, 2026-12-23)', () => {
+  const steps = sanitiseLogSteps([
+    { run_id: 'r1', table_name: 'enrollment', label: 'Enrolments', rows_scanned: 8000, rows_updated: 7868, status: 'success', message: null },
+    { run_id: 'r1', table_name: 'course_attendance', rows_scanned: 120, rows_updated: 0, status: 'error', message: 'duplicate key S1234567D' },
+    { run_id: 'r1', table_name: 'proforma_invoice', rows_scanned: 0, rows_updated: 0, status: 'skipped', message: 'Table not on this system' },
+  ]);
+  assert.equal(steps[0].name, 'Job started');
+  assert.equal(steps[1].name, 'Enrolments');
+  assert.equal(steps[1].detail, '7868 masked of 8000 checked');
+  assert.equal(steps[2].status, 'failed');
+  assert.doesNotMatch(steps[2].detail ?? '', /S1234567D/, 'no NRIC reaches the page');
+  assert.equal(steps[3].status, 'skipped');
+  assert.equal(sanitisedSummary(steps), '7,868 records sanitised of 8,120 checked');
+  assert.equal(sanitisedSummary([{ name: 'Job started', status: 'completed' }]), undefined);
+  // The runs the Scheduler records carry the same line, and the history from the log is listed too.
+  const src = read('lib/sop/workflowExecutions.ts');
+  assert.match(src, /'data-sanitisation': \[sanitiseHistory\]/);
+  assert.match(src, /subtitle: r\.job_id === SANITISE_JOB \? sanitisedSummary\(steps\)/);
+  assert.match(read('lib/security/dataSanitisation.ts'), /record\(s\) sanitised/);
 });

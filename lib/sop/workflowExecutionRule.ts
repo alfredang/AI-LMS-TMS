@@ -293,3 +293,42 @@ export const NO_EXECUTION_RECORD: Record<string, string> = {
   receipt: 'The TMS makes no receipts: Finance issues them in QuickBooks, so there is no execution to list here.',
   'ssg-process-steps': 'This page is a guide to SSG\'s own steps. Nothing runs in the TMS, so there is no execution to list.',
 };
+
+/* ---------- Data Sanitisation: how many records each run masked ---------- */
+
+const SANITISED_DETAIL = /^(\d+) masked of (\d+) checked/;
+const count = (n: number) => n.toLocaleString('en-SG');
+
+/**
+ * The line under a Data Sanitisation run on the Execution tab (user request, 2026-12-23: "all the execution
+ * to indicate how many records are sanitized"): the records masked in the run, summed from its table steps
+ * ("7868 masked of 7868 checked"). None when no step carries a count (a run switched off, or cut off).
+ */
+export function sanitisedSummary(steps: ExecutionStep[]): string | undefined {
+  let masked = 0; let checked = 0; let found = false;
+  for (const s of steps) {
+    const m = SANITISED_DETAIL.exec(s.detail ?? '');
+    if (!m) continue;
+    found = true; masked += Number(m[1]); checked += Number(m[2]);
+  }
+  if (!found) return undefined;
+  return `${count(masked)} record${masked === 1 ? '' : 's'} sanitised of ${count(checked)} checked`;
+}
+
+export interface SanitiseLogRow {
+  run_id: string; table_name: string; label?: string; rows_scanned: number | null; rows_updated: number | null;
+  status: string | null; message: string | null;
+}
+
+/** The steps of one Data Sanitisation run from its log rows (one per table), for runs from before the Execution tab. */
+export function sanitiseLogSteps(rows: SanitiseLogRow[]): ExecutionStep[] {
+  const steps: ExecutionStep[] = [{ name: 'Job started', status: 'completed' }];
+  for (const r of rows) {
+    const name = r.label || r.table_name;
+    if (r.status === 'skipped') { steps.push({ name, status: 'skipped', detail: maskPersonalIds(text1(r.message)).slice(0, 1000) }); continue; }
+    const detail = [`${Number(r.rows_updated ?? 0)} masked of ${Number(r.rows_scanned ?? 0)} checked`, maskPersonalIds(text1(r.message)).slice(0, 1000)].filter(Boolean).join(' · ');
+    steps.push({ name, status: r.status === 'error' ? 'failed' : r.status === 'not finished' ? 'skipped' : 'completed', detail });
+  }
+  return steps;
+}
+const text1 = (v: unknown) => String(v ?? '').trim();
