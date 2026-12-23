@@ -10,7 +10,8 @@ import { asStoppableRun, notStoppedSql, runStopRequested } from './sop/workflowS
 
 export const DA_AUTOMATION_TASK = 'auto_retrieve_enrol_direct_applications';
 export const DA_AUTOMATION_CRON = '0 9,12,15,18 * * *';
-export interface DaAutomationIssue { applicationId?: string; step: string; message: string }
+/** A note (`note: true`) is kept on the run for staff to check; it is not a failure and does not count as an issue. */
+export interface DaAutomationIssue { applicationId?: string; step: string; message: string; note?: boolean }
 export interface DaAutomationRun {
   id: string; started_at?: string; completed_at?: string; status: string;
   fetched: number; imported: number; attempted: number; enrolled: number;
@@ -148,7 +149,8 @@ export async function runDirectApplicationAutomation(
       for (const row of pending.rows) {
         if (await stopped()) break;
         if (row.started) {
-          report.errors.push({ applicationId: row.application_id, step, message: 'Cancelled after the class started: the job does not retry it. Check the learner, the class event and the invoices by hand.' });
+          // A staff note, not a failure (2026-12-22): the job does not retry it, and it must not fail every run.
+          report.errors.push({ applicationId: row.application_id, step, note: true, message: 'Cancelled after the class started: the job does not retry it. Check the learner, the class event and the invoices by hand.' });
           continue;
         }
         try {
@@ -199,12 +201,12 @@ export async function runDirectApplicationAutomation(
       step = 'calendar';
       const { calendar } = dependencies;
       if (calendar && !report.stopped) await inRun(() => calendar(window.today, complete ? null : fetchedIds, report, [...failedImports]));
-      report.status = report.errors.length ? 'completed_with_errors' : 'completed';
+      report.status = report.errors.some((e) => !e.note) ? 'completed_with_errors' : 'completed';
     } catch (error) {
       report.status = 'failed';
       report.errors.push({ step, message: error instanceof Error ? error.message : 'Unexpected automation failure' });
     }
-    report.error_count = report.errors.length;
+    report.error_count = report.errors.filter((e) => !e.note).length;
     await pool.query(`UPDATE da_automation_run SET completed_at = NOW(), status = $2,
       fetched = $3, imported = $4, attempted = $5, enrolled = $6, already_enrolled = $7,
       deferred = $8, error_count = $9, errors = $10::jsonb, unchanged = $11, cancelled = $12, stopped_step = $13 WHERE id = $1`,
