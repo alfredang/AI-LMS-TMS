@@ -23,6 +23,7 @@ SSH in (`ssh "$LMS_SSH_TARGET"`):
 1. **Docker-layer DB lockdown present:** `iptables -S DOCKER-USER` must contain the `DROP` for `5432,5439,6433` plus the internal-subnet + admin-allowlist `RETURN`s. If missing (e.g. after a Docker restart), re-apply `/usr/local/sbin/lms-db-firewall.sh` (persisted via the `lms-db-firewall.service` systemd unit).
 2. **UFW sanity:** DB ports must have `allow from 10.0.0.0/8` (so the app hairpin works). **Never** add a plain `DENY` on the DB ports — it breaks the app without securing anything (Docker bypasses UFW). See CLAUDE.md runbook.
 3. **Blocked-connection log:** `dmesg | grep 'LMS-DB-BLOCKED' | tail` — if a *legitimate* admin IP shows up blocked, add it to `/etc/lms-db-allowed-ips.txt` and re-run the firewall script (or tell them to use the SSH tunnel).
+4. **Threat-intel IOC block present:** `iptables -S | grep -c ioc-blocklist` > 0 (`ioc-blocklist.service` re-applies `/etc/ioc-blocklist.txt` at boot; a new IOC is a line there + `systemctl restart ioc-blocklist`). The hPanel VPS firewall is a pure blacklist: IOC `Drop` rules first, then `Accept` TCP `1:65535` / UDP `1:65535` / ICMP / ICMPv6 from Any; never make it a port allowlist (UFW + DOCKER-USER do the filtering). On hPanel the range is written `1:65535`, new rules are appended below existing ones (re-add the Accepts after new Drops), and nothing is live until **Apply changes** is pressed after the switch. Verify `/api/health` `database` + outbound HTTPS from the host right after.
 
 ## C. Repo secret hygiene
 

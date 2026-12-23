@@ -53,6 +53,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   payroll: ['payroll_sanity_check'],
   // Upload Reach Subscribers Subflow (user request, 2026-12-21): the TMS half is this hourly job; the website and n8n send their own leads.
   'reach-subscriber': ['sync_leads_to_reach'],
+  // Data Sanitisation Agentic Flow (user rule, 2026-12-22): the weekly sweep that masks learners' NRIC and phone numbers.
+  'data-sanitisation': ['auto_sanitise_data'],
 };
 
 export const SOP_FLOW_HUNG_MINUTES = 60;

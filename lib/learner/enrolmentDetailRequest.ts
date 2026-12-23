@@ -1,6 +1,7 @@
 import pool from '../db';
 import { enrolLearner } from './selfEnrolment';
 import { isIbfCourseType } from '../forms/ibfFormRule';
+import { maskedValueSql } from '../security/piiMaskRule';
 import {
   cleanEmployerDetails, employerDetailErrors, missingEmployerDetails, NRIC_PATTERN, SFC_MAX_CLAIM, validateEnrolmentDetails,
   type EmployerDetails, type EnrolmentDetailsInput, type SponsorshipChoice,
@@ -323,8 +324,10 @@ export async function resolveLocalEnrolment(
   await pool.query(
     `INSERT INTO learner_profile (user_id, tel, nric, dob) VALUES ($1, $2, $3, $4::date)
      ON CONFLICT (user_id) DO UPDATE SET
-       tel  = COALESCE(NULLIF(learner_profile.tel, ''), EXCLUDED.tel),
-       nric = COALESCE(NULLIF(learner_profile.nric, ''), EXCLUDED.nric),
+       tel  = CASE WHEN ${maskedValueSql('learner_profile.tel')} THEN COALESCE(EXCLUDED.tel, learner_profile.tel)
+                   ELSE COALESCE(NULLIF(learner_profile.tel, ''), EXCLUDED.tel) END,
+       nric = CASE WHEN ${maskedValueSql('learner_profile.nric')} THEN COALESCE(EXCLUDED.nric, learner_profile.nric)
+                   ELSE COALESCE(NULLIF(learner_profile.nric, ''), EXCLUDED.nric) END,
        dob  = COALESCE(learner_profile.dob, EXCLUDED.dob)`,
     [hit.user_id, reqRow.contact_number, reqRow.nric, reqRow.date_of_birth]
   ).catch((e) => console.warn('[enrolment-request] profile backfill failed:', e?.message));

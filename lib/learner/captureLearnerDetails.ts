@@ -10,10 +10,11 @@
  *     app_user.additional_emails, so every later lookup finds this account
  *     (the primary email is never changed); skipped when another account uses it;
  *   - phone: saved to learner_profile.tel when none is saved (never overwritten);
- *   - NRIC: from the SSG enrolment, when the profile has none.
+ *   - NRIC: from the SSG enrolment, when the profile has none (a masked one, Data Sanitisation, counts as none).
  */
 import pool from '../db';
 import { isEmailAddress, isPlaceholderName } from '../email/fundedClassEmailRule';
+import { maskedValueSql } from '../security/piiMaskRule';
 
 export interface CaptureResult { name: boolean; email: boolean; phone: boolean; nric: boolean }
 
@@ -24,7 +25,9 @@ export async function captureLearnerDetails(
   const out: CaptureResult = { name: false, email: false, phone: false, nric: false };
   const acct = (await pool.query(
     `SELECT au.full_name, LOWER(TRIM(au.email)) AS email, LOWER(TRIM(au.secondary_email)) AS email2,
-            COALESCE(au.additional_emails, '{}') AS more, lp.tel, NULLIF(TRIM(lp.nric), '') AS nric
+            COALESCE(au.additional_emails, '{}') AS more,
+            CASE WHEN ${maskedValueSql('lp.tel')} THEN NULL ELSE lp.tel END AS tel,
+            CASE WHEN ${maskedValueSql('lp.nric')} THEN NULL ELSE NULLIF(TRIM(lp.nric), '') END AS nric
        FROM app_user au LEFT JOIN learner_profile lp ON lp.user_id = au.id
       WHERE au.id = $1`,
     [userId],
@@ -61,7 +64,8 @@ export async function captureLearnerDetails(
   if (phone.length >= 8 && !String(acct.tel || '').trim()) {
     await pool.query(
       `INSERT INTO learner_profile (user_id, tel) VALUES ($1, $2)
-       ON CONFLICT (user_id) DO UPDATE SET tel = COALESCE(NULLIF(learner_profile.tel, ''), EXCLUDED.tel)`,
+       ON CONFLICT (user_id) DO UPDATE SET tel = CASE WHEN ${maskedValueSql('learner_profile.tel')} THEN EXCLUDED.tel
+                                                        ELSE COALESCE(NULLIF(learner_profile.tel, ''), EXCLUDED.tel) END`,
       [userId, phone],
     );
     out.phone = true;
@@ -71,7 +75,8 @@ export async function captureLearnerDetails(
   if (/^[STFGM]\d{7}[A-Z]$/.test(nric) && !acct.nric) {
     await pool.query(
       `INSERT INTO learner_profile (user_id, nric) VALUES ($1, $2)
-       ON CONFLICT (user_id) DO UPDATE SET nric = COALESCE(NULLIF(TRIM(learner_profile.nric), ''), EXCLUDED.nric)`,
+       ON CONFLICT (user_id) DO UPDATE SET nric = CASE WHEN ${maskedValueSql('learner_profile.nric')} THEN EXCLUDED.nric
+                                                         ELSE COALESCE(NULLIF(TRIM(learner_profile.nric), ''), EXCLUDED.nric) END`,
       [userId, nric],
     );
     out.nric = true;

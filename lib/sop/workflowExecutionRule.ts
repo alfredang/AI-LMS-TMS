@@ -194,6 +194,17 @@ function errorTexts(value: unknown): string[] {
  */
 export function stepsFromJobResult(jobName: string, data: unknown, error?: string | null): ExecutionStep[] {
   const steps: ExecutionStep[] = [{ name: 'Job started', status: 'completed' }];
+  // A job that names its own steps (Data Sanitisation: one per table) is shown as it says, never with an NRIC.
+  const own = data && typeof data === 'object' ? (data as { executionSteps?: unknown }).executionSteps : undefined;
+  if (Array.isArray(own) && own.length) {
+    const STATUSES = ['completed', 'processing', 'failed', 'stopped', 'waiting', 'skipped'];
+    for (const s of own as ExecutionStep[]) {
+      if (!s || typeof s.name !== 'string') continue;
+      steps.push({ name: maskPersonalIds(s.name), status: STATUSES.includes(s.status) ? s.status : 'completed', ...(s.detail ? { detail: maskPersonalIds(String(s.detail)).slice(0, 1000) } : {}) });
+    }
+    if (error && !steps.some((s) => s.status === 'failed')) steps.push({ name: jobName, status: 'failed', detail: maskPersonalIds(error.slice(0, 3000)) });
+    return steps;
+  }
   const counters: string[] = [];
   const problems: string[] = [];
   const notes: string[] = [];

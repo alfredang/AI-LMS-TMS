@@ -452,13 +452,20 @@ async function payrollRows(): Promise<WorkflowExecution[]> {
   ], r.updated_at));
 }
 
+/** Support Ticketing: the steps of its chart (components/training-provider/supportTicketPhases.ts). */
 async function supportTickets(): Promise<WorkflowExecution[]> {
-  const { rows } = await pool.query(`SELECT t.id::text, t.ticket_number, t.subject, t.category, t.status, t.created_at AS started_at, t.updated_at, (SELECT MIN(r.created_at) FROM support_ticket_reply r WHERE r.ticket_id = t.id) AS replied_at
+  const { rows } = await pool.query(`SELECT t.id::text, t.ticket_number, t.subject, t.category, t.status, t.created_at AS started_at, t.updated_at,
+      (SELECT MIN(r.created_at) FROM support_ticket_reply r WHERE r.ticket_id = t.id AND r.user_role = 'admin') AS replied_at,
+      (SELECT MAX(r.created_at) FROM support_ticket_reply r WHERE r.ticket_id = t.id AND r.user_role <> 'admin') AS user_replied_at
     FROM support_ticket t ORDER BY t.created_at DESC LIMIT ${LIMIT}`);
   return rows.map((r: Row) => {
     const closed = /closed|resolved/i.test(text(r.status));
     return item(r, 'User', r.ticket_number || 'Ticket', join(r.category, r.subject), [
-      { name: 'Ticket opened', done: r.started_at }, { name: 'First reply', done: r.replied_at, skipped: closed ? 'Closed without a reply' : '' }, { name: 'Resolved', done: closed && r.updated_at, detail: closed ? '' : `Status: ${r.status}` },
+      { name: 'Ticket raised and saved as Open', done: r.started_at },
+      { name: 'Support emailed, user acknowledged', done: true, detail: 'Sent as the ticket was raised; the sends are not logged' },
+      { name: 'Staff reply (In Progress)', done: r.replied_at, skipped: closed ? 'Closed without a staff reply' : '', detail: r.replied_at ? '' : 'Waiting for a staff reply' },
+      { name: 'User replies in the thread', done: r.user_replied_at, skipped: r.user_replied_at ? '' : 'No reply from the user' },
+      { name: 'Resolved or Closed', done: closed && r.updated_at, detail: closed ? '' : `Status: ${r.status}` },
     ], r.updated_at);
   });
 }

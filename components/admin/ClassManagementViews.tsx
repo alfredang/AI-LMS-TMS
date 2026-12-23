@@ -8625,7 +8625,7 @@ export const AutoSanitiseDataLogView: React.FC = () => {
       </div>
 
       <p className="text-sm text-muted mb-4">
-        Weekly sweep (default Sunday 02:00 SGT): redacts NRIC and phone digits on rows older than the retention window configured in <strong>Company Settings → Security Setting → Auto Sanitise Data</strong>. Honours the master toggle (off → skipped). Use <strong>Run Once</strong> to trigger manually.
+        Weekly sweep (default Sunday 02:00 SGT, Agentic Workflows → Security → Data Sanitisation): a learner&apos;s NRIC and phone number keep only their last 4 characters, the front masked with * (S1808997A → *****997A), once their class ended longer ago than the window in <strong>Company Settings → Security Setting → Auto Sanitise Data</strong>. Honours the master toggle (off → skipped). Use <strong>Run Once</strong> to trigger manually.
       </p>
 
       {runResult && (

@@ -500,7 +500,7 @@ async function seedDefaults() {
         {
             id: 'auto_sanitise_data',
             name: 'Auto Sanitise Old PII',
-            description: 'Weekly sweep that redacts NRIC and phone digits on rows older than the retention window configured in Company Settings → Security Setting → Auto Sanitise Data. Honours the master toggle (off → skipped). Default Sunday 02:00 SGT.',
+            description: 'Data Sanitisation Agentic Flow (Agentic Workflows → Security): weekly, every copy of a learner\'s NRIC and phone number whose class ended longer ago than the window in Company Settings → Security Setting → Auto Sanitise Data (default 6 months) keeps only its last 4 characters, the front masked with * (S1808997A → *****997A, 96983371 → ****3371), in 23 tables and their saved JSON copies. Trainers and staff are never masked. Off when the switch is off. Stops after 40 minutes, the rest at the next run. Default Sunday 02:00 SGT. Rule: lib/security/dataSanitisation.ts.',
             cron_expression: '0 2 * * 0', // 2:00 AM SGT every Sunday
             api_endpoint: '/api/external/auto-sanitise-data',
         },

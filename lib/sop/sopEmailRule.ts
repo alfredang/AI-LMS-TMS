@@ -278,6 +278,8 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   payroll: [],
   // Upload Reach Subscribers Subflow: adds an address to the newsletter list and emails nobody.
   'reach-subscriber': [],
+  // Data Sanitisation Agentic Flow: masks data and emails nobody (a failed run shows Stopped like every job).
+  'data-sanitisation': [],
 };
 
 /** Split a stored list: commas, semicolons or new lines; trimmed, lower-cased, no duplicates. */

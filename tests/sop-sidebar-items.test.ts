@@ -48,7 +48,8 @@ test('all three sidebars loop over the shared categories and list, never their o
 // User request, 2026-12-17: Admin → Enrollment & Grant, Training → Class Delivery, a General category after
 // Finance for Support Ticketing and SSG Process Steps, and Payroll under Finance.
 test('the categories, their names, their order and their flows', () => {
-  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'Marketing', 'General']);
+  // User request, 2026-12-22: a Security category, last, with the Data Sanitisation Agentic Flow.
+  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'Marketing', 'General', 'Security']);
   // User request, 2026-12-21: Finance opens with the website's SWDA Personal and Company Form flows.
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal']);
@@ -57,6 +58,7 @@ test('the categories, their names, their order and their flows', () => {
   // User request, 2026-12-21: a Marketing category with the Upload Reach Subscribers Subflow.
   assert.deepEqual(labels('marketing'), ['Upload Subscribers']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);
+  assert.deepEqual(labels('security'), ['Data Sanitisation']);
 });
 
 test('each workflow on the page sits in the same category as in the sidebar, and every Finance one is an animated chart', () => {

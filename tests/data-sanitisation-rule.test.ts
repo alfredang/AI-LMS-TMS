@@ -1,0 +1,135 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { maskJsonPii, maskNric, maskPhone, withExtraStar, textNeedsMaskSql, jsonNeedsMaskSql, maskedValueSql } from '../lib/security/piiMaskRule';
+import { SANITISE_EXEMPT, SANITISE_TARGETS } from '../lib/security/dataSanitisationTargets';
+import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
+import { SOP_EMAILS } from '../lib/sop/sopEmailRule';
+import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS } from '../lib/sop/sopSidebarItems';
+import { stepsFromJobResult } from '../lib/sop/workflowExecutionRule';
+import { DATA_SANITISATION_PHASES } from '../components/training-provider/securityFlowPhases';
+
+// User rule, 2026-12-22: "all the data after 6 months, the NRIC and telephone will be sanitized by only [showing]
+// the last 4 digits, the front will be masked with *", as the Data Sanitisation Agentic Flow under Security.
+
+const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
+
+test('an NRIC or FIN keeps its last 4, the front masked with *', () => {
+  assert.equal(maskNric('S1808997A'), '*****997A');
+  assert.equal(maskNric(' t0123456z '), '*****456Z');
+  assert.equal(maskNric('E1234567'), '****4567');            // passport-style ID
+  assert.equal(maskNric('S1808-997A'), '*****997A');
+});
+
+test('older masks are brought to the same shape', () => {
+  assert.equal(maskNric('Sxxxx997A'), '*****997A');          // old weekly sweep
+  assert.equal(maskNric('xxxxx997A'), '*****997A');          // old SFC import mask
+  assert.equal(maskPhone('9xxxx371'), '*****371');           // the 4th last digit was already gone
+  assert.equal(maskPhone('+6016xxxx733'), '*********733');
+});
+
+test('a phone number keeps its last 4, a Singapore +65 dropped first', () => {
+  assert.equal(maskPhone('96983371'), '****3371');
+  assert.equal(maskPhone('+65 9698 3371'), '****3371');
+  assert.equal(maskPhone('+6596983371'), '****3371');
+  assert.equal(maskPhone('9698-3371'), '****3371');
+  assert.equal(maskPhone('+60167309733'), '********9733');
+  assert.equal(maskPhone(96983371), '****3371');
+});
+
+test('masking twice changes nothing, and anything that is not an ID or phone is left alone', () => {
+  for (const v of ['*****997A', '******997A', '****3371', '*****371']) {
+    assert.equal(maskNric(v), v);
+    assert.equal(maskPhone(v), v);
+  }
+  for (const v of ['_uid_6f1c2a7e-1111-4c4c-8888-1234567890ab', 'N/A', 'PENDING', 'a@b.com', '', '1234', null, undefined]) {
+    assert.equal(maskNric(v as string), v);
+    assert.equal(maskPhone(v as string), v);
+  }
+  assert.equal(maskPhone('Not provided'), 'Not provided');
+});
+
+test('a colliding mask takes one more star and still shows only the last 4', () => {
+  const once = withExtraStar('*****997A');
+  assert.equal(once, '******997A');
+  assert.equal(maskNric(once), once);
+});
+
+test('saved JSON copies: NRICs anywhere, phone numbers under phone keys, nothing else', () => {
+  const raw = {
+    trainee: { id: 'S1234567D', fullName: 'Tan Ah Kow', email: 'tan@example.com', contactNumber: { mobile: '91234567', areaCode: null, countryCode: 65 } },
+    course: { run: { id: '1234567', startDate: '2026-01-05' }, referenceNumber: 'TGS-2024043854' },
+    fees: { amount: 12345678 },
+    notes: 'Learner S7654321Z asked for a refund',
+    nric: 'xxxxx321Z',
+  };
+  const out = maskJsonPii(raw);
+  assert.equal(out.changed, true);
+  const v = out.value as typeof raw;
+  assert.equal(v.trainee.id, '*****567D');
+  assert.equal(v.trainee.contactNumber.mobile, '****4567');
+  assert.equal(v.trainee.contactNumber.countryCode, 65);
+  assert.equal(v.course.run.id, '1234567');                  // a course run ID is not a phone number
+  assert.equal(v.fees.amount, 12345678);
+  assert.equal(v.notes, 'Learner *****321Z asked for a refund');
+  assert.equal(v.nric, '*****321Z');
+  assert.equal(v.trainee.fullName, 'Tan Ah Kow');
+  assert.deepEqual(maskJsonPii(out.value), { value: out.value, changed: false });
+  assert.deepEqual(maskJsonPii(['a', 1, null]), { value: ['a', 1, null], changed: false });
+});
+
+test('the SQL predicates escape their regex once', () => {
+  assert.match(textNeedsMaskSql('t.nric'), /!~ '\^\\\*\+\[\^\*\]\{0,4\}\$'/);
+  assert.match(jsonNeedsMaskSql('t.raw_data'), /\\s\*:\\s\*/);
+  assert.equal(maskedValueSql('lp.nric'), `(lp.nric ~ '[*]|x{4}')`);
+});
+
+test('every learner table with an NRIC or phone column is swept or exempt on purpose', () => {
+  const swept = new Set(SANITISE_TARGETS.map((t) => t.table));
+  const schema = read('database/01-schema.sql');
+  const tables = new Set<string>();
+  let current = '';
+  for (const line of schema.split('\n')) {
+    const m = /^CREATE TABLE (?:IF NOT EXISTS )?public\.(\w+)/.exec(line);
+    if (m) current = m[1];
+    if (/^\s+"?(\w*nric\w*|\w*_phone|tel|contact_no|contact_number|trainee_id|individual_nric)"?\s/.test(line) && !/_present|_masked/.test(line)) tables.add(current);
+  }
+  assert.ok(tables.size > 10);
+  for (const t of tables) assert.ok(swept.has(t) || t in SANITISE_EXEMPT, `${t} keeps an NRIC or phone number: add it to SANITISE_TARGETS or SANITISE_EXEMPT`);
+  for (const t of ['trainer_profile', 'trainer_assessor_signature']) assert.ok(!swept.has(t), `${t} must never be masked`);
+});
+
+test('each target is well formed and ages by the cutoff', () => {
+  assert.equal(new Set(SANITISE_TARGETS.map((t) => t.table)).size, SANITISE_TARGETS.length);
+  for (const t of SANITISE_TARGETS) {
+    assert.ok(t.columns.length > 0, t.table);
+    assert.match(t.aged, /\$1::date/, `${t.table} must compare with the cutoff`);
+    assert.doesNotMatch(t.aged + (t.join ?? ''), /\$2/, `${t.table}: $2 is the sweep's key`);
+    assert.ok(!t.columns.some((c) => /trainer/.test(c.name)), `${t.table}: a trainer column`);
+  }
+  // Bulk logs and import rows last, so a run that hits its time limit has done the learners first.
+  assert.equal(SANITISE_TARGETS[SANITISE_TARGETS.length - 1].table, 'grant_import_rows');
+});
+
+test('the workflow sits under Security, runs the weekly job, emails nobody, and its chart lists every table', () => {
+  assert.equal(SOP_SIDEBAR_CATEGORIES.at(-1)?.title, 'Security');
+  assert.deepEqual(SOP_SIDEBAR_ITEMS.security.map((i) => i.id), ['data-sanitisation']);
+  assert.deepEqual(SOP_FLOW_JOBS['data-sanitisation'], ['auto_sanitise_data']);
+  assert.deepEqual(SOP_EMAILS['data-sanitisation'], []);
+  const listed = DATA_SANITISATION_PHASES.flatMap((p) => p.nodes).find((n) => n.id === 's-find')?.lines ?? [];
+  assert.deepEqual(listed, SANITISE_TARGETS.map((t) => t.label));
+  const view = read('components/training-provider/WorkflowGuidesView.tsx');
+  assert.match(view, /id: 'data-sanitisation',\n    category: 'security',/);
+  assert.match(read('pages/api/external/auto-sanitise-data.ts'), /req\.body\?\.dryRun !== false/);
+});
+
+test('the Execution tab shows the steps the run names, one per table', () => {
+  const steps = stepsFromJobResult('Auto Sanitise Old PII', { executionSteps: [
+    { name: 'Cutoff: 2026-06-22', status: 'completed' },
+    { name: 'Class enrolments', status: 'completed', detail: '95 masked of 95 checked' },
+    { name: 'Attendance marks', status: 'failed', detail: 'S1234567D: boom' },
+  ] });
+  assert.deepEqual(steps.map((s) => s.status), ['completed', 'completed', 'completed', 'failed']);
+  assert.equal(steps[3].detail, '*****567D: boom');
+});

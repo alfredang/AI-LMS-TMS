@@ -7,6 +7,8 @@ import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
+import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
 import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
 
@@ -28,6 +30,7 @@ const SOP_CATEGORY_LOOK: Record<SopCategoryId, { icon: string; accent: string; d
   finance: { icon: '💰', accent: 'border-t-success', description: 'The website\'s SWDA Personal Form and SWDA Company Form (enrolment, class and invoice from one form), proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
   marketing: { icon: '📣', accent: 'border-t-primary', description: 'The newsletter list on Hostinger Reach: every enrolment, website order and enquiry added as a subscriber.' },
   general: { icon: '🧭', accent: 'border-t-warning', description: 'Support tickets and the SSG process steps.' },
+  security: { icon: '🛡️', accent: 'border-t-danger', description: 'Learners\' personal data: NRIC and phone numbers masked to their last 4 characters after 6 months.' },
 };
 const SOP_CATEGORIES = SOP_SIDEBAR_CATEGORIES.map(c => ({ ...c, ...SOP_CATEGORY_LOOK[c.id] }));
 
@@ -66,6 +69,8 @@ const SOP_CARD_ORDER = [
   'reach-subscriber',
   // General
   'support-ticketing', 'ssg-process-steps',
+  // Security
+  'data-sanitisation',
 ];
 const sopCardRank = (id: string) => { const i = SOP_CARD_ORDER.indexOf(id); return i === -1 ? SOP_CARD_ORDER.length : i; };
 
@@ -532,7 +537,11 @@ const WORKFLOWS: Workflow[] = [
     title: 'Support Ticketing Agentic Flow',
     icon: '🎫',
     color: 'border-pink-500 bg-pink-50 dark:bg-pink-900/10',
-    description: 'Provide learners with a channel to report queries and administrators a centralized way to resolve them efficiently.',
+    description: 'A user raises a ticket on Help & Support → it is saved as Open with its ticket number → support is emailed and the user gets an acknowledgement → staff reply in the ticket\'s thread (Open becomes In Progress, the reply is emailed to the user) → the user replies in the same thread → staff set it Resolved or Closed.',
+    flowChart: 'phases',
+    phases: SUPPORT_TICKET_PHASES,
+    chartNote: 'No Scheduler job: every step runs when the user or the staff act. Support emails go to the support email of Company Settings, else the company email.',
+    updated: '22 Dec 2026',
     steps: [
       { title: '1. Learner Raises Ticket', detail: 'From the Help & Support page, a learner clicks "Raise a New Ticket". The learner fills out a form containing the subject, category (General, Course, Payment, Technical, LMS, TMS, Courseware, Certificate, Claim, Other), and details of their query.', type: 'action' },
       { title: '2. System Processes Ticket', detail: 'A unique ticket number (e.g. TKT-000001) is automatically generated. The ticket is immediately saved to the database with a default status of "Open".', type: 'logic' },
@@ -942,6 +951,31 @@ const WORKFLOWS: Workflow[] = [
       { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
       { name: 'withdrawal_sfc_cancel', description: 'One row per SkillsFuture Credit claim the flow cancelled or tried to: the outcome, and when the learner was emailed; the NRIC masked' },
       { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
+    ],
+  },
+  {
+    id: 'data-sanitisation',
+    category: 'security',
+    title: 'Data Sanitisation Agentic Flow',
+    icon: '🛡️',
+    color: 'border-red-500 bg-red-50 dark:bg-red-900/10',
+    description: 'Every Sunday 2 AM: when Auto Sanitise Data is on, every copy of a learner\'s NRIC and phone number whose class ended more than 6 months ago (the window in Company Settings) keeps only its last 4 characters, the front masked with * (S1808997A → *****997A, 96983371 → ****3371), in the TMS tables and their saved JSON copies. Trainers, staff and company contacts are never masked. Cannot be undone.',
+    flowChart: 'phases',
+    phases: DATA_SANITISATION_PHASES,
+    chartNote: 'Job Auto Sanitise Old PII (Scheduler, Sunday 2 AM SGT). The switch and the window ("Sanitise data older than", 6 months) are in Company Settings → Security Setting → Auto Sanitise Data. No email is sent.',
+    updated: '22 Dec 2026',
+    steps: [
+      { title: 'Sunday 2 AM: is Auto Sanitise Data on?', detail: '', type: 'logic' },
+      { title: 'Cutoff = today less the window (6 months)', detail: '', type: 'logic' },
+      { title: 'Each learner NRIC and phone number of a class that ended before the cutoff: last 4 kept, front masked with *', detail: '', type: 'storage' },
+      { title: 'Each table logged; the rest carries on next run after 40 minutes', detail: '', type: 'success' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/auto-sanitise-data', description: '{ dryRun } default true counts the rows to check per table and changes nothing; dryRun:false masks them (x-api-key)' },
+    ],
+    dbTables: [
+      { name: 'auto_sanitise_data_log', description: 'One row per table per run: rows checked, rows masked, status' },
+      { name: 'enrollment, ssg_enrolments, da_application, learner_profile and the other learner tables', description: 'Listed in lib/security/dataSanitisationTargets.ts' },
     ],
   },
   {

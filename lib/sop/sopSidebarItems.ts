@@ -14,7 +14,7 @@ export interface SopSidebarItem {
   icon: string;
 }
 
-export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'marketing' | 'general';
+export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'marketing' | 'general' | 'security';
 
 /**
  * The Agentic Workflows categories, in sidebar and landing-page order, with the names they show
@@ -29,6 +29,8 @@ export const SOP_SIDEBAR_CATEGORIES: { id: SopSidebarCategory; title: string }[]
   // User request, 2026-12-21: the newsletter list on Hostinger Reach.
   { id: 'marketing', title: 'Marketing' },
   { id: 'general', title: 'General' },
+  // User request, 2026-12-22: the Data Sanitisation Agentic Flow (learners' NRIC and phone masked after 6 months).
+  { id: 'security', title: 'Security' },
 ];
 
 /** Longest sidebar name that still fits on one row beside its icon. */
@@ -73,6 +75,9 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
   general: [
     { id: 'support-ticketing', label: 'Support Ticketing', title: 'Support Ticketing Agentic Flow', icon: '🎫' },
     { id: 'ssg-process-steps', label: 'SSG Process Steps', title: 'SSG Process Steps Agentic Flow', icon: '🏛️' },
+  ],
+  security: [
+    { id: 'data-sanitisation', label: 'Data Sanitisation', title: 'Data Sanitisation Agentic Flow', icon: '🛡️' },
   ],
 };
 
