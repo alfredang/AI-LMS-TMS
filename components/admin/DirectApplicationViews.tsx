@@ -2586,6 +2586,7 @@ export const ViewDirectApplicationView: React.FC = () => {
     const [isAddingToCal, setIsAddingToCal] = useState(false);
     const [isGeneratingInv, setIsGeneratingInv] = useState(false);
     const [isRemovingInv, setIsRemovingInv] = useState(false);
+    const [removeDialog, setRemoveDialog] = useState<null | { rows: any[]; ticks: Record<string, { main: boolean; grant: boolean; sfc: boolean }>; preview: any | null }>(null);
     const [isSendingInvoiceEmail, setIsSendingInvoiceEmail] = useState(false);
     const [showPii, setShowPii] = useState(false);
     // Single "Sync / Reconcile" control replaces the old Recover Enrolment IDs /
@@ -2963,60 +2964,95 @@ export const ViewDirectApplicationView: React.FC = () => {
      * unlinked. An invoice that turns out to belong to a different learner, or
      * one that has been paid, is always kept — this screen just reports which.
      */
-    const handleRemoveInvoice = async () => {
+    // Remove Invoice opens a dialog: the staff member ticks which invoices to remove
+    // (main, grant, SFC) per application, sees a preview, then confirms. The server
+    // deletes only the ticked invoices that are unpaid and match the stored number.
+    const removeKindsAvailable = (app: any) => ({
+        main: hasRealInvoice(app.invoice_id),
+        grant: hasRealInvoice(app.grant_invoice_id),
+        sfc: hasRealInvoice(app.sfc_invoice_id),
+    });
+
+    const handleRemoveInvoice = () => {
         const selectedRows = applications.filter(app => selectedIds.has(app.application_id));
-        // Only rows holding a real QuickBooks id. A "MANUAL" marker means the
-        // learner was billed outside the system, and clearing that would erase a
-        // deliberate record rather than fix a mistake.
-        const withInvoice = selectedRows.filter(app => hasRealInvoice(app.invoice_id));
+        const withInvoice = selectedRows.filter(app => {
+            const a = removeKindsAvailable(app);
+            return a.main || a.grant || a.sfc;
+        });
         if (withInvoice.length === 0) {
             showToast('None of the selected applications has a QuickBooks invoice attached.', true);
             return;
         }
-        // Mirrors the server's cap. Each row talks to QuickBooks in sequence, so
-        // a large selection would sit there until the request timed out.
+        // Mirrors the server's cap. Each row talks to QuickBooks in sequence.
         if (withInvoice.length > 25) {
             showToast(`Select 25 or fewer — ${withInvoice.length} rows would take too long.`, true);
             return;
         }
-        if (!window.confirm(
-            `Remove the invoice from ${withInvoice.length} application(s)?\n\n` +
-            `The learner stays enrolled, keeps their grant and stays on the calendar. ` +
-            `Only the invoice link is cleared so a correct one can be generated.\n\n` +
-            `An invoice that belongs to someone else, or that has already been paid, ` +
-            `is kept in QuickBooks and only unlinked here.`
-        )) return;
+        setRemoveDialog({
+            rows: withInvoice,
+            // Main is ticked by default, as before. Grant and SFC must be ticked on purpose.
+            ticks: Object.fromEntries(withInvoice.map(app => [app.id, { main: removeKindsAvailable(app).main, grant: false, sfc: false }])),
+            preview: null,
+        });
+    };
 
+    const callRemoveInvoices = async (dryRun: boolean) => {
+        if (!removeDialog) return null;
+        // Each row carries its own ticks, so one row's choice never applies to another.
+        const selections: { applicationId: string; invoices: string[] }[] = [];
+        for (const app of removeDialog.rows) {
+            const t = removeDialog.ticks[app.id] || { main: false, grant: false, sfc: false };
+            const invoices = (['main', 'grant', 'sfc'] as const).filter(k => t[k]);
+            if (invoices.length > 0) selections.push({ applicationId: app.id, invoices });
+        }
+        if (selections.length === 0) {
+            showToast('Tick at least one invoice to remove.', true);
+            return null;
+        }
+        const res = await fetch('/api/admin/da-remove-invoice', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ selections, dryRun }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+            showToast(`Could not remove invoices: ${json.error || res.statusText}`, true);
+            return null;
+        }
+        return json;
+    };
+
+    const handlePreviewRemove = async () => {
         setIsRemovingInv(true);
         try {
-            const res = await fetch('/api/admin/da-remove-invoice', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ applicationIds: withInvoice.map(a => a.id) }),
-            });
-            const json = await res.json();
-            if (!res.ok || !json.success) {
-                showToast(`Could not remove invoices: ${json.error || res.statusText}`, true);
-                return;
-            }
+            const json = await callRemoveInvoices(true);
+            if (json) setRemoveDialog(d => (d ? { ...d, preview: json } : d));
+        } catch (err) {
+            showToast(`Could not preview: ${err instanceof Error ? err.message : String(err)}`, true);
+        } finally {
+            setIsRemovingInv(false);
+        }
+    };
 
+    const handleConfirmRemove = async () => {
+        if (!window.confirm(
+            'Remove the ticked invoices from QuickBooks and the TMS?\n\n' +
+            'Only unpaid invoices that match the number on the application are deleted. ' +
+            'Anything paid, or belonging to someone else, is kept in QuickBooks and only unlinked here. ' +
+            'The learner stays enrolled and on the calendar.'
+        )) return;
+        setIsRemovingInv(true);
+        try {
+            const json = await callRemoveInvoices(false);
+            if (!json) return;
             const s = json.summary || {};
-            // Kept documents are the interesting outcome, not an error — say so
-            // plainly rather than burying it in a count of successes.
             const parts: string[] = [];
             if (s.deleted) parts.push(`${s.deleted} deleted from QuickBooks`);
-            if (s.keptForeign) parts.push(`${s.keptForeign} belonged to another learner and were kept`);
-            if (s.keptPaid) parts.push(`${s.keptPaid} already paid and were kept`);
+            if (s.kept) parts.push(`${s.kept} kept`);
             if (s.alreadyGone) parts.push(`${s.alreadyGone} already gone`);
             if (s.busy) parts.push(`${s.busy} busy generating, try again`);
             if (s.failed) parts.push(`${s.failed} failed`);
             showToast(parts.length ? parts.join(' | ') : 'Nothing to remove', !!s.failed);
-
-            const notable = (json.results || []).filter(
-                (r: any) => r.invoiceKept || !r.success
-            );
-            if (notable.length > 0) {
-                console.warn('DA invoice removal — kept or failed:', notable);
-            }
+            setRemoveDialog(null);
             fetchApplications();
         } catch (err) {
             showToast(`Could not remove invoices: ${err instanceof Error ? err.message : String(err)}`, true);
@@ -3576,6 +3612,76 @@ export const ViewDirectApplicationView: React.FC = () => {
                             >
                                 {isRemovingInv ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-rose-500 mr-2" />Removing...</> : <><Icon name={IconName.Delete} className="w-3.5 h-3.5 mr-1.5" />Remove Invoice</>}
                             </button>
+                            {removeDialog && (
+                                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Remove invoices">
+                                    <div className="card w-full max-w-3xl max-h-[85vh] overflow-auto p-5">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div>
+                                                <h3 className="text-base font-semibold text-on-surface">Remove invoices</h3>
+                                                <p className="text-xs text-muted mt-1">Tick the invoices to remove for each application. Preview first: nothing is deleted until you confirm.</p>
+                                            </div>
+                                            <button type="button" onClick={() => setRemoveDialog(null)} className="text-xs text-muted hover:text-on-surface">Close</button>
+                                        </div>
+                                        <table className="table mt-4 w-full text-xs">
+                                            <thead>
+                                                <tr>
+                                                    <th className="text-left">Application</th>
+                                                    <th className="text-left">Learner</th>
+                                                    <th className="text-left">Main tax invoice</th>
+                                                    <th className="text-left">Grant invoice</th>
+                                                    <th className="text-left">SFC invoice</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {removeDialog.rows.map((app: any) => {
+                                                    const avail = removeKindsAvailable(app);
+                                                    const tick = removeDialog.ticks[app.id] || { main: false, grant: false, sfc: false };
+                                                    const setTick = (k: 'main' | 'grant' | 'sfc', v: boolean) =>
+                                                        setRemoveDialog(d => (d ? { ...d, preview: null, ticks: { ...d.ticks, [app.id]: { ...(d.ticks[app.id] || { main: false, grant: false, sfc: false }), [k]: v } } } : d));
+                                                    const cell = (k: 'main' | 'grant' | 'sfc', number: string | null | undefined) => (
+                                                        avail[k] ? (
+                                                            <label className="inline-flex items-center gap-2 font-mono">
+                                                                <input type="checkbox" checked={tick[k]} onChange={e => setTick(k, e.target.checked)} />
+                                                                <span>{number || '(no number)'}</span>
+                                                            </label>
+                                                        ) : <span className="text-muted">—</span>
+                                                    );
+                                                    return (
+                                                        <tr key={app.id}>
+                                                            <td className="font-mono">{app.application_id}</td>
+                                                            <td>{app.trainee_name || '—'}</td>
+                                                            <td>{cell('main', app.invoice_doc_number)}</td>
+                                                            <td>{cell('grant', app.grant_invoice_doc_number)}</td>
+                                                            <td>{cell('sfc', app.sfc_invoice_doc_number)}</td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+
+                                        {removeDialog.preview && (
+                                            <div className="mt-4 space-y-2">
+                                                <p className="text-xs font-semibold text-on-surface">Preview</p>
+                                                {(removeDialog.preview.results || []).map((r: any) => (
+                                                    <div key={r.id} className="rounded-md border border-default p-2 text-xs">
+                                                        <p className="font-medium text-on-surface">{r.traineeName || r.applicationId}</p>
+                                                        <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                                                            {(r.actions || []).map((a: any, i: number) => (
+                                                                <li key={i} className={a.success ? 'text-on-surface-secondary' : 'text-danger'}>{a.message}</li>
+                                                            ))}
+                                                        </ul>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        <div className="mt-5 flex flex-wrap justify-end gap-2">
+                                            <button type="button" onClick={handlePreviewRemove} disabled={isRemovingInv} className="btn btn-outline">Preview</button>
+                                            <button type="button" onClick={handleConfirmRemove} disabled={isRemovingInv || !removeDialog.preview} className="btn btn-danger">Remove ticked invoices</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                             <button
                                 onClick={handleSendInvoiceEmail}
                                 disabled={isSendingInvoiceEmail || selectedIds.size === 0}
