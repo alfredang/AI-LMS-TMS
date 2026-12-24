@@ -12,8 +12,6 @@
  */
 import type { SfecClaim, SfecClaimTrainee } from './sfecClaimRule';
 
-/** Same term as the personal SkillsFuture Credit invoice. */
-export const SFEC_INVOICE_TERM_NAME = '25 Days SFC';
 export const SFEC_DEFAULT_ITEM_NAME = 'Enhanced SFEC Claim';
 export const SFEC_LINE_FALLBACK_HEADING = 'SkillsFuture Enterprise Credit (SFEC) Claim';
 

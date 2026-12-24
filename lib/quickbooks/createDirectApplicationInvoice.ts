@@ -8,6 +8,7 @@ import { callQbProxy } from './qbProxyClient';
 import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { buildSfcCreditLineDescription, realApplicationId } from '../daApplicationId';
 import { getLocalYMD } from '../dateHelpers';
+import { daMainDueDate } from './invoiceDueDateRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { resolveGrantDeductionLinesForInvoice } from '../services/daInvoiceGrantLines';
 import {
@@ -29,7 +30,6 @@ import {
   qboFindInvoiceByDocNumberLike,
   qboFindItemByName,
   qboFindItemBySku,
-  qboFindTermByName,
   qboGetDefaultInvoiceEmailFields,
   qboReadInvoice,
   qboResolveInvoiceLineTaxCodeRef,
@@ -46,8 +46,6 @@ import {
 const MAIN_INVOICE_CUSTOMER_NAME = (
   process.env.QBO_DA_MAIN_CUSTOMER_NAME || 'WSQ Individual (Not for Company)'
 ).trim();
-
-const MAIN_INVOICE_TERM_NAME = 'Due on receipt';
 
 let cachedMainCustomerId: string | null = null;
 
@@ -481,7 +479,8 @@ async function buildAndPostDirectApplicationInvoice(
   const customerRef = await resolveMainInvoiceCustomerRef();
 
   const txnDate = getLocalYMD(new Date());
-  const dueDate = txnDate;
+  // Due the day before the class starts (no Terms selected on a Direct Application invoice).
+  const dueDate = daMainDueDate(app.course_start_date);
 
   const last6 = enrolmentId.slice(-6).padStart(6, '0');
   const now = new Date();
@@ -495,12 +494,6 @@ async function buildAndPostDirectApplicationInvoice(
   // DB update). Try today's DocNumber first, then a LIKE search on the stable
   // `-${last6}` suffix so a retry on a later day still matches.
 
-  const mainTerm = await qboFindTermByName(undefined, MAIN_INVOICE_TERM_NAME);
-  if (!mainTerm?.id) {
-    throw new Error(
-      `QuickBooks Term "${MAIN_INVOICE_TERM_NAME}" not found. Create it in QBO (Lists -> All Lists -> Terms).`
-    );
-  }
   const defaultEmailFields = await qboGetDefaultInvoiceEmailFields(undefined);
 
   // `ignoreVoided` is what makes reissuing possible. Both searches exist to
@@ -566,9 +559,8 @@ async function buildAndPostDirectApplicationInvoice(
   }
   if (reusableOrphan?.id) {
     const reusedDoc = reusableOrphan.raw?.DocNumber ? String(reusableOrphan.raw.DocNumber) : docNumber;
-    const currentTermId = reusableOrphan.raw?.SalesTermRef?.value ? String(reusableOrphan.raw.SalesTermRef.value) : '';
     const fieldsToUpdate: Record<string, any> = {
-      ...(currentTermId !== mainTerm.id ? { SalesTermRef: { value: mainTerm.id } } : {}),
+      DueDate: dueDate,
       ...defaultEmailFields,
     };
 
@@ -699,7 +691,6 @@ async function buildAndPostDirectApplicationInvoice(
     ...defaultEmailFields,
     TxnDate: txnDate,
     DueDate: dueDate,
-    SalesTermRef: { value: mainTerm.id },
     GlobalTaxCalculation: 'TaxExcluded',
     Line: lines,
     DocNumber: docNumber,
