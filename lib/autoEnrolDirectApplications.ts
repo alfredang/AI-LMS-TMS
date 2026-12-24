@@ -1678,7 +1678,7 @@ async function processDirectApplicationUnlocked(
 
   // Step 4b: Supplemental SFC invoice in QuickBooks (staff-only, not emailed).
   //   DocNumber = SSG claim id. Single positive line, OOS tax.
-  //   Terms = "25 Days SFC" (must exist in QBO). PO# = main invoice DocNumber.
+  //   Terms = none; DueDate = course end + 30 days. PO# = main invoice DocNumber.
   if (shouldGenerateSfcInvoice && !existingSfcInvoiceId) {
     try {
       const sfcInvoice = await createDirectApplicationSfcInvoice({

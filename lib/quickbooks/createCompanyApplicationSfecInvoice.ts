@@ -6,7 +6,7 @@
  *   - DocNumber = the SFEC claim ID (e.g. "SFEC-2026-0000380")
  *   - PO#       = the company's tax invoice DocNumber (cross-reference)
  *   - Customer  = "Singapore Workforce Development Agency (WSG)" (the grant invoice's customer)
- *   - Terms     = "25 Days SFC"
+ *   - Terms     = none; DueDate = course end date + 30 days (invoiceDueDateRule.ts)
  *   - Lines     = one per company tax invoice the claim covers, POSITIVE amount, Out of Scope,
  *                 Product/Service = the SFEC product (QBO_SFEC_ITEM_NAME, default "Enhanced SFEC Claim")
  *
@@ -16,14 +16,17 @@ import pool from '../db';
 import { ensureSfecClaimTables, getSfecClaim, recordSfecInvoice, recordSfecInvoiceDrive, type StoredSfecClaim } from '../finance/sfecClaims';
 import { sendSfecInvoiceEmails, type SfecEmailResult } from '../finance/sfecInvoiceEmail';
 import {
-  SFEC_INVOICE_TERM_NAME, SFEC_LINE_FALLBACK_HEADING, planSfecDeduction, sfecBillableTrainees, sfecInvoiceBlocker,
+  SFEC_LINE_FALLBACK_HEADING, planSfecDeduction, sfecBillableTrainees, sfecInvoiceBlocker,
   sfecInvoiceTotal, sfecItemName, sfecLineFields,
 } from '../finance/sfecInvoiceRule';
+import { getLocalYMD } from '../dateHelpers';
+import { dueAfterCourseEnd, SFEC_DUE_DAYS_AFTER_COURSE_END } from './invoiceDueDateRule';
+import { caCourseEndDate } from './invoiceCourseDates';
 import type { SfecClaimTrainee } from '../finance/sfecClaimRule';
 import { appendPipelineWarning } from '../companyApplicationsTable';
 import {
   qboCreateInvoice, qboCreateInvoiceRetryingDuplicateDocNumber, qboFindCustomerByName, qboFindInvoiceByDocNumber,
-  qboFetchInvoicePdf, qboFindItemByName, qboFindTermByName, qboResolveOosTaxCodeRef, qboSparseUpdateInvoice,
+  qboFetchInvoicePdf, qboFindItemByName, qboResolveOosTaxCodeRef, qboSparseUpdateInvoice,
 } from '../services/qboInvoiceService';
 import { driveFileExists, replaceDriveFileContent, uploadInvoicePdfToDrive } from '../services/invoiceDriveUpload';
 import { buildPurchaseOrderInvoiceFields } from './directApplicationInvoiceFields';
@@ -158,19 +161,21 @@ export async function createSfecClaimInvoice(claimId: string, opts: { dryRun?: b
         .catch((err) => console.warn(`[QBO sfec invoice] Could not set PO# on invoice ${existing.id}:`, err));
     }
   } else if (!dryRun) {
-    const term = await qboFindTermByName(undefined, SFEC_INVOICE_TERM_NAME);
-    if (!term?.id) throw new Error(`The Enhanced SFEC invoice needs the QuickBooks Term "${SFEC_INVOICE_TERM_NAME}". Create it in QuickBooks (Lists → All Lists → Terms).`);
     const customer = await qboFindCustomerByName(undefined, SFEC_INVOICE_CUSTOMER_NAME);
     if (!customer?.id) throw new Error(`QuickBooks Customer "${SFEC_INVOICE_CUSTOMER_NAME}" not found.`);
     // Singapore calendar date (the server runs in UTC).
-    const txnDate = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const txnDate = getLocalYMD(new Date());
+    // Due 30 days after the course ends, from the trainees' course runs (no Terms; user rule, 2026-12-24).
+    const dueDate = dueAfterCourseEnd(
+      await caCourseEndDate(trainees.map((t) => t.enrolmentId)), SFEC_DUE_DAYS_AFTER_COURSE_END
+    );
     const body: Record<string, any> = {
       CustomerRef: { value: customer.id },
       BillAddr: { Line1: SFEC_INVOICE_CUSTOMER_NAME },
       TxnDate: txnDate,
+      DueDate: dueDate,
       GlobalTaxCalculation: 'TaxExcluded',
       DocNumber: docNumber,
-      SalesTermRef: { value: term.id },
       Line: lines.map((l) => ({
         DetailType: 'SalesItemLineDetail', Amount: l.amount, Description: l.description,
         SalesItemLineDetail: { ItemRef: { value: item.id, name: item.name }, Qty: 1, UnitPrice: l.amount, TaxCodeRef: { value: taxOos } },

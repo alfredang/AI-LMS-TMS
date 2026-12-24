@@ -8,7 +8,7 @@
  *                      is used instead.
  *   - PO#            = main tax invoice DocNumber (cross-reference)
  *   - Customer       = same QB customer as the main invoice (the learner)
- *   - Terms          = none (empty — grants are for staff, not a credit term)
+ *   - Terms          = none (empty); DueDate = course end date + 60 days (invoiceDueDateRule.ts)
  *   - Line items     = one per ssg_grants row (Baseline + Non-Baseline),
  *                      POSITIVE amounts, OOS tax. Descriptions reuse the
  *                      main-invoice "Less: WSQ funding (...)" wording so the
@@ -33,6 +33,9 @@ import {
   qboSparseUpdateInvoice,
 } from '../services/qboInvoiceService';
 import { withGrantInvoiceDocNumberLock } from './grantInvoiceCreationLock';
+import { getLocalYMD } from '../dateHelpers';
+import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END } from './invoiceDueDateRule';
+import { daCourseEndDate } from './invoiceCourseDates';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import {
   buildFallbackSplitGrantLines,
@@ -270,13 +273,15 @@ export async function createDirectApplicationGrantInvoice(
       });
     }
 
-    const txnDate = new Date().toISOString().slice(0, 10);
+    // Singapore calendar date (the server runs in UTC). Due 60 days after the course ends (no Terms).
+    const txnDate = getLocalYMD(new Date());
+    const dueDate = dueAfterCourseEnd(await daCourseEndDate(enrolmentId), GRANT_DUE_DAYS_AFTER_COURSE_END);
 
     const invoiceBody: Record<string, any> = {
       CustomerRef: { value: customerRef },
       BillAddr: { Line1: SUPPLEMENTAL_INVOICE_CUSTOMER_NAME },
       TxnDate: txnDate,
-      DueDate: txnDate,
+      DueDate: dueDate,
       GlobalTaxCalculation: 'TaxExcluded',
       DocNumber: docNumber,
       Line: lineBodies,

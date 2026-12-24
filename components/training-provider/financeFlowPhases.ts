@@ -112,7 +112,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
   { id: 'invoices', title: 'Up to three QuickBooks invoices', hint: 'Made in this order; the first number is the PO# of the others', nodes: [
     { id: 'i-learner', kind: 'step', who: 'QuickBooks', title: '1. Net fee invoice: the fee after the WSQ subsidy and the SFC claim', lines: [
       'Number TC<yy>-<mmdd>-<last 6 digits of the enrolment ID>, dated the day it is made, e.g. TC26-1218-166607',
-      'Customer WSQ Individual (Not for Company), billed to the learner\'s name; term Due on receipt',
+      'Customer WSQ Individual (Not for Company), billed to the learner\'s name; Direct Application due the day before the class starts (no Terms); Consolidated Finance due on receipt',
       'Lines: the course (product SKU = course code, GST) with the learner\'s Enrolment ID, less the SSG grant (Out of Scope, Grant Ref # = the grant ID), less the SkillsFuture Credit (Out of Scope, Application ID and, when there is one, the SkillsFuture Claim ID), plus GST',
       'Its total is the net fee the learner pays',
       'Made as soon as the learner is enrolled: it never waits for a trainer or a Confirmed class',
@@ -126,7 +126,7 @@ export const INVOICE_CREATION_PHASES: FlowPhase[] = [
     ] },
     { id: 'i-sfc', kind: 'decision', who: 'QuickBooks', title: '3. SkillsFuture Credit used?', lines: [
       'Number SFC-<MySkillsFuture application ID>, e.g. SFC-CA-2604-000492 (no real application ID: the SSG claim ID)',
-      'Customer WSG; PO# = the net fee invoice number; term 25 Days SFC',
+      'Customer WSG; PO# = the net fee invoice number; due 30 days after the course end',
       'One line, the SFC claim amount: product SkillsFuture Claim by Direct Application, Out of Scope',
       'The claim ID is added to the issued invoices when TPGateway gives it (switch: invoice ID sync)',
     ], no: {
@@ -187,7 +187,7 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
   { id: 'invoices', title: 'QuickBooks invoices', hint: 'One group = one company on one class', nodes: [
     { id: 'c-customer', kind: 'step', who: 'QuickBooks', title: 'Find or create the company', lines: [
       'By UEN alias, UEN, then name; a new company is created with its contact and ACRA address',
-      'Terms: 30 days for a returning company, 14 for a new one',
+      'Terms: 30 Days Term (QuickBooks works out the due date)',
     ] },
     { id: 'c-invoice', kind: 'step', who: 'QuickBooks', title: 'Company invoice: the net fee', lines: [
       'One invoice for the company\'s learners on the class; the PDF is saved to Google Drive',

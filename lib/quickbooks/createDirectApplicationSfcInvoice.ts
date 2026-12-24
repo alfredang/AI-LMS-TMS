@@ -10,7 +10,7 @@
  *   - PO#            = main tax invoice DocNumber (cross-reference)
  *   - Customer       = fixed QB customer "Singapore Workforce Development Agency (WSG)"
  *   - BillAddr       = "Singapore Workforce Development Agency (WSG)"
- *   - Terms          = "25 Days SFC" (must exist as a Term in the QBO realm)
+ *   - Terms          = none (empty); DueDate = course end date + 30 days (invoiceDueDateRule.ts)
  *   - Line item      = single line, POSITIVE amount, OOS tax. Product/Service
  *                      reuses the same QBO item used on the main invoice's
  *                      SFC deduction line. Description mirrors the main-
@@ -30,11 +30,13 @@ import {
   qboFindInvoiceByDocNumber,
   qboFindItemByName,
   qboCreateInvoiceRetryingDuplicateDocNumber,
-  qboFindTermByName,
   qboResolveOosTaxCodeRef,
   qboSparseUpdateInvoice,
 } from '../services/qboInvoiceService';
 import { buildPurchaseOrderInvoiceFields } from './directApplicationInvoiceFields';
+import { getLocalYMD } from '../dateHelpers';
+import { dueAfterCourseEnd, DA_SFC_DUE_DAYS_AFTER_COURSE_END } from './invoiceDueDateRule';
+import { daCourseEndDate } from './invoiceCourseDates';
 import { buildInvoiceLineText } from './invoiceLineText';
 
 export interface SfcInvoiceInput {
@@ -53,7 +55,6 @@ export interface CreatedSfcInvoice {
   reusedExisting: boolean;
 }
 
-const SFC_TERM_NAME = '25 Days SFC';
 const SUPPLEMENTAL_INVOICE_CUSTOMER_NAME = (
   process.env.QBO_DA_SUPPLEMENTAL_CUSTOMER_NAME || 'Singapore Workforce Development Agency (WSG)'
 ).trim();
@@ -328,23 +329,18 @@ export async function createDirectApplicationSfcInvoice(
     };
   }
 
-  const term = await qboFindTermByName(undefined, SFC_TERM_NAME);
-  if (!term?.id) {
-    throw new Error(
-      `SFC invoice requires QBO Term "${SFC_TERM_NAME}" to exist. Create it in QuickBooks (Lists → All Lists → Terms).`
-    );
-  }
-
   const customerRef = await resolveSupplementalCustomerRef();
-  const txnDate = new Date().toISOString().slice(0, 10);
+  // Singapore calendar date (the server runs in UTC). Due 30 days after the course ends (no Terms).
+  const txnDate = getLocalYMD(new Date());
+  const dueDate = dueAfterCourseEnd(await daCourseEndDate(input.enrolmentId), DA_SFC_DUE_DAYS_AFTER_COURSE_END);
 
   const invoiceBody: Record<string, any> = {
     CustomerRef: { value: customerRef },
     BillAddr: { Line1: SUPPLEMENTAL_INVOICE_CUSTOMER_NAME },
     TxnDate: txnDate,
+    DueDate: dueDate,
     GlobalTaxCalculation: 'TaxExcluded',
     DocNumber: docNumber,
-    SalesTermRef: { value: term.id },
     Line: [
       {
         DetailType: 'SalesItemLineDetail',

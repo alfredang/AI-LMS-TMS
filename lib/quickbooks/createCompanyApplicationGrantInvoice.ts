@@ -13,7 +13,7 @@
  *                   first non-Baseline grant_id if no Baseline row.
  *   - PO#         = the group's main tax invoice DocNumber (cross-reference).
  *   - Customer    = "Singapore Workforce Development Agency (WSG)" (fixed).
- *   - Terms       = none.
+ *   - Terms       = none; DueDate = course end date + 60 days (invoiceDueDateRule.ts).
  *   - Lines       = Baseline + first non-Baseline ssg_grants row, POSITIVE
  *                   amounts, OOS tax. Reuses loadSplitGrantDeductionsFromDb
  *                   so the line wording stays identical to the DA pattern.
@@ -33,21 +33,20 @@ import {
   qboFindCustomerByName,
   qboFindInvoiceByDocNumber,
   qboFindItemByName,
-  qboFindTermByName,
   qboResolveOosTaxCodeRef,
   qboSparseUpdateInvoice,
 } from '../services/qboInvoiceService';
 import { buildPurchaseOrderInvoiceFields } from './directApplicationInvoiceFields';
 import { withGrantInvoiceDocNumberLock } from './grantInvoiceCreationLock';
+import { getLocalYMD } from '../dateHelpers';
+import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END } from './invoiceDueDateRule';
+import { caCourseEndDate } from './invoiceCourseDates';
 
 const SUPPLEMENTAL_INVOICE_CUSTOMER_NAME = (
   process.env.QBO_CA_SUPPLEMENTAL_CUSTOMER_NAME ||
   process.env.QBO_DA_SUPPLEMENTAL_CUSTOMER_NAME ||
   'Singapore Workforce Development Agency (WSG)'
 ).trim();
-
-const CA_GRANT_TERM_NAME = '35 Days Term';
-const CA_GRANT_DUE_DAYS = 35;
 
 let cachedSupplementalCustomerId: string | null = null;
 
@@ -179,12 +178,6 @@ export async function createCompanyApplicationGrantInvoice(
 
     const customerRef = await resolveSupplementalCustomerRef();
     const taxOos = await qboResolveOosTaxCodeRef(undefined);
-    const term = await qboFindTermByName(undefined, CA_GRANT_TERM_NAME);
-    if (!term?.id) {
-      throw new Error(
-        `QuickBooks Term "${CA_GRANT_TERM_NAME}" not found. Create it in QBO (Lists → All Lists → Terms).`
-      );
-    }
 
     const lineBodies: any[] = [];
     for (const g of positiveLines) {
@@ -215,20 +208,15 @@ export async function createCompanyApplicationGrantInvoice(
     }
 
     // Singapore calendar date (server runs in UTC — see the tax invoice).
-    const sgtToday = new Date(Date.now() + 8 * 60 * 60 * 1000);
-    const txnDate = sgtToday.toISOString().slice(0, 10);
-    const dueDate = (() => {
-      const d = new Date(sgtToday.getTime());
-      d.setUTCDate(d.getUTCDate() + CA_GRANT_DUE_DAYS);
-      return d.toISOString().slice(0, 10);
-    })();
+    const txnDate = getLocalYMD(new Date());
+    // Due 60 days after the course ends, from the course run (no Terms; user rule, 2026-12-24).
+    const dueDate = dueAfterCourseEnd(await caCourseEndDate([enrolmentId]), GRANT_DUE_DAYS_AFTER_COURSE_END);
 
     const invoiceBody: Record<string, any> = {
       CustomerRef: { value: customerRef },
       BillAddr: { Line1: SUPPLEMENTAL_INVOICE_CUSTOMER_NAME },
       TxnDate: txnDate,
       DueDate: dueDate,
-      SalesTermRef: { value: term.id },
       GlobalTaxCalculation: 'TaxExcluded',
       DocNumber: docNumber,
       Line: lineBodies,

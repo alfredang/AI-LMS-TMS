@@ -14,9 +14,9 @@
  * and persist a UEN→DisplayName alias so future runs match instantly. An
  * *ambiguous* fuzzy match still throws (we won't risk creating a duplicate).
  *
- * Terms depend on prior QBO invoice history with this employer:
- *   - returning customer (≥1 prior invoice) → 30 Days Term
- *   - brand-new customer (no prior invoices) → 14 Days Term
+ * Terms: always "30 Days Term" (chosen from the QuickBooks Terms list; no DueDate is sent, so
+ * QuickBooks works the due date out from the invoice date). Rule: CA_MAIN_TERM_NAME in
+ * invoiceDueDateRule.ts (user rule, 2026-12-24).
  * BillEmail is the employer's contact email from the Excel (not whatever's
  * stored on the QBO customer record).
  *
@@ -27,6 +27,7 @@ import pool from '../db';
 import { escapeQboQueryLiteral } from './qboQueryLiteral';
 import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { callQbProxy } from './qbProxyClient';
+import { CA_MAIN_TERM_NAME } from './invoiceDueDateRule';
 import { appendPipelineWarning } from '../companyApplicationsTable';
 import { findEmployerQboDisplayNameByUen, upsertEmployerQboAlias } from '../employerQboAliasTable';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
@@ -62,45 +63,9 @@ import {
   qboResolveOosTaxCodeRef,
 } from '../services/qboInvoiceService';
 
-// Term rule for the main tax invoice:
-//   - returning employer (any prior QBO invoice) → "30 Days Term" (DueDate = +30d)
-//   - brand-new employer (no prior invoices)     → "14 Days Term" (DueDate = +14d)
-// Both term names must exist as Sales Terms in QuickBooks (Lists → All Lists →
-// Terms). Invoice generation throws with a clear "Term not found" error if
-// either is missing.
-const CA_TERM_NAME_EXISTING = '30 Days Term';
-const CA_TERM_NAME_NEW = '14 Days Term';
-const CA_DUE_DAYS_EXISTING = 30;
-const CA_DUE_DAYS_NEW = 14;
-
 function buildCaInvoicePdfFileName(docNumber: string | null | undefined, invoiceId: string): string {
   const raw = String(docNumber || invoiceId || '').trim() || 'invoice';
   return `CA_QB_invoice_${raw}`;
-}
-
-/**
- * Returns true if the QBO customer already has at least one invoice (any
- * status, any date). Used to pick the term + due-date rule:
- *   - has prior invoice → returning customer → 30 Days Term
- *   - no prior invoice  → brand-new customer  → 14 Days Term
- * Errors are treated as "has history" so a transient QBO probe failure
- * doesn't hand a returning customer the tighter 14-day window.
- */
-async function customerHasPriorQboInvoices(customerId: string): Promise<boolean> {
-  const safe = escapeQboQueryLiteral(String(customerId || '').trim());
-  if (!safe) return true;
-  try {
-    const data = await qboQuery(
-      undefined,
-      `SELECT Id FROM Invoice WHERE CustomerRef = '${safe}' MAXRESULTS 1`
-    );
-    const inv = data?.QueryResponse?.Invoice;
-    const rows = Array.isArray(inv) ? inv : inv ? [inv] : [];
-    return rows.length > 0;
-  } catch (err) {
-    console.warn('[ca-invoice] Failed to check customer invoice history (assuming existing):', err instanceof Error ? err.message : err);
-    return true;
-  }
 }
 
 /**
@@ -1072,19 +1037,14 @@ export async function createCompanyApplicationInvoice(
     employerContactPhone: input.employerContactPhone,
   });
 
-  // Pick the term based on whether this employer has any prior QBO invoice.
-  //   - has history → 30 Days Term
-  //   - first-ever invoice for this customer → 14 Days Term
-  const hasPriorInvoices = await customerHasPriorQboInvoices(customerRef);
-  const termName = hasPriorInvoices ? CA_TERM_NAME_EXISTING : CA_TERM_NAME_NEW;
-  const dueDays = hasPriorInvoices ? CA_DUE_DAYS_EXISTING : CA_DUE_DAYS_NEW;
-  const term = await qboFindTermByName(undefined, termName);
+  // Terms: always "30 Days Term" from the QuickBooks Terms list (user rule, 2026-12-24). The due
+  // date is QuickBooks' own, from the invoice date, so no DueDate is sent.
+  const term = await qboFindTermByName(undefined, CA_MAIN_TERM_NAME);
   if (!term?.id) {
     throw new Error(
-      `QuickBooks Term "${termName}" not found. Create it in QBO (Lists → All Lists → Terms).`
+      `QuickBooks Term "${CA_MAIN_TERM_NAME}" not found. Create it in QBO (Lists → All Lists → Terms).`
     );
   }
-  console.log(`[ca-invoice] Customer ${customerRef} → ${hasPriorInvoices ? 'has prior invoices' : 'no prior invoices (new)'} → using term "${termName}"`);
 
   const taxGst = await qboResolveInvoiceLineTaxCodeRef(undefined);
   const taxOos = await qboResolveOosTaxCodeRef(undefined);
@@ -1135,11 +1095,6 @@ export async function createCompanyApplicationInvoice(
   const SGT_OFFSET_MS = 8 * 60 * 60 * 1000;
   const sgtToday = new Date(Date.now() + SGT_OFFSET_MS);
   const txnDate = sgtToday.toISOString().slice(0, 10);
-  const dueDate = (() => {
-    const d = new Date(sgtToday.getTime());
-    d.setUTCDate(d.getUTCDate() + dueDays);
-    return d.toISOString().slice(0, 10);
-  })();
 
   // Stable DocNumber for this (employer, course-run) group. Built BEFORE the
   // QBO POST so we can also use it for orphan recovery — a network blip
@@ -1234,7 +1189,6 @@ export async function createCompanyApplicationInvoice(
     },
     ...defaultEmailFields,
     TxnDate: txnDate,
-    DueDate: dueDate,
     SalesTermRef: { value: term.id },
     GlobalTaxCalculation: 'TaxExcluded',
     Line: lines,
