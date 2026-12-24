@@ -149,6 +149,14 @@ export async function uploadInvoicePdfToDrive(params: {
   fileName: string;
   /** Target folder. Defaults to the customer invoices folder. */
   folderId?: string;
+  /**
+   * When a file with this name already exists, overwrite its contents with `pdf`
+   * (same file id and link) instead of returning it unchanged. Default true: every
+   * invoice PDF is named by its invoice number, so the copy in Drive must match the
+   * QuickBooks invoice it was made from (user request, 2026-12-24: a re-made invoice
+   * kept the old PDF in Drive). Pass false only to keep an existing file as it is.
+   */
+  overwriteExisting?: boolean;
 }): Promise<{ fileId: string; webViewLink: string }> {
   const drive = await getDriveClient();
   const folderId = params.folderId?.trim() || (await getInvoicesFolderId());
@@ -175,6 +183,9 @@ export async function uploadInvoicePdfToDrive(params: {
       pageSize: 1,
     });
     const hit = existing.data.files?.[0];
+    if (hit?.id && params.overwriteExisting !== false) {
+      return replaceDriveFileContent({ fileId: hit.id, pdf: params.pdf });
+    }
     if (hit?.id) {
       return {
         fileId: hit.id,
