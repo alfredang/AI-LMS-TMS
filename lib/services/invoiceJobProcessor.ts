@@ -32,6 +32,8 @@ import {
   qboResolveOosTaxCodeRef,
 } from './qboInvoiceService';
 import { getLocalYMD } from '../dateHelpers';
+import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END } from '../quickbooks/invoiceDueDateRule';
+import { caCourseEndDate, daCourseEndDate } from '../quickbooks/invoiceCourseDates';
 
 // QB items are cached at module level so subsequent invoice jobs don't re-query
 // QuickBooks. Item NAMES vary by the enrolment's course type ("WSQ Funding
@@ -84,19 +86,7 @@ const SFC_ITEM_NAME = (
   'SkillsFuture Claim by Direct Application'
 ).trim();
 let _cachedDueOnReceiptTermId: string | null = null;
-let _cachedWsg35DaysTermId: string | null = null;
 
-function addDaysIso(isoDate: string, days: number): string {
-  const m = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return isoDate;
-  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
-  if (!Number.isFinite(d.getTime())) return isoDate;
-  d.setUTCDate(d.getUTCDate() + days);
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function safeText(v: unknown): string {
   return typeof v === 'string' ? v : String(v ?? '');
@@ -503,11 +493,6 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
     const term = await qboFindTermByName(undefined, 'Due on receipt');
     if (term?.id) _cachedDueOnReceiptTermId = term.id;
   }
-  // Terms: 35 Days Term (used for GRN/WSG invoices)
-  if (!_cachedWsg35DaysTermId) {
-    const term = await qboFindTermByName(undefined, '35 Days Term');
-    if (term?.id) _cachedWsg35DaysTermId = term.id;
-  }
 
   // Grant item lookups — cached at module level so only fetched once per server lifecycle
   const grantItems = new Map<string, { id: string; name: string; description: string | null }>();
@@ -865,7 +850,12 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
           });
 
           const txnDate = getLocalYMD(new Date());
-          const dueDate = addDaysIso(txnDate, 35);
+          // Grant invoice: due 60 days after the course end date, no Terms (user rule, 2026-12-24).
+          // Throws when no end date is on record, so the GRN is not made with a guessed due date.
+          const grnCourseEnd = await (async () => {
+            try { return await daCourseEndDate(enrolmentId); } catch { return caCourseEndDate([enrolmentId]); }
+          })();
+          const dueDate = dueAfterCourseEnd(grnCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END);
           const grnBody: Record<string, unknown> = {
             CustomerRef: { value: wsgCustomerId },
             BillAddr: { Line1: 'Singapore Workforce Development Agency (WSG)' },
@@ -875,7 +865,6 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
             DocNumber: desiredGrnRef,
             Line: grnLines,
             ...(mainCustomerInvoiceNoForGrn ? { PONumber: mainCustomerInvoiceNoForGrn } : {}),
-            ...(_cachedWsg35DaysTermId ? { SalesTermRef: { value: _cachedWsg35DaysTermId } } : {}),
             PrivateNote: `SSG enrolment: ${enrolmentId}`,
             GlobalTaxCalculation: 'TaxExcluded',
           };

@@ -1425,6 +1425,8 @@ async function processDirectApplicationUnlocked(
       const driveUpload = await uploadInvoicePdfToDrive({
         pdf,
         fileName: buildDaInvoicePdfFileName(invoiceDocNumber, invoiceId),
+        // Overwrite an older PDF kept under the same invoice number (a re-made invoice).
+        overwriteExisting: true,
       });
 
       await updateRow(appId, {
