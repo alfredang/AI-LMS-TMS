@@ -60,3 +60,10 @@ test('no company or direct application invoice hardcodes a due date or the old t
   // The company main invoice is the only one with a Terms dropdown selection.
   assert.match(readFileSync('lib/quickbooks/createCompanyApplicationInvoice.ts', 'utf8'), /SalesTermRef: \{ value: term\.id \}/);
 });
+
+test('non-direct main invoice: day before class start, or class end + 30 days when it has an SFC line', async () => {
+  const { nonDaMainDueDate } = await import('../lib/quickbooks/invoiceDueDateRule');
+  assert.equal(nonDaMainDueDate({ hasSfcLine: false, classStart: '2027-01-05', classEnd: '2027-01-06' }), '2027-01-04');
+  assert.equal(nonDaMainDueDate({ hasSfcLine: true, classStart: '2027-01-05', classEnd: '2027-01-06' }), '2027-02-05');
+  assert.throws(() => nonDaMainDueDate({ hasSfcLine: true, classStart: '2027-01-05', classEnd: null }));
+});

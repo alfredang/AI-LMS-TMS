@@ -54,3 +54,19 @@ export function daMainDueDate(courseStart: string | null | undefined): string {
 export function dueAfterCourseEnd(courseEnd: string | null | undefined, days: number): string {
   return addDaysYmd(courseEnd, days);
 }
+
+/**
+ * Non-direct (Consolidated Finance) main tax invoice (user rule, 2026-12-24).
+ *   - no SkillsFuture Credit line: DueDate = the day before the class start date.
+ *   - with a SkillsFuture Credit line: DueDate = the class end date + 30 days.
+ */
+export const NON_DA_SFC_DUE_DAYS_AFTER_CLASS_END = 30;
+
+export function nonDaMainDueDate(opts: {
+  hasSfcLine: boolean;
+  classStart: string | null | undefined;
+  classEnd: string | null | undefined;
+}): string {
+  if (opts.hasSfcLine) return dueAfterCourseEnd(opts.classEnd, NON_DA_SFC_DUE_DAYS_AFTER_CLASS_END);
+  return daMainDueDate(opts.classStart);
+}

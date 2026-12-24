@@ -510,7 +510,35 @@ export async function tryEnqueueInvoiceFromSsgRecord(record: any): Promise<void>
 }
 
 /** Course run id of an enrolment — TC invoices cite it ("Course Run: 1433997"), the enrolment id they don't. */
-async function courseRunIdForEnrolment(enrolmentId: string): Promise<string | null> {
+let sfcColumnsReady = false;
+
+/** Adds the SFC-line columns to invoice_jobs once (migration database/migrations/invoice_job_sfc_line.sql). */
+export async function ensureInvoiceJobSfcColumns(): Promise<void> {
+  if (sfcColumnsReady) return;
+  // Columns are usually there already: check first, so ALTER TABLE (which takes a
+  // strong lock even when it changes nothing) runs only when a column is missing.
+  const have = await pool.query(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'invoice_jobs'
+        AND column_name IN ('sfc_line_kind', 'sfc_line_amount', 'sfc_line_checked_at')`
+  );
+  if (have.rows.length < 3) {
+    const client = await pool.connect();
+    try {
+      // Give up quickly rather than queue every invoice query behind a long one.
+      await client.query(`SET lock_timeout = '3s'`);
+      await client.query(`ALTER TABLE public.invoice_jobs
+        ADD COLUMN IF NOT EXISTS sfc_line_kind text,
+        ADD COLUMN IF NOT EXISTS sfc_line_amount numeric,
+        ADD COLUMN IF NOT EXISTS sfc_line_checked_at timestamptz`);
+    } finally {
+      client.release();
+    }
+  }
+  sfcColumnsReady = true;
+}
+
+export async function courseRunIdForEnrolment(enrolmentId: string): Promise<string | null> {
   const r = await pool.query(
     `SELECT COALESCE(
        (SELECT NULLIF(TRIM(course_run_id::text), '') FROM public.ssg_enrolments

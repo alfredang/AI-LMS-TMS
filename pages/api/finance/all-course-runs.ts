@@ -2,7 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { queryWithTimeout, STATEMENT_TIMEOUT_CODE } from '../../../lib/dbSchemaGuard';
-import { ensureInvoiceJobsTable } from '../../../lib/services/invoiceJobs';
+import { ensureInvoiceJobsTable, ensureInvoiceJobSfcColumns } from '../../../lib/services/invoiceJobs';
 import { ensureSfecClaimTables } from '../../../lib/finance/sfecClaims';
 import { upsertSsgEnrolmentFromLocalEnrollment } from '../../../lib/services/billingSync';
 import { ensureSsgEnrolmentGrantRollupColumns } from '../../../lib/services/grantImport/ensureSsgEnrolmentGrantRollups';
@@ -39,6 +39,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     await ensureInvoiceJobsTable();
+    await ensureInvoiceJobSfcColumns().catch(() => {});
     await ensureSfecClaimTables();
     await ensureSsgEnrolmentGrantRollupColumns();
     // Learners enrolled through any LMS path (or pulled by the scheduler) but never written
@@ -253,6 +254,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ) AS invoice_no,
         ij.invoice_sent_at AS invoice_sent_at,
         ij.qbo_sfc_status AS qbo_sfc_status,
+        ij.sfc_line_kind AS sfc_line_kind,
+        ij.sfc_line_amount AS sfc_line_amount,
         COALESCE(
           ij.grn_doc_number,
           CASE WHEN TRIM(COALESCE(ij.invoice_no, '')) ILIKE 'GRN-%' THEN TRIM(ij.invoice_no) END,
@@ -281,7 +284,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         END AS enrolment_type
       FROM ssg_enrolments se
       LEFT JOIN LATERAL (
-        SELECT inv.invoice_no, inv.qbo_invoice_id, inv.qbo_doc_number, inv.invoice_sent_at, inv.qbo_sfc_status, inv.grn_doc_number, inv.drive_web_view_link, inv.grn_drive_web_view_link
+        SELECT inv.invoice_no, inv.qbo_invoice_id, inv.qbo_doc_number, inv.invoice_sent_at, inv.qbo_sfc_status, inv.grn_doc_number, inv.drive_web_view_link, inv.grn_drive_web_view_link,
+               inv.sfc_line_kind, inv.sfc_line_amount
         FROM public.invoice_jobs inv
         WHERE inv.status = 'done'
           AND LOWER(TRIM(COALESCE(inv.enrolment_id::text, ''))) = LOWER(TRIM(COALESCE(se.enrolment_id::text, '')))

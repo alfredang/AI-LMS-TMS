@@ -25,15 +25,15 @@ import {
   qboFindItemByName,
   qboFindItemBySku,
   qboFindOrCreateCustomerByDisplayName,
-  qboFindTermByName,
   qboGetDefaultInvoiceEmailFields,
   qboReadInvoice,
   qboResolveInvoiceLineTaxCodeRef,
   qboResolveOosTaxCodeRef,
 } from './qboInvoiceService';
 import { getLocalYMD } from '../dateHelpers';
-import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END } from '../quickbooks/invoiceDueDateRule';
+import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END, nonDaMainDueDate } from '../quickbooks/invoiceDueDateRule';
 import { caCourseEndDate, daCourseEndDate } from '../quickbooks/invoiceCourseDates';
+import { ensureInvoiceJobSfcColumns } from './invoiceJobs';
 
 // QB items are cached at module level so subsequent invoice jobs don't re-query
 // QuickBooks. Item NAMES vary by the enrolment's course type ("WSQ Funding
@@ -85,7 +85,6 @@ const SFC_ITEM_NAME = (
   process.env.QBO_SFC_ITEM_NAME ||
   'SkillsFuture Claim by Direct Application'
 ).trim();
-let _cachedDueOnReceiptTermId: string | null = null;
 
 
 function safeText(v: unknown): string {
@@ -101,6 +100,13 @@ function maskNric(nric: string | null | undefined): string {
   const s = String(nric || '').trim();
   if (!s || s === '—') return '—';
   return s.length > 4 ? 'XXXXX' + s.slice(-4) : s;
+}
+
+/** A DB date column as YYYY-MM-DD (pg returns a Date for a date column). */
+function ymdOfDbDate(v: unknown): string | null {
+  if (v instanceof Date) return getLocalYMD(v);
+  const s = String(v ?? '').trim();
+  return s ? s.slice(0, 10) : null;
 }
 
 function formatDate(d: string | Date | null | undefined): string {
@@ -126,7 +132,7 @@ async function loadInvoiceContext(
   learnerEmail: string,
   courseCodeFallback: string
 ): Promise<InvoiceContext> {
-  const [seRes, enrRes, sfcRes] = await Promise.all([
+  const [seRes, enrRes, sfcRes, formSfcRes] = await Promise.all([
     pool.query(
       `SELECT trainee_name, trainee_nric, course_title, course_reference, course_run_id, raw_data
        FROM ssg_enrolments
@@ -159,6 +165,17 @@ async function loadInvoiceContext(
        FROM ssg_claims
        WHERE LOWER(TRIM(COALESCE(enrollment_id::text, ''))) = LOWER(TRIM($1::text))
        ORDER BY claim_id DESC
+       LIMIT 1`,
+      [enrolmentId]
+    ),
+    // The SkillsFuture amount the learner gave on their form (user rule, 2026-12-24): used first, so a
+    // learner who chose SkillsFuture Credit gets the line even when no SSG claim record exists.
+    pool.query(
+      `SELECT sfc_amount
+       FROM enrolment_detail_request
+       WHERE LOWER(TRIM(COALESCE(enrolment_ref, ''))) = LOWER(TRIM($1::text))
+         AND uses_sfc = true AND sfc_amount > 0
+       ORDER BY sfc_amount DESC
        LIMIT 1`,
       [enrolmentId]
     ),
@@ -215,7 +232,8 @@ async function loadInvoiceContext(
   const feeExGst = Number(enr?.course_fees_exclude_gst) || 0;
 
   const sfcRow = sfcRes.rows[0] as any;
-  const sfcAmount = Number(sfcRow?.claim_amount) || 0;
+  const formSfcAmount = Number((formSfcRes.rows[0] as any)?.sfc_amount) || 0;
+  const sfcAmount = formSfcAmount > 0 ? formSfcAmount : Number(sfcRow?.claim_amount) || 0;
   const sfcClaimId = sfcRow?.claim_id ? String(sfcRow.claim_id) : null;
 
   return {
@@ -488,12 +506,6 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
   _cachedTaxCodeGst = taxCodeGst;
   _cachedTaxCodeOos = taxCodeOos;
 
-  // Terms: Due on receipt
-  if (!_cachedDueOnReceiptTermId) {
-    const term = await qboFindTermByName(undefined, 'Due on receipt');
-    if (term?.id) _cachedDueOnReceiptTermId = term.id;
-  }
-
   // Grant item lookups — cached at module level so only fetched once per server lifecycle
   const grantItems = new Map<string, { id: string; name: string; description: string | null }>();
   for (const g of grantDeductionLines) {
@@ -667,6 +679,13 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
   const gtc = process.env.QBO_INVOICE_GLOBAL_TAX_CALC?.trim();
   const billToName = (hasDa ? (da.trainee_name ?? ctx.traineeName) : ctx.traineeName) || learnerEmail;
   const defaultEmailFields = await qboGetDefaultInvoiceEmailFields(undefined);
+  // Main tax invoice (user rule, 2026-12-24): the day before class start; with a SkillsFuture
+  // Credit line, class end + 30 days. Throws when a needed date is missing, so no guessed due date.
+  const mainDueDate = nonDaMainDueDate({
+    hasSfcLine: Number.isFinite(sfcCredit) && sfcCredit > 0,
+    classStart: hasDa ? ymdOfDbDate(da.course_start_date) : ctx.startDate,
+    classEnd: hasDa ? ymdOfDbDate(da.course_end_date) : ctx.endDate,
+  });
   const invoiceBody: Record<string, unknown> = {
     CustomerRef: { value: customerId },
     Line: lines,
@@ -675,7 +694,7 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
     CustomerMemo: {
       value: `Skillsfuture Claimable Amount : $${netAmountClamped.toFixed(2)}`,
     },
-    ...( _cachedDueOnReceiptTermId ? { SalesTermRef: { value: _cachedDueOnReceiptTermId } } : {} ),
+    DueDate: mainDueDate,
     // Override QBO Customer default addresses (which can include placeholder text).
     // Finance requirement: invoice billing address should show trainee name only,
     // and shipping details should not be populated.
@@ -771,6 +790,13 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
       : null;
   const desiredGrnRef = (existingGrnRef || primaryGrnRef || '').trim() || null;
 
+  // Record whether this invoice carries the SFC line (Non-DA list column, user request 2026-12-24).
+  await ensureInvoiceJobSfcColumns();
+  await pool.query(
+    `UPDATE public.invoice_jobs SET sfc_line_kind = $2, sfc_line_amount = $3, sfc_line_checked_at = now() WHERE id = $1`,
+    [jobId, sfcCredit > 0 ? 'line' : 'none', sfcCredit > 0 ? -sfcCredit : 0]
+  );
+
   // 5) Mark done as soon as the invoice exists in QBO.
   // PDF + Drive upload can be slow; do it after the job is "done" to keep Finance UX responsive.
   await pool.query(
@@ -852,9 +878,12 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
           const txnDate = getLocalYMD(new Date());
           // Grant invoice: due 60 days after the course end date, no Terms (user rule, 2026-12-24).
           // Throws when no end date is on record, so the GRN is not made with a guessed due date.
-          const grnCourseEnd = await (async () => {
-            try { return await daCourseEndDate(enrolmentId); } catch { return caCourseEndDate([enrolmentId]); }
-          })();
+          // A DA learner uses the DA course end; any other learner uses the class end date.
+          const grnCourseEnd = hasDa
+            ? ymdOfDbDate(da.course_end_date)
+            : (ctx.endDate || await (async () => {
+                try { return await daCourseEndDate(enrolmentId); } catch { return caCourseEndDate([enrolmentId]); }
+              })());
           const dueDate = dueAfterCourseEnd(grnCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END);
           const grnBody: Record<string, unknown> = {
             CustomerRef: { value: wsgCustomerId },

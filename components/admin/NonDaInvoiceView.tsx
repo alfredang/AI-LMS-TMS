@@ -33,6 +33,45 @@ interface NonDaRow {
   invoice_drive_web_view_link?: string | null;
   grn_doc_number?: string | null;
   grn_drive_web_view_link?: string | null;
+  sfc_line_kind?: string | null;
+  sfc_line_amount?: number | string | null;
+}
+
+/** The SFC-line column: green tick = the invoice has a negative SFC line; red cross = it has none (SFC only in the text or nothing). */
+const sfcLineMark = (r: NonDaRow): { node: React.ReactNode; title: string } => {
+  if (!r.invoice_id) return { node: <span className="text-muted">-</span>, title: 'No main invoice yet' };
+  if (r.sfc_line_kind === 'line') {
+    const amt = Number(r.sfc_line_amount);
+    return {
+      node: <span className="text-success font-bold text-base" aria-label="SFC line">✓</span>,
+      title: Number.isFinite(amt) && amt !== 0 ? `SFC line: -$${Math.abs(amt).toFixed(2)}` : 'SFC line',
+    };
+  }
+  if (r.sfc_line_kind === 'text_only') {
+    return { node: <span className="text-danger font-bold text-base" aria-label="No SFC line">✗</span>, title: 'SFC is written in the text only, with no SFC line' };
+  }
+  if (r.sfc_line_kind === 'none') {
+    return { node: <span className="text-danger font-bold text-base" aria-label="No SFC line">✗</span>, title: 'No SFC line on the invoice' };
+  }
+  return { node: <span className="text-muted">?</span>, title: 'Not checked yet: press Check SFC lines' };
+};
+
+interface RemoveResult {
+  enrolmentId: string;
+  kind: 'main' | 'grant';
+  docNumber: string | null;
+  outcome: string;
+  success: boolean;
+  message: string;
+}
+
+interface RemoveTicks { main: boolean; grant: boolean }
+
+interface RemoveDialogState {
+  rows: NonDaRow[];
+  ticks: Record<string, RemoveTicks>;
+  preview: RemoveResult[] | null;
+  busy: boolean;
 }
 
 const formatDate = (dateStr: string | null): string => {
@@ -185,6 +224,7 @@ export const NonDaInvoiceView: React.FC = () => {
   const [queueing, setQueueing] = useState(false);
   const [sending, setSending] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
+  const [removeDialog, setRemoveDialog] = useState<RemoveDialogState | null>(null);
 
   const [showGenProgress, setShowGenProgress] = useState(false);
   const [genDone, setGenDone] = useState(false);
@@ -243,6 +283,14 @@ export const NonDaInvoiceView: React.FC = () => {
     .filter((r) => !String(r.enrolment_status || '').toLowerCase().includes('cancelled'))
     .map((r) => r.enrolment_id)
     .filter((id): id is string => !!id?.trim());
+  // Rows whose invoice was already emailed. They can be selected for Remove Invoice only;
+  // Generate Invoice and Send invoice act on the unsent selected rows.
+  const sentEnrolmentIds = rows
+    .filter((r) => !!(r.invoice_sent_at && String(r.invoice_sent_at).trim()))
+    .map((r) => r.enrolment_id)
+    .filter((id): id is string => !!id?.trim());
+  const unsentSelectedIds = selectedEnrolmentIds.filter((id) => !sentEnrolmentIds.includes(id));
+
   const allPageSelected = pageEnrolmentIds.length > 0 && pageEnrolmentIds.every((id) => selectedEnrolmentIds.includes(id));
 
   const toggleSelect = (enrolmentId: string | null) => {
@@ -264,6 +312,8 @@ export const NonDaInvoiceView: React.FC = () => {
   // this always calls the standard QuickBooks invoice-jobs pipeline directly —
   // never the DA pipeline.
   const generateInvoices = async () => {
+    // Shadows the selection with the unsent rows only (sent invoices are never generated again).
+    const selectedEnrolmentIds = unsentSelectedIds;
     if (selectedEnrolmentIds.length === 0) return;
 
     setQueueing(true);
@@ -342,7 +392,93 @@ export const NonDaInvoiceView: React.FC = () => {
     }
   };
 
+  // Remove Invoice: the server previews (dryRun) and deletes only unpaid invoices whose number matches.
+  const checkSfcLines = async () => {
+    const ids = rows
+      .filter((r) => r.invoice_id && r.enrolment_id)
+      .map((r) => r.enrolment_id as string);
+    if (ids.length === 0) return;
+    setSyncToast('Checking SFC lines on QuickBooks…');
+    try {
+      const res = await fetch('/api/finance/invoice-jobs/sfc-line-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enrolmentIds: ids, dryRun: false }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Check failed');
+      const results = (json.results || []) as { outcome: string }[];
+      const yes = results.filter((r) => r.outcome === 'saved' && (r as { kind?: string }).kind === 'line').length;
+      const failed = results.filter((r) => r.outcome === 'failed').length;
+      setSyncToast(`SFC lines checked: ${yes} with a line, ${results.length - yes - failed} without${failed ? `, ${failed} could not be read` : ''}.`);
+      await fetchData();
+    } catch (err) {
+      setSyncToast(err instanceof Error ? err.message : 'Check failed');
+    }
+  };
+
+  const openRemove = () => {
+    const picked = rows.filter((r) => r.enrolment_id && selectedEnrolmentIds.includes(r.enrolment_id));
+    if (picked.length === 0) return;
+    const ticks: Record<string, RemoveTicks> = {};
+    for (const r of picked) {
+      ticks[r.enrolment_id as string] = { main: !!r.invoice_id, grant: !!r.grn_doc_number };
+    }
+    setRemoveDialog({ rows: picked, ticks, preview: null, busy: false });
+  };
+
+  const setRemoveTick = (enrolmentId: string, kind: keyof RemoveTicks, value: boolean) => {
+    setRemoveDialog((d) => (d ? {
+      ...d,
+      preview: null,
+      ticks: { ...d.ticks, [enrolmentId]: { ...(d.ticks[enrolmentId] || { main: false, grant: false }), [kind]: value } },
+    } : d));
+  };
+
+  const removeSelections = () => {
+    if (!removeDialog) return [];
+    return removeDialog.rows
+      .map((r) => {
+        const id = r.enrolment_id as string;
+        const t = removeDialog.ticks[id] || { main: false, grant: false };
+        const invoices = [...(t.main ? ['main'] : []), ...(t.grant ? ['grant'] : [])];
+        return { enrolmentId: id, invoices };
+      })
+      .filter((x) => x.invoices.length > 0);
+  };
+
+  const callRemove = async (dryRun: boolean) => {
+    if (!removeDialog) return;
+    const selections = removeSelections();
+    if (selections.length === 0) return;
+    if (!dryRun && !window.confirm(`Delete the ticked QuickBooks invoices for ${selections.length} learner(s)? Only unpaid invoices are deleted.`)) return;
+
+    setRemoveDialog((d) => (d ? { ...d, busy: true } : d));
+    try {
+      const res = await fetch('/api/finance/invoice-jobs/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selections, dryRun }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Remove failed');
+      setRemoveDialog((d) => (d ? { ...d, busy: false, preview: json.results as RemoveResult[] } : d));
+      if (!dryRun) {
+        setSelectedEnrolmentIds([]);
+        await fetchData();
+      }
+    } catch (err) {
+      setRemoveDialog((d) => (d ? {
+        ...d,
+        busy: false,
+        preview: [{ enrolmentId: '', kind: 'main', docNumber: null, outcome: 'failed', success: false, message: err instanceof Error ? err.message : 'Remove failed' }],
+      } : d));
+    }
+  };
+
   const sendInvoices = async () => {
+    // Shadows the selection with the unsent rows only, as before sent rows could be selected.
+    const selectedEnrolmentIds = unsentSelectedIds;
     if (selectedEnrolmentIds.length === 0) return;
     if (!window.confirm(`Send QuickBooks invoice email(s) for ${selectedEnrolmentIds.length} enrolment(s)?`)) return;
 
@@ -437,19 +573,35 @@ export const NonDaInvoiceView: React.FC = () => {
               )}
               <Button
                 onClick={() => void generateInvoices()}
-                disabled={queueing || sending || selectedEnrolmentIds.length === 0 || loading}
+                disabled={queueing || sending || unsentSelectedIds.length === 0 || loading}
                 className="gap-1.5"
               >
                 {queueing
                   ? <><span className="inline-block w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />Generating…</>
-                  : `Generate Invoice (${selectedEnrolmentIds.length})`}
+                  : `Generate Invoice (${unsentSelectedIds.length})`}
               </Button>
               <Button
                 variant="outline"
                 onClick={() => void sendInvoices()}
-                disabled={sending || queueing || selectedEnrolmentIds.length === 0 || loading}
+                disabled={sending || queueing || unsentSelectedIds.length === 0 || loading}
               >
-                {sending ? 'Sending…' : `Send invoice (${selectedEnrolmentIds.length})`}
+                {sending ? 'Sending…' : `Send invoice (${unsentSelectedIds.length})`}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => void checkSfcLines()}
+                disabled={loading || queueing || sending || rows.every((r) => !r.invoice_id)}
+                title="Read this page's invoices from QuickBooks and record whether each has an SFC line"
+              >
+                Check SFC lines
+              </Button>
+              <Button
+                variant="outline"
+                onClick={openRemove}
+                disabled={selectedEnrolmentIds.length === 0 || queueing || sending || loading}
+                className="text-danger"
+              >
+                {`Remove Invoice (${selectedEnrolmentIds.length})`}
               </Button>
             </div>
           </div>
@@ -495,6 +647,7 @@ export const NonDaInvoiceView: React.FC = () => {
                 <th className={headerCell}>Invoice ID</th>
                 <th className={headerCell}>Invoice No</th>
                 <th className={headerCell}>GRN Ref</th>
+                <th className={headerCell}>SFC Line</th>
                 <th className={headerCell}>Sent</th>
                 <th className={headerCell}>Cust Inv</th>
                 <th className={headerCell}>GRN Inv</th>
@@ -502,14 +655,14 @@ export const NonDaInvoiceView: React.FC = () => {
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={13} className="px-4 py-12 text-center text-on-surface-secondary">
+                <tr><td colSpan={14} className="px-4 py-12 text-center text-on-surface-secondary">
                   <div className="flex items-center justify-center gap-2">
                     <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-primary" />
                     Loading enrolments...
                   </div>
                 </td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={13} className="px-4 py-12 text-center text-on-surface-secondary">No individual non-DA enrolments found.</td></tr>
+                <tr><td colSpan={14} className="px-4 py-12 text-center text-on-surface-secondary">No individual non-DA enrolments found.</td></tr>
               ) : rows.map((r, i) => {
                 const enrolmentKey = r.enrolment_id ?? `row-${i}`;
                 const enrId = r.enrolment_id?.trim() || null;
@@ -534,7 +687,7 @@ export const NonDaInvoiceView: React.FC = () => {
                         className="rounded border-default"
                         checked={isSelected}
                         onChange={() => toggleSelect(enrId)}
-                        disabled={!enrId || loading || isSent || isCancelled}
+                        disabled={!enrId || loading || isCancelled}
                         aria-label={enrId ? `Select ${enrId}` : 'No enrolment id'}
                       />
                     </td>
@@ -552,6 +705,7 @@ export const NonDaInvoiceView: React.FC = () => {
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.invoice_id || '-'}</td>
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.invoice_no || '-'}</td>
                     <td className={`${cell} text-on-surface-secondary font-mono`}>{r.grn_doc_number || '-'}</td>
+                    <td className={`${cell} text-center`} title={sfcLineMark(r).title}>{sfcLineMark(r).node}</td>
                     <td className={`${cell} text-on-surface-secondary`}>{r.invoice_sent_at ? formatDate(String(r.invoice_sent_at).slice(0, 10)) : '-'}</td>
                     <td className={cell}>
                       {r.invoice_drive_web_view_link ? (
@@ -605,6 +759,78 @@ export const NonDaInvoiceView: React.FC = () => {
           </div>
         </div>
       </Card>
+
+      {removeDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4" role="dialog" aria-modal="true" aria-label="Remove invoices">
+          <div className="card w-full max-w-3xl max-h-[85vh] overflow-auto p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-on-surface">Remove invoices</h3>
+                <p className="text-xs text-muted mt-1">Tick the invoices to remove for each learner. Preview first: nothing is deleted until you confirm. Only unpaid invoices whose number matches are deleted from QuickBooks; the rest are kept and listed in the preview.</p>
+              </div>
+              <button type="button" onClick={() => setRemoveDialog(null)} className="text-xs text-muted hover:text-on-surface">Close</button>
+            </div>
+            <table className="table mt-4 w-full text-xs">
+              <thead>
+                <tr>
+                  <th className="text-left">Enrolment ID</th>
+                  <th className="text-left">Learner</th>
+                  <th className="text-left">Main tax invoice</th>
+                  <th className="text-left">Grant (GRN) invoice</th>
+                </tr>
+              </thead>
+              <tbody>
+                {removeDialog.rows.map((r) => {
+                  const id = r.enrolment_id as string;
+                  const tick = removeDialog.ticks[id] || { main: false, grant: false };
+                  const cell = (kind: keyof RemoveTicks, hasInvoice: boolean, number: string | null | undefined) => (
+                    hasInvoice ? (
+                      <label className="inline-flex items-center gap-2 font-mono">
+                        <input type="checkbox" checked={tick[kind]} onChange={(e) => setRemoveTick(id, kind, e.target.checked)} />
+                        <span>{number || '(no number)'}</span>
+                      </label>
+                    ) : <span className="text-muted">—</span>
+                  );
+                  return (
+                    <tr key={id}>
+                      <td className="font-mono">{id}</td>
+                      <td>{r.trainee_name || '—'}</td>
+                      <td>{cell('main', !!r.invoice_id, r.invoice_no || r.invoice_id)}</td>
+                      <td>{cell('grant', !!r.grn_doc_number, r.grn_doc_number)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            {removeDialog.preview && (
+              <div className="mt-4 space-y-2">
+                <p className="text-xs font-semibold text-on-surface">Preview</p>
+                {removeDialog.preview.map((r, i) => (
+                  <div key={i} className="rounded-md border border-default p-2 text-xs">
+                    <p className="font-medium text-on-surface">{r.enrolmentId || '—'} · {r.kind === 'main' ? 'Main tax invoice' : 'Grant (GRN) invoice'}</p>
+                    <p className={`mt-1 ${r.success ? 'text-on-surface-secondary' : 'text-danger'}`}>{r.message}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => void callRemove(true)} disabled={removeDialog.busy || removeSelections().length === 0} className="btn btn-outline">
+                {removeDialog.busy ? 'Working…' : 'Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void callRemove(false)}
+                disabled={removeDialog.busy || !removeDialog.preview || !removeDialog.preview.some((r) => r.outcome === 'would_delete')}
+                className="btn btn-danger"
+              >
+                Remove ticked invoices
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ProgressModal
         show={showGenProgress}

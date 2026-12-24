@@ -158,6 +158,8 @@ export function orderRequestForInvoice(r: OrderInvoiceRequestFacts, amounts: Ord
     grant_id: null,
     application_id: null,
     qb_customer_ref: null,
+    // A website order is not a Direct Application: non-DA due dates and the "To Less" SFC wording (user rule, 2026-12-24).
+    invoice_style: 'non-da',
     bl_grant_id: null, bl_amount: null, other_grant_id: null, other_scheme_code: null, other_amount: null,
     enrolment_id: r.enrolment_ref.trim().toUpperCase(),
   };

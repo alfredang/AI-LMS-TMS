@@ -8,7 +8,7 @@ import { callQbProxy } from './qbProxyClient';
 import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { buildSfcCreditLineDescription, realApplicationId } from '../daApplicationId';
 import { getLocalYMD } from '../dateHelpers';
-import { daMainDueDate } from './invoiceDueDateRule';
+import { daMainDueDate, nonDaMainDueDate } from './invoiceDueDateRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { resolveGrantDeductionLinesForInvoice } from '../services/daInvoiceGrantLines';
 import {
@@ -63,6 +63,8 @@ async function resolveMainInvoiceCustomerRef(): Promise<string> {
 
 export interface DaApplicationForInvoice {
   id: string;
+  /** 'non-da' for a website order that is not a Direct Application (non-DA due dates, "To Less" SFC line). */
+  invoice_style?: 'da' | 'non-da';
   trainee_name: string | null;
   trainee_email: string | null;
   trainee_id: string | null;
@@ -480,7 +482,10 @@ async function buildAndPostDirectApplicationInvoice(
 
   const txnDate = getLocalYMD(new Date());
   // Due the day before the class starts (no Terms selected on a Direct Application invoice).
-  const dueDate = daMainDueDate(app.course_start_date);
+  const nonDa = app.invoice_style === 'non-da';
+  const dueDate = nonDa
+    ? nonDaMainDueDate({ hasSfcLine: creditApplied > 0, classStart: app.course_start_date, classEnd: app.course_end_date })
+    : daMainDueDate(app.course_start_date);
 
   const last6 = enrolmentId.slice(-6).padStart(6, '0');
   const now = new Date();
@@ -626,41 +631,44 @@ async function buildAndPostDirectApplicationInvoice(
     });
   }
 
-  const sfc = await resolveLineItem({
-    courseItemRef,
-    courseItem,
-    itemName: resolveSkillsFutureCreditItemName(),
-  });
-  const sfcReference = realApplicationId(app.application_id);
-  const sfcClaimId = String(app.skillsfuture_credit_claim_id ?? '').trim();
-  const sfcBuilt = buildInvoiceLineText({
-    productDescription: sfc.item?.description,
-    fields: [
-      {
-        key: 'claim',
-        // Without a genuine MySkillsFuture application there is nothing to cite
-        // but the SSG enrolment reference - never the internal `MANUAL-` key.
-        label: sfcReference ? 'Application ID' : 'Enrolment ID',
-        value: sfcReference || enrolmentId,
+  // SFC deduction line: always for a Direct Application; for a non-DA order only when there is a claim.
+  if (!nonDa || creditApplied > 0) {
+    const sfc = await resolveLineItem({
+      courseItemRef,
+      courseItem,
+      itemName: resolveSkillsFutureCreditItemName(),
+    });
+    const sfcReference = realApplicationId(app.application_id);
+    const sfcClaimId = String(app.skillsfuture_credit_claim_id ?? '').trim();
+    const sfcBuilt = buildInvoiceLineText({
+      productDescription: sfc.item?.description,
+      fields: [
+        {
+          key: 'claim',
+          // Without a genuine MySkillsFuture application there is nothing to cite
+          // but the SSG enrolment reference - never the internal `MANUAL-` key.
+          label: sfcReference ? 'Application ID' : 'Enrolment ID',
+          value: sfcReference || enrolmentId,
+        },
+        // The claim the learner made on MySkillsFuture, when TPGateway has given it (user rule,
+        // 2026-12-16): the line then carries the claim ID beside its amount. An invoice issued
+        // before the claim existed keeps its wording; the claim ID is on its SFC invoice.
+        ...(sfcClaimId ? [{ key: 'sfcClaim' as const, label: 'SkillsFuture Claim ID', value: sfcClaimId }] : []),
+      ],
+      fallbackHeading: 'SkillsFuture Credit Usage/Claim',
+    });
+    lines.push({
+      DetailType: 'SalesItemLineDetail',
+      Amount: -creditApplied,
+      Description: nonDa ? `To Less Skillsfuture Credit : ${creditApplied.toFixed(2)}` : sfcBuilt.text,
+      SalesItemLineDetail: {
+        ItemRef: sfc.ref,
+        Qty: 1,
+        UnitPrice: -creditApplied,
+        TaxCodeRef: { value: taxOos },
       },
-      // The claim the learner made on MySkillsFuture, when TPGateway has given it (user rule,
-      // 2026-12-16): the line then carries the claim ID beside its amount. An invoice issued
-      // before the claim existed keeps its wording; the claim ID is on its SFC invoice.
-      ...(sfcClaimId ? [{ key: 'sfcClaim' as const, label: 'SkillsFuture Claim ID', value: sfcClaimId }] : []),
-    ],
-    fallbackHeading: 'SkillsFuture Credit Usage/Claim',
-  });
-  lines.push({
-    DetailType: 'SalesItemLineDetail',
-    Amount: -creditApplied,
-    Description: sfcBuilt.text,
-    SalesItemLineDetail: {
-      ItemRef: sfc.ref,
-      Qty: 1,
-      UnitPrice: -creditApplied,
-      TaxCodeRef: { value: taxOos },
-    },
-  });
+    });
+  }
 
   // BillAddr is set to the learner's name on every invoice — the QB Customer
   // is the fixed "WSQ Individual (Not for Company)" bucket, but the printed
