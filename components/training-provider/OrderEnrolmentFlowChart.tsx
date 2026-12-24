@@ -323,7 +323,7 @@ const SFEC_LANE: { label: string; hint: string; nodes: FlowNode[] } = {
       'To the Finance team, Cc the Operations team, plus the template\'s own To and Cc',
     ] },
     { id: 'f-inv', kind: 'process', system: 'QuickBooks', title: 'Enhanced SFEC invoice made', lines: [
-      'Billed to SWDA, numbered by the claim ID, PO# = the company invoice, term 25 Days SFC',
+      'Billed to SWDA, numbered by the claim ID, PO# = the company invoice, due 30 days after the course end',
       'Made at once when the company invoice exists; otherwise with the company invoices, after the grants',
       'Never made twice for one claim',
       'Its PDF is saved to the Google Drive invoices folder as SFEC_Invoice_<claim ID>.pdf; a PDF already there is kept, and a claim with an invoice but no Drive copy gets only the Drive save',
