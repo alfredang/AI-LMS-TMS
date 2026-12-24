@@ -3613,7 +3613,7 @@ export const ViewDirectApplicationView: React.FC = () => {
                                 {isRemovingInv ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-rose-500 mr-2" />Removing...</> : <><Icon name={IconName.Delete} className="w-3.5 h-3.5 mr-1.5" />Remove Invoice</>}
                             </button>
                             {removeDialog && (
-                                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Remove invoices">
+                                <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4" role="dialog" aria-modal="true" aria-label="Remove invoices">
                                     <div className="card w-full max-w-3xl max-h-[85vh] overflow-auto p-5">
                                         <div className="flex items-start justify-between gap-3">
                                             <div>
