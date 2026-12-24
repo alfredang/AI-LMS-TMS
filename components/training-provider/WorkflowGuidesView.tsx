@@ -30,7 +30,7 @@ const SOP_CATEGORY_LOOK: Record<SopCategoryId, { icon: string; accent: string; d
   finance: { icon: '💰', accent: 'border-t-success', description: 'The website\'s SWDA Personal Form and SWDA Company Form (enrolment, class and invoice from one form), proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
   marketing: { icon: '📣', accent: 'border-t-primary', description: 'The newsletter list on Hostinger Reach: every enrolment, website order and enquiry added as a subscriber.' },
   general: { icon: '🧭', accent: 'border-t-warning', description: 'Support tickets and the SSG process steps.' },
-  security: { icon: '🛡️', accent: 'border-t-danger', description: 'Learners\' personal data: NRIC and phone numbers masked to their last 4 characters after 6 months.' },
+  security: { icon: '🛡️', accent: 'border-t-danger', description: 'Learners\' personal data: NRIC and phone numbers masked to their last 4 characters, dates of birth to their year, after 6 months.' },
 };
 const SOP_CATEGORIES = SOP_SIDEBAR_CATEGORIES.map(c => ({ ...c, ...SOP_CATEGORY_LOOK[c.id] }));
 
@@ -993,7 +993,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Data Sanitisation Agentic Flow',
     icon: '🛡️',
     color: 'border-red-500 bg-red-50 dark:bg-red-900/10',
-    description: 'Every Sunday 2 AM: when Auto Sanitise Data is on, every copy of a learner\'s NRIC and phone number whose class ended more than 6 months ago (the window in Company Settings) keeps only its last 4 characters, the front masked with * (S1234567D → ****567D, 91234567 → ****4567), in the TMS tables and their saved JSON copies. Trainers, staff and company contacts are never masked. Cannot be undone.',
+    description: 'Every Sunday 2 AM: when Auto Sanitise Data is on, every copy of a learner\'s NRIC and phone number whose class ended more than 6 months ago (the window in Company Settings) keeps only its last 4 characters, the front masked with * (S1234567D → ****567D, 91234567 → ****4567), and a date of birth only its year (15/03/1985 → 1985), in the TMS tables and their saved JSON copies. Trainers, staff and company contacts are never masked. Cannot be undone.',
     flowChart: 'phases',
     phases: DATA_SANITISATION_PHASES,
     chartNote: 'Job Auto Sanitise Old PII (Scheduler, Sunday 2 AM SGT). The switch and the window ("Sanitise data older than", 6 months) are in Company Settings → Security Setting → Auto Sanitise Data. No email is sent.',
@@ -1001,7 +1001,7 @@ const WORKFLOWS: Workflow[] = [
     steps: [
       { title: 'Sunday 2 AM: is Auto Sanitise Data on?', detail: '', type: 'logic' },
       { title: 'Cutoff = today less the window (6 months)', detail: '', type: 'logic' },
-      { title: 'Each learner NRIC and phone number of a class that ended before the cutoff: last 4 kept, front masked with *', detail: '', type: 'storage' },
+      { title: 'Each learner NRIC and phone number of a class that ended before the cutoff: last 4 kept, front masked with *; date of birth: the year only', detail: '', type: 'storage' },
       { title: 'Each table logged; the rest carries on next run after 40 minutes', detail: '', type: 'success' },
     ],
     endpoints: [

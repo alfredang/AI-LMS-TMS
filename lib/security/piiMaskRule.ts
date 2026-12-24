@@ -3,7 +3,7 @@
  * after 6 months, the NRIC and telephone will be sanitized by only [showing] the last 4 digits, the front
  * will be masked with *"; 2026-12-23, the format: "****1234", "****567D"). Always four stars, then the last 4
  * characters, whatever the length, so the mask does not tell how long the number was. Pure: no database.
- * The sweep is lib/security/dataSanitisation.ts.
+ * The sweep is lib/security/dataSanitisation.ts. A date of birth keeps only its year (maskDob).
  *
  *   S1234567D      → ****567D
  *   91234567       → ****4567
@@ -57,6 +57,28 @@ export function maskPhone(value: string | number | null | undefined): string | n
   return MASK_FRONT + body.slice(-VISIBLE_TAIL);
 }
 
+/**
+ * Date of birth: only the year (user rule, 2026-12-24: "DOB only show the YYYY"). '1985-03-15', '15/03/1985',
+ * '15 Mar 1985' → '1985'. A bare year is already masked; text that is not a date we know is left as it is.
+ * A JS Date (a DATE column read by pg) gives its year. An ISO time in UTC is read in Singapore time, so a
+ * birthday on 1 January stored as the evening before in UTC keeps its own year.
+ */
+export function maskDob(value: unknown): string | null | undefined {
+  if (value == null) return value as null | undefined;
+  if (value instanceof Date) return Number.isNaN(+value) ? undefined : String(value.getFullYear());
+  const s = String(value).trim();
+  if (/^\d{4}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const t = Date.parse(s);
+    if (!Number.isNaN(t)) return String(new Date(t + 8 * 3600_000).getUTCFullYear());
+  }
+  let m = /^(\d{4})[-/.]\d{1,2}[-/.]\d{1,2}/.exec(s);
+  if (m) return m[1];
+  m = /^\d{1,2}[-/. ]\s*(?:\d{1,2}|[A-Za-z]{3,9})[-/. ,]\s*(\d{4})$/.exec(s);
+  if (m) return m[1];
+  return s;
+}
+
 /** One more star in front: used only when the masked value collides on a unique index. */
 export const withExtraStar = (masked: string): string => `*${masked}`;
 
@@ -64,6 +86,8 @@ export const withExtraStar = (masked: string): string => `*${masked}`;
 export const NRIC_IN_TEXT = /\b[STFGM]\d{7}[A-Z]\b/gi;
 /** JSON keys that hold an ID number or a phone number, whatever their value looks like. */
 export const ID_KEY = /nric/i;
+/** JSON keys that hold a date of birth. */
+export const DOB_KEY = /^(dob|date_?of_?birth|birth_?date)$/i;
 export const PHONE_KEY = /(phone|mobile|contact_?(number|no)$|^tel$|telephone)/i;
 
 /**
@@ -82,7 +106,8 @@ export function maskJsonPii(value: unknown): { value: unknown; changed: boolean 
     }
     if (typeof v === 'string' || typeof v === 'number') {
       let next: unknown = v;
-      if (PHONE_KEY.test(key)) next = maskPhone(v);
+      if (typeof v === 'string' && DOB_KEY.test(key)) next = maskDob(v);
+      else if (PHONE_KEY.test(key)) next = maskPhone(v);
       else if (typeof v === 'string' && ID_KEY.test(key)) next = maskNric(v);
       if (typeof next === 'string') next = next.replace(NRIC_IN_TEXT, (m) => String(maskNric(m.toUpperCase())));
       if (next !== v && String(next) !== String(v)) { changed = true; return next; }
@@ -111,4 +136,9 @@ export const textNeedsMaskSql = (col: string): string =>
 /** A JSON column that may still hold an NRIC, or a phone number under a phone key. */
 export const jsonNeedsMaskSql = (col: string): string =>
   `(${col} IS NOT NULL AND (${col}::text ~* '[STFGM][0-9]{7}[A-Z]'`
-  + ` OR ${col}::text ~* '"[A-Za-z_]*(phone|mobile|contactnumber|contact_number|contact_no|tel|telephone)"\\s*:\\s*"?\\+?[0-9][0-9 ()-]{6,}'))`;
+  + ` OR ${col}::text ~* '"[A-Za-z_]*(phone|mobile|contactnumber|contact_number|contact_no|tel|telephone)"\\s*:\\s*"?\\+?[0-9][0-9 ()-]{6,}'`
+  + ` OR ${col}::text ~* '"(dob|date_?of_?birth|birth_?date)"\\s*:\\s*"[^"]{5,}"'))`;
+
+/** A text date of birth that is more than its year. */
+export const dobTextNeedsMaskSql = (col: string): string =>
+  `(${col} IS NOT NULL AND btrim(${col}) !~ '^[0-9]{4}$' AND ${col} ~ '[0-9]{4}')`;

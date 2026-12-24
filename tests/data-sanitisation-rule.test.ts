@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { maskJsonPii, maskNric, maskPhone, withExtraStar, textNeedsMaskSql, jsonNeedsMaskSql, maskedValueSql } from '../lib/security/piiMaskRule';
+import { maskJsonPii, maskNric, maskPhone, maskDob, withExtraStar, textNeedsMaskSql, jsonNeedsMaskSql, dobTextNeedsMaskSql, maskedValueSql } from '../lib/security/piiMaskRule';
 import { SANITISE_EXEMPT, SANITISE_TARGETS, agedSql, OWN_DATE_MARGIN_DAYS } from '../lib/security/dataSanitisationTargets';
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 import { SOP_EMAILS } from '../lib/sop/sopEmailRule';
@@ -174,4 +174,29 @@ test('each Data Sanitisation execution says how many records it sanitised (user 
   assert.match(src, /'data-sanitisation': \[sanitiseHistory\]/);
   assert.match(src, /subtitle: r\.job_id === SANITISE_JOB \? sanitisedSummary\(steps\)/);
   assert.match(read('lib/security/dataSanitisation.ts'), /record\(s\) sanitised/);
+});
+
+test('a date of birth keeps only its year (user rule, 2026-12-24: "DOB only show the YYYY")', () => {
+  assert.equal(maskDob('1985-03-15'), '1985');
+  assert.equal(maskDob('15/03/1985'), '1985');
+  assert.equal(maskDob('5/3/1985'), '1985');
+  assert.equal(maskDob('15-03-1985'), '1985');
+  assert.equal(maskDob('15 Mar 1985'), '1985');
+  assert.equal(maskDob('1985'), '1985');                          // already masked
+  assert.equal(maskDob('1984-12-31T16:00:00.000Z'), '1985');      // 1 Jan 1985 in Singapore, stored in UTC
+  assert.equal(maskDob(new Date(1985, 2, 15)), '1985');           // a DATE column read by pg
+  assert.equal(maskDob('N/A'), 'N/A');
+  const j = maskJsonPii({ fullName: 'A', dateOfBirth: '1985-03-15', trainee: { dob: '15/03/1985', idNumber: 'S1234567D' } });
+  assert.deepEqual(j.value, { fullName: 'A', dateOfBirth: '1985', trainee: { dob: '1985', idNumber: 'S1234567D'.replace(/^.{5}/, '****') } });
+  assert.match(jsonNeedsMaskSql('x'), /date_\?of_\?birth/);
+  assert.match(dobTextNeedsMaskSql('x'), /\^\[0-9\]\{4\}\$/);
+  // The four places a learner's DOB is kept are swept: text kept as the year, a DATE cleared with its year beside it.
+  const kinds = Object.fromEntries(SANITISE_TARGETS.flatMap((t) => t.columns.filter((c) => c.kind === 'dob' || c.kind === 'dobDate').map((c) => [`${t.table}.${c.name}`, c.kind])));
+  assert.deepEqual(kinds, { 'da_application.date_of_birth': 'dobDate', 'company_application.date_of_birth': 'dob',
+    'enrolment_detail_request.date_of_birth': 'dobDate', 'learner_profile.dob': 'dobDate' });
+  const sweep = read('lib/security/dataSanitisation.ts');
+  assert.match(sweep, /ADD COLUMN IF NOT EXISTS \$\{dobYearColumn\(c\.name\)\} TEXT/);
+  assert.match(read('database/migrations/dob_year_columns.sql'), /learner_profile ADD COLUMN IF NOT EXISTS dob_year TEXT/);
+  // The admin Learners screen shows the year, read so a database without the column does not fail.
+  assert.match(read('pages/api/admin/learners-detail.ts'), /to_jsonb\(lp\)->>'dob_year'/);
 });

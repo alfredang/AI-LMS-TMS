@@ -50,7 +50,7 @@ AI-LMS-TMS is a **full-stack, enterprise-grade web application** that manages th
 - **Multi-Tenant**: Same codebase deployed for multiple tenants on Coolify — Tertiary builds via **Dockerfile**, other tenants (Chariot, Intellisoft) build via **Docker Compose**
 - **Financial Operations**: QuickBooks integration, personal/company invoice workflows, grant calculators, claim tracking, billing history
 - **Singapore-Ready**: NRIC/FIN validation, UEN verification, WSQ/CASL/IBF course support, funding calculations
-- **Data Sanitisation**: a learner's NRIC and phone number keep only their last 4 (`****567D`, `****4567`) once their class ended more than 6 months ago; nothing registered in the last 6 months is masked. Its Execution tab shows how many records each weekly run sanitised
+- **Data Sanitisation**: a learner's NRIC and phone number keep only their last 4 (`****567D`, `****4567`) and their date of birth only its year once their class ended more than 6 months ago; nothing registered in the last 6 months is masked. Its Execution tab shows how many records each weekly run sanitised
 - **Automation**: Task Scheduler, webhooks, n8n workflows for trainer invitations, certificate generation, enrollment sync, and more
 - **Support System**: Built-in ticket system for learner, trainer, and admin support
 - **Agentic Workflows** (formerly SOP / Workflow Guides): Every system workflow as an animated flow chart drawn from the code, with an Execution tab listing each run or record and its steps (Enrollment & Grant, Class Delivery, Finance, Marketing, General incl. Support Ticketing, Security)

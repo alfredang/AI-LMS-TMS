@@ -8650,7 +8650,7 @@ export const AutoSanitiseDataLogView: React.FC = () => {
       </div>
 
       <p className="text-sm text-muted mb-4">
-        Weekly sweep (default Sunday 02:00 SGT, Agentic Workflows → Security → Data Sanitisation): a learner&apos;s NRIC and phone number keep only their last 4 characters, the front masked with * (S1234567D → ****567D), once their class ended longer ago than the window in <strong>Company Settings → Security Setting → Auto Sanitise Data</strong>. Honours the master toggle (off → skipped). Use <strong>Run Once</strong> to trigger manually.
+        Weekly sweep (default Sunday 02:00 SGT, Agentic Workflows → Security → Data Sanitisation): a learner&apos;s NRIC and phone number keep only their last 4 characters, the front masked with * (S1234567D → ****567D), and their date of birth only its year (1985), once their class ended longer ago than the window in <strong>Company Settings → Security Setting → Auto Sanitise Data</strong>. Honours the master toggle (off → skipped). Use <strong>Run Once</strong> to trigger manually.
       </p>
 
       {runResult && (

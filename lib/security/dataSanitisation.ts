@@ -2,7 +2,7 @@
  * Data Sanitisation Agentic Flow (Agentic Workflows → Security; user rule, 2026-12-22): once a learner's
  * data is older than the window in Company Settings → Security Setting → Auto Sanitise Data (default 6
  * months), every copy of their NRIC and phone number keeps only its last 4 characters, the front masked
- * with `*` (*****567A, ****4567), inside saved JSON copies too. The tables and their dates are
+ * with `*` (*****567A, ****4567), and a date of birth only its year (1985), inside saved JSON copies too. The tables and their dates are
  * ./dataSanitisationTargets.ts, the mask ./piiMaskRule.ts.
  *
  * Job `auto_sanitise_data` (Sunday 2 AM SGT, Scheduler), or POST /api/external/auto-sanitise-data
@@ -18,7 +18,7 @@ import pool from '../db';
 import { runStopRequested } from '../sop/workflowStop';
 import type { ExecutionStep } from '../sop/workflowExecutionRule';
 import { SANITISE_TARGETS, type SanitiseTarget } from './dataSanitisationTargets';
-import { jsonNeedsMaskSql, maskJsonPii, maskNric, maskPhone, textNeedsMaskSql, withExtraStar } from './piiMaskRule';
+import { dobTextNeedsMaskSql, jsonNeedsMaskSql, maskDob, maskJsonPii, maskNric, maskPhone, textNeedsMaskSql, withExtraStar } from './piiMaskRule';
 
 const BATCH = 1000;
 const BUDGET_MINUTES = 40;
@@ -78,8 +78,16 @@ async function presentColumns(t: SanitiseTarget): Promise<{ name: string; kind: 
   return t.columns.filter((c) => types.has(c.name)).map((c) => ({ ...c, udt: String(types.get(c.name)) }));
 }
 
-const predicate = (cols: { name: string; kind: string }[]) =>
-  cols.map((c) => (c.kind === 'json' ? jsonNeedsMaskSql(`t.${c.name}`) : textNeedsMaskSql(`t.${c.name}`))).join(' OR ');
+const needsMask = (c: { name: string; kind: string }): string => {
+  const col = `t.${c.name}`;
+  if (c.kind === 'json') return jsonNeedsMaskSql(col);
+  if (c.kind === 'dob') return dobTextNeedsMaskSql(col);
+  if (c.kind === 'dobDate') return `(${col} IS NOT NULL)`;
+  return textNeedsMaskSql(col);
+};
+const predicate = (cols: { name: string; kind: string }[]) => cols.map(needsMask).join(' OR ');
+/** The text column beside a DATE date of birth that keeps its year once the date is cleared. */
+export const dobYearColumn = (name: string): string => `${name}_year`;
 
 /** The masked value of one column, or undefined when it does not change. */
 function masked(kind: string, value: unknown): string | undefined {
@@ -90,6 +98,8 @@ function masked(kind: string, value: unknown): string | undefined {
     const out = maskJsonPii(parsed);
     return out.changed ? JSON.stringify(out.value) : undefined;
   }
+  if (kind === 'dobDate') return maskDob(value) ?? undefined;           // always changes: the date is cleared
+  if (kind === 'dob') { const y = maskDob(value); return y != null && y !== String(value) ? y : undefined; }
   const next = kind === 'nric' ? maskNric(String(value)) : maskPhone(String(value));
   return next != null && next !== value ? String(next) : undefined;
 }
@@ -113,13 +123,19 @@ async function sweepTarget(t: SanitiseTarget, cutoff: string, dryRun: boolean, d
     return { ...base, rowsScanned: c.n, status: 'dry run', message: c.n ? `${c.n} row(s) to check` : null };
   }
 
+  // A DATE date of birth keeps its year beside it, in a text column made here on first use.
+  for (const c of cols) if (c.kind === 'dobDate') await pool.query(`ALTER TABLE ${t.table} ADD COLUMN IF NOT EXISTS ${dobYearColumn(c.name)} TEXT`);
   let last: string | number = t.keyType === 'uuid' ? '00000000-0000-0000-0000-000000000000' : -2147483648;
   let firstError: string | null = null;
-  const setList = cols.map((c, i) => `${c.name} = CASE WHEN v.c${i} IS NULL THEN t.${c.name} ELSE v.c${i}::${c.udt} END`).join(', ');
+  const setList = cols.map((c, i) => (c.kind === 'dobDate'
+    ? `${c.name} = CASE WHEN v.c${i} IS NULL THEN t.${c.name} END, ${dobYearColumn(c.name)} = COALESCE(v.c${i}, t.${dobYearColumn(c.name)})`
+    : `${c.name} = CASE WHEN v.c${i} IS NULL THEN t.${c.name} ELSE v.c${i}::${c.udt} END`)).join(', ');
   const unnestCols = cols.map((_, i) => `$${i + 2}::text[]`).join(', ');
   const vCols = cols.map((_, i) => `c${i}`).join(', ');
   const batchUpdate = `UPDATE ${t.table} t SET ${setList} FROM unnest($1::${t.keyType}[], ${unnestCols}) AS v(k, ${vCols}) WHERE t.${t.key} = v.k`;
-  const rowUpdate = `UPDATE ${t.table} t SET ${cols.map((c, i) => `${c.name} = COALESCE($${i + 2}::text::${c.udt}, t.${c.name})`).join(', ')} WHERE t.${t.key} = $1`;
+  const rowUpdate = `UPDATE ${t.table} t SET ${cols.map((c, i) => (c.kind === 'dobDate'
+    ? `${c.name} = CASE WHEN $${i + 2}::text IS NULL THEN t.${c.name} END, ${dobYearColumn(c.name)} = COALESCE($${i + 2}::text, t.${dobYearColumn(c.name)})`
+    : `${c.name} = COALESCE($${i + 2}::text::${c.udt}, t.${c.name})`)).join(', ')} WHERE t.${t.key} = $1`;
 
   for (;;) {
     if (Date.now() > deadline) return { ...base, status: 'not finished', message: `Time limit reached: ${base.rowsUpdated} masked so far, the rest carries on at the next run` };

@@ -1,5 +1,5 @@
 /**
- * Data Sanitisation Agentic Flow: every place a learner's NRIC or phone number is kept, and when that copy
+ * Data Sanitisation Agentic Flow: every place a learner's NRIC, phone number or date of birth is kept, and when that copy
  * is old enough to mask (user rules, 2026-12-22 and 2026-12-23: "only mask those old enrollment > 6 months
  * ago"; "do not mask any new enrollment or registration that are less than 6 months"). Pure data: the sweep
  * is ./dataSanitisation.ts, the mask ./piiMaskRule.ts. A new table that keeps a learner's NRIC or phone
@@ -20,7 +20,9 @@
  *
  * `aged` is SQL over alias `t`, with $1 = the cutoff date (YYYY-MM-DD, Singapore).
  */
-export type MaskKind = 'nric' | 'phone' | 'json';
+/** `dob`: a text date of birth, kept as its year. `dobDate`: a DATE column, which cannot hold a bare year: the
+ * date is cleared and its year kept in the `<column>_year` text column beside it (created on first use). */
+export type MaskKind = 'nric' | 'phone' | 'json' | 'dob' | 'dobDate';
 
 export interface SanitiseTarget {
   table: string;
@@ -92,13 +94,13 @@ export const SANITISE_TARGETS: SanitiseTarget[] = [
     columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
     aged: agedSql(null, 'COALESCE(t.course_start_date, t.submission_date, t.imported_at)', 'COALESCE(t.submission_date, t.created_date, t.imported_at)') },
   { table: 'da_application', label: 'Direct Applications', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'trainee_id', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }],
+    columns: [{ name: 'trainee_id', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'date_of_birth', kind: 'dobDate' }],
     aged: agedSql('t.course_end_date', 'COALESCE(t.course_start_date, t.created_at)', 't.created_at') },
   { table: 'company_application', label: 'Company applications', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'trainee_nric', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'ca_cancellation_snapshot', kind: 'json' }],
+    columns: [{ name: 'trainee_nric', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'date_of_birth', kind: 'dob' }, { name: 'ca_cancellation_snapshot', kind: 'json' }],
     join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'enrolment_detail_request', label: 'SWDA / IBF Personal Forms', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'nric', kind: 'nric' }, { name: 'contact_number', kind: 'phone' }],
+    columns: [{ name: 'nric', kind: 'nric' }, { name: 'contact_number', kind: 'phone' }, { name: 'date_of_birth', kind: 'dobDate' }],
     join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: agedSql('cre.end_date', 't.submitted_at', 't.submitted_at') },
   { table: 'order_intake', label: 'Website orders', key: 'id', keyType: 'uuid',
     columns: [{ name: 'buyer_phone', kind: 'phone' }, { name: 'source_payload', kind: 'json' }],
@@ -119,7 +121,7 @@ export const SANITISE_TARGETS: SanitiseTarget[] = [
     columns: [{ name: 'learner_nric', kind: 'nric' }], join: RUN_BY_ID_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   // Per learner: only when nothing of the learner's is newer than the cutoff.
   { table: 'learner_profile', label: 'Learner profiles', key: 'user_id', keyType: 'uuid', requires: LEARNER_GUARD_TABLES,
-    columns: [{ name: 'nric', kind: 'nric' }, { name: 'tel', kind: 'phone' }], aged: learnerIdle('t.user_id', 't.nric') },
+    columns: [{ name: 'nric', kind: 'nric' }, { name: 'tel', kind: 'phone' }, { name: 'dob', kind: 'dobDate' }], aged: learnerIdle('t.user_id', 't.nric') },
   { table: 'learner_signature', label: 'Learner saved signatures', key: 'user_id', keyType: 'uuid', requires: LEARNER_GUARD_TABLES,
     columns: [{ name: 'nric', kind: 'nric' }], aged: learnerIdle('t.user_id', 't.nric') },
   { table: 'signin_help_request', label: 'Sign-in help requests', key: 'id', keyType: 'uuid',

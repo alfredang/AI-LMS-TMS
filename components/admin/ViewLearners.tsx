@@ -19,6 +19,8 @@ interface Learner {
   nationality: string | null;
   ethnicity: string | null;
   dob: string | null;
+  /** Year of birth only: Data Sanitisation cleared the date of a learner whose classes ended over 6 months ago. */
+  dob_year?: string | null;
   account_status: string | null;
   sponsorship_type: string | null;
 }
@@ -428,7 +430,7 @@ const ViewLearners: React.FC = () => {
                   ['Phone', detailLearner.telephone],
                   ['NRIC', detailLearner.nric],
                   ['Gender', capitalise(detailLearner.gender)],
-                  ['Date of Birth', detailLearner.dob ? new Date(detailLearner.dob).toLocaleDateString('en-SG', { year: 'numeric', month: 'short', day: 'numeric' }) : null],
+                  ['Date of Birth', detailLearner.dob ? new Date(detailLearner.dob).toLocaleDateString('en-SG', { year: 'numeric', month: 'short', day: 'numeric' }) : detailLearner.dob_year ? `${detailLearner.dob_year} (year only)` : null],
                   ['Nationality', detailLearner.nationality],
                   ['Ethnicity', detailLearner.ethnicity],
                   ['Company', detailLearner.company],

@@ -24,10 +24,11 @@ export const DATA_SANITISATION_PHASES: FlowPhase[] = [
     ] },
   ] },
   { id: 'mask', title: 'Mask', hint: `${SANITISE_TARGETS.length} tables, learners only`, nodes: [
-    { id: 's-find', kind: 'step', who: 'TMS', title: 'Find each old copy of a learner\'s NRIC or phone number', lines: tableLines },
+    { id: 's-find', kind: 'step', who: 'TMS', title: 'Find each old copy of a learner\'s NRIC, phone number or date of birth', lines: tableLines },
     { id: 's-mask', kind: 'store', who: 'TMS', title: 'Keep the last 4, mask the front with *', lines: [
       'NRIC / FIN: S1234567D → ****567D',
       'Phone: 91234567 or +65 9123 4567 → ****4567',
+      'Date of birth: the year only, 15/03/1985 → 1985 (a date column is cleared and its year kept beside it)',
       'Inside saved JSON copies too (SSG enrolment data, imported grant rows)',
       'Older masks brought to the same shape: Sxxxx567D → ****567D; 9xxxx567 → *****567',
       'Cannot be undone; already masked values are left as they are',

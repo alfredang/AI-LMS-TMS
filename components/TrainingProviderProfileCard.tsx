@@ -3440,9 +3440,9 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                             <span className="text-xs font-medium text-on-surface-secondary">months</span>
                         </div>
                         <p className="mt-2 text-xs text-on-surface-secondary leading-snug">
-                            When enabled, a learner&apos;s NRIC and phone number keep only their last 4 characters, the front masked with *,
+                            When enabled, a learner&apos;s NRIC and phone number keep only their last 4 characters, the front masked with *, and their date of birth only its year,
                             once their class ended longer ago than this window
-                            (e.g. <code className="font-mono">S1234567D → ****567D</code>, <code className="font-mono">91234567 → ****4567</code>).
+                            (e.g. <code className="font-mono">S1234567D → ****567D</code>, <code className="font-mono">91234567 → ****4567</code>, <code className="font-mono">15/03/1985 → 1985</code>).
                             Trainers are never masked. Runs every Sunday 02:00 SGT (Agentic Workflows → Security → Data Sanitisation).
                         </p>
                     </div>
