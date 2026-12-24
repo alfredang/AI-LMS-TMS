@@ -3471,49 +3471,93 @@ export const ViewCompanyApplicationView: React.FC = () => {
   // that turns out to belong to another group, or that has been paid, is never
   // deleted to tidy up a wrong link.
   const [isRemovingInvoice, setIsRemovingInvoice] = useState(false);
+  const [caRemoveDialog, setCaRemoveDialog] = useState<null | { rows: any[]; ticks: Record<string, { main: boolean; grant: boolean }>; preview: any | null }>(null);
 
-  const removeInvoiceFromSelected = async () => {
-    if (selectedIds.size === 0) {
+  // Remove Invoice opens a dialog: the staff member ticks which invoices to remove
+  // (tax invoice, grant invoice) for each learner, sees a preview, then confirms.
+  // The server deletes a document only when it is unpaid, matches the stored number,
+  // and every learner on it was chosen; otherwise it only unlinks.
+  const caRealInvoice = (v: unknown) => {
+    const s = String(v ?? '').trim();
+    return !!s && s.toUpperCase() !== 'MANUAL';
+  };
+
+  const removeInvoiceFromSelected = () => {
+    const chosen = rows.filter(r => selectedIds.has(String(r.id || '')));
+    if (chosen.length === 0) {
       setInvoiceMessage('Select at least one learner first.');
       return;
     }
-    const confirmed = window.confirm(
-      `Remove the tax invoice from ${selectedIds.size} selected learner${selectedIds.size === 1 ? '' : 's'}?\n\n` +
-      `The enrolment, grant and calendar entry are NOT touched — only the invoice link is cleared so a correct one can be generated.\n\n` +
-      `The QuickBooks document is deleted only when it is ours, unpaid, and every learner on it was selected. ` +
-      `Otherwise it is left in place and only unlinked here.`
-    );
-    if (!confirmed) return;
+    const withInvoice = chosen.filter(r => caRealInvoice(r['Invoice ID']) || caRealInvoice(r['Grant Invoice ID']));
+    if (withInvoice.length === 0) {
+      setInvoiceMessage('None of the selected learners has a QuickBooks invoice attached.');
+      return;
+    }
+    setCaRemoveDialog({
+      rows: withInvoice,
+      // The tax invoice is ticked by default, as before. The grant invoice must be ticked on purpose.
+      ticks: Object.fromEntries(withInvoice.map(r => [String(r.id), {
+        main: caRealInvoice(r['Invoice ID']),
+        grant: false,
+      }])),
+      preview: null,
+    });
+  };
 
+  const callCaRemoveInvoices = async (dryRun: boolean) => {
+    if (!caRemoveDialog) return null;
+    const selections: { applicationId: string; invoices: string[] }[] = [];
+    for (const r of caRemoveDialog.rows) {
+      const t = caRemoveDialog.ticks[String(r.id)] || { main: false, grant: false };
+      const invoices = (['main', 'grant'] as const).filter(k => t[k]);
+      if (invoices.length > 0) selections.push({ applicationId: String(r.id), invoices: [...invoices] });
+    }
+    if (selections.length === 0) {
+      showToast('Tick at least one invoice to remove.', true);
+      return null;
+    }
+    const res = await fetch('/api/admin/ca-remove-invoice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ selections, dryRun }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  };
+
+  const handlePreviewCaRemove = async () => {
+    setIsRemovingInvoice(true);
+    try {
+      const data = await callCaRemoveInvoices(true);
+      if (data) setCaRemoveDialog(d => (d ? { ...d, preview: data } : d));
+    } catch (err) {
+      showToast(`Could not preview: ${err instanceof Error ? err.message : String(err)}`, true);
+    } finally {
+      setIsRemovingInvoice(false);
+    }
+  };
+
+  const handleConfirmCaRemove = async () => {
+    if (!window.confirm(
+      'Remove the ticked invoices from QuickBooks and the TMS?\n\n' +
+      'An invoice is deleted only when it is unpaid, matches the number on the application, and every learner on it was chosen. ' +
+      'Anything else is kept in QuickBooks and only unlinked here. Enrolments, grants and calendar entries are not touched.'
+    )) return;
     setIsRemovingInvoice(true);
     setInvoiceMessage(null);
     try {
-      const res = await fetch('/api/admin/ca-remove-invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ applicationIds: Array.from(selectedIds) }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || `Request failed (${res.status})`);
-
-      if (data.message) {
-        setInvoiceMessage(data.message);
-      } else {
-        const s = data.summary || {};
-        const parts: string[] = [];
-        if (s.deleted) parts.push(`${s.deleted} invoice${s.deleted === 1 ? '' : 's'} deleted in QuickBooks`);
-        if (s.unlinked) parts.push(`${s.unlinked} unlinked but kept in QuickBooks`);
-        if (s.failed) parts.push(`${s.failed} failed`);
-        setInvoiceMessage(parts.length ? parts.join(' · ') : 'Nothing to remove.');
-        // Each invoice explains itself — a kept document always says why, and
-        // that reason is the point of the whole action.
-        const notable = (data.results || []).filter((r: any) => r.invoiceKept || !r.success);
-        if (notable.length > 0) {
-          showToast(notable[0].message, !notable[0].success);
-        } else {
-          showToast('Invoice removed');
-        }
-      }
+      const data = await callCaRemoveInvoices(false);
+      if (!data) return;
+      const s = data.summary || {};
+      const parts: string[] = [];
+      if (s.deleted) parts.push(`${s.deleted} invoice${s.deleted === 1 ? '' : 's'} deleted in QuickBooks`);
+      if (s.kept) parts.push(`${s.kept} kept`);
+      if (s.alreadyGone) parts.push(`${s.alreadyGone} already gone`);
+      if (s.busy) parts.push(`${s.busy} busy, try again`);
+      if (s.failed) parts.push(`${s.failed} failed`);
+      setInvoiceMessage(data.message || (parts.length ? parts.join(' · ') : 'Nothing to remove.'));
+      setCaRemoveDialog(null);
       void reloadRows();
     } catch (err) {
       alert(`Failed to remove invoice: ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -4298,6 +4342,72 @@ export const ViewCompanyApplicationView: React.FC = () => {
                   </>
                 )}
               </button>
+                {caRemoveDialog && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4" role="dialog" aria-modal="true" aria-label="Remove invoices">
+                    <div className="card w-full max-w-3xl max-h-[85vh] overflow-auto p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-base font-semibold text-on-surface">Remove invoices</h3>
+                          <p className="text-xs text-muted mt-1">Tick the invoices to remove for each learner. Preview first: nothing is deleted until you confirm. A shared invoice is deleted only when every learner on it is selected.</p>
+                        </div>
+                        <button type="button" onClick={() => setCaRemoveDialog(null)} className="text-xs text-muted hover:text-on-surface">Close</button>
+                      </div>
+                      <table className="table mt-4 w-full text-xs">
+                        <thead>
+                          <tr>
+                            <th className="text-left">Learner</th>
+                            <th className="text-left">Employer</th>
+                            <th className="text-left">Tax invoice</th>
+                            <th className="text-left">Grant invoice</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {caRemoveDialog.rows.map((r: any) => {
+                            const id = String(r.id);
+                            const tick = caRemoveDialog.ticks[id] || { main: false, grant: false };
+                            const setTick = (k: 'main' | 'grant', v: boolean) =>
+                              setCaRemoveDialog(d => (d ? { ...d, preview: null, ticks: { ...d.ticks, [id]: { ...(d.ticks[id] || { main: false, grant: false }), [k]: v } } } : d));
+                            const cell = (k: 'main' | 'grant', available: boolean, number: unknown) => (
+                              available ? (
+                                <label className="inline-flex items-center gap-2 font-mono">
+                                  <input type="checkbox" checked={tick[k]} onChange={e => setTick(k, e.target.checked)} />
+                                  <span>{String(number || '') || '(no number)'}</span>
+                                </label>
+                              ) : <span className="text-muted">—</span>
+                            );
+                            return (
+                              <tr key={id}>
+                                <td>{String(r['Name'] || r['Trainee FULL Name as on government ID*'] || '—')}</td>
+                                <td>{String(r['Employer Organization Name*'] || '—')}</td>
+                                <td>{cell('main', caRealInvoice(r['Invoice ID']), r['Invoice Doc Number'])}</td>
+                                <td>{cell('grant', caRealInvoice(r['Grant Invoice ID']), r['Grant Invoice Doc Number'])}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+
+                      {caRemoveDialog.preview && (
+                        <div className="mt-4 space-y-2">
+                          <p className="text-xs font-semibold text-on-surface">Preview</p>
+                          {(caRemoveDialog.preview.results || []).map((g: any, i: number) => (
+                            <div key={i} className="rounded-md border border-default p-2 text-xs">
+                              <p className={g.success ? 'text-on-surface-secondary' : 'text-danger'}>{g.message}</p>
+                            </div>
+                          ))}
+                          {(caRemoveDialog.preview.results || []).length === 0 && (
+                            <p className="text-xs text-muted">{caRemoveDialog.preview.message || 'Nothing to remove.'}</p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="mt-5 flex flex-wrap justify-end gap-2">
+                        <button type="button" onClick={handlePreviewCaRemove} disabled={isRemovingInvoice} className="btn btn-outline">Preview</button>
+                        <button type="button" onClick={handleConfirmCaRemove} disabled={isRemovingInvoice || !caRemoveDialog.preview} className="btn btn-danger">Remove ticked invoices</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               <button
                 onClick={() => void deleteSelected()}
                 disabled={isDeleting || selectedIds.size === 0}
@@ -4683,7 +4793,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
           const { group, data } = mergePreview;
           const totalToDelete = data.invoices.length;
           return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4">
               <div className="w-full max-w-2xl rounded-lg bg-surface shadow-xl max-h-[85vh] flex flex-col">
                 <div className="p-6 space-y-4 overflow-y-auto">
                   <div>
@@ -5546,7 +5656,15 @@ export const ViewCompanyApplicationView: React.FC = () => {
       )}
 
       {rowErrorPopup && (
-        <RowErrorPopup row={rowErrorPopup} onClose={() => setRowErrorPopup(null)} />
+        <RowErrorPopup
+          row={rowErrorPopup}
+          onClose={() => setRowErrorPopup(null)}
+          onSaved={message => {
+            setRowErrorPopup(null);
+            setPipelineMessage(message);
+            void reloadRows();
+          }}
+        />
       )}
     </div>
   );
@@ -5555,11 +5673,132 @@ export const ViewCompanyApplicationView: React.FC = () => {
 interface RowErrorPopupProps {
   row: CompanyApplicationRow;
   onClose: () => void;
+  onSaved: (message: string) => void;
 }
 
-const RowErrorPopup: React.FC<RowErrorPopupProps> = ({ row, onClose }) => {
+// Learner and employer fields an admin can correct on a row with no SSG
+// enrolment ID yet. The keys match ca-update-learner.ts; the headers are the
+// row's column names.
+const LEARNER_EDIT_FIELDS: { key: string; label: string; header: string; required?: boolean; wide?: boolean; group: 'Learner' | 'Employer' | 'Declarations' }[] = [
+  { key: 'traineeIdentityType', label: 'Identity type', header: 'Trainee Identity Type*', group: 'Learner' },
+  { key: 'traineeName', label: 'Full name (as on government ID)', header: 'Trainee FULL Name as on government ID*', required: true, group: 'Learner' },
+  { key: 'traineeIdType', label: 'ID type', header: 'Trainee ID Type*', group: 'Learner' },
+  { key: 'traineeNric', label: 'NRIC / FIN', header: 'Trainee NRIC/FIN Number*', required: true, group: 'Learner' },
+  { key: 'dateOfBirth', label: 'Date of birth (DD-MM-YYYY)', header: 'Date of Birth* (DD-MM-YYYY)', group: 'Learner' },
+  { key: 'traineeEmail', label: 'Email', header: 'Trainee Company email Address*', required: true, group: 'Learner' },
+  { key: 'traineePhone', label: 'Mobile phone', header: 'Trainee Mobile Phone Number*', group: 'Learner' },
+  { key: 'traineeQualification', label: 'Highest qualification', header: 'Trainee Highest Qualification*', group: 'Learner' },
+  { key: 'employerName', label: 'Employer organisation', header: 'Employer Organization Name*', group: 'Employer' },
+  { key: 'employerUen', label: 'Employer UEN', header: 'Employer UEN*', group: 'Employer' },
+  { key: 'employerContactName', label: 'Contact name', header: 'Employer Contact Name*', group: 'Employer' },
+  { key: 'employerContactDesignation', label: 'Contact designation', header: 'Employer Contact Designation*', group: 'Employer' },
+  { key: 'employerContactPhone', label: 'Contact telephone', header: 'Employer Contact Telephone No.*', group: 'Employer' },
+  { key: 'employerContactEmail', label: 'Contact email', header: 'Employer Contact Email Address*', group: 'Employer' },
+  { key: 'ssgFundingBefore', label: 'SSG funding given before for this course?', header: 'Have trainee(s) been given SSG funding before for the course applying for?', group: 'Declarations', wide: true },
+  { key: 'consentSsgTerms', label: 'Consent to SSG funding terms', header: 'Consent to SSG funding terms, attendance, assessment, and full-fee liability if requirements are not met', group: 'Declarations', wide: true },
+  { key: 'declarationTruthful', label: 'Declaration: information true and accurate', header: 'Declaration that all grant application information is true and accurate', group: 'Declarations', wide: true },
+  { key: 'consentMarketing', label: 'Consent to marketing newsletter', header: 'Consent to receive marketing information via newsletter', group: 'Declarations', wide: true },
+];
+
+const RowErrorPopup: React.FC<RowErrorPopupProps> = ({ row, onClose, onSaved }) => {
   const warnings = parseRowWarnings(row);
   const autoEnrolError = String(row['Auto-Enrol Error'] || '').trim();
+  const canEditLearner = !String(row['Enrolment ID'] || '').trim();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [original, setOriginal] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Cancel-then-archive through ca-delete: a preview first, then a confirmed
+  // archive. The row is kept for audit, not erased. A row with no SSG enrolment
+  // has nothing to cancel on TPGateway.
+  const deleteFailedRow = async () => {
+    const learner = String(row['Trainee FULL Name as on government ID*'] || 'this learner').trim();
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const previewRes = await fetch('/api/admin/ca-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationIds: [row.id], dryRun: true }),
+      });
+      const previewData = await previewRes.json();
+      if (!previewRes.ok || !previewData.success) {
+        throw new Error(previewData.error || `Preview failed (${previewRes.status})`);
+      }
+      if (Number(previewData.blockedCount || 0) > 0) {
+        throw new Error('This row cannot be safely archived. Check it on the Company Applications page.');
+      }
+      const res = await fetch('/api/admin/ca-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationIds: [row.id], confirm: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Delete failed (${res.status})`);
+      }
+      if (Number(data.failedCount || 0) > 0) {
+        throw new Error(data.results?.[0]?.error || 'The row could not be archived.');
+      }
+      onSaved(`Archived the failed row for ${learner}.`);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Unknown error.');
+      setDeleting(false);
+    }
+  };
+
+  const startEditing = () => {
+    const values = Object.fromEntries(LEARNER_EDIT_FIELDS.map(f => [f.key, String(row[f.header] || '')]));
+    setOriginal(values);
+    setDraft(values);
+    setSaveError(null);
+    setEditing(true);
+  };
+
+  const changedCount = LEARNER_EDIT_FIELDS.filter(f => (draft[f.key] ?? '') !== (original[f.key] ?? '')).length;
+
+  // Saves the corrected details, then runs Auto-Process for this row only.
+  const saveAndRetry = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const saveRes = await fetch('/api/admin/ca-update-learner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationId: row.id, fields: draft }),
+      });
+      const saveData = await saveRes.json();
+      if (!saveRes.ok || !saveData.success) {
+        throw new Error(saveData.error || `Could not save learner details (${saveRes.status})`);
+      }
+
+      const runRes = await fetch('/api/admin/ca-run-pipeline', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationIds: [row.id] }),
+      });
+      const runData = await runRes.json();
+      if (!runRes.ok || !runData.success) {
+        throw new Error(runData.error || `Auto-Process failed (${runRes.status})`);
+      }
+
+      const name = draft.traineeName || String(row['Trainee FULL Name as on government ID*'] || 'Learner');
+      const enrolmentId = runData.results?.[0]?.enrolmentId;
+      onSaved(
+        Number(runData.failed || 0) > 0
+          ? `Details saved for ${name}, but Auto-Process still failed — open the row to see why.`
+          : `Details saved for ${name}${enrolmentId ? ` · enrolled as ${enrolmentId}` : ''}.`
+      );
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unknown error.');
+      setSaving(false);
+    }
+  };
   // "Auto-enrol failed" used to be hardcoded here, so a row that hit a warning,
   // recovered and went on to invoice still announced a failure. Say that only
   // when the pipeline actually gave up.
@@ -5646,7 +5885,105 @@ const RowErrorPopup: React.FC<RowErrorPopupProps> = ({ row, onClose }) => {
               No specific error message was recorded. Check the server logs around the upload time for details.
             </p>
           )}
+          {canEditLearner && !editing && (
+            <div className="rounded-2xl border border-default bg-surface-elevated p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-on-surface">Fix and retry</h3>
+                <p className="text-sm text-on-surface-secondary mt-1">
+                  Correct any learner, employer or declaration detail, then save to run Auto-Process for this learner again.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <Button onClick={startEditing} disabled={deleting}>Edit learner details</Button>
+                {hasFailed && (
+                  <Button variant="danger" className="!bg-red-600 hover:!bg-red-700 shadow-md shadow-red-900/30" onClick={() => { setDeleteError(null); setConfirmDelete(true); }} disabled={deleting}>
+                    Delete learner row
+                  </Button>
+                )}
+              </div>
+              {deleteError && (
+                <div className="sm:basis-full rounded-xl p-3 bg-danger-bg text-sm text-danger whitespace-pre-wrap break-words">
+                  {deleteError}
+                </div>
+              )}
+            </div>
+          )}
+          {canEditLearner && editing && (
+            <div className="rounded-2xl border border-default bg-surface-elevated overflow-hidden">
+              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-default">
+                <div>
+                  <h3 className="text-sm font-semibold text-on-surface">Edit learner details</h3>
+                  <p className="text-xs text-muted mt-0.5">Saving re-runs Auto-Process for this learner only.</p>
+                </div>
+                <span
+                  className={`text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap ${
+                    changedCount > 0 ? 'bg-primary/10 text-primary' : 'bg-surface-hover text-on-surface-secondary'
+                  }`}
+                >
+                  {changedCount === 0 ? 'No changes' : `${changedCount} changed`}
+                </span>
+              </div>
+
+              <div className="p-5 space-y-6">
+                {(['Learner', 'Employer', 'Declarations'] as const).map(group => (
+                  <section key={group}>
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-on-surface-secondary mb-3">{group}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4">
+                      {LEARNER_EDIT_FIELDS.filter(f => f.group === group).map(f => {
+                        const changed = (draft[f.key] ?? '') !== (original[f.key] ?? '');
+                        return (
+                          <label key={f.key} className={`block ${f.wide ? 'sm:col-span-2' : ''}`}>
+                            <span className="flex items-center gap-2 text-xs font-medium text-on-surface-secondary mb-1.5">
+                              {f.label}
+                              {f.required && <span className="text-danger">*</span>}
+                              {changed && (
+                                <span className="text-[10px] font-semibold uppercase tracking-wide text-primary">Edited</span>
+                              )}
+                            </span>
+                            <input
+                              type="text"
+                              className={`input w-full ${changed ? 'border-primary ring-1 ring-primary/30' : ''}`}
+                              value={draft[f.key] ?? ''}
+                              disabled={saving}
+                              onChange={e => setDraft(d => ({ ...d, [f.key]: e.target.value }))}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+
+              {saveError && (
+                <div className="mx-5 mb-4 rounded-xl p-3 bg-danger-bg text-sm text-danger whitespace-pre-wrap break-words">
+                  {saveError}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-t border-default bg-surface">
+                <p className="text-xs text-muted">
+                  Course and run are changed with the run picker, which checks them against the course dates.
+                </p>
+                <div className="flex gap-2 justify-end shrink-0">
+                  <Button variant="outline" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
+                  <Button onClick={saveAndRetry} disabled={saving || changedCount === 0}>
+                    {saving ? 'Saving…' : 'Save and run Auto-Process'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
+        {confirmDelete && (
+          <DeleteConfirmModal
+            rows={[row]}
+            isDeleting={deleting}
+            previewMessage={deleting ? 'Checking the row before cancelling...' : deleteError}
+            onConfirm={() => void deleteFailedRow()}
+            onClose={() => { setConfirmDelete(false); setDeleteError(null); }}
+          />
+        )}
         <div className="flex justify-end gap-3 p-6 border-t border-default">
           <Button onClick={onClose}>Close</Button>
         </div>
