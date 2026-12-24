@@ -4,6 +4,7 @@ import { REOPENABLE_RUN_SQL } from '../class/reopenForRegistration';
 import { getSSGCredentialsService } from '../ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../ssg/api/course-api';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
+import { pickByEndDate } from './sameStartClassRule';
 
 /**
  * The class of a storefront order (lib/orderIntake/orderIntakeRule.ts, step 1):
@@ -55,8 +56,8 @@ export async function findTmsClass(order: OrderClassInput, newRegistration = fal
   const courseId = await resolveCourseIdByCode(order.courseCode);
   if (!courseId) return { status: 'review', reason: `Course ${order.courseCode} is not in the TMS. Add the course, then retry the order.` };
   if (!order.startDate) return { status: 'review', reason: 'The order has no readable class date.' };
-  const candidates = (await pool.query<{ id: string; course_run_id: string; cancelled: boolean }>(
-    `SELECT cr.id, cr.course_run_id, cr.class_status = 'Cancelled' AS cancelled
+  const candidates = (await pool.query<{ id: string; course_run_id: string; cancelled: boolean; end_day: string | null }>(
+    `SELECT cr.id, cr.course_run_id, cr.class_status = 'Cancelled' AS cancelled, to_char(cr.end_date::date, 'YYYY-MM-DD') AS end_day
        FROM course_run cr
       WHERE cr.course_id = $1 AND cr.start_date::date = $2::date
         AND COALESCE(cr.is_deleted, false) = false
@@ -70,7 +71,8 @@ export async function findTmsClass(order: OrderClassInput, newRegistration = fal
   if (named) return { status: 'found', courseRunUuid: named.id, courseRunId: named.course_run_id };
   // A cancelled sibling must not displace a live match for an unpinned booking.
   const live = candidates.filter(r => !r.cancelled);
-  const rows = live.length ? live : candidates;
+  // A one-day and a two-day run can start the same day: the order's end date tells them apart.
+  const rows = pickByEndDate(live.length ? live : candidates, order.endDate);
   if (rows.length > 1) {
     return { status: 'review', reason: `${rows.length} classes of ${order.courseCode} start on ${order.startDate} (runs ${rows.map((r) => r.course_run_id).join(', ')}). Choose the class for this order.` };
   }
