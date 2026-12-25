@@ -28,9 +28,10 @@ test('decline and clash refusal go on to the next stage through the gated event 
 });
 
 test('the event trigger checks the job switch and the class before inviting', () => {
-  assert.match(trigger, /SELECT enabled FROM scheduler_config WHERE id = \$1`, \[TRAINER_INVITATION_TASK_ID\]/);
-  assert.match(trigger, /if \(!on\) return/);
+  assert.match(trigger, /SELECT enabled, days_in_advance FROM scheduler_config WHERE id = \$1`, \[TRAINER_INVITATION_TASK_ID\]/);
+  assert.match(trigger, /if \(job\?\.enabled !== true\) return/);
   assert.match(trigger, /inviteDecision\(\{/);
+  assert.match(trigger, /daysToStart: row\.days_to_start/);
   assert.match(trigger, /if \(!decision\.invite\) return \{ decision \}/);
 });
 

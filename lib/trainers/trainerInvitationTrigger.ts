@@ -26,9 +26,9 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
  * `runRef` is the course_run UUID or the SSG course run ID.
  */
 export async function inviteTrainerForClassNow(runRef: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string }> {
-  const on = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
-    .rows[0]?.enabled === true;
-  if (!on) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
+  const job = (await pool.query(`SELECT enabled, days_in_advance FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
+    .rows[0];
+  if (job?.enabled !== true) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
   // The default trainer is invited, never assigned without asking: make sure the database agrees.
   await ensureCourseDefaultTrainerSchema().catch((e) => console.warn('[trainerInvitationTrigger] default-trainer schema:', e instanceof Error ? e.message : e));
   // A trainer on the TMS or TPGateway, the database's Confirmed definition (classHasTrainerSql).
@@ -37,6 +37,7 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
     `SELECT cr.course_run_id,
             (COALESCE(cr.is_deleted, false) OR cr.class_status = 'Cancelled') AS cancelled,
             (cr.end_date IS NOT NULL AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS ended,
+            (cr.start_date::date - (NOW() AT TIME ZONE 'Asia/Singapore')::date)::int AS days_to_start,
             ${runHasLearnersSql('cr')} AS has_learners,
             ${hasTrainerSql} AS has_trainer,
             ${pendingInvitationSql('cr')} AS pending,
@@ -47,6 +48,7 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   const decision = inviteDecision({
     courseRunId: row.course_run_id, cancelledOrDeleted: row.cancelled, ended: row.ended, hasLearners: row.has_learners,
     hasTrainer: row.has_trainer, pendingInvitation: row.pending, invitationsPaused: row.paused,
+    daysToStart: row.days_to_start, windowDays: Number(job.days_in_advance) || null,
   });
   if (!decision.invite) return { decision };
   const runUuid: string = row.uuid;

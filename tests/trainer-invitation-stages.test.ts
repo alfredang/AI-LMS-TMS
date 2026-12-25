@@ -25,6 +25,12 @@ test('the four stages, in order, then nobody', () => {
   assert.equal(next(COURSE, ['Default', 'Star 1', 'Star 2', 'A', 'B', 'Backup'], true), null);
 });
 
+test('a trainer over the limit is never invited', () => {
+  const ranked = [...COURSE.slice(0, 5), { name: 'Ninth', overLimit: true }, COURSE[5]];
+  assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2']), ['ranked', ['A', 'B']]);
+  assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2', 'A', 'B']), ['last', ['Backup']]);
+});
+
 test('a stage with nobody in it is passed over', () => {
   const noStars = COURSE.filter((t) => !t.starred);
   assert.deepEqual(next(noStars, ['Default']), ['ranked', ['A', 'B']]);

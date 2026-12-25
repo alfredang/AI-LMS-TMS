@@ -57,7 +57,7 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
     'First, an invitation unanswered for a week expires (the daily 9:30 AM job does this every day too)',
-    'Then checks the classes starting in the next 3 weeks (the job\'s Days ahead, default 21)',
+    'Then checks the classes starting in the next 2 weeks (the job\'s Days ahead, default 14)',
     'Every class with no confirmed trainer runs the subflow',
   ] },
 ];
@@ -73,7 +73,7 @@ const SUBFLOW: TaNode[] = [
   { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next stage', opens: TRAINER_RANKING_WORKFLOW, lines: [
     'Four stages, one after the other; every trainer of a stage is invited at the same time:',
     '1. The course\'s default trainer, alone: always the first invitation for a new class (a course with no default trainer: the first of its ranked list)',
-    '2. All the starred trainers at once (up to 3, ★ in the Approved Trainers table)',
+    '2. All the starred trainers at once (ranks 1 to 3, ★ in the Approved Trainers table)',
     '3. All the other approved trainers at once',
     '4. The default last trainer, alone: the course\'s own (Last in the Approved Trainers table), else the one set for all courses',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',

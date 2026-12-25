@@ -7,7 +7,7 @@ import { trainerExhaustedRecipients, STAFF_TEAMS } from '../lib/staffTeams/staff
 // User rule, 2026-12-17: a class with a course run ID and a learner invites its next approved
 // trainer at once; when all were invited and none took it, the Training team hears, Cc Operations.
 
-const base = { courseRunId: '1500123', cancelledOrDeleted: false, ended: false, hasLearners: true, hasTrainer: false, pendingInvitation: false, invitationsPaused: false };
+const base = { courseRunId: '1500123', cancelledOrDeleted: false, ended: false, hasLearners: true, hasTrainer: false, pendingInvitation: false, invitationsPaused: false, daysToStart: 10 };
 
 test('when a class invites a trainer', () => {
   assert.deepEqual(inviteDecision(base), { invite: true });
@@ -15,13 +15,17 @@ test('when a class invites a trainer', () => {
   assert.equal((inviteDecision({ ...base, hasTrainer: true }) as any).reason, 'has_trainer');
   assert.equal((inviteDecision({ ...base, pendingInvitation: true }) as any).reason, 'invitation_pending');
   assert.equal((inviteDecision({ ...base, hasLearners: false }) as any).reason, 'no_learners');
+  // Only classes of the next 2 weeks (user rule, 2026-12-25), or the job's Days ahead.
+  assert.deepEqual(inviteDecision({ ...base, daysToStart: 14 }), { invite: true });
+  assert.equal((inviteDecision({ ...base, daysToStart: 15 }) as any).reason, 'not_yet');
+  assert.deepEqual(inviteDecision({ ...base, daysToStart: 15, windowDays: 21 }), { invite: true });
 });
 
-test('the schedule trigger is Monday 10 AM, three weeks ahead, and the Training team exists', () => {
+test('the schedule trigger is Monday 10 AM, two weeks ahead, and the Training team exists', () => {
   assert.equal(TRAINER_INVITATION_CRON, '0 10 * * 1');
-  assert.equal(TRAINER_INVITATION_WINDOW_DAYS, 21);
+  assert.equal(TRAINER_INVITATION_WINDOW_DAYS, 14);
   const scheduler = fs.readFileSync('lib/scheduler/scheduler.ts', 'utf8');
-  assert.match(scheduler, /id: 'auto_send_trainer_invitations'[\s\S]{0,1600}cron_expression: '0 10 \* \* 1'[\s\S]{0,200}days_in_advance: 21/);
+  assert.match(scheduler, /id: 'auto_send_trainer_invitations'[\s\S]{0,1600}cron_expression: '0 10 \* \* 1'[\s\S]{0,200}days_in_advance: 14/);
   assert.match(fs.readFileSync('pages/api/external/auto-send-trainer-invitations.ts', 'utf8'), /DEFAULT_WINDOW_DAYS = TRAINER_INVITATION_WINDOW_DAYS/);
   assert.ok(STAFF_TEAMS.some((t) => t.id === 'training'));
   const teams = { training: [{ name: 'D', email: 'deepa@x.com' }, { name: 'T', email: 'tansc@x.com' }], operations: [{ name: 'A', email: 'angch@x.com' }, { name: 'T', email: 'tansc@x.com' }] };

@@ -25,11 +25,13 @@ export const TRAINER_INVITATION_TASK_ID = 'auto_send_trainer_invitations';
  *
  * Event: lib/trainers/trainerInvitationTrigger.ts (inviteTrainerForClassSoon on every enrolment path).
  * Schedule: job auto_send_trainer_invitations, Mondays 10 AM SGT, classes starting in the next
- * 21 days (the job's Days ahead in Scheduler). Both run the same subflow (inviteDecision below).
+ * 14 days (the job's Days ahead in Scheduler; user rule, 2026-12-25: "limit to upcoming 2 weeks
+ * course that have no trainers", 3 weeks before that). Both run the same subflow (inviteDecision
+ * below), and neither invites for a class further ahead: it waits for a later Monday.
  */
 export const TRAINER_INVITATION_CRON = '0 10 * * 1';
-/** The Monday sweep looks 3 weeks ahead. */
-export const TRAINER_INVITATION_WINDOW_DAYS = 21;
+/** Only classes starting within 2 weeks are invited, by either trigger. */
+export const TRAINER_INVITATION_WINDOW_DAYS = 14;
 
 export interface InviteCheck {
   /** SSG course run ID of the class. A class without one is not invited: the trainer must be put on TPGateway. */
@@ -41,11 +43,15 @@ export interface InviteCheck {
   hasTrainer: boolean;
   pendingInvitation: boolean;
   invitationsPaused: boolean;
+  /** Days from today (SGT) to the class's first day. */
+  daysToStart: number | null;
+  /** The job's Days ahead (default TRAINER_INVITATION_WINDOW_DAYS). */
+  windowDays?: number | null;
 }
 
 export type InviteDecision =
   | { invite: true }
-  | { invite: false; reason: 'no_course_run_id' | 'cancelled' | 'ended' | 'no_learners' | 'has_trainer' | 'invitation_pending' | 'paused' };
+  | { invite: false; reason: 'no_course_run_id' | 'cancelled' | 'ended' | 'no_learners' | 'has_trainer' | 'invitation_pending' | 'paused' | 'not_yet' };
 
 export const isSsgCourseRunId = (v: unknown): boolean => /^\d{5,10}$/.test(String(v ?? '').trim());
 
@@ -57,6 +63,7 @@ export function inviteDecision(c: InviteCheck): InviteDecision {
   if (c.hasTrainer) return { invite: false, reason: 'has_trainer' };
   if (!c.hasLearners) return { invite: false, reason: 'no_learners' };
   if (c.pendingInvitation) return { invite: false, reason: 'invitation_pending' };
+  if (c.daysToStart !== null && c.daysToStart > (c.windowDays || TRAINER_INVITATION_WINDOW_DAYS)) return { invite: false, reason: 'not_yet' };
   return { invite: true };
 }
 

@@ -3,7 +3,7 @@ import { trainingHoursClassSql } from '../trainer/trainingHoursRule';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
 import { splitTrainerList } from '../trainerInvitations';
 import {
-  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
+  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats, type RankMarks,
 } from './approvedTrainerRankRule';
 import { courseBackupTrainers } from './courseLastTrainer';
 import type { StageTrainer } from './invitationStageRule';
@@ -13,7 +13,7 @@ import type { StageTrainer } from './invitationStageRule';
  * classes of this course that really ran with the trainer on them (course_run_trainer, else the
  * class's assigned trainer), and the mean of the 1–5 ratings in those classes' Course Feedback.
  */
-export async function loadApprovedTrainerRanking(courseId: string): Promise<Array<ApprovedTrainerStats & { rank: number }>> {
+export async function loadApprovedTrainerRanking(courseId: string): Promise<Array<ApprovedTrainerStats & RankMarks>> {
   await pool.query(`ALTER TABLE course ADD COLUMN IF NOT EXISTS favorite_trainers TEXT`).catch(() => undefined);
   const course = (await pool.query(
     `SELECT trainers_list, favorite_trainers FROM course WHERE id::text = $1`, [courseId])).rows[0];

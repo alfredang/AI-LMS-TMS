@@ -32,6 +32,15 @@
  * The Trainer Assignment Subflow invites this list in stages (invitationStageRule.ts): the default
  * trainer, all the starred trainers, all the others, then the default last trainer. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
+ * Limits (user rule, 2026-12-25: "limit the default trainer to 1, limit the star trainers to max 3,
+ * limit the unstar trainers to max 5, limit the default last trainer to 1. The star trainers are
+ * those with good ranking, pick rank 1, 2, 3, the unstar trainers are ranked 4 to 8, and remove the
+ * rest"): the default and the default last trainer are not counted in ranks 1 to 8. A trainer starred
+ * by hand comes first and takes one of the 3 stars; the best ranked take the others. A course with
+ * no default trainer set has its best ranked as the default (the first invited), and the 3 stars and
+ * 5 others follow. Whoever is left is overLimit: never invited, and taken off the course by
+ * ./limitApprovedTrainers.ts when staff run it.
+ *
  *   classesConducted  this course's classes that really ran (trainingHoursClassSql) with the trainer on them
  *   averageScore      the mean of the 1–5 ratings in the Course Feedback of those classes
  */
@@ -41,6 +50,7 @@ export interface ApprovedTrainerStats {
   isDefault?: boolean;
   /** The course's default last trainer (course.last_trainer_id): the backup, always invited last. */
   isLast?: boolean;
+  /** Going in: starred by hand (course.favorite_trainers). Ranked: one of the 3 star trainers. */
   starred: boolean;
   classesConducted: number;
   /** 1–5, two decimals; null while no learner has rated one of their classes. */
@@ -53,6 +63,17 @@ export interface ApprovedTrainerStats {
 
 /** A course has at most this many starred trainers (the default trainer is not one of them). */
 export const MAX_STARRED_TRAINERS = 3;
+
+/** ... and at most this many others, ranked 4 to 8. */
+export const MAX_UNSTARRED_TRAINERS = 5;
+
+export interface RankMarks {
+  rank: number;
+  /** Starred by hand, not only by rank. */
+  handStarred: boolean;
+  /** Beyond the limits: never invited. */
+  overLimit: boolean;
+}
 
 /** Whether one more trainer may be starred, given the names already starred. */
 export function canStarAnother(starredNames: Iterable<string>): boolean {
@@ -73,16 +94,29 @@ export function capStarred(names: string[]): string[] {
 /** The default last trainer, unless the same trainer is the course's default trainer. */
 const isBackup = (t: ApprovedTrainerStats) => !!t.isLast && !t.isDefault;
 
-export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T[]): Array<T & { rank: number }> {
-  return [...trainers]
+export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T[]): Array<T & RankMarks> {
+  const sorted = [...trainers]
     .sort((a, b) =>
       Number(!!b.isDefault) - Number(!!a.isDefault)
       || Number(isBackup(a)) - Number(isBackup(b))
       || Number(b.starred) - Number(a.starred)
       || (b.averageScore ?? -1) - (a.averageScore ?? -1)
       || b.classesConducted - a.classesConducted
-      || a.listIndex - b.listIndex)
-    .map((t, i) => ({ ...t, rank: i + 1 }));
+      || a.listIndex - b.listIndex);
+  // The default trainer (else the best ranked, who is invited first) and the backup are not counted.
+  const first = sorted.find((t) => t.isDefault) ?? sorted.find((t) => !isBackup(t));
+  let place = 0;
+  return sorted.map((t, i) => {
+    const counted = t !== first && !isBackup(t);
+    if (counted) place += 1;
+    return {
+      ...t,
+      rank: i + 1,
+      handStarred: t.starred,
+      starred: counted && place <= MAX_STARRED_TRAINERS,
+      overLimit: counted && place > MAX_STARRED_TRAINERS + MAX_UNSTARRED_TRAINERS,
+    };
+  });
 }
 
 /**

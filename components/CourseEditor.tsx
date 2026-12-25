@@ -16,7 +16,7 @@ import QuizEditorModal, { QuizQuestion } from './QuizEditorModal';
 import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
-import { canStarAnother, MAX_STARRED_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
+import { canStarAnother, MAX_STARRED_TRAINERS, MAX_UNSTARRED_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
 
 // Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
 // storefront's lesson builder: outlined, primary-coloured icon and label.
@@ -2886,7 +2886,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then up to {MAX_STARRED_TRAINERS} starred trainers, then by average score (highest first), and the default last trainer (the backup) at the end. A class invites the default trainer first, then all the starred trainers at the same time, then all the others at the same time, then the default last trainer. Each step has 7 days, and the first to accept takes the class.{lastTrainerName ? ` Default last trainer: ${lastTrainerName}${lastTrainerInherited ? ' (set for all courses)' : ''}.` : ''}
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then by average score (highest first) and classes conducted, and the default last trainer (the backup) at the end. The best {MAX_STARRED_TRAINERS} are the star trainers (★ on another trainer puts them among the {MAX_STARRED_TRAINERS}), the next {MAX_UNSTARRED_TRAINERS} are the others, and anyone after that is not invited. A class invites the default trainer first, then the star trainers at the same time, then the others at the same time, then the default last trainer. Each step has 7 days, and the first to accept takes the class.{lastTrainerName ? ` Default last trainer: ${lastTrainerName}${lastTrainerInherited ? ' (set for all courses)' : ''}.` : ''}
                                     </div>
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
@@ -2894,7 +2894,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                 <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                                     <tr>
                                                         <th className="px-3 py-2 w-10">Rank</th>
-                                                        <th className="px-2 py-2 w-10" title="Star up to 3 preferred trainers: they are invited at the same time, after the default trainer and before the others">★</th>
+                                                        <th className="px-2 py-2 w-10" title="The 3 star trainers: the best ranked, or the ones you star. They are invited at the same time, after the default trainer and before the others">★</th>
                                                         <th className="px-3 py-2">Trainer</th>
                                                         <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
                                                         <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
@@ -2919,14 +2919,14 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                         onClick={() => toggleTrainerStar(trainerName)}
                                                                         disabled={starBusy === trainerName}
                                                                         aria-pressed={t.starred}
-                                                                        aria-label={t.starred ? `Remove the star from ${trainerName}` : `Star ${trainerName} as a preferred trainer`}
-                                                                        title={t.starred ? 'Starred: preferred trainer, after the default trainer. Click to remove the star.' : 'Star as a preferred trainer (up to 3): invited after the default trainer.'}
+                                                                        aria-label={t.handStarred ? `Remove the star from ${trainerName}` : `Star ${trainerName} as a preferred trainer`}
+                                                                        title={t.handStarred ? 'Starred by you: a preferred trainer. Click to leave it to the ranking.' : t.starred ? 'Star trainer by rank. Click to keep the star whatever the ranking.' : 'Star as a preferred trainer (up to 3): invited after the default trainer.'}
                                                                         className={`text-lg leading-none disabled:opacity-50 ${t.starred ? 'text-warning' : 'text-muted hover:text-warning'}`}
                                                                     >
                                                                         {t.starred ? '★' : '☆'}
                                                                     </button>
                                                                 </td>
-                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}</td>
+                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}{t.overLimit && <span className="ml-2 text-xs font-normal text-muted">Over the limit, not invited</span>}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
                                                                     {t.averageScore != null ? <>{t.averageScore.toFixed(2)} <span className="text-xs text-muted">/ 5 ({t.responses})</span></> : '—'}

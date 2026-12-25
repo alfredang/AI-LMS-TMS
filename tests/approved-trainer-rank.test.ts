@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { averageScore, canStarAnother, capStarred, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
+import { trimmedLists } from '../lib/trainers/limitApprovedTrainers';
 
 // User rule, 2026-12-17: the approved trainers of a course show how many times each conducted the
 // course and their average score, ranked by score (highest first), starred trainers at the top;
@@ -99,4 +100,28 @@ test('a new class is offered to the default trainer first, then starred, then ra
   assert.match(chart, /3\. All the other approved trainers at once/);
   assert.match(chart, /4\. The default last trainer/);
   assert.match(chart, /default trainer too must accept/i);
+});
+
+test('limits: 1 default, 3 stars (ranks 1 to 3), 5 others (ranks 4 to 8), 1 default last; the rest is over the limit (user rule, 2026-12-25)', () => {
+  const many = Array.from({ length: 12 }, (_, i) => t(`T${i + 1}`, null, 0, {}, i + 1));
+  const marks = (list: any[]) => {
+    const r = rankApprovedTrainers(list);
+    const names = (f: (x: any) => boolean) => r.filter(f).map((x) => x.name);
+    return { stars: names((x) => x.starred), others: names((x) => !x.starred && !x.overLimit && !x.isDefault && !x.isLast), over: names((x) => x.overLimit) };
+  };
+  const full = marks([t('D', null, 0, { isDefault: true }, 0), ...many, t('L', null, 0, { isLast: true }, 99)]);
+  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], others: ['T4', 'T5', 'T6', 'T7', 'T8'], over: ['T9', 'T10', 'T11', 'T12'] });
+  // No default trainer set: the best ranked is invited first and is not one of the 8.
+  assert.deepEqual(marks(many).over, ['T10', 'T11', 'T12']);
+  assert.deepEqual(marks(many).stars, ['T2', 'T3', 'T4']);
+  // A score beats the order added; a star by hand beats both.
+  const scored = many.map((x) => x.name === 'T12' ? { ...x, averageScore: 4.5, classesConducted: 3 } : x.name === 'T11' ? { ...x, starred: true } : x);
+  assert.deepEqual(marks([t('D', null, 0, { isDefault: true }, 0), ...scored]).stars, ['T11', 'T12', 'T1']);
+});
+
+test('taking trainers off a course keeps each email beside its trainer, and previews first', () => {
+  assert.deepEqual(trimmedLists('A | B | C', 'a@x | b@x | c@x', ['b']), { names: 'A | C', emails: 'a@x | c@x' });
+  assert.deepEqual(trimmedLists('A | B', null, ['A']), { names: 'B', emails: null });
+  assert.match(fs.readFileSync('pages/api/external/limit-approved-trainers.ts', 'utf8'), /dryRun = req\.body\?\.dryRun !== false/);
+  assert.match(fs.readFileSync('lib/trainers/limitApprovedTrainers.ts', 'utf8'), /previous_trainers_list/);
 });
