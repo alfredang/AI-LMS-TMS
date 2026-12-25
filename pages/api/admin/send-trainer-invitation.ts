@@ -42,6 +42,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       case 'skipped_no_email':
       case 'skipped_no_learners':
       case 'skipped_trainer_clash':
+      case 'skipped_reserved_trainer':
         return res.status(400).json({ success: false, error: result.message, result });
       case 'error':
       default:

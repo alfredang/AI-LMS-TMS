@@ -116,7 +116,7 @@ const WORKFLOWS: Workflow[] = [
     steps: [
       { title: 'Event trigger: a learner joins a class with no confirmed trainer (a new class with its first learner), invited at once', detail: '', type: 'logic' },
       { title: 'Schedule trigger: every Monday 10 AM, classes starting in the next 3 weeks with no confirmed trainer', detail: '', type: 'logic' },
-      { title: 'Trainer Assignment Subflow: default trainer, all starred trainers, all other approved trainers, default last trainer, until one accepts', detail: '', type: 'email' },
+      { title: 'Trainer Assignment Subflow: default trainer, starred trainers, backup trainers, default last trainer, until one accepts', detail: '', type: 'email' },
       { title: 'Accepted: trainer assigned, class Confirmed, trainer set up on the class', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
@@ -160,13 +160,13 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Assignment Subflow',
     icon: '🔁',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → all the starred trainers at the same time → all the other approved trainers at the same time → the default last trainer. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
+    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → the starred trainers (up to 3) at the same time → the backup trainers (up to 3) at the same time → the default last trainer. Reserved trainers are not invited. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
     flowChart: 'trainer-assignment-subflow',
-    updated: '25 Dec 2026',
+    updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
     steps: [
       { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
-      { title: 'Invite the next stage, all its trainers at the same time: default trainer, starred trainers, other approved trainers, default last trainer', detail: '', type: 'email' },
+      { title: 'Invite the next stage, all its trainers at the same time: default trainer, starred trainers, backup trainers, default last trainer', detail: '', type: 'email' },
       { title: 'Schedule conflict on the class days (another class on the TMS, or a non-WSQ class on the storefront, under any of the trainer\'s emails): not invited', detail: '', type: 'logic' },
       { title: 'Everyone of the stage declined: the next stage at once while Auto Send Trainer Invitations is on; no answer: reminder after 3 days, next stage after 7', detail: '', type: 'logic' },
       { title: 'First to accept: on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice); the other links close', detail: '', type: 'success' },
@@ -201,16 +201,16 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Ranking Subflow',
     icon: '⭐',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then up to 3 starred trainers, then the others ranked by average Course Feedback score and classes conducted. Every trainer shows their score and classes conducted.',
+    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then 3 starred trainers, 3 backup trainers and the default last trainer; everyone else is a reserved trainer and is not invited. Stars and backups follow the average Course Feedback score and classes conducted, and a star given by the admin comes first. Every trainer shows their score and classes conducted.',
     flowChart: 'trainer-ranking-subflow',
-    updated: '17 Dec 2026',
+    updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="ranking", which is the source of truth.
     steps: [
       { title: 'Count the classes each approved trainer conducted for the course', detail: '', type: 'logic' },
       { title: 'Average the 1 to 5 Course Feedback ratings of those classes', detail: '', type: 'logic' },
       { title: 'Automatic rank: highest average score, then most classes conducted', detail: '', type: 'logic' },
-      { title: 'The default trainer first (invited, accepts or declines), then up to 3 starred trainers', detail: '', type: 'success' },
-      { title: 'The first trainer in the ranked list not yet invited for the class is invited', detail: '', type: 'email' },
+      { title: 'The default trainer first, then 3 starred trainers, 3 backup trainers and the default last trainer; the rest are reserved, not invited', detail: '', type: 'success' },
+      { title: 'The next stage with a trainer not yet invited for the class is invited', detail: '', type: 'email' },
     ],
     endpoints: [
       { method: 'GET', url: '/api/course/approved-trainer-ranking?courseId={ID}', description: 'The course\'s approved trainers in ranked order, with classes conducted, average score and stars (staff only)' },

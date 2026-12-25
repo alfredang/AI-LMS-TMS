@@ -143,7 +143,7 @@ const FLOW: FlowNode[] = [
     ] } },
   { kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
     'Assign the trainer: starts at once, only while Scheduler → Auto Send Trainer Invitations is switched on (off: no invitation is sent), for a class with learners and no trainer on it',
-    'Invited by email and WhatsApp in stages: the course\'s default trainer, then all the starred trainers at once, then all the other approved trainers at once, then the default last trainer',
+    'Invited by email and WhatsApp in stages: the course\'s default trainer, then the starred trainers at once, then the backup trainers at once, then the default last trainer',
     'A decline or a week with no answer moves on to the next stage; the first to accept is put on the class, the Admin Calendar and TPGateway',
     'Also every Monday 10 AM for classes in the next 3 weeks; an unanswered invitation gets a reminder',
   ] },

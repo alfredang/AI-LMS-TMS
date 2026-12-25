@@ -8461,7 +8461,7 @@ export const AutoSendTrainerInvitationLogView: React.FC = () => {
       </div>
 
       <p className="text-sm text-muted mb-4">
-        Scheduled sweep (Mondays 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next stage: the default trainer, then all the starred trainers, then all the other approved trainers, then the default last trainer. Use <strong>Run Now</strong> to trigger manually.
+        Scheduled sweep (Mondays 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next stage: the default trainer, then the starred trainers (up to 3), then the backup trainers (up to 3), then the default last trainer. Reserved trainers are not invited. Use <strong>Run Now</strong> to trigger manually.
       </p>
 
       {runResult && (

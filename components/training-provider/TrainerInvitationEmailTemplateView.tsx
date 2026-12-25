@@ -229,7 +229,7 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
               Trainer Invitation Email Template
             </h3>
             <p className="mt-2 max-w-4xl text-sm text-muted">
-              The invitation each stage of the Trainer Assignment Subflow sends: the default trainer, then all the starred trainers, then all the other approved trainers, then the default last trainer.
+              The invitation each stage of the Trainer Assignment Subflow sends: the default trainer, then the starred trainers (up to 3), then the backup trainers (up to 3), then the default last trainer. Reserved trainers are not invited.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -368,7 +368,7 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
             <Button onClick={handleSaveLastTrainer} disabled={isSavingLast || lastTrainer === originalLastTrainer}>{isSavingLast ? 'Saving...' : 'Save'}</Button>
           </div>
           <p className="mt-1 text-xs text-muted">
-            The backup of every course, invited after all its other approved trainers. A course can have its own instead: course editor → Approved Trainers → Last. Saving sends no invitation.
+            The last trainer invited for every course, after its default, starred and backup trainers. A course can have its own instead: course editor → Approved Trainers → Last. Saving sends no invitation.
           </p>
           {lastMessage && <div className={`mt-3 p-2 rounded-md text-xs ${lastMessage.type === 'success' ? 'bg-success-bg text-success' : 'bg-danger-bg text-danger'}`}>{lastMessage.text}</div>}
         </div>

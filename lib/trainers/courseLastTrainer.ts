@@ -3,9 +3,9 @@ import { splitTrainerList } from '../trainerInvitations';
 import { isLastTrainerInvitation, trainerKey } from './approvedTrainerRankRule';
 
 /**
- * The course's default last trainer (user rules, 2026-12-20 and 2026-12-25): the backup, the last
- * stage of the invitations (./invitationStageRule.ts), invited only after every other approved
- * trainer. Their invitation is reminded on day 3 and expires on day 7 like every other; then staff
+ * The course's default last trainer (user rules, 2026-12-20 and 2026-12-25): the last
+ * stage of the invitations (./invitationStageRule.ts), invited only after the default,
+ * the starred and the backup trainers. Their invitation is reminded on day 3 and expires on day 7 like every other; then staff
  * are alerted to source a trainer. They accept or decline: nobody is put on a class without accepting.
  *
  * One per course: the course's own (course.last_trainer_id), else the tenant's default last trainer

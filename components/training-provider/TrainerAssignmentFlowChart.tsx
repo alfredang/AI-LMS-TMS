@@ -73,9 +73,10 @@ const SUBFLOW: TaNode[] = [
   { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next stage', opens: TRAINER_RANKING_WORKFLOW, lines: [
     'Four stages, one after the other; every trainer of a stage is invited at the same time:',
     '1. The course\'s default trainer, alone: always the first invitation for a new class (a course with no default trainer: the first of its ranked list)',
-    '2. All the starred trainers at once (ranks 1 to 3, ★ in the Approved Trainers table)',
-    '3. All the other approved trainers at once',
+    '2. All the starred trainers at once (up to 3, ★ in the Approved Trainers table)',
+    '3. All the backup trainers at once (up to 3, the next in rank)',
     '4. The default last trainer, alone: the course\'s own (Last in the Approved Trainers table), else the one set for all courses',
+    'Reserved trainers, everyone ranked after the backups, are never sent an invitation',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
     'A trainer already invited for this class is not invited again, except a default trainer who is also the default last trainer: asked once more at the end',
     'A stage with nobody to invite is skipped',
@@ -172,20 +173,28 @@ const RANKING: TaNode[] = [
     'No answer within a week: the invitation expires and all the starred trainers are invited',
   ] } },
   { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers come next', lines: [
-    'Up to 3 starred trainers (★ in the Approved Trainers table), after the default trainer',
+    '3 starred trainers (★ in the Approved Trainers table), after the default trainer',
+    'A star given by the admin comes first; the best ranked fill the rest of the 3',
     'They are all invited at the same time, once the default trainer declined or did not answer in 7 days',
   ] } },
-  { id: 'last', kind: 'decision', system: 'Staff', title: 'The default last trainer?', down: 'Then', side: { label: 'Yes', title: 'The backup trainer goes last', lines: [
-    'The backup, always the last rank whatever their star or score: the course\'s own (Last in the Approved Trainers table), else the one set for all courses (Templates → Trainer Invitation Email)',
+  { id: 'backup', kind: 'process', system: 'TMS', title: 'Backup trainers', lines: [
+    'The next 3 in rank after the starred trainers',
+    'They are all invited at the same time, once every starred trainer declined or did not answer in 7 days',
+  ] },
+  { id: 'last', kind: 'decision', system: 'Staff', title: 'The default last trainer?', down: 'Then', side: { label: 'Yes', title: 'The default last trainer is invited last', lines: [
+    'Always the last one invited whatever their star or score: the course\'s own (Last in the Approved Trainers table), else the one set for all courses (Templates → Trainer Invitation Email)',
     'Closes the list even when left off the approved list',
-    'Invited only after every other approved trainer was invited, and accepts or declines like every trainer',
+    'Invited only after the default, starred and backup trainers, and accepts or declines like every trainer',
     'The same 7 days as everyone: no answer, and staff are alerted to source a trainer',
     'A trainer who is also the course\'s default trainer stays first, and is asked once more at the end',
   ] } },
+  { id: 'reserved', kind: 'process', system: 'TMS', title: 'Reserved trainers', lines: [
+    'Everyone ranked after the 3 backup trainers',
+    'They stay on the approved list and are never sent an invitation; the admin can star one to have them invited',
+  ] },
   { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
-    'The default trainer, the starred trainers, then the others by score, and the default last trainer at the end',
     'The Approved Trainers table shows Rank, ★, Classes conducted and Average score for every trainer',
-    'Invited by stage: the default trainer, all the starred trainers, all the others, then the default last trainer',
+    'Invited by stage: the default trainer, the starred trainers, the backup trainers, then the default last trainer',
   ] },
 ];
 
@@ -347,7 +356,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <span className="font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : '⧉ '}{TRAINER_SUBFLOW_WORKFLOW.title}</span>
                     <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">Four stages</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-muted">Default trainer → all starred trainers → all other approved trainers → default last trainer, until one accepts</p>
+                  <p className="mt-0.5 text-xs text-muted">Default trainer → starred trainers (max 3) → backup trainers (max 3) → default last trainer, until one accepts</p>
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite every trainer of the next stage at the same time (email and WhatsApp)</li>

@@ -27,7 +27,7 @@ import { accessInstruction } from './mmsSync/accessPolicy';
 import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
 import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
 import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
-import { rankedApprovedTrainerNames, rankedTrainersToInvite } from './trainers/approvedTrainerStats';
+import { rankedTrainersToInvite } from './trainers/approvedTrainerStats';
 import { INVITATION_STAGE_LABEL, remainingStages, type InvitationStage } from './trainers/invitationStageRule';
 import { ensureCourseLastTrainerSchema, isCourseLastTrainer } from './trainers/courseLastTrainer';
 import { lastTrainerInvitationSql, pendingInvitationSql, resolveClassHasTrainerSql } from './trainers/trainerInvitationTriggerRule';
@@ -73,6 +73,7 @@ export type TrainerInvitationSendStatus =
   | 'skipped_already_assigned'
   | 'skipped_no_email'
   | 'skipped_trainer_clash'
+  | 'skipped_reserved_trainer'
   | 'skipped_already_pending'
   | 'skipped_class_not_found'
   | 'skipped_paused'
@@ -93,7 +94,7 @@ export const NOBODY_LEFT_TO_INVITE: ReadonlySet<TrainerInvitationSendStatus> = n
 ]);
 
 /** What happened to one approved trainer of the class, for the E1 alert (pure). */
-export function approvedTrainerOutcome(t: { invitationStatus?: string | null; hasAccount: boolean; clashes: boolean }): string {
+export function approvedTrainerOutcome(t: { invitationStatus?: string | null; hasAccount: boolean; clashes: boolean; reserved?: boolean }): string {
   switch (t.invitationStatus) {
     case 'declined': return 'invited, declined';
     case 'expired': return 'invited, no answer within a week';
@@ -103,6 +104,7 @@ export function approvedTrainerOutcome(t: { invitationStatus?: string | null; ha
     default: break;
   }
   if (t.invitationStatus) return `invited (${t.invitationStatus})`;
+  if (t.reserved) return 'reserved trainer: not invited';
   if (!t.hasAccount) return 'not invited: no Trainer account with an email on the TMS';
   if (t.clashes) return 'not invited: teaches another class at the same time';
   return 'not invited';
@@ -196,8 +198,9 @@ export async function sendGmail(
 /**
  * Core logic: for a given course_run, invite the next STAGE of the course's approved trainers
  * (user rule, 2026-12-25; lib/trainers/invitationStageRule.ts): the default trainer alone, then every
- * starred trainer at the same time, then every other approved trainer at the same time, then the
- * default last trainer. While any invitation for the class is pending, nobody else is invited.
+ * starred trainer (at most 3) at the same time, then every backup trainer (at most 3) at the same time,
+ * then the default last trainer. A reserved trainer is never sent an invitation, by hand either. While
+ * any invitation for the class is pending, nobody else is invited.
  *
  * Nobody is invited when the class already has a trainer on the TMS (course_run_trainer,
  * assigned_trainer_*) or TPGateway (tpg_assigned_trainer_*): the database's Confirmed definition
@@ -405,6 +408,13 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         message: `Invitation already pending for ${override}`,
       };
     }
+    // A reserved trainer is never sent an invitation (user rule, 2026-12-26).
+    if (ranked.some((t) => t.reserved && normalizeTrainerName(t.name) === overrideNormalized)) {
+      return {
+        ...baseResult, status: 'skipped_reserved_trainer', courseRunUuid, trainerName: override,
+        message: `${override} is a reserved trainer of this course, and reserved trainers are not invited. Star them in the course's Approved Trainers table to invite them.`,
+      };
+    }
     const trainer = emailByNormalizedName.get(overrideNormalized);
     if (!trainer) {
       return { ...baseResult, status: 'skipped_no_email', courseRunUuid, trainerName: override, message: `No email on file for ${override}` };
@@ -478,7 +488,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     ? `${DEFAULT_TRAINER_INVITATION_BODY}\n\n${access.platform === 'mms' ? accessInstruction({ ...access, state: 'pending' }) : 'Class-access instructions will follow after your assignment and platform access are confirmed.'}`
     : tp.trainer_invitation_email_body || DEFAULT_TRAINER_INVITATION_BODY;
   const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
-  // The course's default last trainer, the backup: by stage, or a manual invitation to them.
+  // The course's default last trainer: by stage, or a manual invitation to them.
   const lastTrainer = stage === 'last' || (stage === 'manual' && await isCourseLastTrainer(classRow.course_id, targets[0].trainer.full_name || targets[0].name));
   // Several trainers hold an invitation for this class: the first to accept takes it.
   const shared = targets.length > 1 || (stage === 'manual' && [...pendingSet].some((n) => n !== normalizeTrainerName(targets[0].name)));
@@ -698,7 +708,9 @@ export async function sendExhaustedListAlert(
     if (!exhausted) return { status: 'skipped_not_exhausted' };
 
     // What happened to each approved trainer, in the order they are invited.
-    const approved = await rankedApprovedTrainerNames(run.course_id, run.trainers_list).catch(() => splitTrainerList(run.trainers_list));
+    const ranked = await rankedTrainersToInvite(run.course_id, run.trainers_list);
+    const approved = ranked.map((t) => t.name);
+    const reservedKeys = new Set(ranked.filter((t) => t.reserved).map((t) => normalizeTrainerName(t.name)));
     const invRes = await pool.query(
       `SELECT DISTINCT ON (LOWER(BTRIM(trainer_name))) trainer_name, status
          FROM trainer_invitation WHERE course_run_id = $1 AND status <> 'reset'
@@ -719,18 +731,21 @@ export async function sendExhaustedListAlert(
     const accountOf = new Map<string, { id: string; email: string }>(
       accRes.rows.filter((r: any) => r.email).map((r: any) => [normalizeTrainerName(r.full_name), { id: r.id, email: r.email }])
     );
-    const outcomes: Array<{ name: string; invited: boolean; text: string }> = [];
+    const outcomes: Array<{ name: string; invited: boolean; reserved: boolean; text: string }> = [];
     for (const name of approved) {
       const key = normalizeTrainerName(name);
       if (!key) continue;
       const invitationStatus = invitationOf.get(key) || null;
       const account = accountOf.get(key);
-      const clashes = !invitationStatus && account
+      const reserved = reservedKeys.has(key);
+      const clashes = !invitationStatus && !reserved && account
         ? (await findTrainerClashes(courseRunUuid, { id: account.id, email: account.email }).catch(() => [])).length > 0
         : false;
-      outcomes.push({ name, invited: !!invitationStatus, text: approvedTrainerOutcome({ invitationStatus, hasAccount: !!account, clashes }) });
+      outcomes.push({ name, invited: !!invitationStatus, reserved: reserved && !invitationStatus, text: approvedTrainerOutcome({ invitationStatus, hasAccount: !!account, clashes, reserved }) });
     }
     const invitedCount = outcomes.filter((o) => o.invited).length;
+    const reservedCount = outcomes.filter((o) => o.reserved).length;
+    const toInvite = outcomes.length - reservedCount;
 
     const fmt = (v: any) => formatDateLabel(v);
     const subject = approved.length === 0
@@ -742,9 +757,9 @@ export async function sendExhaustedListAlert(
       ? 'this course has no approved trainers, so the automatic invitations had no one to invite'
       : invitedCount === 0
       ? 'none of the course\'s approved trainers could be invited (no Trainer account with an email on the TMS, or a class at the same time)'
-      : invitedCount === outcomes.length
-      ? 'every approved trainer for this course run was invited and none took the class (declined, or no answer within a week)'
-      : `${invitedCount} of the ${outcomes.length} approved trainers were invited and none took the class; the others could not be invited`;
+      : invitedCount === toInvite
+      ? 'every trainer to invite for this course run was invited and none took the class (declined, or no answer within a week)'
+      : `${invitedCount} of the ${toInvite} trainers to invite were invited and none took the class; the others could not be invited`;
     const declinedList = outcomes.map((o) => `&bull; ${o.name}: ${o.text}`).join('<br/>');
     const htmlBody = `
 <div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.6;">
@@ -757,7 +772,7 @@ export async function sendExhaustedListAlert(
   </table>
   <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers, in invitation order:</p>
   <p style="margin:0 0 12px;">${declinedList || '<em>none configured</em>'}</p>
-  <p><strong>Next step:</strong> source a trainer, add them to the course's approved trainers and send them an invitation from Upcoming Classes, or assign a trainer manually, or reschedule/cancel the run.</p>
+  <p><strong>Next step:</strong> source a trainer, add them to the course's approved trainers${reservedCount ? ' (or star one of its reserved trainers)' : ''} and send them an invitation from Upcoming Classes, or assign a trainer manually, or reschedule/cancel the run.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:12px;margin-top:20px;">
     <p style="margin:0;font-size:12px;color:#94a3b8;font-style:italic;">Automated alert from the TMS trainer-assignment workflow.</p>
   </div>

@@ -8,7 +8,7 @@
  *    email to the Training team and Cc the Operations team."
  *
  * The invitation itself walks the course's approved trainers in stages (./invitationStageRule.ts,
- * user rule, 2026-12-25: default trainer, all starred, all others, default last trainer), sent by
+ * user rule, 2026-12-26: default trainer, starred, backups, default last trainer), sent by
  * lib/trainerInvitationSender.ts; this rule only says when to start a stage: while any invitation is
  * pending the class waits, and once every invitation of the stage was declined or expired after a
  * week (7 days) the next stage is invited. Pure: no database.

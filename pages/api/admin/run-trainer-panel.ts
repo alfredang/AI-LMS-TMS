@@ -1,7 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
-import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
+import { normalizeTrainerName } from '@/lib/trainerInvitations';
+import { rankedTrainersToInvite } from '@/lib/trainers/approvedTrainerStats';
 
 /**
  * GET /api/admin/run-trainer-panel?courseRunUuid=<uuid>
@@ -39,7 +40,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
               COALESCE(cr.invitation_paused, false) AS invitation_paused,
               COALESCE(cr.invitation_replies_blocked, false) AS invitation_replies_blocked,
               cr.assigned_trainer_name, cr.assigned_trainer_email,
-              c.trainers_list
+              c.trainers_list, c.id::text AS course_uuid
          FROM course_run cr JOIN course c ON c.id = cr.course_id
         WHERE cr.id::text = $1 LIMIT 1`,
       [courseRunUuid]
@@ -72,7 +73,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    const approved = splitTrainerList(run.trainers_list);
+    // In ranked order; a reserved trainer is never invited, so never the next one.
+    const approved = (await rankedTrainersToInvite(run.course_uuid, run.trainers_list)).filter((t) => !t.reserved).map((t) => t.name);
 
     // Resolve approved names → account emails (same query shape as the sender).
     const emailByName = new Map<string, string>();
@@ -94,7 +96,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const localNames = new Set<string>(localRes.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
     const localEmails = new Set<string>(localRes.rows.map((r: any) => String(r.trainer_email || '').toLowerCase()).filter(Boolean));
 
-    // Same preview semantics as upcoming-classes: walk the approved list,
+    // Same preview semantics as upcoming-classes: walk the ranked approved list,
     // skip assigned / declined / blocked, and show the first remaining
     // trainer — a PENDING invitee is shown (with their status) so the admin
     // can see who the cascade is waiting on and resend if needed.

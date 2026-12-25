@@ -220,7 +220,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     CERTIFICATE,
   ],
   'trainer-invitation': [
-    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 2 weeks; one reminder to the same trainer 3 days after it was sent (email and WhatsApp); no answer within 7 days: the link expires and the next stage is invited (default trainer, all starred, all others, default last trainer)',
+    { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 2 weeks; one reminder to the same trainer 3 days after it was sent (email and WhatsApp); no answer within 7 days: the link expires and the next stage is invited (default trainer, starred trainers, backup trainers, default last trainer)',
       to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },
     { name: 'Invitation accepted', kind: 'email', when: 'When the trainer accepts',
       to: { text: 'The trainer' }, cc: { column: 'trainer_accept_email_cc' }, configure: CLASS_TEMPLATES },

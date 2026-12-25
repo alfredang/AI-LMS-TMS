@@ -9,8 +9,8 @@ import { inviteTrainerForClassNow } from '../../../lib/trainers/trainerInvitatio
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Course editor → Approved Trainers → Last: the default last trainer, the backup (user rules,
- * 2026-12-20 and 2026-12-25). The last stage of the invitations, after every other approved trainer
+ * Course editor → Approved Trainers → Last: the default last trainer (user rules,
+ * 2026-12-20 and 2026-12-25). The last stage of the invitations, after the backup trainers
  * (lib/trainers/invitationStageRule.ts): accepts or declines like any other, one reminder on day 3,
  * expires on day 7, then staff are alerted to source a trainer. Staff only.
  *
@@ -22,7 +22,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * POST { allCourses: true, trainerId|trainerEmail|null } → save for all courses; sends no invitation
  * POST { courseId, trainerId|trainerEmail|null, applyToUpcoming } → save; optionally run the
  *      invitation step for every upcoming class with learners and no trainer, which reaches the last
- *      trainer only where every other approved trainer was already invited → { applied[], invited }.
+ *      trainer only where the default, starred and backup trainers were already invited → { applied[], invited }.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const user = (req as AuthedApiRequest).authUser!;

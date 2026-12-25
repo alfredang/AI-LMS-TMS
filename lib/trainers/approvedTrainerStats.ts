@@ -25,9 +25,9 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
   const defaultKey = trainerKey(defaultName);
   // The default trainer always leads, even when the approved list leaves them out.
   // The default last trainer always closes the list, even when the approved list leaves them out.
-  const backup = (await courseBackupTrainers(courseId)).last;
-  const lastKey = trainerKey(backup?.name);
-  const lastName = lastKey ? backup!.name : undefined;
+  const last = (await courseBackupTrainers(courseId)).last;
+  const lastKey = trainerKey(last?.name);
+  const lastName = lastKey ? last!.name : undefined;
   const names = namesWithLastTrainer(namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName), lastName);
   if (!names.length) return [];
   const stars = starredSet(course.favorite_trainers);
@@ -101,7 +101,9 @@ export async function rankedTrainersToInvite(courseId: string, fallbackList?: st
   } catch (e) {
     console.warn('[approvedTrainerStats] ranking failed, using the list order:', e instanceof Error ? e.message : e);
   }
-  return splitTrainerList(fallbackList).map((name) => ({ name }));
+  // The limits hold here too: without the marks every trainer of the list would be a backup.
+  return rankApprovedTrainers(splitTrainerList(fallbackList).map((name, listIndex) =>
+    ({ name, starred: false, classesConducted: 0, averageScore: null, responses: 0, listIndex })));
 }
 
 /** The approved trainers' names in ranked order. */
