@@ -47,3 +47,10 @@ export const ADMIN_CALENDAR_GAP_HELP: Record<AdminCalendarGap, string> = {
   not_enrolled: 'No learner of this class is enrolled on TPGateway yet. The class shows on the Admin Calendar once one is.',
   not_shown: 'The class is not on the Admin Calendar yet. Use Sync Admin Calendar.',
 };
+
+/** Why a guest may not be changed on Google Calendar alone; null when Google only follows the class. */
+export function classGuestRefusal(action: 'add' | 'remove', onClass: boolean): string | null {
+  if (action === 'add' && !onClass) return 'This person is not on the class in the TMS. Add them to the class first; Google Calendar then follows.';
+  if (action === 'remove' && onClass) return 'This person is still on the class in the TMS. Take them off the class; Google Calendar then follows.';
+  return null;
+}

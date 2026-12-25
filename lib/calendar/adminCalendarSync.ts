@@ -5,7 +5,9 @@ import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { upsertSsgEnrolmentFromLocalEnrollment } from '../services/billingSync';
 import { adminCalendarClassShownSql, classHasNoTrainerSql } from './myCalendarRule';
 import { loadClassCalendarGuests } from './ensureClassCalendarEvent';
-import { patchRunAttendee } from './runAttendees';
+import { patchRunAttendee, type PatchAttendeeResult } from './runAttendees';
+import { classLearnerEmailsSql, classTrainerEmailsSql } from '../email/fundedClassEmailRule';
+import { classGuestRefusal } from './adminCalendarStateRule';
 import { syncClassCalendarNow } from './triggerClassCalendarSync';
 
 /**
@@ -107,4 +109,39 @@ export async function removeFromGoogleEvent(courseRunUuid: string, emails: Array
   } catch (error) {
     console.warn('[admin-calendar] guest not removed from Google Calendar:', courseRunUuid, error instanceof Error ? error.message : error);
   }
+}
+
+/** Everyone the TMS has on the class, by any of their emails: learners, applicants and trainers. */
+async function classPeopleEmails(runUuid: string, runId: string): Promise<Set<string>> {
+  const { desired } = await loadClassCalendarGuests(runUuid, true);
+  const [learners, trainers, applicants] = await Promise.all([
+    pool.query<{ email: string }>(classLearnerEmailsSql(), [runUuid, runId]),
+    pool.query<{ email: string }>(classTrainerEmailsSql(), [runUuid]),
+    pool.query<{ email: string }>(
+      `SELECT LOWER(TRIM(trainee_email)) AS email FROM da_application
+        WHERE course_run_id::text = $1 AND $1 <> '' AND LOWER(application_status) LIKE 'confirm%'`, [runId]),
+  ]);
+  const people = new Set([...desired, ...[learners, trainers, applicants].flatMap((r) => r.rows.map((x) => x.email))].filter(Boolean));
+  const others = await pool.query<{ email: string }>(
+    `SELECT LOWER(TRIM(x)) AS email FROM app_user u, unnest(ARRAY[u.email, u.secondary_email] || COALESCE(u.additional_emails, '{}'::text[])) x
+      WHERE LOWER(TRIM(u.email)) = ANY ($1::text[]) AND NULLIF(TRIM(x), '') IS NOT NULL`, [[...people]]);
+  for (const row of others.rows) people.add(row.email);
+  return people;
+}
+
+/**
+ * One guest on the class's Google events, for the calendar-attendees APIs. The class on the TMS
+ * decides: nobody is added to Google who is not on the class, and nobody still on it is taken off.
+ */
+export async function changeClassGuest(run: string, email: string, action: 'add' | 'remove'): Promise<
+  { refused: string } | { refused: null; result: PatchAttendeeResult }> {
+  const { rows } = await pool.query<{ id: string; course_run_id: string | null }>(
+    `SELECT id, course_run_id::text AS course_run_id FROM course_run
+      WHERE (id::text = $1 OR course_run_id::text = $1) AND NOT COALESCE(is_deleted, FALSE) LIMIT 1`, [run.trim()]);
+  if (!rows[0]) return { refused: 'The class is not in the TMS. Create or import it first.' };
+  const guest = email.trim().toLowerCase();
+  const { desired } = await loadClassCalendarGuests(rows[0].id, false);
+  const people = action === 'add' ? await classPeopleEmails(rows[0].id, rows[0].course_run_id || '') : desired;
+  const refused = classGuestRefusal(action, people.has(guest));
+  return refused ? { refused } : { refused: null, result: await patchRunAttendee(rows[0].id, guest, action) };
 }

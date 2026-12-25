@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { adminCalendarState } from '../lib/calendar/adminCalendarStateRule';
+import { adminCalendarState, classGuestRefusal } from '../lib/calendar/adminCalendarStateRule';
 import { attendeeDiffCount } from '../lib/calendar/attendeeDiffs';
 
 // User rule, 2026-12-25: every enrolment, edit and delete starts on the TMS Admin Calendar, and the
@@ -59,4 +59,15 @@ test('a company learner goes on the TMS class before the Google event', () => {
   const src = read('lib/autoEnrolCompanyApplications.ts');
   const fn = src.slice(src.indexOf('async function setUpCompanyLearnerClass('), src.indexOf('export async function setUpCompanyOrderClass('));
   assert.ok(fn.indexOf('createNativeEnrolment(') > 0 && fn.indexOf('createNativeEnrolment(') < fn.indexOf('addCaLearnerToCalendar('));
+});
+
+test('the attendee APIs only let Google follow the class', () => {
+  assert.equal(classGuestRefusal('add', true), null);
+  assert.equal(classGuestRefusal('remove', false), null);
+  assert.match(classGuestRefusal('add', false) || '', /not on the class/);
+  assert.match(classGuestRefusal('remove', true) || '', /still on the class/);
+  for (const file of ['pages/api/admin/calendar-attendees.ts', 'pages/api/external/calendar-attendees.ts']) {
+    assert.match(read(file), /changeClassGuest\(/, file);
+    assert.doesNotMatch(read(file), /patchRunAttendee/, file);
+  }
 });

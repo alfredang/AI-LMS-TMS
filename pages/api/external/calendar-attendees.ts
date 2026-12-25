@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import { listRunAttendees, patchRunAttendee } from '../../../lib/calendar/runAttendees';
+import { listRunAttendees } from '../../../lib/calendar/runAttendees';
+import { changeClassGuest } from '../../../lib/calendar/adminCalendarSync';
 
 /**
  * External API — Calendar attendees for a course run.
@@ -9,7 +10,8 @@ import { listRunAttendees, patchRunAttendee } from '../../../lib/calendar/runAtt
  *   Response: { success, status, writesEnabled, events: [...], people: [...] }
  *
  * POST { run_id, email, action: 'add' | 'remove' }
- *   Add or remove a single attendee on all of the run's Google Calendar events.
+ *   Add or remove a single attendee on all of the run's Google Calendar events. The class on the
+ *   TMS decides: 409 CLASS_FIRST for an add when they are not on it, or a remove when they still are.
  *   Response: { success, status, changed, events }
  *
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
@@ -42,8 +44,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!email || !email.trim()) return res.status(400).json({ success: false, error: 'email is required' });
     if (action !== 'add' && action !== 'remove') return res.status(400).json({ success: false, error: "action must be 'add' or 'remove'" });
     try {
-      const result = await patchRunAttendee(run_id.trim(), email.trim(), action);
-      return res.status(200).json({ success: true, ...result });
+      const change = await changeClassGuest(run_id.trim(), email.trim(), action);
+      if (change.refused !== null) return res.status(409).json({ success: false, code: 'CLASS_FIRST', error: change.refused });
+      return res.status(200).json({ success: true, ...change.result });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'Failed to update attendee' });
     }
