@@ -119,7 +119,8 @@ test('the enrolment result to Finance and Operations carries the grant and Skill
   assert.equal(daFundingLines({ grants: [{ id: 'GRN-2' }], skillsFutureCredit: 80 })[0][1], 'GRN-2');
   assert.equal(daFundingLines({ grants: [], skillsFutureCredit: 80 })[1][1], 'S$80.00, no claim ID yet');
   const html = daEnrolmentResultHtml({ kind: 'enrolled', enrolmentId: 'ENR-1' } as any, { grants: [{ id: 'GRN-<1>' }] });
-  assert.match(html, /Enrolment ID ENR-1\.<br>SSG grant: GRN-&lt;1&gt;<br>SkillsFuture Credit: Not used/);
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(text, 'Enrolled on TPGateway Enrolment ID ENR-1 SSG grant GRN-&lt;1&gt; SkillsFuture Credit Not used');
   assert.doesNotMatch(daEnrolmentResultHtml({ kind: 'enrolled', enrolmentId: 'ENR-1' } as any), /SSG grant/);
   const sender = src('lib/directApplicationEnrolmentResult.ts');
   assert.match(sender, /daEnrolmentResultHtml\(outcome, \{ grants, skillsFutureCredit: da\.sfc, claimId: da\.claim_id \}\)/);

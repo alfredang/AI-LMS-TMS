@@ -57,14 +57,22 @@ export function daFundingLines(funding: DaEnrolmentFunding): [string, string][] 
   ];
 }
 
-/** The {RESULT} block. */
+/** The {RESULT} block: a coloured box with a heading and, when enrolled, one labelled row per fact. */
 export function daEnrolmentResultHtml(outcome: DaEnrolmentOutcome, funding?: DaEnrolmentFunding): string {
+  const box = (border: string, background: string, inner: string) =>
+    `<div style="margin:14px 0;padding:12px 16px;border-left:4px solid ${border};background:${background};">${inner}</div>`;
   if (outcome.kind === 'enrolled') {
-    const lines = funding ? daFundingLines(funding).map(([k, v]) => `<br>${esc(k)}: ${esc(v)}`).join('') : '';
-    return `<p style="padding:10px 12px;border-left:4px solid #047857;background:#ecfdf5;"><strong>Enrolled on TPGateway.</strong> Enrolment ID ${esc(outcome.enrolmentId)}.${lines}</p>`;
+    const rows: [string, string][] = [['Enrolment ID', outcome.enrolmentId], ...(funding ? daFundingLines(funding) : [])];
+    const cell = 'padding:3px 0;font-size:14px;vertical-align:top;';
+    return box('#047857', '#ecfdf5', [
+      '<div style="font-weight:bold;color:#047857;margin-bottom:6px;">Enrolled on TPGateway</div>',
+      '<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">',
+      ...rows.map(([k, v]) => `<tr><td style="${cell}padding-right:16px;color:#4b5563;white-space:nowrap;">${esc(k)}</td><td style="${cell}color:#1f2937;">${esc(v)}</td></tr>`),
+      '</table>',
+    ].join(''));
   }
-  const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment.' : 'Not enrolled yet: the learner is asked for the missing details (SWDA Personal Form).';
-  return `<p style="padding:10px 12px;border-left:4px solid #b91c1c;background:#fef2f2;"><strong>${head}</strong><br>${esc(outcome.reason)}</p>`;
+  const head = outcome.kind === 'refused' ? 'TPGateway refused the enrolment' : 'Not enrolled yet: the learner is asked for the missing details (SWDA Personal Form)';
+  return box('#b91c1c', '#fef2f2', `<div style="font-weight:bold;color:#b91c1c;margin-bottom:6px;">${head}</div><div>${esc(outcome.reason)}</div>`);
 }
 
 /**

@@ -118,6 +118,26 @@ test('emails render their variables and address lists are split and checked', ()
   assert.deepEqual(list.invalid, ['not-an-email']);
 });
 
+// 2026-12-25: {RESULT} of the Direct Application enrolment result reached Finance with its HTML tags as text.
+test('an HTML block the TMS builds is never shown as tags in an email', () => {
+  const senders = [
+    'lib/directApplicationCancelFinance.ts', 'lib/directApplicationIdentityRequest.ts', 'lib/directApplicationEscalationRule.ts',
+    'lib/directApplicationInvoiceEmail.ts', 'lib/directApplicationEnrolmentResult.ts', 'lib/attendance/attendanceTallyFollowup.ts',
+    'lib/orderIntake/orderReviewAlert.ts', 'lib/orderIntake/orderSfcProforma.ts', 'lib/orderIntake/orderInvoice.ts',
+    'lib/orderIntake/orderIntakeEmail.ts', 'lib/finance/sfecInvoiceEmail.ts', 'lib/reschedule/withdrawalSfcClaim.ts',
+  ];
+  const found = new Set<string>();
+  for (const file of senders) {
+    for (const m of read(file).matchAll(/\b([A-Z][A-Z_]{2,}): (?:\w+Html\(|input\.\w*Html\b|[^,\n]*`<)/g)) found.add(m[1]);
+  }
+  for (const name of ['RESULT', 'SFC_STEPS', 'SFEC_STEPS', 'SCREENSHOT', 'ITEMS']) assert.ok(found.has(name), `${name} not found in the senders`);
+  for (const name of found) {
+    assert.equal(renderOrderEmail({ subject: '', body: `{${name}}` }, { [name]: '<b>x</b>' }).html, '<b>x</b>', `add ${name} to HTML_VARIABLES`);
+  }
+  // Anything a person typed is still escaped.
+  assert.equal(renderOrderEmail({ subject: '', body: '{LEARNER_NAME}' }, { LEARNER_NAME: '<b>x</b>' }).html, '&lt;b&gt;x&lt;/b&gt;');
+});
+
 test('the migration file and the schema the app creates are the same SQL', () => {
   const file = read('database/migrations/order_intake.sql');
   const body = (sql: string) => sql.split('\n').filter((l) => l.trim() && !l.trim().startsWith('--')).map((l) => l.trim()).join('\n');

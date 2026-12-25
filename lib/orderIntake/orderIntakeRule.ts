@@ -1254,8 +1254,14 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
 export const escapeHtml = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** Variables whose value is HTML the TMS built itself; every other value is escaped. */
-const HTML_VARIABLES = new Set(['FORM_DATA', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS']);
+/**
+ * Variables whose value is HTML the TMS built itself; every other value is escaped. A new HTML block must be
+ * added here, or the email shows its tags as text (2026-12-25: RESULT of the Direct Application enrolment result).
+ */
+const HTML_VARIABLES = new Set([
+  'FORM_DATA', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS',
+  'RESULT', 'SFC_STEPS', 'SFEC_STEPS', 'SCREENSHOT',
+]);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */
 export function renderOrderEmail(template: Pick<OrderEmailTemplate, 'subject' | 'body'>, vars: Record<string, string>): { subject: string; html: string } {
