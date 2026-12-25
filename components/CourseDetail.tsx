@@ -18,6 +18,7 @@ import { ClassPhotoUpload } from './trainer/ClassPhotoUpload';
 import { VirtualMeetingLinkEditor } from './trainer/VirtualMeetingLinkEditor';
 import { PracticeExamPanel } from './trainer/PracticeExamPanel';
 import { WhatsappGroupPanel, LearnerWhatsappGroup } from './trainer/WhatsappGroupPanel';
+import { SoftwareDownloadPanel } from './SoftwareDownloadPanel';
 import { ClassFeedbackSection } from './trainer/ClassFeedbackSection';
 import { ClassQuizResultsSection } from './trainer/ClassQuizResultsSection';
 import { QuizScoresButton, QuizScoresPanel, useClassQuizResults } from './trainer/QuizRowScores';
@@ -1820,6 +1821,7 @@ const CourseSidebar: React.FC<CourseSidebarProps> = ({ userRole, onSetGradingVie
     const learnerNavItems: NavItem[] = [
         { type: 'link', label: "E-Attendance", icon: IconName.ClipboardCheck },
         { type: 'link', label: "Announcements", icon: IconName.Bell },
+        { type: 'link', label: "Software Download", icon: IconName.Download },
         ...(showLessonPlanForLearner ? [{ type: 'link', label: "Lesson Plan", icon: IconName.BookOpen } as NavItem] : []),
         { type: 'link', label: "Learner Guide", icon: IconName.FileText },
         { type: 'link', label: "Learner Slides", icon: IconName.FileText },
@@ -1839,6 +1841,7 @@ const CourseSidebar: React.FC<CourseSidebarProps> = ({ userRole, onSetGradingVie
         ...(isTrainerView ? [{ type: 'link', label: "E-Attendance", icon: IconName.ClipboardCheck } as NavItem] : []),
         { type: 'link', label: "SWDA Enrolment", icon: IconName.ClipboardCheck },
         { type: 'link', label: "Announcements", icon: IconName.Bell },
+        { type: 'link', label: "Software Download", icon: IconName.Download },
         { type: 'link', label: "Courseware Link", icon: IconName.Link },
         { type: 'link', label: "Lesson", icon: IconName.BookOpen },
         ...(isTrainerView && trainingProviderProfile?.showCertificateDelivery
@@ -3084,6 +3087,16 @@ export const CourseDetail: React.FC = () => {
                                     )}
                                 />
                             )}
+
+                            {/* Software Download: the software this course uses, for every role (lib/course/softwareDownloadRule.ts). */}
+                            <div id={toId("Software Download")}>
+                                <ContentSection title="Software Download" collapsible={userRole !== UserRole.Learner}>
+                                    <SoftwareDownloadPanel
+                                        courseId={selectedCourse?.id || ''}
+                                        canEdit={userRole === UserRole.Developer || userRole === UserRole.Admin}
+                                    />
+                                </ContentSection>
+                            </div>
 
                             {/* Courseware - grouped container for Trainer/Developer/Admin/TrainingProvider */}
                             {(userRole === UserRole.Trainer || userRole === UserRole.Developer || userRole === UserRole.Admin || userRole === UserRole.TrainingProvider) && (
