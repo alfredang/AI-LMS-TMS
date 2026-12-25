@@ -37,3 +37,14 @@ test('below the button the page tells learners to copy the Course Run ID, then p
   const paste = scanPage.indexOf('<strong>paste</strong> the ID you copied');
   assert.ok(button > 0 && button < nric && nric < paste, "the steps follow the order of the boxes on SWDA's form");
 });
+
+test('the link shown on the class page is the tracked one, so a click counts like a scan', () => {
+  assert.doesNotMatch(classPage, />\{TRAQOM_SURVEY_URL\}</);
+  assert.doesNotMatch(classPage, /link: TRAQOM_SURVEY_URL/);
+  assert.match(classPage, /<a href=\{traqomSurveyLink\}[^>]*>\{traqomSurveyLink\}<\/a>/);
+});
+
+test('a signed-in learner enrolled under another account is still found by their own emails and name', () => {
+  const api = readFileSync('pages/api/public/traqom-scan.ts', 'utf8');
+  assert.match(api, /accountIdentity\(userId\)/);
+});

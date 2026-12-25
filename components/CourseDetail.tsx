@@ -3579,7 +3579,8 @@ export const CourseDetail: React.FC = () => {
                                                                 <p className="text-sm text-on-surface-secondary text-center">Your feedback helps us improve</p>
                                                             </div>
                                                             <div className="w-full flex flex-col gap-2">
-                                                                <p className="text-xs text-on-surface-secondary text-center truncate px-1" title={TRAQOM_SURVEY_URL}>{TRAQOM_SURVEY_URL}</p>
+                                                                {/* The link shown is the tracked one: clicking or copying it ticks TQ like the QR scan. */}
+                                                                <a href={traqomSurveyLink} target="_blank" rel="noopener noreferrer" className="block text-xs text-primary text-center truncate px-1 hover:underline" title={traqomSurveyLink}>{traqomSurveyLink}</a>
                                                                 <div className="flex gap-2">
                                                                     <a
                                                                         href={traqomSurveyLink}
@@ -3623,7 +3624,7 @@ export const CourseDetail: React.FC = () => {
                                                 title: 'TRAQOM Survey',
                                                 titleClass: 'text-teal-300',
                                                 src: traqomQr(1000),
-                                                link: TRAQOM_SURVEY_URL,
+                                                link: traqomSurveyLink,
                                                 ref: convertedCourse.courseRunId ? `Course Run ID: ${convertedCourse.courseRunId}` : '',
                                                 hint: TRAQOM_ENTRY_HINT,
                                             },
@@ -3660,7 +3661,7 @@ export const CourseDetail: React.FC = () => {
                                                             </div>
                                                             {p.ref && <p className="mt-4 text-base md:text-2xl text-white font-medium">{p.ref}</p>}
                                                             {p.hint && <p className="mt-1 text-sm md:text-lg text-teal-300 font-semibold text-center" style={{ maxWidth: qrSize }}>{p.hint}</p>}
-                                                            <p className="mt-1 text-xs md:text-sm text-muted break-all text-center" style={{ maxWidth: qrSize }}>{p.link}</p>
+                                                            <a href={p.link} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="mt-1 text-xs md:text-sm text-muted break-all text-center hover:underline" style={{ maxWidth: qrSize }}>{p.link}</a>
                                                         </div>
                                                     ))}
                                                 </div>

@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { limited } from '../../../lib/android/auth';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
+import pool from '../../../lib/db';
 import { getTraqomRun, recordTraqomScan, TRAQOM_SURVEY_URL } from '../../../lib/traqom/scan';
 import { readTraqomTicket } from '../../../lib/traqom/scanTicket';
 import { findRosterPerson, findRosterPersonByName, loadRoster, type RosterPerson } from '../../../lib/attendance/checkin';
@@ -16,7 +17,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * POST { run, k?, email?, name?, checkins? } → tick TQ for the learner, then the page redirects to the
  *                         survey. The learner is found by the signed ticket `k` in the link the
  *                         phone app opens (lib/traqom/scanTicket.ts), else by their LMS session on
- *                         the phone (Bearer token, sent by lib/clientAuthFetch), else by the email
+ *                         the phone (Bearer token, sent by lib/clientAuthFetch; the account, else
+ *                         its other emails and name on the class roster), else by the email
  *                         typed or saved, else by the digital-attendance check-ins this phone made
  *                         (`checkins`: the email/phone pairs pages/checkin/[token].tsx remembers),
  *                         matched to the class roster like Course Feedback (findRosterPerson),
@@ -41,6 +43,19 @@ function readCheckins(raw: unknown): Array<{ email: string | null; phone: string
     const okPhone = p.replace(/\D/g, '').length >= 8 ? p : null;
     return okEmail || okPhone ? [{ email: okEmail, phone: okPhone }] : [];
   });
+}
+
+/** The signed-in account's own emails and name, to find a learner enrolled under another account. */
+async function accountIdentity(userId: string): Promise<{ emails: string[]; name: string }> {
+  const r = await pool.query(
+    `SELECT full_name, email, secondary_email, COALESCE(additional_emails, '{}') AS more FROM app_user WHERE id = $1`,
+    [userId]
+  );
+  const row = r.rows[0];
+  const emails = [row?.email, row?.secondary_email, ...(row?.more || [])]
+    .map((e: unknown) => String(e || '').trim().toLowerCase())
+    .filter(Boolean);
+  return { emails: Array.from(new Set(emails)), name: String(row?.full_name || '').trim() };
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -83,8 +98,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!matched && email) matched = await recordTraqomScan(runUuid, { email });
     // The roster also knows the learner by their SSG enrolment email and their phone, so a typed
     // email that is not the enrolment's, or the phone's own check-in, still finds them.
-    const tries = [...(email ? [{ email, phone: null }] : []), ...checkins];
-    if (!matched && (tries.length || name)) {
+    // A click on a computer has no phone check-in to fall back on: the account's own emails and name do.
+    const account = !matched && userId ? await accountIdentity(userId) : { emails: [], name: '' };
+    const tries = [
+      ...account.emails.map(e => ({ email: e, phone: null })),
+      ...(email ? [{ email, phone: null }] : []),
+      ...checkins,
+    ];
+    const names = [account.name, name].filter(Boolean);
+    if (!matched && (tries.length || names.length)) {
       const roster = await loadRoster(runUuid, run.courseRunId);
       const tick = async (person: RosterPerson | null) => {
         if (!person) return 0;
@@ -98,7 +120,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (matched) break;
       }
       // Last: the name, when it fits exactly one learner on the class ("Beng Nah Seah" = SEAH BENG NAH).
-      if (!matched && name) matched = await tick(findRosterPersonByName(roster, name));
+      for (const n of names) {
+        if (matched) break;
+        matched = await tick(findRosterPersonByName(roster, n));
+      }
     }
 
     return res.status(200).json({ success: true, recorded: matched > 0, surveyUrl: TRAQOM_SURVEY_URL });
