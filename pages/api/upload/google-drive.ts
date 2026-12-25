@@ -16,6 +16,7 @@ import {
     buildStartDatePrefix,
 } from '../../../lib/google-drive/drive-helpers';
 import { assessmentHomeProperties } from '../../../lib/google-drive/assessmentFileHomeRule';
+import { uploadFormatProblem } from '../../../lib/assessment/uploadFormats';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -189,6 +190,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
         const originalName = uploadedFile.originalFilename || 'untitled';
         const mimeType = uploadedFile.mimetype || 'application/octet-stream';
+
+        // Only the formats ticked for the course (uploadFormatRule.ts), before anything reaches Drive.
+        const formatProblem = await uploadFormatProblem(courseRunId, originalName);
+        if (formatProblem) {
+            try { fs.unlinkSync(uploadedFile.filepath); } catch { /* ignore */ }
+            return res.status(400).json({ success: false, error: formatProblem });
+        }
 
         const drive = await getDriveClient();
 

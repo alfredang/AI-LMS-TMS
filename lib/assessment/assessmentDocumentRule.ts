@@ -1,10 +1,11 @@
 /**
- * Which uploaded files are the learner's assessment paper (user rule, 2026-12-10).
+ * Which uploaded files are the learner's assessment paper (user rules, 2026-12-10 and 2026-12-25).
  *
  * A learner may upload anything as part of an assessment: the question-and-answer
  * paper itself, plus images, video, audio, spreadsheets, archives, notebooks or
- * design files as evidence. The assessor signs only the paper: a PDF, Word (DOCX),
- * ODT or Mac Pages file (a Google Doc counts, it is signed as DOCX). Every other
+ * design files as evidence. The assessor grades and signs only the paper: a PDF, Word
+ * (DOCX) or Mac Pages file (a Google Doc counts, it is signed as DOCX). ODT left the
+ * list on 2026-12-25; one signed before then keeps its tick. Every other
  * file is evidence: it is never stamped, never reported as "unsupported", and it
  * never holds back the AS (Assessor Sign) tick on the grading roster.
  *
@@ -20,12 +21,11 @@
  */
 
 /** Extensions of a file the assessor signs. */
-export const ASSESSMENT_DOCUMENT_EXTENSIONS = ['pdf', 'docx', 'odt', 'pages'] as const;
+export const ASSESSMENT_DOCUMENT_EXTENSIONS = ['pdf', 'docx', 'pages'] as const;
 
 const DOCUMENT_MIMES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.oasis.opendocument.text',
   'application/vnd.google-apps.document',
   'application/x-iwork-pages-sffpages',
   'application/vnd.apple.pages',
@@ -42,7 +42,7 @@ export function hasFileExtension(fileName: string | null | undefined): boolean {
 }
 
 /**
- * True for the assessment paper (PDF, DOCX, ODT, Pages, Google Doc); false for
+ * True for the assessment paper (PDF, DOCX, Pages, Google Doc); false for
  * evidence. The extension decides when there is one, else the MIME type.
  */
 export function isAssessmentDocument(fileName: string | null | undefined, mimeType?: string | null): boolean {
@@ -59,5 +59,6 @@ export function isAssessmentDocument(fileName: string | null | undefined, mimeTy
  */
 export function assessmentDocumentSql(alias = ''): string {
   const p = alias ? `${alias}.` : '';
-  return `(COALESCE(${p}original_file_name, ${p}file_name) ~* '\\.(${ASSESSMENT_DOCUMENT_EXTENSIONS.join('|')})$')`;
+  const name = `COALESCE(${p}original_file_name, ${p}file_name)`;
+  return `(${name} ~* '\\.(${ASSESSMENT_DOCUMENT_EXTENSIONS.join('|')})$' OR (${name} ~* '\\.odt$' AND ${p}assessor_signed_at IS NOT NULL))`;
 }

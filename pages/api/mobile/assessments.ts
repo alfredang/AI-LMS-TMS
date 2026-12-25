@@ -1,6 +1,7 @@
 import type { NextApiResponse } from 'next';
 import { withAuth, AuthedApiRequest } from '../../../lib/auth/withAuth';
 import pool from '../../../lib/db';
+import { uploadFormatProblem } from '../../../lib/assessment/uploadFormats';
 import { canTrain, classDetail, isEnrolled, METHOD_KEYS, UUID_RE } from '../../../lib/mobile/app';
 
 // Assessments for the apps.
@@ -33,6 +34,8 @@ export default withAuth(async (req: AuthedApiRequest, res: NextApiResponse) => {
       if (!METHOD_KEYS.includes(type) || !fileName || !DRIVE_RE.test(fileURL)) return res.status(400).json({ error: 'This submission is not valid. Please upload the file again.' });
       const detail: any = await classDetail(user.id, 'learner', runId);
       if (!detail?.assessments?.some((a: any) => a.type === type)) return res.status(403).json({ error: 'This assessment is not open for submission yet.' });
+      const formatProblem = await uploadFormatProblem(runId, fileName);
+      if (formatProblem) return res.status(400).json({ error: formatProblem });
       const r = await pool.query(
         `INSERT INTO link_assessment_submission (user_id, course_run_id, assessment_type, file_name, file_url, drive_folder_id, submitted_at)
          VALUES ($1,$2,$3,$4,$5,$6,now()) RETURNING id::text`, [user.id, runId, type, fileName, fileURL, folderId]);

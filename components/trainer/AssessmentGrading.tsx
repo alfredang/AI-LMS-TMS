@@ -31,7 +31,7 @@ interface StudentData {
   feedback_submitted?: boolean;
   /** Files the learner uploaded for this run (all methods). */
   submission_count?: number;
-  /** Assessment papers (PDF/DOCX/ODT/Pages) among the files; images, video, audio etc. are evidence and never signed. */
+  /** Assessment papers (PDF/DOCX/Pages) among the files; images, video, audio etc. are evidence and never signed. */
   document_count?: number;
   /** True when every uploaded file carries the assessor sign-off stamp. */
   assessor_signed?: boolean;
@@ -1293,7 +1293,7 @@ const AssessmentGrading: React.FC = () => {
                             </label>
                           )}
                           {/* Assessor sign-off — stamps name/NRIC/date/signature onto the
-                              learner's uploaded PDF/DOCX/ODT/Pages files (tick to sign, untick to restore) */}
+                              learner's uploaded PDF/DOCX/Pages files (tick to sign, untick to restore) */}
                           {(() => {
                             const st = assessorSignState(student);
                             const busy = !!signingStudent[sId] || !!signingAsr[sId];

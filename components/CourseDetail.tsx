@@ -317,6 +317,19 @@ const AssessmentsSection: React.FC<{
     const driveUploadCache = React.useRef(new WeakMap<File, { fileUrl: string; studentFolderId?: string }>());
     const [isLinkResubmitting, setIsLinkResubmitting] = useState<Record<string, boolean>>({});
 
+    // The file formats this course takes (lib/assessment/uploadFormatRule.ts). The server checks them again.
+    const [uploadFormats, setUploadFormats] = useState<string[] | undefined>(undefined);
+    useEffect(() => {
+        setUploadFormats(undefined);
+        if (!courseId || userRole !== UserRole.Learner) return;
+        let cancelled = false;
+        fetch(`/api/courses/assessment-upload-formats?courseId=${encodeURIComponent(courseId)}`)
+            .then(r => r.json())
+            .then(j => { if (!cancelled && j.success) setUploadFormats(j.formats); })
+            .catch(() => undefined);
+        return () => { cancelled = true; };
+    }, [courseId, userRole]);
+
     // Fetch link-based assessment submissions for learners
     useEffect(() => {
         const fetchLinkSubmissions = async () => {
@@ -403,7 +416,7 @@ const AssessmentsSection: React.FC<{
             }]);
         };
 
-        const result = await runAssessmentUpload(files, uploadOne, (s) => setLinkUploadState(prev => ({ ...prev, [assessmentType]: s })));
+        const result = await runAssessmentUpload(files, uploadOne, (s) => setLinkUploadState(prev => ({ ...prev, [assessmentType]: s })), uploadFormats);
         setLinkUploadState(prev => ({ ...prev, [assessmentType]: result }));
         if (result.status === 'error') console.error('Link submission error:', result.message);
         if (result.status === 'success' || (result.status === 'error' && (result.uploadedCount ?? 0) > 0)) {
@@ -566,7 +579,7 @@ const AssessmentsSection: React.FC<{
             await submitAssessment(assessmentId, file.name, drive.fileUrl);
         };
 
-        const result = await runAssessmentUpload(files.slice(0, 1), uploadOne, (s) => setAssessmentUploadState(prev => ({ ...prev, [assessmentId]: s })));
+        const result = await runAssessmentUpload(files.slice(0, 1), uploadOne, (s) => setAssessmentUploadState(prev => ({ ...prev, [assessmentId]: s })), uploadFormats);
         setAssessmentUploadState(prev => ({ ...prev, [assessmentId]: result }));
         if (result.status !== 'success') {
             if (result.status === 'error') console.error('Submission error:', result.message);
@@ -736,6 +749,7 @@ const AssessmentsSection: React.FC<{
                 )}
                 <div className="mt-4">
                     <AssessmentUploadZone
+                        formats={uploadFormats}
                         inputId={`file-upload-${assessment.id}`}
                         label={canResubmit ? "Upload a new file to replace your previous submission" : "Upload your completed assessment file"}
                         state={assessmentUploadState[assessment.id]}
@@ -905,6 +919,7 @@ const AssessmentsSection: React.FC<{
                                 )}
 
                                 <AssessmentUploadZone
+                                    formats={uploadFormats}
                                     inputId="link-file-upload-written"
                                     label={writtenSubs.length > 0 ? "Upload another file" : "Upload your completed assessment file"}
                                     multiple
@@ -996,6 +1011,7 @@ const AssessmentsSection: React.FC<{
                                 )}
 
                                 <AssessmentUploadZone
+                                    formats={uploadFormats}
                                     inputId="link-file-upload-practical"
                                     label={practicalSubs.length > 0 ? "Upload another file" : "Upload your completed assessment file"}
                                     multiple
@@ -1096,6 +1112,7 @@ const AssessmentsSection: React.FC<{
                                         </div>
                                     )}
                                     <AssessmentUploadZone
+                                        formats={uploadFormats}
                                         inputId={`link-file-upload-${methodKey}`}
                                         label={methodSubs.length > 0 ? "Upload another file" : "Upload your completed assessment file"}
                                         multiple

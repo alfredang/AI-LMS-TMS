@@ -3,13 +3,13 @@ import test from 'node:test';
 import { isAssessmentDocument, hasFileExtension, assessmentDocumentSql } from '../lib/assessment/assessmentDocumentRule';
 
 test('the Q&A paper is a PDF, Word (DOCX), ODT or Pages file', () => {
-  for (const f of ['WA(SAQ) -Lijuan (signed).docx', 'PP Assmnt.PDF', 'answers.odt', 'Task 1.pages']) {
+  for (const f of ['WA(SAQ) -Lijuan (signed).docx', 'PP Assmnt.PDF', 'Task 1.pages']) {
     assert.equal(isAssessmentDocument(f), true, f);
   }
 });
 
 test('images, video, audio and other uploads are evidence, never signed', () => {
-  for (const f of ['Lijuan.mp4', 'Social media video_V2.mp4', 'photo.JPG', 'shot.png', 'voice.mp3', 'clip.mov',
+  for (const f of ['answers.odt', 'Lijuan.mp4', 'Social media video_V2.mp4', 'photo.JPG', 'shot.png', 'voice.mp3', 'clip.mov',
     'data.xlsx', 'model.ipynb', 'project.zip', 'slides.pptx', 'plan.dwg']) {
     assert.equal(isAssessmentDocument(f), false, f);
   }
@@ -24,5 +24,5 @@ test('a file with no extension is decided by its Drive type', () => {
 });
 
 test('the SQL test reads the original name, so a signed Pages paper still counts', () => {
-  assert.equal(assessmentDocumentSql('s'), "(COALESCE(s.original_file_name, s.file_name) ~* '\\.(pdf|docx|odt|pages)$')");
+  assert.equal(assessmentDocumentSql('s'), "(COALESCE(s.original_file_name, s.file_name) ~* '\\.(pdf|docx|pages)$' OR (COALESCE(s.original_file_name, s.file_name) ~* '\\.odt$' AND s.assessor_signed_at IS NOT NULL))");
 });

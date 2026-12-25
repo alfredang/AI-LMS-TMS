@@ -1341,6 +1341,7 @@ CREATE TABLE public.course (
     lab_simulator_url text,
     practice_exam_url text,
     software_downloads jsonb,
+    assessment_upload_formats jsonb,
     github_url text,
     is_gamified boolean DEFAULT false,
     created_at timestamp with time zone DEFAULT now() NOT NULL,

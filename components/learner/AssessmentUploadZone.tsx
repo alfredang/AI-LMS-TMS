@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Icon, IconName } from '../ui/Icon';
 import Spinner from '../ui/Spinner';
+import { evidenceHint, formatAccept, formatError, formatList, isAllowedUpload } from '../../lib/assessment/uploadFormatRule';
 
 /** Matches the formidable limit in pages/api/upload/google-drive.ts. */
 export const MAX_ASSESSMENT_FILE_MB = 100;
@@ -11,8 +12,13 @@ export type AssessmentUploadState =
     /** `failedFiles` are offered back to the learner as a one-click Retry. */
     | { status: 'error'; message: string; failedFiles?: File[]; uploadedCount?: number };
 
-/** Returns an error message if any file is over the size limit or empty, otherwise null. */
-export const checkAssessmentFiles = (files: File[]): string | null => {
+/**
+ * Returns an error message if any file is in a format the course does not take, over the size
+ * limit or empty, otherwise null. `formats` is undefined until loaded: the server checks it too.
+ */
+export const checkAssessmentFiles = (files: File[], formats?: string[]): string | null => {
+    const wrongFormat = formats ? files.filter(f => !isAllowedUpload(f.name, formats)) : [];
+    if (wrongFormat.length > 0) return formatError(wrongFormat.map(f => f.name), formats!);
     const empty = files.filter(f => f.size === 0);
     if (empty.length > 0) {
         return `${empty.map(f => `"${f.name}"`).join(', ')} ${empty.length > 1 ? 'are' : 'is'} empty. Please check the file and try again.`;
@@ -33,8 +39,9 @@ export const runAssessmentUpload = async (
     files: File[],
     uploadOne: (file: File) => Promise<void>,
     setState: (state: AssessmentUploadState) => void,
+    formats?: string[],
 ): Promise<AssessmentUploadState> => {
-    const invalid = checkAssessmentFiles(files);
+    const invalid = checkAssessmentFiles(files, formats);
     if (invalid) return { status: 'error', message: invalid };
 
     const done: string[] = [];
@@ -88,6 +95,8 @@ interface AssessmentUploadZoneProps {
     label: string;
     multiple?: boolean;
     state?: AssessmentUploadState;
+    /** The course's allowed formats (lib/assessment/uploadFormatRule.ts). */
+    formats?: string[];
     /** Called as soon as the learner picks, drops, pastes or photographs files — the upload starts immediately. */
     onFiles: (files: File[]) => void;
     onDismiss?: () => void;
@@ -99,7 +108,7 @@ interface AssessmentUploadZoneProps {
  * phones, Take photo. Shows per-file progress, a green success alert, and an error
  * alert with Retry for the files that didn't make it.
  */
-export const AssessmentUploadZone: React.FC<AssessmentUploadZoneProps> = ({ inputId, label, multiple = false, state, onFiles, onDismiss }) => {
+export const AssessmentUploadZone: React.FC<AssessmentUploadZoneProps> = ({ inputId, label, multiple = false, state, formats, onFiles, onDismiss }) => {
     const [isDragging, setIsDragging] = useState(false);
     const [isTouch, setIsTouch] = useState(false);
     const isUploading = state?.status === 'uploading';
@@ -172,7 +181,7 @@ export const AssessmentUploadZone: React.FC<AssessmentUploadZoneProps> = ({ inpu
                             <Icon name={IconName.Folder} className="w-4 h-4" />
                             Choose {multiple ? 'files' : 'file'}
                         </span>
-                        {isTouch && (
+                        {isTouch && (!formats || formats.includes('image')) && (
                             <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); cameraInputRef.current?.click(); }}
@@ -186,10 +195,13 @@ export const AssessmentUploadZone: React.FC<AssessmentUploadZoneProps> = ({ inpu
                     <span className="text-xs text-muted">
                         Uploads start automatically. Max {MAX_ASSESSMENT_FILE_MB} MB per file.
                     </span>
+                    {formats && <span className="text-xs text-muted">Allowed formats: {formatList(formats)}</span>}
+                    {formats && multiple && evidenceHint(formats) && <span className="text-xs text-on-surface-secondary">{evidenceHint(formats)}</span>}
                     <input
                         ref={fileInputRef}
                         id={inputId}
                         type="file"
+                        accept={formats && formatAccept(formats)}
                         multiple={multiple}
                         className="sr-only"
                         tabIndex={-1}

@@ -1,6 +1,7 @@
 import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { uploadFormatProblem } from '../../../lib/assessment/uploadFormats';
 
 // API endpoint for submitting link-based assessments (Written Assessment / Practical Performance Assessment)
 // Supports multiple file uploads per assessment type
@@ -87,6 +88,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    const formatProblem = await uploadFormatProblem(String(courseRunId), String(fileName));
+    if (formatProblem) return res.status(400).json({ success: false, error: formatProblem });
+
     // Always insert a new submission (multiple files allowed)
     const result = await pool.query(
       `INSERT INTO link_assessment_submission (user_id, course_run_id, assessment_type, file_name, file_url, drive_folder_id, submitted_at)

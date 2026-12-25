@@ -6,6 +6,7 @@ import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { CoursePracticeExamSetting } from './developer/CoursePracticeExamSetting';
 import { CourseSoftwareDownloadSetting } from './developer/CourseSoftwareDownloadSetting';
+import { CourseUploadFormatsSetting } from './developer/CourseUploadFormatsSetting';
 import { Icon, IconName } from './ui/Icon';
 import Spinner from './ui/Spinner';
 import { getCourseImageUrl } from '@utils/imageUtils';
@@ -3101,6 +3102,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                         >
                             <CoursePracticeExamSetting courseId={course.id} />
                             <CourseSoftwareDownloadSetting courseId={course.id} />
+                            <CourseUploadFormatsSetting courseId={course.id} />
                         </CollapsibleSection>
                     )}
                 </div>
