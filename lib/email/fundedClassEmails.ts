@@ -31,8 +31,8 @@ import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { loadStaffTeams } from '../staffTeams/staffTeams';
 import {
   FUNDED_CLASS_EMAIL_JOBS, type FundedClassEmailJob, type FundedClassEmailKind,
-  bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, classGetsEmailSql,
-  fundedCourseSql, isEmailAddress, lateCatchUpTaskId, lateTrainerCatchUpDue, welcomeStillUseful, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
+  bccBatches, buildClassEmail, classEmailFromOffset, classHasTrainerSql, classLearnerEmailsSql, classTrainerEmailsSql, classGetsEmailSql, confirmationWindow, CONFIRMATION_OF_WELCOME, WELCOME_OF_CONFIRMATION,
+  fundedCourseSql, isEmailAddress, lateTrainerCatchUpDue, welcomeStillUseful, isTrainerEmailKind, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from './fundedClassEmailRule';
 import { runStopRequested } from '../sop/workflowStop';
 
@@ -65,6 +65,8 @@ export interface FundedClassEmailSummary {
   classes: FundedClassEmailClass[];
   totalSent: number;
   errors: number;
+  /** A welcome run: the confirmations sent first to late joiners (user rule, 2026-12-25). Its errors count in `errors`. */
+  lateConfirmations?: Pick<FundedClassEmailSummary, 'classes' | 'totalSent' | 'errors'>;
 }
 
 let ensured: Promise<void> | null = null;
@@ -109,19 +111,28 @@ export async function fundedClassEmailTakeover(replacedTaskId: string): Promise<
 }
 
 /** Learner emails this class has already been sent this email at (this job, or the per-learner job before it). */
-async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: string, logTaskId = job.taskId): Promise<Set<string>> {
+async function alreadySent(job: FundedClassEmailJob, runUuid: string, runCode: string): Promise<Set<string>> {
   const rows = (await pool.query(
     `SELECT LOWER(learner_email) AS e FROM funded_class_email_log
       WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' AND learner_email IS NOT NULL`,
-    [logTaskId, runUuid],
+    [job.taskId, runUuid],
   )).rows;
-  // A late catch-up resend is counted on its own log id only: the first welcome does not stop it.
-  if (isTrainerEmailKind(job.kind) || logTaskId !== job.taskId) return new Set(rows.map((r: { e: string }) => r.e));
+  if (isTrainerEmailKind(job.kind)) return new Set(rows.map((r: { e: string }) => r.e));
   const legacy = job.kind === 'confirmation'
     ? `SELECT LOWER(learner_email) AS e FROM auto_send_confirmation_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`
     : `SELECT LOWER(learner_email) AS e FROM auto_send_courseware_attendance_log WHERE course_run_id = $1 AND status = 'sent' AND learner_email IS NOT NULL`;
   const old = await pool.query(legacy, [runCode]).then(r => r.rows).catch(() => []);
   return new Set([...rows, ...old].map((r: { e: string }) => r.e));
+}
+
+/** A class email job's switch and days ahead (Scheduler). An unread switch counts as off. */
+async function classEmailJobConfig(kind: FundedClassEmailKind): Promise<{ on: boolean; daysAhead: number }> {
+  const job = FUNDED_CLASS_EMAIL_JOBS[kind];
+  try {
+    const r = (await pool.query(`SELECT enabled, days_in_advance FROM scheduler_config WHERE id = $1`, [job.taskId])).rows[0];
+    const days = r?.days_in_advance;
+    return { on: r?.enabled === true, daysAhead: Number.isInteger(days) && days > 0 ? days : job.daysAhead };
+  } catch { return { on: false, daysAhead: job.daysAhead }; }
 }
 
 async function firstSession(runUuid: string) {
@@ -146,15 +157,14 @@ export async function runFundedClassEmails(
   opts: {
     dryRun?: boolean; courseRunId?: string; previewTo?: string;
     /**
-     * Late trainer catch-up (lateTrainerCatchUpEmails): the learner welcome goes again, once per
-     * class, logged under `<taskId>_late`, with "Updated: " before the subject.
+     * Late joiners. On a welcome: first send the confirmation to whoever has missed it (a scheduled
+     * welcome run always does; a late trainer's catch-up asks for it). On a confirmation: this is that
+     * step, so only classes inside the welcome window. A class named by staff alone gets exactly the email asked for.
      */
-    catchUp?: boolean;
+    late?: boolean;
   } = {},
 ): Promise<FundedClassEmailSummary> {
   const job = FUNDED_CLASS_EMAIL_JOBS[kind];
-  const catchUp = !!opts.catchUp && !isTrainerEmailKind(kind) && !!opts.courseRunId;
-  const logTaskId = catchUp ? lateCatchUpTaskId(job.taskId) : job.taskId;
   await ensureFundedClassEmailLog();
   await ensureClassMembershipTables();
   await ensureEnrolmentDetailRequestTable();
@@ -196,8 +206,30 @@ export async function runFundedClassEmails(
     gmail = google.gmail({ version: 'v1', auth });
   }
 
+  // Late joiners get the confirmation first, then the welcome below (user rule, 2026-12-25). A
+  // confirmation that fails is reported and never holds the welcome back.
+  const missedConfirmation = CONFIRMATION_OF_WELCOME[kind];
+  if (missedConfirmation && !preview && (opts.late || !opts.courseRunId) && (await classEmailJobConfig(missedConfirmation)).on) {
+    try {
+      const late = await runFundedClassEmails(missedConfirmation, { dryRun, courseRunId: opts.courseRunId, late: true });
+      summary.lateConfirmations = { classes: late.classes, totalSent: late.totalSent, errors: late.errors };
+      summary.errors += late.errors;
+    } catch (e) {
+      console.error(`[fundedClassEmails] late ${missedConfirmation} failed:`, e instanceof Error ? e.message : e);
+      summary.lateConfirmations = { classes: [], totalSent: 0, errors: 1 };
+      summary.errors++;
+    }
+  }
+
   // The confirmations are useful only before the class day; the welcome emails may still go on the day.
-  const fromOffset = classEmailFromOffset(kind);
+  // Which confirmation run covers which days: confirmationWindow (fundedClassEmailRule.ts).
+  const welcomeKind = WELCOME_OF_CONFIRMATION[kind];
+  const byWindow = !opts.courseRunId || (!!welcomeKind && !!opts.late);   // a class named by staff ignores the window
+  let window = { from: classEmailFromOffset(kind), to: daysAhead };
+  if (welcomeKind && byWindow) {
+    const welcome = await classEmailJobConfig(welcomeKind);
+    window = confirmationWindow({ mode: opts.late ? 'late' : 'daily', welcomeJobOn: welcome.on, welcomeDaysAhead: welcome.daysAhead, daysAhead });
+  }
   const runs = (await pool.query(
     `SELECT cr.id, cr.course_run_id, c.title, c.course_code, ${currentCourseCodeSql('c')} AS display_code,
             cr.class_type, cr.virtual_meeting_link,
@@ -210,11 +242,11 @@ export async function runFundedClassEmails(
         AND cr.class_status IS DISTINCT FROM 'Cancelled'
         AND COALESCE(cr.is_deleted, false) = false
         AND ($3::text IS NULL OR cr.course_run_id = $3 OR cr.id::text = $3)
-        AND ($3::text IS NOT NULL OR (
+        AND (NOT $4::boolean OR (
               cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date + $2::int
           AND cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date + $1::int))
       ORDER BY cr.start_date, cr.course_run_id`,
-    [daysAhead, fromOffset, opts.courseRunId || null],
+    [window.to, window.from, opts.courseRunId || null, byWindow],
   )).rows;
 
   const tenantHours = await loadTenantClassHours();
@@ -232,7 +264,11 @@ export async function runFundedClassEmails(
 
       const learners = (await pool.query(classLearnerEmailsSql(), [run.id, run.course_run_id])).rows.map(r => r.email as string);
       cls.learners = learners.length;
-      const sent = preview ? new Set<string>() : await alreadySent(job, run.id, run.course_run_id, logTaskId);
+      const sent = preview ? new Set<string>() : await alreadySent(job, run.id, run.course_run_id);
+      // Never a confirmation after the welcome (e.g. a class moved to a later date after its welcome went).
+      if (welcomeKind && byWindow && !preview) {
+        for (const e of await alreadySent(FUNDED_CLASS_EMAIL_JOBS[welcomeKind], run.id, run.course_run_id)) sent.add(e);
+      }
       const trainers = forTrainers
         ? (await pool.query(classTrainerEmailsSql(), [run.id])).rows as Array<{ email: string; name: string | null }>
         : [];
@@ -296,7 +332,7 @@ export async function runFundedClassEmails(
             classType: run.class_type, meetLink: run.virtual_meeting_link, learnerArrival: true, venueIsTenant,
             attendanceId: run.course_run_id, attendanceVerified: true, siteUrl: tp.siteUrl, ...company,
           });
-      cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : catchUp ? `Updated: ${rendered.subject}` : rendered.subject;
+      cls.subject = preview ? `[PREVIEW] ${rendered.subject}` : rendered.subject;
 
       if (preview) {
         if (sending && gmail) {
@@ -325,7 +361,7 @@ export async function runFundedClassEmails(
             await pool.query(
               `INSERT INTO funded_class_email_log (run_id, task_id, course_run_uuid, course_run_id, learner_email, status, message_id)
                VALUES ($1, $2, $3, $4, $5, 'sent', $6)`,
-              [runId, logTaskId, run.id, run.course_run_id, e, res.data.id || null],
+              [runId, job.taskId, run.id, run.course_run_id, e, res.data.id || null],
             );
           }
           cls.sent += bcc.length;
@@ -335,7 +371,7 @@ export async function runFundedClassEmails(
           await pool.query(
             `INSERT INTO funded_class_email_log (run_id, task_id, course_run_uuid, course_run_id, status, error_message)
              VALUES ($1, $2, $3, $4, 'error', $5)`,
-            [runId, logTaskId, run.id, run.course_run_id, msg],
+            [runId, job.taskId, run.id, run.course_run_id, msg],
           );
           cls.error = msg;
           summary.errors++;
@@ -358,7 +394,7 @@ export async function runFundedClassEmails(
       + (forTrainers ? `, TPG-only trainer (not emailed): ${summary.classes.filter(c => c.tpgOnlyTrainer).map(c => c.courseRunId).join(' ') || 'none'}` : '');
     await pool.query(
       `INSERT INTO funded_class_email_log (run_id, task_id, status, error_message) VALUES ($1, $2, 'summary', $3)`,
-      [runId, logTaskId, line],
+      [runId, job.taskId, line],
     ).catch(() => {});
   }
   return summary;
@@ -377,9 +413,9 @@ export interface LateTrainerCatchUpResult {
 /**
  * Late trainer catch-up (user rule, 2026-12-18): a trainer who joins a funded class after its
  * Welcome to TIA TMS window has opened (3 days ahead, the welcome job's Days before class) gets
- * the Trainer Welcome at once, and the class's learners get the Welcome to TIA TMS again
- * ("Updated: ..."), once per class, as long as it is before 9 AM SGT on the first class day
- * (WELCOME_LATEST_SGT_HOUR). The class is confirmed by the database trigger when the trainer
+ * the Trainer Class Confirmation and then the Trainer Welcome at once, and so does any learner who
+ * has missed theirs (a learner who has had them is not emailed again: two emails only before the
+ * class, user rule, 2026-12-25), as long as it is before 9 AM SGT on the first class day (WELCOME_LATEST_SGT_HOUR). The class is confirmed by the database trigger when the trainer
  * arrives, and setUpClassTrainers (which calls this) has already put the trainer on the class,
  * its Google Calendar events and its Meet as co-host. Rule: lateTrainerCatchUpDue.
  * Each part follows its own Scheduler job: the trainer email only while
@@ -422,18 +458,13 @@ export async function lateTrainerCatchUpEmails(runUuid: string, opts: { dryRun?:
   const dryRun = !!opts.dryRun;
   let errors = 0;
   if (trainerOn) {
-    const t = await runFundedClassEmails('trainer_welcome', { dryRun, courseRunId: run.id });
+    const t = await runFundedClassEmails('trainer_welcome', { dryRun, courseRunId: run.id, late: true });
     out.trainerWelcome = t.classes[0];
     errors += t.errors;
   }
   if (learnerOn) {
-    // Learners who already had the welcome get it again ("Updated: ..."); a class whose welcome has not
-    // gone yet gets the normal one now (the 10 AM job then finds nothing new).
-    const firstSent = (await pool.query(
-      `SELECT 1 FROM funded_class_email_log WHERE task_id = $1 AND course_run_uuid = $2 AND status = 'sent' LIMIT 1`,
-      [learnerTask, run.id],
-    )).rowCount;
-    const l = await runFundedClassEmails('welcome', { dryRun, courseRunId: run.id, catchUp: !!firstSent });
+    // Only learners who have missed an email get it now; nothing is ever sent twice (user rule, 2026-12-25).
+    const l = await runFundedClassEmails('welcome', { dryRun, courseRunId: run.id, late: true });
     out.learnerWelcome = l.classes[0];
     errors += l.errors;
   }

@@ -27,7 +27,7 @@ const WELCOME_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>Tel: {COMPANY_PHONE} | Email: {COMPANY_EMAIL}</p>
 <p>{COMPANY_SHORT_NAME} Team</p>`;
 
-const CONFIRMATION_SUBJECT = 'Class Confirmation: {COURSE_NAME} ({COURSE_RUN_CODE}) on {COURSE_START_DATE}';
+const CONFIRMATION_SUBJECT = 'Trainer Class Confirmation: {COURSE_NAME} ({COURSE_RUN_CODE}) on {COURSE_START_DATE}';
 
 const CONFIRMATION_BODY = `<p>Dear {TRAINER_NAME},</p>
 <p>This is to confirm that you are the trainer for the class below. It has been confirmed with {LEARNER_COUNT} learner(s), and your assignment is submitted to SSG TPGateway.</p>

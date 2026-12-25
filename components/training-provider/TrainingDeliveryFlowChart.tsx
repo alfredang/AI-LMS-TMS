@@ -403,7 +403,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
       ] } },
     { id: 'c-learner', kind: 'step', who: 'Learner', title: 'Send the Class Confirmation', lines: [
       'One email per class, 7 days in advance: To the template\'s To address, Cc the template\'s Cc list, every learner in Bcc',
-      'It carries the SkillsFuture Credit claim procedure; a learner who joins later gets it on the next daily run',
+      'It carries the SkillsFuture Credit claim procedure; a learner who joins later gets it on the next daily run (in the last 3 days, together with the Welcome)',
       'It tells learners their TIA TMS sign-in details follow in the Welcome to TIA TMS email, 3 days before the class starts',
       'Cc the Operations team (Company Setting → Teams)',
     ] },
@@ -449,7 +449,7 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     { id: 'w-has-trainer', kind: 'decision', who: 'TMS', title: 'Class Confirmed? (a trainer too)', lines: [], no: {
       title: 'Trainer Welcome when a trainer joins', lines: [
         'Trainer emails need a Confirmed class (a learner and a trainer)',
-        'Late trainer catch-up: when the Set Up Trainers job (setup_class_trainers, tenant opt-in) sets a trainer up on a funded Confirmed class, the trainer gets the Trainer Welcome and the learners the Welcome again ("Updated: ..."), up to 9 AM on the class day',
+        'Late trainer catch-up: when the Set Up Trainers job (setup_class_trainers, tenant opt-in) sets a trainer up on a funded Confirmed class, the trainer gets the Trainer Class Confirmation and then the Trainer Welcome, up to 9 AM on the class day; learners who already had their emails are not emailed again',
         'Each part only while its welcome job is on in Scheduler: the trainer\'s with the Trainer Welcome job, the learners\' with the Welcome to TIA TMS job',
       ] } },
     { id: 'w-trainer', kind: 'step', who: 'Trainer', title: 'Send the Trainer Welcome to TMS email', lines: [
@@ -468,8 +468,9 @@ export const CLASS_PROCESS_PHASES: FlowPhase[] = [
     { id: 'l-late', kind: 'step', who: 'TMS', title: 'Late learners caught up', lines: [
       'Each learner gets each email once per class; each trainer gets their own trainer emails once',
       'A learner who registers later, or a class Confirmed late, gets it at the next daily run in a new email, Bcc\'d only to the learners who have not had it',
-      'Class Confirmation: up to the day before the class (10 AM); Welcome to TIA TMS: up to 9 AM on the class day (the 7 AM run catches a class confirmed after the day before\'s 10 AM run)',
-      'A trainer set up on a funded Confirmed class within 3 days of it (Set Up Trainers job, setup_class_trainers, tenant opt-in) gets the Trainer Welcome at once, and the learners the Welcome again, until 9 AM on the class day; each part only while its welcome job is on (lateTrainerCatchUpEmails)',
+      'Joined in the last 3 days: the welcome job sends both emails at its next run (7 AM or 10 AM), the Class Confirmation first, then the Welcome to TIA TMS; learners and trainers alike',
+      'On the class day itself only the Welcome goes; Welcome to TIA TMS: up to 9 AM on the class day (the 7 AM run catches a class confirmed after the day before\'s 10 AM run)',
+      'A trainer set up on a funded Confirmed class within 3 days of it (Set Up Trainers job, setup_class_trainers, tenant opt-in) gets the Trainer Class Confirmation and the Trainer Welcome at once, until 9 AM on the class day; nobody gets an email twice (lateTrainerCatchUpEmails, while the welcome jobs are on)',
     ] },
   ] },
   // The class itself, and everything after it, is the Delivery and Assessment Agentic Flow (user request, 2026-12-17).

@@ -305,7 +305,7 @@ async function seedDefaults() {
         {
             id: 'auto_send_funded_class_confirmation',
             name: 'Funded Class Confirmation Email (TGS, 7 days ahead)',
-            description: 'Daily at 10 AM SGT: for every funded (TGS) class with a learner that is not Cancelled (a trainer is not needed) starting in the next 7 days, sends the Final Class Confirmation email once per class: from the sending account, To the template\'s To address (else the support email), Cc the template\'s CC list, every learner in Bcc. A learner who joins later gets it on the next run, up to the day before the class. While on, the per-learner confirmation jobs skip funded classes. Template: Final Course Confirmation. Off by default; enable per tenant.',
+            description: 'Daily at 10 AM SGT: for every funded (TGS) class with a learner that is not Cancelled (a trainer is not needed) starting in the next 7 days, sends the Final Class Confirmation email once per class: from the sending account, To the template\'s To address (else the support email), Cc the template\'s CC list, every learner in Bcc. A learner who joins later gets it on the next run, until the Welcome to TIA TMS window opens (3 days before the class); from then on the welcome job sends a late joiner both, the confirmation first. While on, the per-learner confirmation jobs skip funded classes. Template: Final Course Confirmation. Off by default; enable per tenant.',
             cron_expression: '0 10 * * *',
             api_endpoint: '/api/external/funded-class-emails',
             email_template: 'final_course_confirmation',

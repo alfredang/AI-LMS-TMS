@@ -342,8 +342,8 @@ async function setUpAssignedTrainers(runUuid: string, opts: SetUpClassTrainersOp
     out.trainers.push(o);
   }
   // Late trainer catch-up (user rule, 2026-12-18): a trainer set up on this class for the first
-  // time inside the Welcome to TIA TMS window gets the Trainer Welcome, and the learners get the
-  // Welcome again, up to 9 AM SGT on the first class day (lateTrainerCatchUpEmails).
+  // time inside the Welcome to TIA TMS window gets the Trainer Class Confirmation and Trainer
+  // Welcome, and any learner who missed an email gets it (never twice), up to 9 AM SGT on the first class day (lateTrainerCatchUpEmails).
   const newTrainer = trainers.some(t => !states.has(t.email));
   if (!dryRun && newTrainer && out.status !== 'error') {
     try {

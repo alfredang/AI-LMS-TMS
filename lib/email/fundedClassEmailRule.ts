@@ -115,16 +115,11 @@ export function welcomeStillUseful(startDate: string, now: Date = new Date()): b
   return start === date && minutes < WELCOME_LATEST_SGT_HOUR * 60;
 }
 
-/** Log id of the late trainer catch-up resend of a welcome job (one resend per class). */
-export function lateCatchUpTaskId(taskId: string): string {
-  return `${taskId}_late`;
-}
-
 /**
  * Late trainer catch-up (user rule, 2026-12-18): when a trainer joins a class whose Welcome to
  * TIA TMS window (`daysAhead` days before the start) is already open, the trainer gets the
- * Trainer Welcome and the learners get the Welcome again at once, up to 9 AM SGT on the first
- * class day. 'not_late': the window has not opened (the daily jobs will send it);
+ * emails they have missed at once (the confirmation, then the welcome), as does a learner who has
+ * missed theirs, up to 9 AM SGT on the first class day; nobody gets an email twice (user rule, 2026-12-25). 'not_late': the window has not opened (the daily jobs will send it);
  * 'too_late': the class is under way.
  */
 export function lateTrainerCatchUpDue(startDate: string, daysAhead: number, now: Date = new Date()): 'due' | 'not_late' | 'too_late' {
@@ -144,6 +139,32 @@ export function lateTrainerCatchUpDue(startDate: string, daysAhead: number, now:
 export function classEmailFromOffset(kind: FundedClassEmailKind, now: Date = new Date()): number {
   if (kind === 'confirmation' || kind === 'trainer_confirmation') return 1;
   return sgtClock(now).minutes < WELCOME_LATEST_SGT_HOUR * 60 ? 0 : 1;
+}
+
+/** The confirmation that belongs with each welcome: a late joiner gets it first, then the welcome. */
+export const CONFIRMATION_OF_WELCOME: Partial<Record<FundedClassEmailKind, 'confirmation' | 'trainer_confirmation'>> = {
+  welcome: 'confirmation',
+  trainer_welcome: 'trainer_confirmation',
+};
+export const WELCOME_OF_CONFIRMATION: Partial<Record<FundedClassEmailKind, 'welcome' | 'trainer_welcome'>> = {
+  confirmation: 'welcome',
+  trainer_confirmation: 'trainer_welcome',
+};
+
+/**
+ * The confirmation's send window, in days from today (user rule, 2026-12-25: learners and trainers
+ * get two emails before a class, the confirmation then the welcome, and a late joiner is caught up
+ * with both, in that order). Exactly one job sends a confirmation on any day, because both jobs
+ * run at 10 AM:
+ *   - 'daily' (the confirmation job): from the day before the welcome window opens, up to its own days ahead;
+ *   - 'late'  (the welcome run, just before the welcomes): from tomorrow to the end of the welcome window.
+ * With the welcome job off, the confirmation job covers every day up to the day before the class.
+ * An empty window has from > to.
+ * 2026-12-25: 18 learners of run 1551176 got the welcome at 7 AM and the confirmation at 10 AM.
+ */
+export function confirmationWindow(o: { mode: 'daily' | 'late'; welcomeJobOn: boolean; welcomeDaysAhead: number; daysAhead: number }): { from: number; to: number } {
+  if (o.mode === 'late') return { from: 1, to: o.welcomeDaysAhead };
+  return { from: o.welcomeJobOn ? o.welcomeDaysAhead + 1 : 1, to: o.daysAhead };
 }
 
 /**

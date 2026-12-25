@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   FUNDED_CLASS_EMAIL_JOBS, bccBatches, buildClassEmail, classEmailFromOffset, classGetsEmailSql, classLearnerEmailsSql, classTrainerEmailsSql, confirmedForClassEmailSql, fundedClassEmailJob,
-  lateCatchUpTaskId, lateTrainerCatchUpDue, learnerEmailClassSql, welcomeStillUseful,
-  isFundedCourseCode, isPlaceholderName, isStaffAddress, isTrainerEmailKind, nameFromEmail, needsTpgTrainerSync, parseAddressList, toGmailRaw,
+  lateTrainerCatchUpDue, learnerEmailClassSql, welcomeStillUseful,
+  isFundedCourseCode, isPlaceholderName, isStaffAddress, isTrainerEmailKind, CONFIRMATION_OF_WELCOME, confirmationWindow, nameFromEmail, needsTpgTrainerSync, parseAddressList, toGmailRaw,
 } from '../lib/email/fundedClassEmailRule';
 
 test('the two funded class emails: confirmation 7 days ahead, Welcome to TIA TMS 3 days ahead', () => {
@@ -198,5 +199,33 @@ test('a trainer who joins inside the welcome window triggers the late catch-up, 
   assert.equal(lateTrainerCatchUpDue('2026-12-19', 3, new Date('2026-12-19T00:30:00Z')), 'due');      // 08:30 SGT on the day
   assert.equal(lateTrainerCatchUpDue('2026-12-19', 3, new Date('2026-12-19T01:30:00Z')), 'too_late'); // 09:30 SGT on the day
   assert.equal(lateTrainerCatchUpDue('nope', 3, now), 'too_late');
-  assert.equal(lateCatchUpTaskId('auto_send_funded_class_welcome'), 'auto_send_funded_class_welcome_late');
+});
+
+test('a late joiner gets both emails, confirmation first; one job sends a confirmation on any day (2026-12-25)', () => {
+  const base = { welcomeJobOn: true, welcomeDaysAhead: 3, daysAhead: 7 };
+  assert.deepEqual(confirmationWindow({ mode: 'daily', ...base }), { from: 4, to: 7 });
+  assert.deepEqual(confirmationWindow({ mode: 'late', ...base }), { from: 1, to: 3 }); // never on the class day
+  // No welcome job: the confirmation job covers every day itself.
+  assert.deepEqual(confirmationWindow({ mode: 'daily', ...base, welcomeJobOn: false }), { from: 1, to: 7 });
+  // The two windows never overlap, whatever the days ahead are.
+  for (const w of [1, 3, 7, 9]) {
+    assert.equal(confirmationWindow({ mode: 'daily', ...base, welcomeDaysAhead: w }).from, confirmationWindow({ mode: 'late', ...base, welcomeDaysAhead: w }).to + 1);
+  }
+  assert.equal(CONFIRMATION_OF_WELCOME.welcome, 'confirmation');
+  assert.equal(CONFIRMATION_OF_WELCOME.trainer_welcome, 'trainer_confirmation');
+  const src = readFileSync('lib/email/fundedClassEmails.ts', 'utf8');
+  // The confirmation step comes before the welcome's own classes are read and sent.
+  assert.ok(src.indexOf('runFundedClassEmails(missedConfirmation') < src.indexOf('const runs = (await pool.query('));
+  assert.match(src, /alreadySent\(FUNDED_CLASS_EMAIL_JOBS\[welcomeKind\]/); // never a confirmation after the welcome
+});
+
+test('a late trainer never makes anyone get an email twice (two emails only, 2026-12-25)', () => {
+  const src = readFileSync('lib/email/fundedClassEmails.ts', 'utf8');
+  assert.match(src, /runFundedClassEmails\('welcome', \{ dryRun, courseRunId: run\.id, late: true \}\)/);
+  assert.doesNotMatch(src, /Updated: \$\{|catchUp:/);
+});
+
+test('the trainer confirmation is titled as the trainer\'s', () => {
+  const view = readFileSync('components/training-provider/TrainerWelcomeEmailTemplateView.tsx', 'utf8');
+  assert.match(view, /CONFIRMATION_SUBJECT = 'Trainer Class Confirmation: /);
 });

@@ -228,7 +228,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
     { name: 'Late trainer catch-up (Welcome to TIA TMS)', kind: 'email',
       when: 'The Set Up Trainers job sets a trainer up on a Confirmed funded class that starts within 3 days (the welcome job\'s Days before class): at once, up to 9 AM on the first class day; the trainer part only while Trainer Welcome is on, the learner part only while Welcome to TIA TMS is on',
       ...classEmail('courseware_attendance'),
-      note: 'The new trainer gets the Trainer Welcome to TIA TMS (To the trainer, Cc trainer_welcome_email_cc); the learners get the Welcome to TIA TMS again with "Updated: " before the subject, once per class, in Bcc. The Operations team is always added to the Cc.',
+      note: 'The new trainer gets the Trainer Class Confirmation and then the Trainer Welcome to TIA TMS (To the trainer, Cc each template\'s Cc); a learner who has missed either email gets it then, in Bcc; nobody gets an email twice. The Operations team is always added to the Cc.',
       configure: CLASS_TEMPLATES },
   ],
   // The subflow's own emails, from the Trainer Assignment Agentic Flow list (user rule, 2026-12-17).

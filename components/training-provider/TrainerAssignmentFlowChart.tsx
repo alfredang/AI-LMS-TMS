@@ -126,12 +126,12 @@ const TAIL: TaNode[] = [
     '7 days before: Trainer Class Confirmation (10 AM); 3 days before: Trainer Welcome to TIA TMS (7 AM and 10 AM)',
     'Learners get the Welcome to TIA TMS 3 days before (7 AM and 10 AM), trainer or not',
   ] } },
-  { id: 'catchup', kind: 'email', system: 'Email', title: 'Late catch-up: Welcome to TIA TMS at once', lines: [
+  { id: 'catchup', kind: 'email', system: 'Email', title: 'Late catch-up: both emails at once', lines: [
     'Sent when the trainer is first set up on the class by Set Up Trainers on Confirmed Classes (setup_class_trainers, a tenant opt-in switch), right after the accept or at its hourly run',
     'Funded (TGS) Confirmed classes only, and only while the Welcome to TIA TMS jobs are switched on',
     'Up to 9 AM on the first class day; after that the class is under way and nothing is sent',
-    'Trainer Welcome to TIA TMS to the new trainer, Cc the template\'s CC and the Operations team',
-    'Welcome to TIA TMS again to every learner ("Updated: ..."), once per class, learners in Bcc',
+    'Trainer Class Confirmation, then Trainer Welcome to TIA TMS, to the new trainer, Cc the template\'s CC and the Operations team',
+    'A learner who has missed the Class Confirmation or the Welcome gets it too; nobody gets an email twice',
   ] },
   { id: 'done', kind: 'end', system: 'TMS', title: 'Trainer confirmed', lines: [
     'The class, its trainer and its learners are ready for the first session',
@@ -344,7 +344,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <li>3. Schedule conflict on the class days (TMS or non-WSQ class): not invited, the next trainer. Declined: the next trainer at once</li>
                     <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
                     <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
-                    <li>6. Joined within 3 days of the class: Welcome to TIA TMS to the trainer and again to the learners at once, until 9 AM on day one</li>
+                    <li>6. Joined within 3 days of the class: Trainer Class Confirmation and Welcome to TIA TMS to the trainer at once, until 9 AM on day one (nobody gets an email twice)</li>
                   </ol>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {ESCALATIONS.map((e) => (
