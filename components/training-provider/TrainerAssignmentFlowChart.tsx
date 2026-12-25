@@ -19,15 +19,22 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  *    Ranked Trainers based on the score"
  *   "The class is only confirmed if at least one enrolled learner and one confirmed trainer"
  *
+ * Invited in stages (user rule, 2026-12-25): "Send to Default Trainer ... if the default trainer
+ * reject, or did not respond in a week, the link expired ... then send to ALL the star trainers for
+ * the course SAME time ... any star trainer accept, then the links become expired for all the rest
+ * ... if no star trainers accept in 7 days, then blast to all the unstar trainers AT the SAME time
+ * ... finally ... Default Last Trainer ... if the Default Last Trainer did not accept in 7 days,
+ * then alert ... to source for trainers for the course."
+ *
  * variant 'main' (workflow trainer-invitation) draws the two triggers, the subflow card and what
  * follows an accepted invitation; variant 'subflow' (workflow trainer-assignment-subflow) draws the
  * invitation steps; variant 'ranking' (workflow trainer-ranking-subflow) draws how the approved
  * trainers are ordered (lib/trainers/approvedTrainerRankRule.ts). Drawn from the code, in the same animated format as Website Course Registration
  * (shared NodeBox, Connector and styles): the event trigger lib/trainers/trainerInvitationTrigger.ts,
  * the Monday sweep pages/api/external/auto-send-trainer-invitations.ts, lib/trainerInvitationSender.ts
- * (next approved trainer, exhausted alert), pages/api/external/auto-remind-trainer-invitations.ts
+ * (the next stage, exhausted alert; stages in lib/trainers/invitationStageRule.ts), pages/api/external/auto-remind-trainer-invitations.ts
  * (3 days after the invitation, daily 10 AM), lib/trainers/expireTrainerInvitations.ts (no answer in a week, daily 9:30 AM),
- * pages/api/public/trainer-invitation/respond.ts (accept / decline), the timing rule in
+ * pages/api/public/trainer-invitation/respond.ts (accept / decline, closing the other links), the timing rule in
  * lib/trainers/trainerInvitationTriggerRule.ts, database/migrations/confirmed_class_needs_trainer.sql and
  * database/migrations/default_trainer_is_invited.sql.
  * Change the chart with the code.
@@ -60,53 +67,56 @@ const SUBFLOW: TaNode[] = [
     'No SSG course run ID: the class must be on TPGateway first',
     'No learner yet: no learners, no trainer',
     'Cancelled, ended, invitations paused, or a trainer already assigned',
-    'An invitation is still out: one trainer at a time',
+    'An invitation of the current stage is still out: the next stage waits for it',
     'A default trainer the old trigger put on a class without asking (before 17 Dec 2026) is taken off and invited instead (Release Default Trainers), so the class is ready to invite',
   ] } },
-  { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next approved trainer', opens: TRAINER_RANKING_WORKFLOW, lines: [
-    'Invited in this order (Trainer Ranking Subflow), one at a time:',
-    '1. The course\'s default trainer: always the first invitation for a new class, even when left off the approved list',
-    '2. The starred trainers (up to 3, ★ in the Approved Trainers table)',
-    '3. The other approved trainers, ranked: highest average Course Feedback score, then most classes conducted',
-    '4. The course\'s default last trainer (the backup, Last in the Approved Trainers table): always the last invitation, after every other approved trainer',
+  { id: 'pick', kind: 'process', system: 'TMS', title: 'Pick the next stage', opens: TRAINER_RANKING_WORKFLOW, lines: [
+    'Four stages, one after the other; every trainer of a stage is invited at the same time:',
+    '1. The course\'s default trainer, alone: always the first invitation for a new class (a course with no default trainer: the first of its ranked list)',
+    '2. All the starred trainers at once (up to 3, ★ in the Approved Trainers table)',
+    '3. All the other approved trainers at once',
+    '4. The default last trainer, alone: the course\'s own (Last in the Approved Trainers table), else the one set for all courses',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
-    'Skips a trainer already invited for this class or who declined',
+    'A trainer already invited for this class is not invited again, except a default trainer who is also the default last trainer: asked once more at the end',
+    'A stage with nobody to invite is skipped',
   ] },
   { id: 'left', kind: 'decision', system: 'TMS', title: 'Anyone left to invite?', down: 'Yes',
     side: { label: 'No', title: '', lines: [] },
     escalation: {
-      no: 'E1', title: 'Nobody left to invite: every approved trainer was invited and none took the class (declined, or no answer), none could be invited (no Trainer account, a schedule conflict on the class days), or the course has no approved trainer',
-      action: 'Add or reorder approved trainers on the course, assign a trainer by hand, or reschedule or cancel the class',
+      no: 'E1', title: 'Nobody left to invite: every stage is over, the default last trainer included, and none took the class (declined, or no answer), none could be invited (no Trainer account, a schedule conflict on the class days), or the course has no approved trainer',
+      action: 'Source a trainer for the course: add them to its approved trainers, assign a trainer by hand, or reschedule or cancel the class',
       mail: 'To the Training team (Company Setting → Teams) and the saved exhausted-alert recipients, Cc the Operations team; once per round (again only after a new invitation goes out or the invitations are reset). It lists each approved trainer and what happened. The Mon–Fri 9:30 AM trainer reminder also lists the class until it has a trainer',
     } },
-  { id: 'free', kind: 'decision', system: 'TMS', title: 'Trainer free on the class days?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Schedule conflict: not invited, the next trainer', lines: [
-    'A trainer who already teaches another class at the same time is not invited: the next approved trainer is picked at once',
+  { id: 'free', kind: 'decision', system: 'TMS', title: 'Trainer free on the class days?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Schedule conflict: not invited, the others of the stage are', lines: [
+    'A trainer who already teaches another class at the same time is left out; when nobody of the stage is free, the next stage goes at once',
     'Their whole schedule is checked: funded (WSQ, CASL, IBF) classes on the TMS and non-WSQ classes on the storefront',
     'Every email and Trainer account of the same person is checked, so a class under their other email counts',
     'Same day, overlapping hours is a conflict; a day class and a night class on one day are not. A class with no hours counts as the whole day',
     'Checked again when the trainer accepts, in case they took another class after the invitation',
   ] } },
-  { id: 'invite', kind: 'email', system: 'Email', title: 'Invitation emailed to the trainer', lines: [
-    'Template: Trainer Invitation Email, with Accept and Decline buttons; Cc the template\'s CC',
+  { id: 'invite', kind: 'email', system: 'Email', title: 'Every trainer of the stage invited at the same time', lines: [
+    'One email each, never shared: template Trainer Invitation Email, with Accept and Decline buttons; Cc the template\'s CC',
     'A WhatsApp message to the trainer as well',
     'Both say when the invitation expires: 7 days after it was sent',
-    'The default last trainer\'s invitation has no expiry: it says they are the backup and are reminded every 3 days',
-    'Recorded as a pending invitation for the class',
+    'When several are invited it says so: the first to accept takes the class',
+    'Each recorded as a pending invitation for the class, with its stage',
   ] },
-  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered within a week?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Reminder after 3 days, next trainer after 7', lines: [
-    'No answer 3 days after it was sent: one reminder to the same trainer by email and WhatsApp, with the same Accept and Decline links (job Remind Pending Trainer Invitations, daily 10 AM)',
-    'No answer 7 days after it was sent (the default trainer too): the invitation expires at 9:30 AM and its links stop working',
-    'The next approved trainer is invited at once (job Expire Unanswered Trainer Invitations, daily 9:30 AM)',
-    'The default last trainer is the end of the list: the invitation never expires, and the reminder goes every 3 days (day 3, 6, 9 ...) until they accept or decline, the class gets a trainer, or the class starts',
+  { id: 'answered', kind: 'decision', system: 'Trainer', title: 'Answered within a week?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Reminder after 3 days, next stage after 7', lines: [
+    'No answer 3 days after it was sent: one reminder to each trainer by email and WhatsApp, with the same Accept and Decline links (job Remind Pending Trainer Invitations, daily 10 AM)',
+    'No answer 7 days after it was sent (every stage, the default and the default last trainer too): the invitation expires at 9:30 AM and its links stop working',
+    'The next stage is invited at once (job Expire Unanswered Trainer Invitations, daily 9:30 AM)',
+    'After the default last trainer nobody is left: staff are alerted (E1)',
   ] } },
-  { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next trainer at once', lines: [
-    'Declined: the Trainer Decline Email template goes to the trainer',
+  { id: 'accepted', kind: 'decision', system: 'Trainer', title: 'Accepted?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Declined: the next stage once everyone has declined', lines: [
+    'The email\'s button opens a page with one Confirm button: only that press is an answer, so a mail scanner that opens the links cannot accept or decline',
+    'Declined: the Trainer Decline Email template goes to the trainer, Cc the template\'s CC',
     'A trainer who accepts but by then teaches another class at that time (on the TMS or a non-WSQ class) is declined for them ("Class at the Same Time"): no email, the page tells them why',
-    'Either way the next approved trainer is invited at once, not waiting for Monday, while Auto Send Trainer Invitations is switched on (the same checks as Ready to invite?)',
+    'While another trainer of the stage has not answered, the class waits for them; when all have declined, the next stage is invited at once, not waiting for the 7 days or for Monday, while Auto Send Trainer Invitations is switched on (the same checks as Ready to invite?)',
   ] } },
-  { id: 'assign', kind: 'process', system: 'TMS', title: 'Trainer assigned to the class', lines: [
+  { id: 'assign', kind: 'process', system: 'TMS', title: 'First to accept takes the class', lines: [
+    'The invitations of all the other trainers are closed at once: their links say the class is taken',
     'Only a trainer who accepted is put on the class, the default trainer included',
-    'Template: Trainer Accept Email to the trainer',
+    'Template: Trainer Accept Email to the trainer, Cc the template\'s CC',
     'The trainer is on the class on the TMS and on the Admin Calendar',
     'Pushed to TPGateway as the class\'s trainer (added to the TP Profile when missing)',
   ] },
@@ -159,23 +169,23 @@ const RANKING: TaNode[] = [
     'One default trainer per course: the star of the stars, always rank 1',
     'Invited like every trainer: the default trainer too must accept, nobody is assigned without accepting',
     'Leads even when left off the approved list',
-    'No answer within a week: the invitation expires and the next trainer is invited',
+    'No answer within a week: the invitation expires and all the starred trainers are invited',
   ] } },
   { id: 'starred', kind: 'decision', system: 'Staff', title: 'Starred by the admin?', down: 'Then', side: { label: 'Yes', title: 'Starred trainers come next', lines: [
     'Up to 3 starred trainers (★ in the Approved Trainers table), after the default trainer',
-    'Several starred trainers keep the automatic rank among themselves',
+    'They are all invited at the same time, once the default trainer declined or did not answer in 7 days',
   ] } },
-  { id: 'last', kind: 'decision', system: 'Staff', title: 'The course\'s default last trainer?', down: 'Then', side: { label: 'Yes', title: 'The backup trainer goes last', lines: [
-    'One default last trainer per course (Last in the Approved Trainers table): the backup, always the last rank whatever their star or score',
+  { id: 'last', kind: 'decision', system: 'Staff', title: 'The default last trainer?', down: 'Then', side: { label: 'Yes', title: 'The backup trainer goes last', lines: [
+    'The backup, always the last rank whatever their star or score: the course\'s own (Last in the Approved Trainers table), else the one set for all courses (Templates → Trainer Invitation Email)',
     'Closes the list even when left off the approved list',
     'Invited only after every other approved trainer was invited, and accepts or declines like every trainer',
-    'The invitation never expires: reminded every 3 days until they accept or decline',
-    'A trainer who is also the course\'s default trainer stays first',
+    'The same 7 days as everyone: no answer, and staff are alerted to source a trainer',
+    'A trainer who is also the course\'s default trainer stays first, and is asked once more at the end',
   ] } },
   { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
     'The default trainer, the starred trainers, then the others by score, and the default last trainer at the end',
     'The Approved Trainers table shows Rank, ★, Classes conducted and Average score for every trainer',
-    'The first trainer in this order not yet invited for the class gets the invitation',
+    'Invited by stage: the default trainer, all the starred trainers, all the others, then the default last trainer',
   ] },
 ];
 
@@ -335,15 +345,15 @@ const TrainerAssignmentFlowChart: React.FC<{
                     state === 'active' ? 'oe-flow-active border-primary' : state === 'done' ? 'border-success' : 'border-default'} bg-surface hover:bg-surface-hover`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : '⧉ '}{TRAINER_SUBFLOW_WORKFLOW.title}</span>
-                    <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">One trainer at a time</span>
+                    <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">Four stages</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-muted">Invite the course&apos;s next approved trainer until one accepts</p>
+                  <p className="mt-0.5 text-xs text-muted">Default trainer → all starred trainers → all other approved trainers → default last trainer, until one accepts</p>
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
-                    <li>2. Invite the next approved trainer in ranked order (email and WhatsApp)</li>
-                    <li>3. Schedule conflict on the class days (TMS or non-WSQ class): not invited, the next trainer. Declined: the next trainer at once</li>
-                    <li>4. No answer: a reminder after 3 days; after 7 days the link expires and the next trainer is invited</li>
-                    <li>5. Accepted: trainer on the class, the Admin Calendar and TPGateway</li>
+                    <li>2. Invite every trainer of the next stage at the same time (email and WhatsApp)</li>
+                    <li>3. Schedule conflict on the class days (TMS or non-WSQ class): not invited. Everyone of the stage declined: the next stage at once</li>
+                    <li>4. No answer: a reminder after 3 days; after 7 days the links expire and the next stage is invited</li>
+                    <li>5. First to accept: on the class, the Admin Calendar and TPGateway; the other links close</li>
                     <li>6. Joined within 3 days of the class: Trainer Class Confirmation and Welcome to TIA TMS to the trainer at once, until 9 AM on day one (nobody gets an email twice)</li>
                   </ol>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -366,11 +376,11 @@ const TrainerAssignmentFlowChart: React.FC<{
               <span />
               <p className="hidden text-xs font-bold uppercase tracking-wider text-on-surface-secondary md:block">The admin&apos;s overwrite</p>
             </div>
-            {pill('from', `From ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'Pick the next approved trainer: who is invited first?', TRAINER_SUBFLOW_WORKFLOW)}
+            {pill('from', `From ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'Pick the next stage: who is invited first?', TRAINER_SUBFLOW_WORKFLOW)}
             <div className={grid}><Connector lit={stateOf(RANKING[0].id) !== 'idle'} /></div>
             {RANKING.map((node, i) => row(node, i, RANKING))}
             <div className={grid}><Connector lit={stateOf('to') !== 'idle'} /></div>
-            {pill('to', `Back to ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'The first trainer in the ranked list not yet invited for the class is invited', TRAINER_SUBFLOW_WORKFLOW)}
+            {pill('to', `Back to ${TRAINER_SUBFLOW_WORKFLOW.title}`, 'The next stage of the ranked list is invited, all its trainers at the same time', TRAINER_SUBFLOW_WORKFLOW)}
           </>
         ) : (
           <>

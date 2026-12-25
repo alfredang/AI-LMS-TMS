@@ -3,30 +3,37 @@ import { splitTrainerList } from '../trainerInvitations';
 import { isLastTrainerInvitation, trainerKey } from './approvedTrainerRankRule';
 
 /**
- * The course's default last trainer (user rule, 2026-12-20: "create a default last trainer role and
- * it will be the last backup trainer in the approved list ... keep reminding every 3 days until the
- * default last trainer decline the invitation"). One per course (course.last_trainer_id), always the
- * last of the approved trainers (rule: ./approvedTrainerRankRule.ts), invited after every other
- * approved trainer, with an invitation that never expires (./trainerInvitationTriggerRule.ts).
- * Like every trainer they accept or decline: nobody is put on a class without accepting.
+ * The course's default last trainer (user rules, 2026-12-20 and 2026-12-25): the backup, the last
+ * stage of the invitations (./invitationStageRule.ts), invited only after every other approved
+ * trainer. Their invitation is reminded on day 3 and expires on day 7 like every other; then staff
+ * are alerted to source a trainer. They accept or decline: nobody is put on a class without accepting.
+ *
+ * One per course: the course's own (course.last_trainer_id), else the tenant's default last trainer
+ * for ALL courses (training_provider.default_last_trainer_id; user rule, 2026-12-25: "add ... to be
+ * Default Last Trainer for all the courses"), so a new course has one from the start.
  */
 let ensured: Promise<void> | null = null;
 
-/** database/migrations/course_last_trainer.sql, applied once per process (migrations do not run on deploy). */
+/** database/migrations/course_last_trainer.sql and trainer_invitation_stages.sql, applied once per process (migrations do not run on deploy). */
 export function ensureCourseLastTrainerSchema(): Promise<void> {
   if (!ensured) {
     ensured = (async () => {
       const have = await pool.query(
         `SELECT table_name FROM information_schema.columns
           WHERE (table_name = 'course' AND column_name = 'last_trainer_id')
-             OR (table_name = 'trainer_invitation' AND column_name = 'last_trainer')`);
+             OR (table_name = 'training_provider' AND column_name = 'default_last_trainer_id')
+             OR (table_name = 'trainer_invitation' AND column_name = 'invite_stage')`);
       const tables = new Set(have.rows.map((r: any) => r.table_name));
       if (!tables.has('course')) {
         await pool.query(`ALTER TABLE course ADD COLUMN IF NOT EXISTS last_trainer_id UUID REFERENCES app_user(id) ON DELETE SET NULL`);
       }
+      if (!tables.has('training_provider')) {
+        await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS default_last_trainer_id UUID REFERENCES app_user(id) ON DELETE SET NULL`);
+      }
       const invitations = await pool.query(`SELECT to_regclass('public.trainer_invitation') IS NOT NULL AS present`);
       if (!tables.has('trainer_invitation') && invitations.rows[0]?.present) {
         await pool.query(`ALTER TABLE trainer_invitation ADD COLUMN IF NOT EXISTS last_trainer BOOLEAN NOT NULL DEFAULT false`);
+        await pool.query(`ALTER TABLE trainer_invitation ADD COLUMN IF NOT EXISTS invite_stage TEXT`);
       }
     })().catch((err) => { ensured = null; throw err; });
   }
@@ -35,13 +42,43 @@ export function ensureCourseLastTrainerSchema(): Promise<void> {
 
 export interface CourseTrainerRef { id: string; name: string; email: string }
 
-/** The course's default last trainer and default trainer (either may be null). Never throws. */
+/** SQL (course alias `c`): the id of the default last trainer, the course's own else the tenant's. */
+export const effectiveLastTrainerIdSql = (c = 'c') =>
+  `COALESCE(${c}.last_trainer_id, (SELECT tp_last.default_last_trainer_id FROM training_provider tp_last ORDER BY tp_last.id LIMIT 1))`;
+
+/** The tenant's default last trainer for all courses, or null. */
+export async function tenantLastTrainer(): Promise<CourseTrainerRef | null> {
+  await ensureCourseLastTrainerSchema();
+  return (await pool.query(
+    `SELECT u.id::text AS id, u.full_name AS name, u.email
+       FROM training_provider tp JOIN app_user u ON u.id = tp.default_last_trainer_id ORDER BY tp.id LIMIT 1`)).rows[0] || null;
+}
+
+/** The user as a trainer, or an error: a default last trainer must hold the Trainer role. */
+async function requireTrainer(trainerId: string): Promise<CourseTrainerRef> {
+  const trainer = (await pool.query(
+    `SELECT u.id::text AS id, u.full_name AS name, u.email FROM app_user u
+      WHERE u.id::text = $1 AND EXISTS (SELECT 1 FROM user_role_map m WHERE m.user_id = u.id AND m.role = 'Trainer')`,
+    [trainerId])).rows[0];
+  if (!trainer) throw new Error('That user is not a trainer');
+  return trainer;
+}
+
+/** Set or clear (null) the tenant's default last trainer for all courses. Sends no invitation. */
+export async function setTenantLastTrainer(trainerId: string | null): Promise<CourseTrainerRef | null> {
+  await ensureCourseLastTrainerSchema();
+  const trainer = trainerId ? await requireTrainer(trainerId) : null;
+  await pool.query(`UPDATE training_provider SET default_last_trainer_id = $1`, [trainerId]);
+  return trainer;
+}
+
+/** The course's default last trainer (its own, else the tenant's) and default trainer; either may be null. Never throws. */
 export async function courseBackupTrainers(courseId: string): Promise<{ last: CourseTrainerRef | null; defaultName: string | null }> {
   try {
     await ensureCourseLastTrainerSchema();
     const row = (await pool.query(
       `SELECT l.id::text AS id, l.full_name AS name, l.email, to_jsonb(c) ->> 'default_trainer_id' AS default_id
-         FROM course c LEFT JOIN app_user l ON l.id = c.last_trainer_id
+         FROM course c LEFT JOIN app_user l ON l.id = ${effectiveLastTrainerIdSql('c')}
         WHERE c.id::text = $1`, [courseId])).rows[0];
     if (!row) return { last: null, defaultName: null };
     const defaultName = row.default_id
@@ -91,14 +128,7 @@ export async function putLastTrainerLast(courseId: string): Promise<void> {
 /** Set or clear (trainerId null) the course's default last trainer. The trainer must hold the Trainer role. */
 export async function setCourseLastTrainer(courseId: string, trainerId: string | null): Promise<CourseTrainerRef | null> {
   await ensureCourseLastTrainerSchema();
-  let trainer: CourseTrainerRef | null = null;
-  if (trainerId) {
-    trainer = (await pool.query(
-      `SELECT u.id::text AS id, u.full_name AS name, u.email FROM app_user u
-        WHERE u.id::text = $1 AND EXISTS (SELECT 1 FROM user_role_map m WHERE m.user_id = u.id AND m.role = 'Trainer')`,
-      [trainerId])).rows[0] || null;
-    if (!trainer) throw new Error('That user is not a trainer');
-  }
+  const trainer = trainerId ? await requireTrainer(trainerId) : null;
   const done = await pool.query(`UPDATE course SET last_trainer_id = $2, updated_at = NOW() WHERE id::text = $1`, [courseId, trainerId]);
   if (!done.rowCount) throw new Error('Course not found');
   if (trainer) await putLastTrainerLast(courseId);

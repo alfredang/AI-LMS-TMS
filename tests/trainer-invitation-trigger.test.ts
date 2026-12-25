@@ -94,7 +94,7 @@ test('the reminder email keeps the original deadline; the links expiry shows und
 
 test('invitation and reminder both go by email and WhatsApp with the expiry date', () => {
   const sender = fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8');
-  assert.match(sender, /kind: 'invitation',\s*expiresOn: replacements\.INVITATION_EXPIRES/);
+  assert.match(sender, /kind: 'invitation',\s*expiresOn: m\.replacements\.INVITATION_EXPIRES/);
   const remind = fs.readFileSync('pages/api/external/auto-remind-trainer-invitations.ts', 'utf8');
   assert.match(remind, /kind: 'reminder',\s*expiresOn: replacements\.INVITATION_EXPIRES/);
   assert.match(remind, /sentAt: inv\.sent_at/);

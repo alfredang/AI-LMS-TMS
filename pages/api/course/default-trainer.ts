@@ -11,7 +11,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Course editor → Approved Trainers → Default, and Assign Trainer → ★ (`course.default_trainer_id`).
  * The default trainer is rank 1 of the course's approved trainers (the star of the stars): the
  * first trainer invited to every class of the course, to accept or decline like any other; no
- * answer, and the trainer is reminded after 3 days and the next trainer invited after 7 (user rule, 2026-12-17;
+ * answer, and the trainer is reminded after 3 days and the next stage invited after 7 (user rule, 2026-12-17;
  * database/migrations/default_trainer_is_invited.sql). Nobody is assigned without asking. Staff only.
  *
  * GET  ?courseId=                                  → { trainer, trainers[], unassignedUpcoming }

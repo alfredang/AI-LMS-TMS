@@ -1,14 +1,17 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
-import { normalizeTrainerName, splitTrainerList } from '@/lib/trainerInvitations';
-import { TRAINER_INVITATION_WINDOW_DAYS } from '@/lib/trainers/trainerInvitationTriggerRule';
+import { normalizeTrainerName } from '@/lib/trainerInvitations';
+import { rankedTrainersToInvite } from '@/lib/trainers/approvedTrainerStats';
+import { ensureCourseLastTrainerSchema } from '@/lib/trainers/courseLastTrainer';
+import { remainingStages, type StageTrainer } from '@/lib/trainers/invitationStageRule';
+import { lastTrainerInvitationSql, TRAINER_INVITATION_WINDOW_DAYS } from '@/lib/trainers/trainerInvitationTriggerRule';
 
 /**
  * GET /api/admin/preview-bulk-trainer-invitations
  *
  * Returns a preview of which course runs would receive trainer invitations
- * if the bulk send were triggered. Shows the next eligible trainer per run
+ * if the bulk send were triggered. Shows the trainer or trainers of the next stage per run
  * without actually sending anything.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -32,7 +35,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Eligible course runs: upcoming, no local trainer assigned
     const eligibleRes = await pool.query(
       `SELECT cr.id, cr.course_run_id, cr.start_date, cr.end_date,
-              c.title AS course_title, c.course_code, c.trainers_list,
+              c.title AS course_title, c.course_code, c.trainers_list, c.id::text AS course_uuid,
               COALESCE(enr.cnt, 0)::int AS confirmed_enrolments
        FROM course_run cr
        JOIN course c ON c.id = cr.course_id
@@ -54,41 +57,26 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const courseRunIds = eligibleRes.rows.map(r => r.id);
 
-    // Load declined + pending trainers per course run
-    let hasInvitationTable = false;
-    try {
-      await pool.query(`SELECT 1 FROM information_schema.tables WHERE table_name = 'trainer_invitation' LIMIT 1`);
-      hasInvitationTable = true;
-    } catch { /* */ }
+    // Who was already invited for each class, and whose invitation is still out
+    await ensureCourseLastTrainerSchema();
+    const invitationsOf = new Map<string, Array<{ name: string; status: string; last: boolean }>>();
+    const invRes = await pool.query(
+      `SELECT ti.course_run_id::text AS run, ti.trainer_name, ti.status, ${lastTrainerInvitationSql('ti')} AS last_trainer
+         FROM trainer_invitation ti WHERE ti.course_run_id = ANY($1::uuid[]) AND ti.status NOT IN ('reset', 'closed')`,
+      [courseRunIds]
+    ).catch(() => ({ rows: [] as any[] }));
+    for (const r of invRes.rows) {
+      invitationsOf.set(r.run, [...(invitationsOf.get(r.run) || []), { name: r.trainer_name, status: r.status, last: r.last_trainer === true }]);
+    }
 
-    const declinedMap = new Map<string, Set<string>>();
-    const pendingMap = new Map<string, Set<string>>();
-    if (hasInvitationTable) {
-      const invRes = await pool.query(
-        `SELECT course_run_id, trainer_name, status FROM trainer_invitation
-         WHERE course_run_id = ANY($1::uuid[]) AND status IN ('declined', 'pending')`,
-        [courseRunIds]
-      );
-      for (const row of invRes.rows) {
-        const norm = normalizeTrainerName(row.trainer_name);
-        if (row.status === 'declined') {
-          if (!declinedMap.has(row.course_run_id)) declinedMap.set(row.course_run_id, new Set());
-          declinedMap.get(row.course_run_id)!.add(norm);
-        } else {
-          if (!pendingMap.has(row.course_run_id)) pendingMap.set(row.course_run_id, new Set());
-          pendingMap.get(row.course_run_id)!.add(norm);
-        }
-      }
+    // Each course's approved trainers in ranked order
+    const rankedOf = new Map<string, StageTrainer[]>();
+    for (const row of eligibleRes.rows) {
+      if (!rankedOf.has(row.course_uuid)) rankedOf.set(row.course_uuid, await rankedTrainersToInvite(row.course_uuid, row.trainers_list));
     }
 
     // Resolve trainer emails in bulk
-    const allTrainerNames = new Set<string>();
-    for (const row of eligibleRes.rows) {
-      for (const name of splitTrainerList(row.trainers_list)) {
-        allTrainerNames.add(name.toLowerCase());
-      }
-    }
-
+    const allTrainerNames = new Set<string>([...rankedOf.values()].flat().map((t) => t.name.toLowerCase()));
     const trainerEmailMap = new Map<string, { full_name: string; email: string }>();
     if (allTrainerNames.size > 0) {
       const trainerRes = await pool.query(
@@ -112,34 +100,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    // For each eligible run, find the next trainer that would be picked
+    // The stage the sender would invite next (lib/trainers/invitationStageRule.ts): one trainer, or
+    // every trainer of the stage. Schedule conflicts are checked when it is sent, not here.
     const preview = eligibleRes.rows.map(row => {
-      const approvedTrainers = splitTrainerList(row.trainers_list);
-      const declined = declinedMap.get(row.id) || new Set();
-      const pending = pendingMap.get(row.id) || new Set();
-
-      let nextTrainer = '';
-      let nextEmail = '';
+      const ranked = rankedOf.get(row.course_uuid) || [];
+      const invitations = invitationsOf.get(row.id) || [];
+      const pending = invitations.filter((i) => i.status === 'pending');
+      let next: Array<{ full_name: string; email: string }> = [];
       let reason = '';
-
-      if (approvedTrainers.length === 0) {
+      if (ranked.length === 0) {
         reason = 'No approved trainers on course';
+      } else if (pending.length > 0) {
+        reason = `Already has pending invitation: ${pending.map((i) => i.name).join(', ')}`;
       } else {
-        for (const name of approvedTrainers) {
-          const norm = normalizeTrainerName(name);
-          if (declined.has(norm)) continue;
-          if (pending.has(norm)) continue;
-          const resolved = trainerEmailMap.get(norm);
-          if (!resolved) {
-            continue; // skip unresolvable names
-          }
-          nextTrainer = resolved.full_name;
-          nextEmail = resolved.email;
-          break;
+        for (const group of remainingStages(ranked, invitations.map((i) => i.name), invitations.some((i) => i.last))) {
+          next = group.names.map((n) => trainerEmailMap.get(normalizeTrainerName(n))).filter((t): t is { full_name: string; email: string } => !!t);
+          if (next.length > 0) break;
         }
-        if (!nextTrainer) {
-          reason = pending.size > 0 ? 'Already has pending invitation' : 'All trainers declined or unresolvable';
-        }
+        if (next.length === 0) reason = 'All trainers invited or unresolvable';
       }
 
       return {
@@ -148,11 +126,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseTitle: row.course_title,
         courseCode: row.course_code,
         startDate: row.start_date,
-        nextTrainer,
-        nextEmail,
+        nextTrainer: next.map((t) => t.full_name).join(', '),
+        nextEmail: next.map((t) => t.email).join(', '),
         reason,
         confirmedEnrolments: row.confirmed_enrolments,
-        canSend: !!nextTrainer && !!nextEmail,
+        canSend: next.length > 0,
       };
     });
 

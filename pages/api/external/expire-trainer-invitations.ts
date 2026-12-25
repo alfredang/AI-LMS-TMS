@@ -6,7 +6,8 @@ import { runInvitationExpiry } from '../../../lib/trainers/expireTrainerInvitati
  *
  * SCHEDULE: daily 9:30 AM SGT (scheduler task `expire_trainer_invitations`).
  * A trainer who has not accepted or declined within a week (7 days after the day it was sent) loses
- * the invitation, and the next approved trainer of the course is invited at once.
+ * the invitation, and once nobody of the stage is left the next stage is invited at once
+ * (lib/trainers/invitationStageRule.ts).
  *
  * POST /api/external/expire-trainer-invitations   { dryRun?: boolean }  (default false, as the job calls it)
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>

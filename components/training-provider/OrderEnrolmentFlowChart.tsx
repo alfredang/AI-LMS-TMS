@@ -61,8 +61,8 @@ const trainerSteps = (p: string, next: string): FlowNode[] => [
       'The class already has a confirmed trainer, or an invitation is waiting for an answer',
     ] } },
   { id: `${p}-trainer-sub`, kind: 'process', system: 'TMS', title: 'Trainer Assignment Subflow', opens: TRAINER_SUBFLOW, lines: [
-    'Starts at once: the course\'s next approved trainer is invited by email and WhatsApp, one at a time, in ranked order',
-    'A decline or a week with no answer invites the next trainer; on accept the trainer is put on the class, the Admin Calendar and TPGateway',
+    'Starts at once, by email and WhatsApp: the default trainer, then all the starred trainers, then all the other approved trainers, then the default last trainer',
+    'A decline or a week with no answer moves on to the next stage; the first to accept is put on the class, the Admin Calendar and TPGateway',
     'The order does not wait for the trainer: billing carries on',
   ] },
 ];

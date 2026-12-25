@@ -12,19 +12,19 @@ const respond = fs.readFileSync('pages/api/public/trainer-invitation/respond.ts'
 const sender = fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8');
 const trigger = fs.readFileSync('lib/trainers/trainerInvitationTrigger.ts', 'utf8');
 
-test('decline and clash refusal invite the next trainer through the gated event trigger', () => {
-  assert.match(respond, /import \{ inviteTrainerForClassNow \} from '@\/lib\/trainers\/trainerInvitationTrigger'/);
+test('decline and clash refusal go on to the next stage through the gated event trigger', () => {
+  assert.match(respond, /import \{ inviteTrainerForClassSoon \} from '@\/lib\/trainers\/trainerInvitationTrigger'/);
   // Never the sender directly: that skipped the job switch and the class checks.
   assert.doesNotMatch(respond, /sendNextTrainerInvitationForCourseRun|sendExhaustedListAlert/);
-  // The clash refusal marks the invitation declined, then invites the next trainer before its page.
+  // The clash refusal marks the invitation declined, then goes on to the next stage before its page.
   const clash = respond.slice(respond.indexOf('if (clashes.length > 0)'), respond.indexOf("'Class at the Same Time'"));
   assert.match(clash, /status = 'declined'/);
-  assert.match(clash, /await inviteNextTrainer\(invitation\.course_run_id/);
-  // A decline invites the next trainer too.
-  assert.match(respond, /if \(action === 'decline'\) \{\s*await inviteNextTrainer\(invitation\.course_run_id/);
+  assert.match(clash, /inviteNextStage\(invitation\.course_run_id/);
+  // A decline goes on too.
+  assert.match(respond, /if \(action === 'decline'\) \{\s*inviteNextStage\(invitation\.course_run_id/);
   // A class with replies blocked is not cascaded: its decline returns before any invitation.
   const blocked = respond.slice(respond.indexOf('if (invitation.replies_blocked)'), respond.indexOf('// Accept path'));
-  assert.doesNotMatch(blocked, /inviteNextTrainer/);
+  assert.doesNotMatch(blocked, /inviteNextStage/);
 });
 
 test('the event trigger checks the job switch and the class before inviting', () => {

@@ -138,7 +138,7 @@ export const STOP_NOTES: Record<StopKind, { stop: string; resume: string }> = {
   order: { stop: `The TMS stops working on this order in every workflow: no form, enrolment, class, invoice or email. ${KEEPS}`, resume: 'The order carries on now.' },
   form: { stop: `The learner on this form is not enrolled on TPGateway from the TMS. ${KEEPS}`, resume: 'The form can be enrolled again.' },
   ca: { stop: `The TMS stops working on this company application in every workflow: no enrolment, invoice or email. ${KEEPS}`, resume: 'It carries on now.' },
-  trainer: { stop: 'No other trainer is invited or reminded for this class. An invitation already sent can still be accepted.', resume: 'The next approved trainer is invited, unless an invitation is still waiting for an answer.' },
+  trainer: { stop: 'No other trainer is invited or reminded for this class. An invitation already sent can still be accepted.', resume: 'The next stage is invited, unless an invitation is still waiting for an answer.' },
   change: { stop: 'The TMS stops trying to carry out this request. Nothing already changed is undone.', resume: 'It carries on the next time the website sends the request (every hour while it is open).' },
   rec: { stop: 'Nothing runs by itself for this one: it waits for a person. Stopping it only marks it Stopped.', resume: 'It is shown as Processing again.' },
 };

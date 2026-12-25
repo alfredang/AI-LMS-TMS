@@ -114,7 +114,7 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
   ] },
   { id: 'next', title: 'Trainer', hint: 'A class with learners needs a trainer', nodes: [
     { id: 'k-end', kind: 'end', who: 'Trainer', title: 'On to the Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
-      'A class with no confirmed trainer invites the course\'s next approved trainer',
+      'A class with no confirmed trainer invites the course\'s approved trainers in stages, the default trainer first',
       'On accept: the trainer is on the class and TPGateway, a guest on the Google event and co-host of the Meet, with no Google email',
     ] },
   ] },
@@ -218,8 +218,8 @@ export const CLASS_RESCHEDULE_PHASES: FlowPhase[] = [
         'The class has its trainer and is left as it is; nobody is invited',
       ] } },
       { label: 'No', node: { id: 'r-trainer-invite', kind: 'step', who: 'Trainer', title: 'No trainer: Trainer Assignment Subflow starts automatically', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [
-        'The course\'s next approved trainer is invited for this class at once, by email and WhatsApp',
-        'A decline or no answer invites the next trainer, until one accepts',
+        'The course\'s approved trainers are invited for this class in stages, the default trainer first, by email and WhatsApp',
+        'A decline or no answer moves on to the next stage, until one accepts',
       ] } },
     ] },
     { id: 'r-old', kind: 'decision', who: 'TMS', title: 'Old class still has a learner?', lines: [], no: { title: 'Old class Cancelled', lines: [
@@ -377,7 +377,7 @@ export const SWDA_PERSONAL_FORM_PHASES: FlowPhase[] = [
       'On the class roster, the Admin Calendar and the class\'s Google Calendar event (no Google email)',
     ] },
     { id: 'sp-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
-      'A class with no confirmed trainer: the next approved trainer is invited at once',
+      'A class with no confirmed trainer: the approved trainers are invited in stages, starting at once',
     ] },
     { id: 'sp-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Upload Reach Subscribers Subflow' }, lines: [
       'The learner\'s email, within the hour of the form, on Hostinger Reach; no step waits for it',
@@ -448,7 +448,7 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
       'On the class roster, the Admin Calendar and the class\'s Google Calendar event (no Google email)',
     ] },
     { id: 'sc-trainer', kind: 'step', who: 'TMS', title: 'Trainer assigned', opens: { id: 'trainer-assignment-subflow', label: 'Trainer Assignment Subflow' }, lines: [
-      'A class with no confirmed trainer: the next approved trainer is invited at once',
+      'A class with no confirmed trainer: the approved trainers are invited in stages, starting at once',
     ] },
     { id: 'sc-reach', kind: 'step', who: 'TMS', title: 'Added to the newsletter list', opens: { id: 'reach-subscriber', label: 'Upload Reach Subscribers Subflow' }, lines: [
       'The learners\' emails and the contact person, within the hour of the form, on Hostinger Reach; no step waits for it',

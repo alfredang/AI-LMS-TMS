@@ -14,7 +14,7 @@ import {
   DEFAULT_TRAINER_DECLINE_SUBJECT,
   DEFAULT_TRAINER_DECLINE_BODY,
 } from '@/lib/trainerInvitations';
-import { inviteTrainerForClassNow } from '@/lib/trainers/trainerInvitationTrigger';
+import { inviteTrainerForClassSoon } from '@/lib/trainers/trainerInvitationTrigger';
 import { pushTrainerToTpgForRun } from '@/lib/ssg/pushTrainerToTpgForRun';
 import { autoShareCourseResourcesWithTrainerByRun } from '@/lib/google-drive/drive-helpers';
 import { confirmTrainerOnCalendar } from '@/lib/calendar/confirmTrainerOnCalendar';
@@ -24,7 +24,11 @@ import { prepareClassAccess } from '@/lib/mmsSync/accessContext';
 import { accessInstruction } from '@/lib/mmsSync/accessPolicy';
 import { getMmsRuntimeConfig } from '@/lib/mmsSync/runtimeConfig';
 
-function renderPage(title: string, description: string, tone: 'green' | 'red' | 'gray') {
+const escapeHtml = (v: unknown) => String(v ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/** `extraHtml` is trusted markup built here; `title` and `description` are plain text. */
+function renderPage(title: string, description: string, tone: 'green' | 'red' | 'gray', extraHtml = '') {
   const colors = {
     green: { bg: '#dcfce7', text: '#166534' },
     red: { bg: '#fee2e2', text: '#991b1b' },
@@ -36,15 +40,139 @@ function renderPage(title: string, description: string, tone: 'green' | 'red' | 
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>${title}</title>
+      <title>${escapeHtml(title)}</title>
     </head>
     <body style="margin:0;font-family:Arial,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;">
       <div style="max-width:560px;width:100%;background:#1e293b;border-radius:16px;padding:32px;box-shadow:0 20px 50px rgba(15,23,42,0.45);">
-        <div style="display:inline-block;padding:8px 12px;border-radius:999px;background:${colors.bg};color:${colors.text};font-weight:700;margin-bottom:16px;">${title}</div>
-        <p style="margin:0;font-size:16px;line-height:1.6;color:#cbd5e1;">${description}</p>
+        <div style="display:inline-block;padding:8px 12px;border-radius:999px;background:${colors.bg};color:${colors.text};font-weight:700;margin-bottom:16px;">${escapeHtml(title)}</div>
+        <p style="margin:0;font-size:16px;line-height:1.6;color:#cbd5e1;">${escapeHtml(description)}</p>
+        ${extraHtml}
       </div>
     </body>
   </html>`;
+}
+
+/**
+ * The page an email link opens (user rule, 2026-12-25: a class goes to several trainers at once and
+ * the first accept closes the others). The link only shows the class and one button; the answer is
+ * recorded by the button's POST. A mail scanner or link preview opens links by itself, and must not
+ * accept or decline for the trainer: in December 2026 four declines came 4 to 5 seconds after the
+ * invitation was sent.
+ */
+function renderConfirmPage(invitation: any, token: string, action: 'accept' | 'decline') {
+  const accept = action === 'accept';
+  const other = accept ? 'decline' : 'accept';
+  const url = (a: string) => `/api/public/trainer-invitation/respond?token=${encodeURIComponent(token)}&action=${a}`;
+  const row = (label: string, value: unknown) =>
+    `<tr><td style="padding:4px 16px 4px 0;color:#94a3b8;">${label}</td><td style="padding:4px 0;color:#e2e8f0;">${escapeHtml(value)}</td></tr>`;
+  const extra = `
+        <table style="border-collapse:collapse;margin:16px 0;font-size:15px;">
+          ${row('Course', invitation.course_title || '')}
+          ${row('Course run ID', invitation.external_course_run_id || '')}
+          ${row('Dates', `${formatDateLabel(invitation.start_date)} to ${formatDateLabel(invitation.end_date)}`)}
+        </table>
+        <form method="post" action="${escapeHtml(url(action))}" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Please wait...';">
+          <button type="submit" style="width:100%;border:0;cursor:pointer;background:${accept ? '#16a34a' : '#dc2626'};color:#ffffff;padding:14px 28px;border-radius:8px;font-weight:700;font-size:16px;">${accept ? 'Yes, I accept this class' : 'Yes, I decline this class'}</button>
+        </form>
+        <p style="margin:16px 0 0;font-size:14px;"><a href="${escapeHtml(url(other))}" style="color:#93c5fd;">${accept ? 'I want to decline instead' : 'I want to accept instead'}</a></p>`;
+  return renderPage(
+    accept ? 'Confirm: Accept' : 'Confirm: Decline',
+    `Hi ${invitation.trainer_name}, please press the button to ${accept ? 'accept' : 'decline'} this class.`,
+    accept ? 'green' : 'red',
+    extra
+  );
+}
+
+/** What an answered, expired or closed invitation says when its link is opened again. */
+function answeredMessage(invitation: { status: string; trainer_name: string }): string {
+  switch (invitation.status) {
+    case 'accepted': return `This invitation has already been accepted. ${invitation.trainer_name} is assigned to this class.`;
+    case 'declined': return `This invitation was declined. The class may have been assigned to another trainer.`;
+    case 'closed': return `Thank you, ${invitation.trainer_name}. Another trainer has accepted this class, so this link has expired. We appreciate your willingness and will reach out for future opportunities.`;
+    case 'blocked': return `Thank you for your response, ${invitation.trainer_name}. Unfortunately, this class has already been assigned. We appreciate your willingness and will reach out for future opportunities.`;
+    case 'expired': return `This invitation has expired, ${invitation.trainer_name} — we did not receive a response within a week, so the class has been offered to another trainer. We hope to work with you on a future session.`;
+    default: return `This invitation for ${invitation.trainer_name} was already marked as ${invitation.status}.`;
+  }
+}
+
+type AnswerResult =
+  | { outcome: 'recorded'; closed: string[] }
+  /** Another trainer holds the class; this invitation is now 'blocked'. */
+  | { outcome: 'taken' }
+  /** Answered, expired or closed since the page was opened. */
+  | { outcome: 'answered'; status: string };
+
+/**
+ * Save the answer in one transaction, with the class locked. An accept is refused when ANY other
+ * trainer already holds the class:
+ *   1. an LMS assignment (junction table: manual admin assign, earlier accept)
+ *   2. the legacy scalar (course_run.assigned_trainer_*), UNLESS that trainer declined or let an
+ *      invitation for this run expire: a decliner or non-responder must not keep blocking
+ *   3. another accepted invitation
+ * Otherwise the class's scalar trainer becomes the accepting trainer here (so the class is never seen
+ * without a trainer once accepted), and the other pending invitations are closed.
+ */
+async function recordAnswer(invitation: any, action: 'accept' | 'decline', trainerId: string | null): Promise<AnswerResult> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT id FROM course_run WHERE id = $1 FOR UPDATE`, [invitation.course_run_id]);
+    const status = (await client.query(`SELECT status FROM trainer_invitation WHERE id = $1 FOR UPDATE`, [invitation.id])).rows[0]?.status;
+    if (status !== 'pending') {
+      await client.query('ROLLBACK');
+      return { outcome: 'answered', status: String(status || 'removed') };
+    }
+    const setStatus = (value: string) => client.query(
+      `UPDATE trainer_invitation SET status = $1, responded_at = NOW(), updated_at = NOW() WHERE id = $2`, [value, invitation.id]);
+
+    if (action === 'decline') {
+      await setStatus('declined');
+      await client.query('COMMIT');
+      return { outcome: 'recorded', closed: [] };
+    }
+
+    const taken = (await client.query(
+      `SELECT (EXISTS (SELECT 1 FROM course_run_trainer crt
+                        WHERE crt.course_run_id = $1 AND LOWER(crt.trainer_email) != LOWER($2))
+            OR EXISTS (SELECT 1 FROM course_run cr
+                        WHERE cr.id = $1
+                          AND NULLIF(BTRIM(cr.assigned_trainer_email), '') IS NOT NULL
+                          AND LOWER(BTRIM(cr.assigned_trainer_email)) != LOWER(BTRIM($2))
+                          AND NOT EXISTS (SELECT 1 FROM trainer_invitation ti
+                                           WHERE ti.course_run_id = cr.id AND ti.status IN ('declined', 'expired')
+                                             AND LOWER(BTRIM(ti.trainer_email)) = LOWER(BTRIM(cr.assigned_trainer_email))))
+            OR EXISTS (SELECT 1 FROM trainer_invitation ti
+                        WHERE ti.course_run_id = $1 AND ti.status = 'accepted' AND ti.id != $3)) AS taken`,
+      [invitation.course_run_id, invitation.trainer_email, invitation.id]
+    )).rows[0]?.taken === true;
+    if (taken) {
+      await setStatus('blocked');
+      await client.query('COMMIT');
+      return { outcome: 'taken' };
+    }
+
+    await setStatus('accepted');
+    // assigned_trainer_id may only name an account with a trainer profile (foreign key).
+    await client.query(
+      `UPDATE course_run
+          SET assigned_trainer_id = (SELECT tp.user_id FROM trainer_profile tp WHERE tp.user_id = $2::uuid LIMIT 1),
+              assigned_trainer_name = $3, assigned_trainer_email = $4, updated_at = NOW()
+        WHERE id = $1`,
+      [invitation.course_run_id, trainerId, invitation.trainer_name, invitation.trainer_email]
+    );
+    const closed = await client.query(
+      `UPDATE trainer_invitation SET status = 'closed', updated_at = NOW()
+        WHERE course_run_id = $1 AND status = 'pending' AND id != $2 RETURNING trainer_name`,
+      [invitation.course_run_id, invitation.id]
+    );
+    await client.query('COMMIT');
+    return { outcome: 'recorded', closed: closed.rows.map((r: any) => r.trainer_name) };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 async function sendFollowUpEmail(
@@ -99,28 +227,23 @@ async function sendFollowUpEmail(
 }
 
 /**
- * A decline, or an accept refused because the trainer teaches a class at the same time: invite the
- * next approved trainer at once through the event trigger (lib/trainers/trainerInvitationTrigger.ts),
- * so it passes the same checks as every other invitation: Auto Send Trainer Invitations switched on,
- * an SSG course run ID, a learner, not cancelled or ended, no trainer, no invitation out, not paused.
- * When nobody is left to invite, the trigger sends the E1 alert (once per round). Never throws: the
- * trainer's page does not depend on it.
+ * A decline, or an accept refused because the trainer teaches a class at the same time: go on to the
+ * next stage through the event trigger (lib/trainers/trainerInvitationTrigger.ts), so it passes the
+ * same checks as every other invitation: Auto Send Trainer Invitations switched on, an SSG course run
+ * ID, a learner, not cancelled or ended, no trainer, not paused, and no other trainer of the stage
+ * still to answer. When nobody is left to invite, the trigger sends the E1 alert (once per round).
+ * In the background: a stage may be many emails, and the trainer's page does not wait for them.
  */
-async function inviteNextTrainer(courseRunUuid: string, why: string) {
-  try {
-    const r = await inviteTrainerForClassNow(courseRunUuid, why);
-    console.log(
-      `🔁 [trainer-invitation/respond] ${why}: course_run=${courseRunUuid} → ` +
-      `${r.decision.invite ? r.status : `not invited (${r.status || (r.decision as { reason: string }).reason})`}` +
-      `${r.alert ? `, E1 alert ${r.alert}` : ''}`
-    );
-  } catch (e) {
-    console.error(`❌ [trainer-invitation/respond] inviting the next trainer failed for course_run=${courseRunUuid}:`, e);
-  }
+function inviteNextStage(courseRunUuid: string, why: string) {
+  console.log(`🔁 [trainer-invitation/respond] ${why}: course_run=${courseRunUuid}, next stage if nobody else is to answer`);
+  inviteTrainerForClassSoon(courseRunUuid, why);
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { token, action } = req.query;
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+    return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
 
   if (typeof token !== 'string' || !token || (action !== 'accept' && action !== 'decline')) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -155,17 +278,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     if (invitation.status !== 'pending') {
-      const msg = invitation.status === 'accepted'
-        ? `This invitation has already been accepted. ${invitation.trainer_name} is assigned to this class.`
-        : invitation.status === 'declined'
-        ? `This invitation was declined. The class may have been assigned to another trainer.`
-        : invitation.status === 'blocked'
-        ? `Thank you for your response, ${invitation.trainer_name}. Unfortunately, this class has already been assigned. We appreciate your willingness and will reach out for future opportunities.`
-        : invitation.status === 'expired'
-        ? `This invitation has expired, ${invitation.trainer_name} — we did not receive a response within a week, so the class has been offered to another trainer. We hope to work with you on a future session.`
-        : `This invitation for ${invitation.trainer_name} was already marked as ${invitation.status}.`;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.status(200).send(renderPage('Already Responded', msg, 'gray'));
+      return res.status(200).send(renderPage(
+        ['closed', 'expired'].includes(invitation.status) ? 'Link Expired' : 'Already Responded',
+        answeredMessage(invitation), 'gray'
+      ));
+    }
+
+    // Opening the link answers nothing: the trainer confirms with the button (POST).
+    if (req.method !== 'POST') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(renderConfirmPage(invitation, token, action));
     }
 
     // If replies are blocked for this course run:
@@ -229,15 +353,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ));
     }
 
-    // If accepting, check if ANY other trainer already holds the class:
-    //   1. an LMS assignment (junction table: manual admin assign, earlier accept)
-    //   2. the legacy scalar (course_run.assigned_trainer_*) — set by staff or the
-    //      nightly auto-assign — UNLESS that trainer declined or let an invitation
-    //      for this run expire. A decliner/non-responder must not keep blocking:
-    //      the scalar is re-filled overnight with approved-list #1, which used to
-    //      turn away every later invitee with "Already Assigned".
-    //   3. another accepted invitation
-    // A successful accept below overwrites the scalar with the accepting trainer.
     if (action === 'accept') {
       // A trainer teaches one class at a time (user rule, 2026-12-14): an accept for a
       // class that clashes with one this trainer already teaches is refused, and the
@@ -248,8 +363,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `UPDATE trainer_invitation SET status = 'declined', responded_at = NOW(), updated_at = NOW() WHERE id = $1`,
           [invitation.id]
         );
-        // The next approved trainer is invited at once, as on a decline (no decline email: this page says why).
-        await inviteNextTrainer(invitation.course_run_id, `accept refused, class at the same time ("${invitation.trainer_name}")`);
+        // The next stage follows, as on a decline (no decline email: this page says why).
+        inviteNextStage(invitation.course_run_id, `accept refused, class at the same time ("${invitation.trainer_name}")`);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(200).send(renderPage(
           'Class at the Same Time',
@@ -257,63 +372,35 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           'gray'
         ));
       }
-
-      // Check junction table for any assigned trainer (not this trainer)
-      const junctionAssigned = await pool.query(
-        `SELECT trainer_name, trainer_email FROM course_run_trainer
-         WHERE course_run_id = $1 AND LOWER(trainer_email) != LOWER($2)
-         LIMIT 1`,
-        [invitation.course_run_id, invitation.trainer_email]
-      );
-
-      // Check legacy scalar for another trainer who has NOT declined / let an
-      // invitation for this run expire (see rule 2 above)
-      const scalarAssigned = junctionAssigned.rows.length === 0
-        ? await pool.query(
-            `SELECT cr.assigned_trainer_name, cr.assigned_trainer_email FROM course_run cr
-             WHERE cr.id = $1
-               AND NULLIF(BTRIM(cr.assigned_trainer_email), '') IS NOT NULL
-               AND LOWER(BTRIM(cr.assigned_trainer_email)) != LOWER(BTRIM($2))
-               AND NOT EXISTS (
-                 SELECT 1 FROM trainer_invitation ti
-                  WHERE ti.course_run_id = cr.id
-                    AND ti.status IN ('declined', 'expired')
-                    AND LOWER(BTRIM(ti.trainer_email)) = LOWER(BTRIM(cr.assigned_trainer_email))
-               )
-             LIMIT 1`,
-            [invitation.course_run_id, invitation.trainer_email]
-          )
-        : { rows: [] };
-
-      // Check accepted invitation (not this one)
-      const acceptedInvitation = (junctionAssigned.rows.length === 0 && scalarAssigned.rows.length === 0)
-        ? await pool.query(
-            `SELECT trainer_name FROM trainer_invitation
-             WHERE course_run_id = $1 AND status = 'accepted' AND id != $2
-             LIMIT 1`,
-            [invitation.course_run_id, invitation.id]
-          )
-        : { rows: [] };
-
-      if (junctionAssigned.rows.length > 0 || scalarAssigned.rows.length > 0 || acceptedInvitation.rows.length > 0) {
-        await pool.query(
-          `UPDATE trainer_invitation SET status = 'blocked', responded_at = NOW(), updated_at = NOW() WHERE id = $1`,
-          [invitation.id]
-        );
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        return res.status(200).send(renderPage(
-          'Already Assigned',
-          `Thank you for your response, ${invitation.trainer_name}. Unfortunately, this class has already been assigned. We appreciate your willingness and will reach out for future opportunities.`,
-          'gray'
-        ));
-      }
     }
 
-    // Update invitation status
-    await pool.query(
-      `UPDATE trainer_invitation SET status = $1, responded_at = NOW(), updated_at = NOW() WHERE id = $2`,
-      [action === 'accept' ? 'accepted' : 'declined', invitation.id]
-    );
+    // Prefer an account with a trainer_profile, but fall back to any user account matching the
+    // email — trainer_id must be set whenever possible because the Trainer Calendar scopes classes
+    // by trainer_id.
+    const trainerId: string | null = action !== 'accept' ? null : (await pool.query(
+      `SELECT au.id FROM app_user au
+       LEFT JOIN trainer_profile tp ON tp.user_id = au.id
+       WHERE LOWER(au.email) = LOWER($1) OR LOWER(au.secondary_email) = LOWER($1)
+       ORDER BY (tp.user_id IS NULL), au.created_at ASC
+       LIMIT 1`,
+      [invitation.trainer_email]
+    )).rows[0]?.id || null;
+
+    // Record the answer under a lock on the class, so of several trainers who accept at the same
+    // moment exactly one gets it: the class is theirs, and every other invitation still out for it is
+    // closed in the same step (user rule, 2026-12-25: "any star trainer accept, then the links become
+    // expired for all the rest of trainers").
+    const answer = await recordAnswer(invitation, action, trainerId);
+    if (answer.outcome !== 'recorded') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(200).send(answer.outcome === 'taken'
+        ? renderPage('Already Assigned', answeredMessage({ status: 'blocked', trainer_name: invitation.trainer_name }), 'gray')
+        : renderPage(['closed', 'expired'].includes(answer.status) ? 'Link Expired' : 'Already Responded',
+            answeredMessage({ status: answer.status, trainer_name: invitation.trainer_name }), 'gray'));
+    }
+    if (answer.closed.length > 0) {
+      console.log(`🔒 [trainer-invitation/respond] accepted by "${invitation.trainer_name}": closed the invitation of ${answer.closed.join(', ')}`);
+    }
 
     // If declined, remove any existing trainer assignment for this trainer
     // so they no longer show as "assigned" in the admin UI.
@@ -402,19 +489,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Refresh button. Every branch logs loudly so prod failures are visible.
     if (action === 'accept') {
       try {
-        // Prefer an account with a trainer_profile, but fall back to any user
-        // account matching the email — trainer_id must be set whenever possible
-        // because the Trainer Calendar scopes classes by trainer_id.
-        const trainerLookup = await pool.query(
-          `SELECT au.id FROM app_user au
-           LEFT JOIN trainer_profile tp ON tp.user_id = au.id
-           WHERE LOWER(au.email) = LOWER($1) OR LOWER(au.secondary_email) = LOWER($1)
-           ORDER BY (tp.user_id IS NULL), au.created_at ASC
-           LIMIT 1`,
-          [invitation.trainer_email]
-        );
-        const trainerId = trainerLookup.rows[0]?.id || null;
-
         console.log(
           `🎯 [trainer-invitation/respond] Accept: course_run=${invitation.course_run_id} ` +
           `trainer_name="${invitation.trainer_name}" trainer_email="${invitation.trainer_email}" ` +
@@ -456,17 +530,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           `id=${row?.id} for course_run=${invitation.course_run_id}`
         );
 
-        // Keep the legacy scalar representation consistent with the junction
-        // table (repo invariant: trainer-assignment writes update BOTH).
-        await pool.query(
-          `UPDATE course_run
-           SET assigned_trainer_id = $2,
-               assigned_trainer_name = $3,
-               assigned_trainer_email = $4,
-               updated_at = NOW()
-           WHERE id = $1`,
-          [invitation.course_run_id, trainerId, invitation.trainer_name, invitation.trainer_email]
-        );
+        // The legacy scalar was written with the answer (recordAnswer): both representations agree.
 
         // Auto-share courseware + assessment folders with the accepting trainer (non-blocking)
         autoShareCourseResourcesWithTrainerByRun(invitation.course_run_id, invitation.trainer_email).catch(err => {
@@ -633,13 +697,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
-    // Invite the next trainer after a decline, through the event trigger and its checks. This runs
+    // Go on to the next stage after a decline, through the event trigger and its checks. This runs
     // OUTSIDE the OAuth gate above (the sender loads its own TP config), so it fires even if the
     // acknowledgement email failed or Gmail isn't configured; it never throws, so the trainer-facing
     // thank-you page is never broken by it. A class with invitation_replies_blocked returned earlier
     // and is not cascaded.
     if (action === 'decline') {
-      await inviteNextTrainer(invitation.course_run_id, `declined by "${invitation.trainer_name}"`);
+      inviteNextStage(invitation.course_run_id, `declined by "${invitation.trainer_name}"`);
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

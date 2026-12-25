@@ -86,7 +86,7 @@ test('every invitation path asks the database definition, never course_run_train
     assert.doesNotMatch(s, /EXISTS \(SELECT 1 FROM course_run_trainer crt WHERE crt\.course_run_id = cr\.id\) AS has_trainer/, `${name} has no local-only has_trainer`);
   }
   assert.match(src.trigger, /\$\{hasTrainerSql\} AS has_trainer/);
-  assert.match(src.sweep, /AND NOT \$\{hasTrainerSql\}\s*\n\s*-- One invitation out at a time/);
+  assert.match(src.sweep, /AND NOT \$\{hasTrainerSql\}\s*\n\s*-- One stage at a time/);
   assert.match(src.sweep, /eligibleRunsSql\('cr\.id', await resolveClassHasTrainerSql\(pool, 'cr'\)\)/);
   assert.match(src.remind, /AND NOT \$\{hasTrainerSql\}\s*\n\s*ORDER BY cr\.start_date ASC, ti\.created_at DESC/);
   assert.equal((src.remind.match(/dueRemindersSql\(await resolveClassHasTrainerSql\(pool, 'cr'\)\)/g) || []).length, 2);

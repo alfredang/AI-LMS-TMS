@@ -70,11 +70,11 @@ test('stars are matched by name, whatever the spacing, case or list separator', 
   assert.equal(starredSet(null).size, 0);
 });
 
-test('the subflow invites in the ranked order, the first trainer not yet invited for the class', () => {
+test('the subflow invites the ranked list by stage, never a trainer already invited for the class', () => {
   const sender = fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8');
-  assert.match(sender, /rankedApprovedTrainerNames\(classRow\.course_id, classRow\.trainers_list\)/);
-  assert.match(sender, /status <> 'reset'/);
-  assert.match(sender, /invitedSet\.has\(normalized\)/);
+  assert.match(sender, /rankedTrainersToInvite\(classRow\.course_id, classRow\.trainers_list\)/);
+  assert.match(sender, /status NOT IN \('reset', 'closed'\)/);
+  assert.match(sender, /remainingStages\(\s*ranked,/);
   assert.doesNotMatch(sender, /startIndex = idx \+ 1/);
 });
 
@@ -95,7 +95,8 @@ test('a new class is offered to the default trainer first, then starred, then ra
   // The chart draws the same order and says the default trainer must accept.
   const chart = fs.readFileSync('components/training-provider/TrainerAssignmentFlowChart.tsx', 'utf8');
   assert.match(chart, /1\. The course\\?'s default trainer/);
-  assert.match(chart, /2\. The starred trainers/);
-  assert.match(chart, /3\. The other approved trainers/);
+  assert.match(chart, /2\. All the starred trainers at once/);
+  assert.match(chart, /3\. All the other approved trainers at once/);
+  assert.match(chart, /4\. The default last trainer/);
   assert.match(chart, /default trainer too must accept/i);
 });

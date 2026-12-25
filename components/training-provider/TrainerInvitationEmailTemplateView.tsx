@@ -25,6 +25,12 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
   const [originalReplyTo, setOriginalReplyTo] = useState('');
   const [originalAlertRecipients, setOriginalAlertRecipients] = useState('');
   const [originalMinLeadDays, setOriginalMinLeadDays] = useState<number>(1);
+  // Default last trainer for ALL courses (user rule, 2026-12-25): saved with its own button.
+  const [trainers, setTrainers] = useState<Array<{ name: string; email: string }>>([]);
+  const [lastTrainer, setLastTrainer] = useState('');
+  const [originalLastTrainer, setOriginalLastTrainer] = useState('');
+  const [isSavingLast, setIsSavingLast] = useState(false);
+  const [lastMessage, setLastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -34,7 +40,49 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
 
   useEffect(() => {
     void fetchTemplate();
+    void fetchLastTrainer();
   }, []);
+
+  const fetchLastTrainer = async () => {
+    try {
+      const [last, all] = await Promise.all([
+        fetch(getApiUrl('/api/course/last-trainer?allCourses=1')).then((r) => r.json()),
+        fetch(getApiUrl('/api/admin/trainers-detail')).then((r) => r.json()),
+      ]);
+      const current = last?.trainer ? { name: String(last.trainer.name || ''), email: String(last.trainer.email || '') } : null;
+      const list: Array<{ name: string; email: string }> = (all?.data?.trainers || [])
+        .filter((t: any) => String(t.status || '').toLowerCase() === 'active' && String(t.account_status || '').toLowerCase() === 'active' && t.email)
+        .map((t: any) => ({ name: String(t.trainer_name || ''), email: String(t.email) }));
+      if (current && !list.some((t) => t.email.toLowerCase() === current.email.toLowerCase())) list.push(current);
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      const email = current ? (list.find((t) => t.email.toLowerCase() === current.email.toLowerCase())?.email || '') : '';
+      setTrainers(list);
+      setLastTrainer(email);
+      setOriginalLastTrainer(email);
+    } catch {
+      setLastMessage({ type: 'error', text: 'Could not load the trainers.' });
+    }
+  };
+
+  const handleSaveLastTrainer = async () => {
+    setIsSavingLast(true);
+    setLastMessage(null);
+    try {
+      const res = await fetch(getApiUrl('/api/course/last-trainer'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allCourses: true, trainerEmail: lastTrainer || null }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || 'Failed to save the default last trainer.');
+      setOriginalLastTrainer(lastTrainer);
+      setLastMessage({ type: 'success', text: data.trainer ? `${data.trainer.name} is the default last trainer of all courses.` : 'No default last trainer for all courses.' });
+    } catch (error) {
+      setLastMessage({ type: 'error', text: error instanceof Error ? error.message : 'Failed to save the default last trainer.' });
+    } finally {
+      setIsSavingLast(false);
+    }
+  };
 
   const fetchTemplate = async () => {
     setIsLoading(true);
@@ -181,7 +229,7 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
               Trainer Invitation Email Template
             </h3>
             <p className="mt-2 max-w-4xl text-sm text-muted">
-              Configure the email admins send to the next available trainer from Upcoming Classes.
+              The invitation each stage of the Trainer Assignment Subflow sends: the default trainer, then all the starred trainers, then all the other approved trainers, then the default last trainer.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -283,7 +331,7 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
                   className="block w-full px-4 py-2.5 text-sm text-on-surface bg-surface border border-strong rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono resize-y"
                 />
                 <p className="mt-1 text-xs text-muted">
-                  Alerted once when a course run's whole approved-trainer list has declined and none accepted (needs manual assignment). Comma- or newline-separated. Leave blank to disable the alert.
+                  Alerted once when every stage is over, the default last trainer included, and nobody took the class: a trainer must be sourced. Comma- or newline-separated. The Training team (Company Setting → Teams) is always added, and the Operations team is copied.
                 </p>
               </div>
               <div>
@@ -306,6 +354,23 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="p-6">
+          <h4 className="text-sm font-semibold text-on-surface-secondary mb-3">Default Last Trainer (all courses)</h4>
+          <div className="flex gap-3 items-start">
+            <select aria-label="Default last trainer for all courses" value={lastTrainer} onChange={(e) => setLastTrainer(e.target.value)} className="input flex-1">
+              <option value="">None</option>
+              {trainers.map((t) => <option key={t.email} value={t.email}>{t.name} ({t.email})</option>)}
+            </select>
+            <Button onClick={handleSaveLastTrainer} disabled={isSavingLast || lastTrainer === originalLastTrainer}>{isSavingLast ? 'Saving...' : 'Save'}</Button>
+          </div>
+          <p className="mt-1 text-xs text-muted">
+            The backup of every course, invited after all its other approved trainers. A course can have its own instead: course editor → Approved Trainers → Last. Saving sends no invitation.
+          </p>
+          {lastMessage && <div className={`mt-3 p-2 rounded-md text-xs ${lastMessage.type === 'success' ? 'bg-success-bg text-success' : 'bg-danger-bg text-danger'}`}>{lastMessage.text}</div>}
         </div>
       </Card>
 

@@ -4,9 +4,10 @@ import { inviteTrainerForClassNow } from './trainerInvitationTrigger';
 import { runStopRequested } from '../sop/workflowStop';
 
 /**
- * No answer within a week: the invitation expires and the next approved trainer is invited at once
- * (user rule, 2026-12-17; rule: invitationExpired in ./trainerInvitationTriggerRule.ts). Applies to
- * every trainer, the default trainer included. Used by the daily job expire_trainer_invitations and
+ * No answer within a week: the invitation expires and the next stage of approved trainers is invited
+ * at once (user rules, 2026-12-17 and 2026-12-25; rules: invitationExpired in
+ * ./trainerInvitationTriggerRule.ts, ./invitationStageRule.ts). Applies to every trainer, the default
+ * and the default last trainer included. Used by the daily job expire_trainer_invitations and
  * first by the Monday sweep (pages/api/external/auto-send-trainer-invitations.ts).
  *
  * Classes that meanwhile got a trainer (on the TMS or TPGateway: resolveClassHasTrainerSql, the
@@ -37,8 +38,8 @@ export async function expireUnansweredInvitations(): Promise<ExpiredInvitation[]
 }
 
 /**
- * The daily job: expire week-old invitations, then invite each class's next approved trainer
- * through the event trigger's checks (job on, learners, no trainer, not paused; the Training team
+ * The daily job: expire week-old invitations, then invite each class's next stage, once per class
+ * however many of its invitations expired, through the event trigger's checks (job on, learners, no trainer, not paused; the Training team
  * alert when nobody is left). `dryRun` only lists what would expire.
  */
 export async function runInvitationExpiry(opts: { dryRun?: boolean } = {}) {
@@ -58,11 +59,14 @@ export async function runInvitationExpiry(opts: { dryRun?: boolean } = {}) {
     .catch(() => ({ rows: [] as any[] }))).rows[0]?.enabled === true;
   if (!on) return { dryRun: false, expired: 0, results: [], skipped: 'auto_send_trainer_invitations is off' };
   const expired = await expireUnansweredInvitations();
+  const byClass = new Map<string, ExpiredInvitation[]>();
+  for (const row of expired) byClass.set(row.course_run_id, [...(byClass.get(row.course_run_id) || []), row]);
   const results: Array<ExpiredInvitation & { next: string }> = [];
-  for (const row of expired) {
-    // Stopped on the Execution tab: the Monday sweep invites the next trainer of the classes left.
+  for (const rows of byClass.values()) {
+    // Stopped on the Execution tab: the Monday sweep invites the next stage of the classes left.
     if (await runStopRequested()) break;
-    console.log(`⌛ [expireTrainerInvitations] no answer in a week: ${row.trainer_name} on run ${row.external_run_id}; inviting the next trainer`);
+    const row = { ...rows[0], trainer_name: rows.map((r) => r.trainer_name).join(', '), trainer_email: rows.map((r) => r.trainer_email).join(', ') };
+    console.log(`⌛ [expireTrainerInvitations] no answer in a week: ${row.trainer_name} on run ${row.external_run_id}; inviting the next stage`);
     try {
       const r = await inviteTrainerForClassNow(row.course_run_id, 'invitation expired after a week');
       results.push({ ...row, next: r.status || (r.decision.invite ? 'sent' : r.decision.reason) });

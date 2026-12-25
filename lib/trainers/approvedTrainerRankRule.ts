@@ -25,13 +25,12 @@
  *
  * The default last trainer (user rule, 2026-12-20: "create a default last trainer role and it will
  * be the last backup trainer in the approved list"): a course may name one backup trainer
- * (course.last_trainer_id) who is always the LAST of the list, whatever their star or score, and is
+ * (course.last_trainer_id, else the tenant's training_provider.default_last_trainer_id) who is always the LAST of the list, whatever their star or score, and is
  * added at the end when the approved list leaves them out. They are invited only after every other
- * approved trainer was invited, and their invitation never expires: they are reminded every 3 days
- * until they answer (trainerInvitationTriggerRule.ts). A trainer who is both the default and the
- * default last trainer of a course is its default trainer: first, with the usual 7 days.
- * The Trainer Assignment Subflow invites the first trainer in this order not yet invited for the
- * class. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
+ * approved trainer was invited, with the same reminder and expiry as everyone. A trainer who is both
+ * the default and the default last trainer of a course is ranked first, and asked again at the end.
+ * The Trainer Assignment Subflow invites this list in stages (invitationStageRule.ts): the default
+ * trainer, all the starred trainers, all the others, then the default last trainer. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
  *   classesConducted  this course's classes that really ran (trainingHoursClassSql) with the trainer on them
  *   averageScore      the mean of the 1–5 ratings in the Course Feedback of those classes

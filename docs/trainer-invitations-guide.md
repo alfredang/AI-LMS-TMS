@@ -6,25 +6,26 @@ A practical guide to running the trainer-invitation process: configuring the app
 
 ## 1. How the system works (in one minute)
 
-Each **course** has an ordered **Approved Trainers** list. When a course **run** (a scheduled class) needs a trainer, the system invites trainers **one at a time, in list order**:
+Each **course** has a list of **Approved Trainers**. When a class with learners has no trainer, the system invites them in four stages:
 
-1. Trainer **#1** gets an email invitation (Accept / Decline buttons).
-2. If they **Accept** → they're assigned, calendar invite goes out, and the cascade **stops**.
-3. If they **Decline** → the system automatically invites trainer **#2**, then **#3**, and so on.
-4. If they **don't respond at all**, the invite expires after 6 days and the system moves on to the next trainer automatically (see below) — the same as a decline, just slower.
-5. If it reaches the end of the list with no acceptance → the run is **exhausted** (needs manual attention).
+| Stage | Who is invited |
+|---|---|
+| 1 | The course's **default trainer** (if none is set, the first of the ranked list) |
+| 2 | **All the starred trainers** at the same time |
+| 3 | **All the other approved trainers** at the same time |
+| 4 | The **default last trainer**, the backup |
 
-Invitations are sent automatically by a twice-weekly job (Mon & Thu, 10:00 AM SGT) and can also be sent/resent manually.
+1. Every invitation goes by email and WhatsApp. The Accept and Decline buttons open a page where the trainer presses **Confirm**.
+2. **The first to accept takes the class.** The trainer is put on the class, the Admin Calendar and TPGateway, the class is Confirmed, and everyone else's links close.
+3. **No answer after 3 days:** one reminder. **No answer after 7 days:** the links expire and the next stage is invited.
+4. **Everyone in a stage declined:** the next stage is invited at once.
+5. **Nobody accepted, the default last trainer included:** staff are emailed to source a trainer (the exhausted-list alert).
 
-**Two representations to know:**
-- The **approved list** lives on the **course** (shared by all its runs).
-- Each invitation's state (pending / accepted / declined / expired) is tracked **per run, per trainer**.
+An invitation starts when a learner joins a class with no trainer. A check every Monday at 10 AM also covers the classes starting in the next 3 weeks. Staff can send or resend an invitation to one trainer by hand.
 
-**Invitations expire after 6 days of silence, and the cascade moves on automatically.** An invite sent Monday and reminded Thursday that's still unanswered by the *following* Monday's sweep is marked **expired** — its accept/decline links stop working — and that same sweep invites the next eligible trainer on the list in one pass.
-- The cascade advances to the next trainer on **Decline** (immediately, the same day) **or** on **expiry** (the following Monday, if the trainer never responded at all).
-- The twice-weekly sweep still invites the *next* un-invited trainer on each run (skipping those already pending), so a run can have several trainers pending at once until their own 6‑day windows resolve.
-- A run only becomes **"List exhausted"** once every approved trainer has actively **declined** — expiry and decline are tracked as different statuses, so a list that empties out purely through silence keeps cycling through the weekly expire‑and‑escalate loop above rather than tripping the exhausted‑list alert. The time-based **"Not in LMS + approaching start (≤7 days)"** alert is still the real safety net for a run that's cycling through non‑responders as the start date closes in.
-- (Admin actions can still close a pending invite early: **resending** supersedes the old one; **unconfirming/resetting** a class marks its pending invites superseded.)
+A trainer who teaches another class at the same time is not invited.
+
+**Default last trainer.** One is set for all courses in **Templates → Trainer Invitation Email**. A course can have its own instead (**Last** in its Approved Trainers table).
 
 ---
 
@@ -32,14 +33,12 @@ Invitations are sent automatically by a twice-weekly job (Mon & Thu, 10:00 AM SG
 
 **Where:** **Admin View → Course Management → View Course → Edit Course → Approved Trainers** tab (Admin / Developer only).
 
-- The **chips** at the bottom ("N assigned trainers") are the list.
-- **Order = cascade order.** Left-to-right / top-to-bottom is exactly the order invitations go out.
-- **Add** a trainer (search box) → appended to the **end** of the list.
-- **Drag a chip** → reorder the cascade.
-- **× on a chip** → remove that trainer.
+- The table shows every approved trainer with their rank, classes conducted and average score.
+- **Set default** → invited first. **★** → invited in stage 2 (up to 3). **Set last** → this course's own backup.
+- **Add** a trainer with the search box; **×** removes one.
 
 > The list is **per course**, so changing it affects **every run** of that course.
-> A name only receives invites if it maps to an **active trainer account** with an email — names with no account are silently skipped by the cascade (and flagged with ⚠ where shown).
+> A name only receives invites if it maps to an **active trainer account** with an email — names with no account are skipped (and flagged with ⚠ where shown).
 
 ---
 
@@ -51,8 +50,8 @@ There are two views — one for a single class (deep detail), one for triage acr
 
 **Where:** **Admin View → Class Management → Upcoming Classes** (or any class list) → click **Edit** on the class row → scroll to the **Trainer Management** section.
 
-This shows the **full approved list in cascade order**, and for each trainer:
-- a status badge — **Accepted / Pending / Declined / Resent / Not Sent / Manually Added**
+This shows the **full approved list**, and for each trainer:
+- a status badge — **Accepted / Pending / Declined / Expired / Closed (another trainer accepted first) / Resent / Not Sent / Manually Added**
 - **Assigned (Local)** and **Next Available** markers
 - (detailed view) the **full invitation history with sent/responded timestamps**
 - **Send / Resend** invitation button
@@ -88,11 +87,11 @@ A red banner appears above the Upcoming Classes table whenever any run needs att
 |---|---|---|
 | **Not in LMS** | No LMS trainer assigned, starting within the window (default **7 days**) | Class shows **Pending** and the trainer **can't access** the run — even if TPG already has a name pencilled in |
 | **Not in TPG** | Assigned/accepted in the LMS but **never pushed to TPG/SSG** | The official SSG record has no trainer |
-| **List exhausted** | The whole approved list was invited and **everyone declined** | Cascade has no one left — needs manual intervention |
+| **List exhausted** | The whole approved list was invited and **everyone declined** | No stage is left — needs manual intervention |
 
 Flagged rows also carry a small tag (**⚠ Not in LMS** / **⚠ Not in TPG**) next to their status badge. The window is adjustable in the advanced filter ("Approaching start within N days"). The **⚠ Needs attention** filter-bar button toggles all types at once.
 
-> **Why "Not in LMS" matters most:** because expiry keeps cycling quietly through the list one trainer at a time (Section 1) rather than tripping "List exhausted" outright, a run can sit unstaffed for weeks — expired invite after expired invite — without ever showing that badge. The time-based **Not in LMS** alert is what catches those before the class starts.
+> **Why "Not in LMS" matters most:** four stages of 7 days take up to 4 weeks, so a class can come close to its start date before the list is exhausted. The time-based **Not in LMS** alert is what catches those before the class starts.
 
 **Each run shows under exactly one chip / tag.** The three issue types are mutually exclusive — a run is counted once and tagged once. A run with **no LMS *and* no TPG trainer** shows only as **Not in LMS** (the blocking gap); "Not in TPG" only applies once a trainer *is* assigned in the LMS (you can't be missing the TPG push until there's an LMS trainer to push).
 
@@ -105,7 +104,7 @@ The class can't run as-is — even a TPG-pencilled trainer can't access it.
 
 Steps (all from **Edit → Trainer Management**):
 1. **TPG set** → just assign that trainer in the LMS; the class confirms and they get access.
-2. **From scratch** → if **Not yet invited**, **Send Invite** to the next trainer; if **Pending** too long, **Resend** or move to the next (and chase them directly).
+2. **From scratch** → if **Not yet invited**, **Send Invite** to one trainer yourself, or let the stages run; if **Pending** too long, **Resend** or chase them directly.
 3. **No approved trainers?** Add a list first (Section 2), then send.
 
 ### Case 2 — "Not in TPG" (assigned in LMS, missing from TPG)
@@ -115,16 +114,16 @@ The trainer is staffed locally but the SSG/TPG record is missing (a push likely 
 
 ### Case 3 — "List exhausted" (everyone declined)
 The whole approved list declined. Options:
-1. **Add more trainers** to the course's Approved Trainers list (Section 2) — the cascade picks up new names on the next send.
+1. **Add more trainers** to the course's Approved Trainers list (Section 2) — the stages pick up new names on the next send.
 2. **Reorder** to retry a stronger candidate, then **Resend** from Edit → Trainer Management.
 3. **Assign a trainer manually** if you've sourced someone outside the list.
 4. If it genuinely can't be staffed, escalate / reschedule / cancel. (The configured **Exhausted-list Alert Recipients** also get an **automatic email** when this happens — Section 5.)
 
-### Manual assignment & the invite cascade
+### Manual assignment & the invitation stages
 
 Manually assigning a trainer in the LMS (**Edit → Trainer Management**) writes the LMS assignment and **stops new invitations** for that run:
-- The Mon/Thu sweep skips any run that already has an LMS-assigned trainer.
-- The decline-cascade won't send either — it stops as soon as a local trainer exists.
+- The Monday sweep skips any run that already has an LMS-assigned trainer.
+- A decline won't invite the next stage either — it stops as soon as a local trainer exists.
 - If an earlier invitee clicks their old **Accept** link afterwards, they get **"Already Assigned"** — they **can't override** your manual assignment.
 
 Two caveats:
@@ -166,12 +165,13 @@ All trainer email/CC/notification settings live under **Training Provider View �
 |---|---|
 | **Pending** | Invitation sent, awaiting the trainer's response |
 | **Accepted** | Trainer confirmed; assigned + calendar invite sent |
-| **Declined** | Trainer declined; cascade moved to the next trainer |
-| **Expired** | No response within 6 days; links stopped working and the cascade moved to the next trainer |
+| **Declined** | Trainer declined; the next stage is invited once everyone in the stage has declined |
+| **Expired** | No response within 7 days; the links stopped working |
+| **Closed** | Another trainer accepted first; the links stopped working |
 | **Resent** | A previous pending invite was superseded by a newer one |
 | **Not Sent** | In the approved list but never invited for this run |
 | **Manually Added** | Assigned directly (no email invitation flow) |
-| **No account / skipped** | Approved-list name with no active trainer account — the cascade skips it |
+| **No account / skipped** | Approved-list name with no active trainer account — the invitation stages skip it |
 
 ---
 

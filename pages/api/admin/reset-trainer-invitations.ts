@@ -9,12 +9,11 @@ import { sendNextTrainerInvitationForCourseRun } from '@/lib/trainerInvitationSe
  *
  * "Start over" for a class stuck without a trainer (Unconfirmed / Pending):
  *   1. Marks EVERY previous invitation for the run as status 'reset' — the
- *      cascade's skip-sets and its "resume after the last invitee" anchor both
- *      ignore 'reset' rows, so the walk restarts at the FIRST approved trainer.
+ *      stages (lib/trainers/invitationStageRule.ts) ignore 'reset' rows, so they
+ *      restart at the course's default trainer.
  *      Old accept/decline links become no-ops (status is no longer 'pending').
  *   2. Re-arms the exhausted-list alert.
- *   3. Immediately sends a fresh invitation, which lands on the first trainer
- *      in the course's approved list.
+ *   3. Immediately sends a fresh invitation, to the default trainer.
  *
  * Refused when a trainer is already locally assigned — reset is only for runs
  * still hunting for one (use Unconfirm to drop an assigned trainer first).
@@ -52,14 +51,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
-    // 1. Wipe the cascade history: pending/declined/blocked/resent → 'reset'.
+    // 1. Wipe the cascade history: pending/declined/blocked/resent/expired/closed → 'reset'.
     //    ('accepted' is untouched — with no course_run_trainer row it shouldn't
     //    exist here, but if it does it's evidence worth keeping visible.)
     const resetRes = await pool.query(
       `UPDATE trainer_invitation
           SET status = 'reset', updated_at = NOW()
         WHERE course_run_id = $1
-          AND status IN ('pending', 'declined', 'blocked', 'resent')
+          AND status IN ('pending', 'declined', 'blocked', 'resent', 'expired', 'closed')
         RETURNING id`,
       [courseRunUuid]
     );

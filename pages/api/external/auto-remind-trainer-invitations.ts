@@ -140,7 +140,7 @@ async function sendReminderForInvitation(
     acceptUrl,
     declineUrl,
     sentAt: inv.sent_at, // the original send: the reminder shows the same answer-by date
-    lastTrainer: inv.last_trainer === true, // the backup trainer: no expiry, reminded every 3 days
+    shared: inv.shared === true, // other trainers hold an invitation for the class too
   });
 
   // Render the latest class details with the original Accept/Decline links.
@@ -187,16 +187,15 @@ async function sendReminderForInvitation(
     trainerEmail: inv.trainer_email,
     kind: 'reminder',
     expiresOn: replacements.INVITATION_EXPIRES,
-    lastTrainer: inv.last_trainer === true,
+    shared: inv.shared === true,
   }).catch(() => { /* logged inside; never blocks the reminder */ });
 
   return { ...base, message: `Reminder sent to ${inv.trainer_name}` };
 }
 
 /**
- * The invitations due their one reminder: for each class, its LATEST pending invitation (older ones
- * pile up from before the one-at-a-time rule and are never reminded), sent 3 or more days ago (SGT),
- * not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer
+ * The invitations due their one reminder: every pending invitation of the class (a stage goes to
+ * several trainers at once, user rule, 2026-12-25), sent 3 or more days ago (SGT), not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer
  * on the TMS or TPGateway (`hasTrainerSql` = resolveClassHasTrainerSql(pool, 'cr'), the database's
  * Confirmed definition; the inline twin by default).
  * Carries every field buildInvitationReplacements needs (same aliases as the sender's classRow
@@ -207,6 +206,8 @@ export function dueRemindersSql(hasTrainerSql: string = classHasTrainerFallbackS
         ti.id, ti.course_run_id, ti.trainer_name, ti.trainer_email, ti.token,
         ti.sent_at, ti.reminder_sent_at, ti.reminder_count,
         ${lastTrainerInvitationSql('ti')} AS last_trainer,
+        EXISTS (SELECT 1 FROM trainer_invitation other
+                 WHERE other.course_run_id = ti.course_run_id AND other.status = 'pending' AND other.id <> ti.id) AS shared,
         cr.course_run_id AS external_course_run_id,
         cr.start_date, cr.end_date,
         cr.class_type,
@@ -229,13 +230,8 @@ export function dueRemindersSql(hasTrainerSql: string = classHasTrainerFallbackS
      JOIN course_run cr ON cr.id = ti.course_run_id
      JOIN course c ON c.id = cr.course_id
      WHERE ti.status = 'pending'
-       AND NOT EXISTS (
-         SELECT 1 FROM trainer_invitation newer
-          WHERE newer.course_run_id = ti.course_run_id AND newer.status = 'pending'
-            AND newer.created_at > ti.created_at
-       )
-       -- One reminder, 3 days after it was sent, before it expires (user rule, 2026-12-17); the
-       -- default last trainer's invitation every 3 days until they answer (user rule, 2026-12-20).
+       -- One reminder, 3 days after it was sent, before it expires (user rule, 2026-12-17), the
+       -- default last trainer's included (user rule, 2026-12-25).
        AND ${invitationDueReminderSql('ti')}
        AND cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
        AND COALESCE(cr.invitation_paused, false) = false
@@ -262,7 +258,7 @@ export async function previewReminders() {
       sentAt: r.sent_at,
       lastTrainer: r.last_trainer === true,
       remindersSent: Number(r.reminder_count || 0),
-      expiresOn: r.last_trainer === true ? null : r.sent_at ? formatSgtDay(invitationExpiresOn(new Date(r.sent_at))) : null,
+      expiresOn: r.sent_at ? formatSgtDay(invitationExpiresOn(new Date(r.sent_at))) : null,
     })),
   };
 }

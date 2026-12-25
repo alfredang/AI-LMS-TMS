@@ -289,13 +289,13 @@ export default function WebhooksView() {
             {
               name: 'Trainer Invitation — Accept',
               method: 'GET',
-              description: 'When a trainer clicks "Accept" in the invitation email, this webhook assigns the trainer to the class and sends a confirmation email.',
+              description: 'The "Accept" button of the invitation email opens this page. The trainer presses Confirm there (a POST to the same address): the first to accept is assigned to the class and gets a confirmation email, and the other trainers’ links close.',
               url: `${baseUrl}/api/public/trainer-invitation/respond?token={TOKEN}&action=accept`,
             },
             {
               name: 'Trainer Invitation — Decline',
               method: 'GET',
-              description: 'When a trainer clicks "Decline", this webhook sends a decline acknowledgement email and auto-sends an invitation to the next available trainer.',
+              description: 'The "Decline" button opens this page. The trainer presses Confirm there (a POST to the same address): a decline acknowledgement email is sent, and once every trainer of the stage has declined the next stage is invited.',
               url: `${baseUrl}/api/public/trainer-invitation/respond?token={TOKEN}&action=decline`,
             },
           ].map((w, i) => (

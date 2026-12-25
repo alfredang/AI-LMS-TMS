@@ -4013,6 +4013,8 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                             case 'accepted': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-success-bg text-success">Accepted</span>;
                                             case 'declined': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-danger-bg text-danger">Declined</span>;
                                             case 'pending': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-warning-bg text-warning">Pending</span>;
+                                            case 'closed': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-surface-elevated text-muted" title="Another trainer accepted first">Closed</span>;
+                                            case 'expired': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-surface-elevated text-muted">Expired</span>;
                                             case 'resent': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-surface-elevated text-muted">Resent</span>;
                                             case 'not_sent': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-muted dark:bg-slate-800">Not Sent</span>;
                                             case 'manual': return <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-info-bg text-primary">Manually Added</span>;
@@ -8397,7 +8399,7 @@ export const AutoSendTrainerInvitationLogView: React.FC = () => {
       </div>
 
       <p className="text-sm text-muted mb-4">
-        Scheduled sweep (default Mon &amp; Thu 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next approved trainer who hasn't already been invited, declined, or assigned. Use <strong>Run Now</strong> to trigger manually.
+        Scheduled sweep (Mondays 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next stage: the default trainer, then all the starred trainers, then all the other approved trainers, then the default last trainer. Use <strong>Run Now</strong> to trigger manually.
       </p>
 
       {runResult && (

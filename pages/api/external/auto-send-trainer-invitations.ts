@@ -32,8 +32,8 @@ import { runStopRequested } from '../../../lib/sop/workflowStop';
  *      TMS (course_run_trainer, assigned_trainer_*) or TPGateway (tpg_assigned_trainer_*),
  *      the database's Confirmed definition (classHasTrainerSql).
  *   2. For each eligible run, delegate to `sendNextTrainerInvitationForCourseRun`
- *      which picks the next approved trainer who hasn't already been invited,
- *      declined, or assigned, and sends them an invitation email.
+ *      which invites the class's next stage of approved trainers at the same time
+ *      (lib/trainers/invitationStageRule.ts).
  *   3. Aggregate per-run results and return a summary.
  *
  * Safe to run repeatedly — idempotent via the pending/declined skip-sets
@@ -161,7 +161,7 @@ export function eligibleRunsSql(columns: string, hasTrainerSql: string = classHa
        AND cr.course_run_id ~ '^[0-9]{5,10}$'
        -- No trainer on the TMS or TPGateway (the same test as Confirmed and the Admin Calendar).
        AND NOT ${hasTrainerSql}
-       -- One invitation out at a time: the next trainer only after this one answers or expires.
+       -- One stage at a time: the next one only after every invitation out was answered or expired.
        AND NOT ${pendingInvitationSql('cr')}
        AND ${runHasLearnersSql('cr')}
      ORDER BY cr.start_date ASC`;
@@ -197,7 +197,7 @@ export async function previewAutomation() {
     wouldExpire: expiring.rows.length,
     wouldInviteFor: eligible.rows.length,
     note: expiringRuns.size
-      ? `${expiringRuns.size} class(es) with an expiring invitation are not in wouldInviteFor; a real run invites their next trainer too.`
+      ? `${expiringRuns.size} class(es) with an expiring invitation are not in wouldInviteFor; a real run invites their next stage too.`
       : undefined,
     classes: eligible.rows,
   };
@@ -249,7 +249,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
   // The daily job expire_trainer_invitations does this every morning; the sweep applies the same
   // rule first so it never waits on a week-old invitation (user rule, 2026-12-17;
   // invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts). The cascade below then
-  // invites the next approved trainer.
+  // invites the next stage.
   try {
     const expired = await expireUnansweredInvitations();
     for (const row of expired) {
@@ -259,7 +259,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
         courseRunId: row.external_run_id,
         trainerName: row.trainer_name,
         trainerEmail: row.trainer_email,
-        message: 'No answer within a week: invitation expired, inviting the next approved trainer',
+        message: 'No answer within a week: invitation expired; the next stage is invited once nobody else is left to answer',
       } as unknown as TrainerInvitationSendResult);
     }
   } catch (expErr) {

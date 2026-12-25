@@ -91,6 +91,6 @@ test('every clash check goes through findTrainerClashes, which asks every accoun
   assert.match(reader, /return null;/);
   assert.match(reader, /TRAINER_CLASH_STOREFRONT/);
   // The invitation cycle walks past a clashing trainer and the accept page refuses one.
-  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /findTrainerClashes\(courseRunUuid, \{ id: resolved\.id, email: resolved\.email \}\)/);
+  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /findTrainerClashes\(courseRunUuid, \{ id: trainer\.id, email: trainer\.email \}\)/);
   assert.match(fs.readFileSync('pages/api/public/trainer-invitation/respond.ts', 'utf8'), /findTrainerClashes\(invitation\.course_run_id/);
 });

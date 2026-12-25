@@ -14,6 +14,7 @@ import {
   type ExecutionStep, type StepFact, type WorkflowExecution,
 } from './workflowExecutionRule';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
+import { INVITATION_STAGE_LABEL, type InvitationStage } from '../trainers/invitationStageRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { companyStopKeySql, loadStops } from './workflowStop';
 import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalendarRule';
@@ -374,11 +375,11 @@ async function trainerAssignments(): Promise<WorkflowExecution[]> {
     SELECT cr.id::text, 'trainer:' || cr.id::text AS stop_key, to_jsonb(cr)->>'invitation_paused' = 'true' AS paused, cr.course_run_id AS run, c.title, cr.class_status::text AS class_status, cr.is_deleted, ${hasTrainer} AS has_trainer,
            cr.start_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date AS started, i.started_at, i.list, i.last_answer
       FROM (SELECT ti.course_run_id, MIN(COALESCE(ti.sent_at, ti.created_at)) AS started_at, MAX(COALESCE(ti.sent_at, ti.created_at)) AS last_sent, MAX(ti.responded_at) AS last_answer,
-                   jsonb_agg(jsonb_build_object('name', COALESCE(ti.trainer_name, ti.trainer_email), 'status', ti.status::text, 'sent', COALESCE(ti.sent_at, ti.created_at), 'answered', ti.responded_at, 'reminders', ti.reminder_count)
+                   jsonb_agg(jsonb_build_object('name', COALESCE(ti.trainer_name, ti.trainer_email), 'status', ti.status::text, 'sent', COALESCE(ti.sent_at, ti.created_at), 'answered', ti.responded_at, 'reminders', ti.reminder_count, 'stage', to_jsonb(ti)->>'invite_stage')
                              ORDER BY COALESCE(ti.sent_at, ti.created_at)) AS list
               FROM trainer_invitation ti GROUP BY 1 ORDER BY last_sent DESC LIMIT ${LIMIT}) i
       JOIN course_run cr ON cr.id = i.course_run_id LEFT JOIN course c ON c.id = cr.course_id`);
-  const answer: Record<string, string> = { declined: 'Declined', expired: 'No answer within a week', superseded: 'Replaced by another invitation', cancelled: 'Withdrawn', reset: 'Reset by staff', blocked: 'Not sent: trainer not available' };
+  const answer: Record<string, string> = { declined: 'Declined', expired: 'No answer within a week', superseded: 'Replaced by another invitation', cancelled: 'Withdrawn', reset: 'Reset by staff', blocked: 'Answered after the class was taken', closed: 'Link closed: another trainer accepted first' };
   return rows.map((r: Row) => {
     const gone = r.is_deleted || r.class_status === 'Cancelled';
     const list: Row[] = r.list || [];
@@ -388,7 +389,8 @@ async function trainerAssignments(): Promise<WorkflowExecution[]> {
     return { paused: r.paused === true, ...item(r, 'Class needs a trainer', `Run ${r.run}`, text(r.title), [
       { name: 'Approved trainers ranked', done: r.started_at },
       ...list.map((x): StepFact => {
-        const name = `Invited ${x.name}`;
+        const stage = INVITATION_STAGE_LABEL[x.stage as InvitationStage];
+        const name = `Invited ${x.name}${stage ? ` (${stage})` : ''}`;
         if (x.status === 'accepted') return { name, done: x.answered || x.sent, detail: 'Accepted' };
         if (['pending', 'resent'].includes(x.status)) return { name, skipped: over || (r.started ? 'No answer before the class started' : ''), detail: `Waiting for an answer${x.reminders ? ', reminded' : ''}` };
         return { name, skipped: answer[x.status] || x.status };

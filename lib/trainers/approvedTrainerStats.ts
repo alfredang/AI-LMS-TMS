@@ -6,6 +6,7 @@ import {
   averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats,
 } from './approvedTrainerRankRule';
 import { courseBackupTrainers } from './courseLastTrainer';
+import type { StageTrainer } from './invitationStageRule';
 
 /**
  * A course's approved trainers with their numbers, ranked (rule: ./approvedTrainerRankRule.ts):
@@ -26,7 +27,7 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
   // The default last trainer always closes the list, even when the approved list leaves them out.
   const backup = (await courseBackupTrainers(courseId)).last;
   const lastKey = trainerKey(backup?.name);
-  const lastName = lastKey && lastKey !== defaultKey ? backup!.name : undefined;
+  const lastName = lastKey ? backup!.name : undefined;
   const names = namesWithLastTrainer(namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName), lastName);
   if (!names.length) return [];
   const stars = starredSet(course.favorite_trainers);
@@ -89,15 +90,23 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
   }));
 }
 
-/** The approved trainers' names in ranked order: the order the Trainer Assignment Subflow invites them. */
-export async function rankedApprovedTrainerNames(courseId: string, fallbackList?: string | null): Promise<string[]> {
+/**
+ * The approved trainers in ranked order with their default / star / last marks: what the Trainer
+ * Assignment Subflow stages its invitations from (./invitationStageRule.ts).
+ */
+export async function rankedTrainersToInvite(courseId: string, fallbackList?: string | null): Promise<StageTrainer[]> {
   try {
     const ranked = await loadApprovedTrainerRanking(courseId);
-    if (ranked.length) return ranked.map((t) => t.name);
+    if (ranked.length) return ranked;
   } catch (e) {
     console.warn('[approvedTrainerStats] ranking failed, using the list order:', e instanceof Error ? e.message : e);
   }
-  return splitTrainerList(fallbackList);
+  return splitTrainerList(fallbackList).map((name) => ({ name }));
+}
+
+/** The approved trainers' names in ranked order. */
+export async function rankedApprovedTrainerNames(courseId: string, fallbackList?: string | null): Promise<string[]> {
+  return (await rankedTrainersToInvite(courseId, fallbackList)).map((t) => t.name);
 }
 
 /** Star or unstar one approved trainer of a course; returns the new ranking. */

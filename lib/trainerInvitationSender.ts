@@ -5,7 +5,7 @@
  *   1. Admin manual "Send Invitation" (pages/api/admin/send-trainer-invitation.ts)
  *   2. The event trigger (lib/trainers/trainerInvitationTrigger.ts), which also carries a
  *      decline or a "Class at the Same Time" refusal (pages/api/public/trainer-invitation/respond.ts)
- *      and an expired invitation on to the next trainer, while Auto Send Trainer Invitations is on
+ *      and expired invitations on to the next stage, while Auto Send Trainer Invitations is on
  *   3. Weekly auto-sweep for classes missing a trainer
  *      (pages/api/external/auto-send-trainer-invitations.ts)
  *
@@ -27,9 +27,10 @@ import { accessInstruction } from './mmsSync/accessPolicy';
 import { queueTrainerWhatsAppNotification } from './trainerWhatsapp';
 import { loadStaffTeams, type StaffTeams } from './staffTeams/staffTeams';
 import { trainerExhaustedRecipients } from './staffTeams/staffTeamRule';
-import { rankedApprovedTrainerNames } from './trainers/approvedTrainerStats';
+import { rankedApprovedTrainerNames, rankedTrainersToInvite } from './trainers/approvedTrainerStats';
+import { INVITATION_STAGE_LABEL, remainingStages, type InvitationStage } from './trainers/invitationStageRule';
 import { ensureCourseLastTrainerSchema, isCourseLastTrainer } from './trainers/courseLastTrainer';
-import { resolveClassHasTrainerSql } from './trainers/trainerInvitationTriggerRule';
+import { lastTrainerInvitationSql, pendingInvitationSql, resolveClassHasTrainerSql } from './trainers/trainerInvitationTriggerRule';
 import {
   buildInvitationReplacements,
   createInvitationToken,
@@ -97,6 +98,7 @@ export function approvedTrainerOutcome(t: { invitationStatus?: string | null; ha
     case 'declined': return 'invited, declined';
     case 'expired': return 'invited, no answer within a week';
     case 'blocked': return 'invited, answered after the class was taken';
+    case 'closed': return 'invited, another trainer took the class first';
     case 'resent': return 'invited, invitation replaced';
     default: break;
   }
@@ -111,8 +113,13 @@ export interface TrainerInvitationSendResult {
   courseRunUuid: string;
   courseRunId?: string;
   courseTitle?: string;
+  /** The trainer invited; several names joined with ', ' when a stage goes to all of them at once. */
   trainerName?: string;
   trainerEmail?: string;
+  /** The stage invited (lib/trainers/invitationStageRule.ts); 'manual' for a trainer picked by staff. */
+  stage?: InvitationStage | 'manual';
+  /** Everyone invited by this call. */
+  invited?: string[];
   message?: string;
 }
 
@@ -187,28 +194,27 @@ export async function sendGmail(
 }
 
 /**
- * Core logic: for a given course_run, pick the next eligible trainer from the
- * approved trainers_list and send them an invitation email.
+ * Core logic: for a given course_run, invite the next STAGE of the course's approved trainers
+ * (user rule, 2026-12-25; lib/trainers/invitationStageRule.ts): the default trainer alone, then every
+ * starred trainer at the same time, then every other approved trainer at the same time, then the
+ * default last trainer. While any invitation for the class is pending, nobody else is invited.
  *
  * Nobody is invited when the class already has a trainer on the TMS (course_run_trainer,
  * assigned_trainer_*) or TPGateway (tpg_assigned_trainer_*): the database's Confirmed definition
  * (resolveClassHasTrainerSql in ./trainers/trainerInvitationTriggerRule.ts).
  *
- * Trainers are skipped if they:
- *   - are already locally assigned (course_run_trainer row exists)
- *   - have declined a previous invitation for this course_run
- *   - already have a pending invitation for this course_run (unless
- *     `allowResend` is true — see below)
+ * Trainers are skipped if they were already invited for this class, have no Trainer account with an
+ * email, or teach another class at the same time; a stage with nobody left to invite is passed over.
  *
- * Pass `overrideTrainerName` to force a specific trainer (used by the admin UI
- * when picking a trainer explicitly from the dropdown).
+ * The rows of a stage are saved together, under a lock on the class, before any email goes out: two
+ * callers never invite the same stage twice, and the first trainer to accept finds the others' rows
+ * to close. A trainer whose email could not be sent loses the row and is invited on the next pass.
  *
- * Pass `allowResend: true` for admin-initiated manual sends. When set, any
- * pre-existing pending invitations for the target trainer are marked as
- * 'resent' (stale) and a fresh invitation is issued. This invalidates the old
- * accept/decline links so the recipient can't respond to a superseded email.
- * Auto-escalation (on-decline) and the weekly sweep do NOT set this flag so
- * they remain idempotent.
+ * Pass `overrideTrainerName` to invite one specific trainer (the admin UI's Send Invitation).
+ *
+ * Pass `allowResend: true` for admin-initiated manual sends. When set, any pre-existing pending
+ * invitation of that trainer is marked 'resent' (stale) and a fresh one is issued, so the old
+ * accept/decline links stop working. The automatic paths do NOT set it, so they stay idempotent.
  */
 export async function sendNextTrainerInvitationForCourseRun(opts: {
   courseRunUuid: string;
@@ -303,14 +309,12 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     courseTitle: classRow.course_title,
   };
 
-  // 2. Build skip-sets: locally-assigned, declined, pending
-  const [localResult, declinedResult, pendingResult] = await Promise.all([
+  // 2. Who is on the class, and whose invitation is out
+  const [localResult, pendingResult] = await Promise.all([
     pool.query(`SELECT trainer_name FROM course_run_trainer WHERE course_run_id = $1`, [courseRunUuid]),
-    pool.query(`SELECT trainer_name FROM trainer_invitation WHERE course_run_id = $1 AND status IN ('declined', 'blocked')`, [courseRunUuid]),
     pool.query(`SELECT trainer_name FROM trainer_invitation WHERE course_run_id = $1 AND status = 'pending'`, [courseRunUuid]),
   ]);
   const localSet = new Set<string>(localResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
-  const declinedSet = new Set<string>(declinedResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
   const pendingSet = new Set<string>(pendingResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
 
   // If the class already has ANY trainer (TMS or TPGateway, the database's Confirmed
@@ -326,9 +330,20 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     };
   }
 
-  // 3. Pick next trainer, in the ranked order of the course's approved list (user rule, 2026-12-17:
-  // starred first, then by average Course Feedback score; lib/trainers/approvedTrainerRankRule.ts).
-  const approvedTrainers = await rankedApprovedTrainerNames(classRow.course_id, classRow.trainers_list);
+  // 3. The approved trainers in ranked order (lib/trainers/approvedTrainerRankRule.ts), with the
+  // course's or the tenant's default last trainer at the end.
+  await ensureCourseLastTrainerSchema();
+  const override = overrideTrainerName?.trim() || '';
+  if (!override && pendingSet.size > 0) {
+    return {
+      ...baseResult,
+      status: 'skipped_already_pending',
+      courseRunUuid,
+      message: `An invitation is still out for this class (${pendingResult.rows.map((r: any) => r.trainer_name).join(', ')})`,
+    };
+  }
+  const ranked = await rankedTrainersToInvite(classRow.course_id, classRow.trainers_list);
+  const approvedTrainers = ranked.map((t) => t.name);
   if (approvedTrainers.length === 0) {
     return {
       ...baseResult,
@@ -373,10 +388,11 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     }
   }
 
-  let nextTrainerName: string | null = null;
-  let trainer: ResolvedTrainer | null = null;
-  if (overrideTrainerName?.trim()) {
-    const overrideNormalized = normalizeTrainerName(overrideTrainerName);
+  interface InvitationTarget { name: string; trainer: ResolvedTrainer }
+  let stage: InvitationStage | 'manual' = 'manual';
+  let targets: InvitationTarget[] = [];
+  if (override) {
+    const overrideNormalized = normalizeTrainerName(override);
     // Respect the "already pending" guard only when the caller did NOT opt
     // into resend semantics. Admin UI sets allowResend so the manual
     // "SEND INVITE" / "RESEND" button always goes through.
@@ -385,54 +401,59 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         ...baseResult,
         status: 'skipped_already_pending',
         courseRunUuid,
-        trainerName: overrideTrainerName.trim(),
-        message: `Invitation already pending for ${overrideTrainerName.trim()}`,
+        trainerName: override,
+        message: `Invitation already pending for ${override}`,
       };
     }
-    nextTrainerName = overrideTrainerName.trim();
-    trainer = emailByNormalizedName.get(overrideNormalized) || null;
+    const trainer = emailByNormalizedName.get(overrideNormalized);
+    if (!trainer) {
+      return { ...baseResult, status: 'skipped_no_email', courseRunUuid, trainerName: override, message: `No email on file for ${override}` };
+    }
+    // A manually chosen trainer who already teaches at the same time is not invited either.
+    const clashes = await findTrainerClashes(courseRunUuid, { id: trainer.id, email: trainer.email });
+    if (clashes.length > 0) {
+      return { ...baseResult, status: 'skipped_trainer_clash', courseRunUuid, trainerName: override, message: trainerClashMessage(override, clashes) };
+    }
+    targets = [{ name: override, trainer }];
   } else {
-    // Always the first trainer in the ranked list who has not been invited for this class yet
-    // (user rule, 2026-12-17: "always send the trainer from the order listed"). Any earlier
-    // invitation counts, expired and accepted included; only an admin reset starts the list again.
-    // The list is ranked live, so a re-ranking never skips a trainer who was not invited.
+    // Any earlier invitation counts, expired and accepted included; only an admin reset, or an
+    // invitation closed because another trainer accepted first, lets the trainer be invited again.
+    // The list is ranked live, so a new star or approved trainer joins the stage still to come.
     const invitedResult = await pool.query(
-      `SELECT trainer_name FROM trainer_invitation WHERE course_run_id = $1 AND status <> 'reset'`,
+      `SELECT trainer_name, ${lastTrainerInvitationSql('ti')} AS last_trainer
+         FROM trainer_invitation ti WHERE ti.course_run_id = $1 AND ti.status NOT IN ('reset', 'closed')`,
       [courseRunUuid]
     );
-    const invitedSet = new Set<string>(invitedResult.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
-    const startIndex = 0;
-    for (let i = startIndex; i < approvedTrainers.length; i++) {
-      const name = approvedTrainers[i];
-      const normalized = normalizeTrainerName(name);
-      if (!normalized) continue;
-      if (localSet.has(normalized)) continue;
-      if (declinedSet.has(normalized)) continue;
-      if (!allowResend && invitedSet.has(normalized)) continue;
-      // With allowResend, pending trainers are still eligible (we'll
-      // invalidate their old invitation row below before inserting a new one).
-      if (!allowResend && pendingSet.has(normalized)) continue;
-      // Skip approved-list entries that don't resolve to a real trainer
-      // account — auto-escalation must walk past dead names rather than
-      // get stuck on one.
-      const resolved = emailByNormalizedName.get(normalized);
-      if (!resolved) {
-        console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — no app_user/email on file`);
-        continue;
+    const groups = remainingStages(
+      ranked,
+      invitedResult.rows.map((r: any) => r.trainer_name),
+      invitedResult.rows.some((r: any) => r.last_trainer === true)
+    );
+    for (const group of groups) {
+      const free: InvitationTarget[] = [];
+      for (const name of group.names) {
+        // Approved-list entries with no Trainer account are passed over, never waited for.
+        const trainer = emailByNormalizedName.get(normalizeTrainerName(name));
+        if (!trainer) {
+          console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — no app_user/email on file`);
+          continue;
+        }
+        // A trainer teaches one class at a time (user rule, 2026-12-14).
+        if ((await findTrainerClashes(courseRunUuid, { id: trainer.id, email: trainer.email })).length > 0) {
+          console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — already teaches a class at the same time`);
+          continue;
+        }
+        if (!free.some((t) => t.trainer.id === trainer.id)) free.push({ name, trainer });
       }
-      // A trainer teaches one class at a time (user rule, 2026-12-14): never invite
-      // a trainer who already teaches a class at the same time.
-      if ((await findTrainerClashes(courseRunUuid, { id: resolved.id, email: resolved.email })).length > 0) {
-        console.log(`ℹ️ [trainerInvitationSender] skipping "${name}" — already teaches a class at the same time`);
-        continue;
+      if (free.length > 0) {
+        stage = group.stage;
+        targets = free;
+        break;
       }
-      nextTrainerName = name;
-      trainer = resolved;
-      break;
     }
   }
 
-  if (!nextTrainerName) {
+  if (targets.length === 0) {
     return {
       ...baseResult,
       status: 'skipped_all_invited',
@@ -440,135 +461,132 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
       message: 'All approved trainers already invited, declined, assigned, or missing from user table',
     };
   }
-
-  // A manually chosen trainer (override) who already teaches at the same time is
-  // not invited either; the auto-escalation above already walks past them.
-  if (trainer?.email && overrideTrainerName?.trim()) {
-    const clashes = await findTrainerClashes(courseRunUuid, { id: trainer.id, email: trainer.email });
-    if (clashes.length > 0) {
-      return {
-        ...baseResult,
-        status: 'skipped_trainer_clash',
-        courseRunUuid,
-        trainerName: nextTrainerName,
-        message: trainerClashMessage(nextTrainerName, clashes),
-      };
-    }
-  }
-
-  if (!trainer?.email) {
-    return {
-      ...baseResult,
-      status: 'skipped_no_email',
-      courseRunUuid,
-      trainerName: nextTrainerName,
-      message: `No email on file for ${nextTrainerName}`,
-    };
-  }
+  const names = targets.map((t) => t.name).join(', ');
+  const targetFacts = { trainerName: names, trainerEmail: targets.map((t) => t.trainer.email).join(', '), stage };
 
   // 5. Load training provider config if not provided
   const tp = opts.tp || (await loadTrainingProviderEmailConfig());
   if (!tp) {
-    return {
-      ...baseResult,
-      status: 'error',
-      courseRunUuid,
-      trainerName: nextTrainerName,
-      trainerEmail: trainer.email,
-      message: 'Training provider Gmail OAuth is not configured',
-    };
+    return { ...baseResult, ...targetFacts, status: 'error', courseRunUuid, message: 'Training provider Gmail OAuth is not configured' };
   }
 
-  // 6. Build message
-  const token = createInvitationToken();
-  const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
-  const acceptUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=accept`;
-  const declineUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=decline`;
-
-  // The course's default last trainer (the backup, last of the approved list): the invitation never
-  // expires and is reminded every 3 days until they answer (user rule, 2026-12-20).
-  await ensureCourseLastTrainerSchema();
-  const lastTrainer = await isCourseLastTrainer(classRow.course_id, trainer.full_name || nextTrainerName);
-
-  const replacements = buildInvitationReplacements({
-    classRow,
-    lastTrainer,
-    trainerName: trainer.full_name || nextTrainerName,
-    companyShortName: tp.company_shortname || tp.company_name || 'Training Provider',
-    companyPhone: tp.contact_tel || tp.company_tel || '',
-    companyEmail: tp.support_email || tp.company_email || '',
-    acceptUrl,
-    declineUrl,
-  });
-
-  const subject = renderInvitationTemplate(
-    tp.trainer_invitation_email_subject || DEFAULT_TRAINER_INVITATION_SUBJECT,
-    replacements
-  );
+  // 6. Build each trainer's message
   const access = await invitationAccess({ runUuid: courseRunUuid, courseCode: classRow.course_code });
   if (access.platform === 'review' && !normalOperationsEnabled()) throw new Error(access.reason);
   // An invitation is not teaching access: wait for confirmed assignment even if another trainer has access.
   const invitationTemplate = access.platform !== 'tms'
     ? `${DEFAULT_TRAINER_INVITATION_BODY}\n\n${access.platform === 'mms' ? accessInstruction({ ...access, state: 'pending' }) : 'Class-access instructions will follow after your assignment and platform access are confirmed.'}`
     : tp.trainer_invitation_email_body || DEFAULT_TRAINER_INVITATION_BODY;
-  const textBody = renderInvitationTemplate(
-    invitationTemplate,
-    replacements
-  );
-  const htmlBody = renderInvitationHtmlEmail(
-    invitationTemplate,
-    replacements,
-    acceptUrl,
-    declineUrl
-  );
-
-  // 7. Send + persist (with optional CC list from training_provider config)
-  const ccList = parseCcList(tp.trainer_invitation_email_cc);
-  try {
-    await sendGmail(tp, trainer.email, subject, htmlBody, ccList);
-  } catch (err) {
+  const siteUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || '';
+  // The course's default last trainer, the backup: by stage, or a manual invitation to them.
+  const lastTrainer = stage === 'last' || (stage === 'manual' && await isCourseLastTrainer(classRow.course_id, targets[0].trainer.full_name || targets[0].name));
+  // Several trainers hold an invitation for this class: the first to accept takes it.
+  const shared = targets.length > 1 || (stage === 'manual' && [...pendingSet].some((n) => n !== normalizeTrainerName(targets[0].name)));
+  const messages = targets.map(({ name, trainer }) => {
+    const token = createInvitationToken();
+    const acceptUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=accept`;
+    const declineUrl = `${siteUrl}/api/public/trainer-invitation/respond?token=${token}&action=decline`;
+    const replacements = buildInvitationReplacements({
+      classRow,
+      shared,
+      trainerName: trainer.full_name || name,
+      companyShortName: tp.company_shortname || tp.company_name || 'Training Provider',
+      companyPhone: tp.contact_tel || tp.company_tel || '',
+      companyEmail: tp.support_email || tp.company_email || '',
+      acceptUrl,
+      declineUrl,
+    });
     return {
-      ...baseResult,
-      status: 'error',
-      courseRunUuid,
-      trainerName: nextTrainerName,
-      trainerEmail: trainer.email,
-      message: err instanceof Error ? err.message : 'Gmail send failed',
+      name, trainer, token, replacements,
+      subject: renderInvitationTemplate(tp.trainer_invitation_email_subject || DEFAULT_TRAINER_INVITATION_SUBJECT, replacements),
+      textBody: renderInvitationTemplate(invitationTemplate, replacements),
+      htmlBody: renderInvitationHtmlEmail(invitationTemplate, replacements, acceptUrl, declineUrl),
     };
+  });
+
+  // 7. Save the invitations under a lock on the class, then send
+  const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'cr');
+  const idOf = new Map<string, string>();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT id FROM course_run WHERE id = $1 FOR UPDATE`, [courseRunUuid]);
+    const now = (await client.query(
+      `SELECT ${hasTrainerSql} AS has_trainer, ${pendingInvitationSql('cr')} AS pending FROM course_run cr WHERE cr.id = $1`,
+      [courseRunUuid]
+    )).rows[0];
+    if (now?.has_trainer === true || (!override && now?.pending === true)) {
+      await client.query('ROLLBACK');
+      return {
+        ...baseResult,
+        status: now.has_trainer === true ? 'skipped_already_assigned' : 'skipped_already_pending',
+        courseRunUuid,
+        message: now.has_trainer === true ? 'The class got a trainer meanwhile' : 'An invitation went out for this class meanwhile',
+      };
+    }
+    for (const m of messages) {
+      const ins = await client.query(
+        `INSERT INTO trainer_invitation (course_run_id, trainer_name, trainer_email, token, status, email_subject, email_body, last_trainer, invite_stage)
+         VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8) RETURNING id`,
+        [courseRunUuid, m.name, m.trainer.email, m.token, m.subject, m.textBody, lastTrainer, stage]
+      );
+      idOf.set(m.token, ins.rows[0].id);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
   }
 
-  // On resend, invalidate any existing pending invitation for the same
-  // trainer on this course run. This turns their previous accept/decline
-  // links into no-ops so a stale email can't resurrect an outdated flow.
-  if (allowResend && pendingSet.has(normalizeTrainerName(nextTrainerName))) {
-    await pool.query(
-      `UPDATE trainer_invitation
-       SET status = 'resent', updated_at = NOW()
-       WHERE course_run_id = $1
-         AND LOWER(trainer_name) = LOWER($2)
-         AND status = 'pending'`,
-      [courseRunUuid, nextTrainerName]
-    );
+  // Send (with optional CC list from training_provider config)
+  const ccList = parseCcList(tp.trainer_invitation_email_cc);
+  const sentNames: string[] = [];
+  const sentEmails: string[] = [];
+  const failures: string[] = [];
+  for (const m of messages) {
+    try {
+      await sendGmail(tp, m.trainer.email, m.subject, m.htmlBody, ccList);
+    } catch (err) {
+      failures.push(`${m.name}: ${err instanceof Error ? err.message : 'Gmail send failed'}`);
+      // Never sent, so never invited: the trainer is picked again on the next pass.
+      await pool.query(`DELETE FROM trainer_invitation WHERE id = $1 AND status = 'pending'`, [idOf.get(m.token)])
+        .catch((e) => console.error('⚠️ [trainerInvitationSender] could not remove an unsent invitation:', e));
+      continue;
+    }
+    // On resend, invalidate any earlier pending invitation of the same trainer for this class, so a
+    // stale email can't resurrect an outdated flow.
+    if (allowResend && pendingSet.has(normalizeTrainerName(m.name))) {
+      await pool.query(
+        `UPDATE trainer_invitation
+         SET status = 'resent', updated_at = NOW()
+         WHERE course_run_id = $1
+           AND LOWER(trainer_name) = LOWER($2)
+           AND status = 'pending' AND id <> $3`,
+        [courseRunUuid, m.name, idOf.get(m.token)]
+      );
+    }
+    sentNames.push(m.name);
+    sentEmails.push(m.trainer.email);
+    console.log(`📨 Trainer invitation ${allowResend ? '(resend) ' : ''}[${stage}] sent to ${m.name} (${m.trainer.email}) for course run ${classRow.course_run_id}`);
+
+    // Queue the WhatsApp nudge ("check your email to Accept/Decline") for the
+    // OpenClaw agent to deliver from the WhatsApp Business number. Fire-and-forget.
+    queueTrainerWhatsAppNotification({
+      courseRunUuid,
+      trainerName: m.trainer.full_name || m.name,
+      trainerEmail: m.trainer.email,
+      kind: 'invitation',
+      expiresOn: m.replacements.INVITATION_EXPIRES,
+      shared,
+    }).catch(() => { /* logged inside; never blocks the invitation */ });
   }
 
-  await pool.query(
-    `INSERT INTO trainer_invitation (course_run_id, trainer_name, trainer_email, token, status, email_subject, email_body, last_trainer)
-     VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)`,
-    [courseRunUuid, nextTrainerName, trainer.email, token, subject, textBody, lastTrainer]
-  );
-
-  console.log(`📨 Trainer invitation ${allowResend ? '(resend) ' : ''}sent to ${nextTrainerName} (${trainer.email}) for course run ${classRow.course_run_id}`);
-
-  // Queue the WhatsApp nudge ("check your email to Accept/Decline") for the
-  // OpenClaw agent to deliver from the WhatsApp Business number. Fire-and-forget.
-  queueTrainerWhatsAppNotification({
-    courseRunUuid,
-    trainerName: trainer.full_name || nextTrainerName,
-    trainerEmail: trainer.email,
-    kind: 'invitation',
-    expiresOn: replacements.INVITATION_EXPIRES,
-    lastTrainer,
-  }).catch(() => { /* logged inside; never blocks the invitation */ });
+  if (sentNames.length === 0) {
+    return { ...baseResult, ...targetFacts, status: 'error', courseRunUuid, message: failures.join('; ') || 'Gmail send failed' };
+  }
+  if (failures.length > 0) console.error(`⚠️ [trainerInvitationSender] run ${classRow.course_run_id}: not sent to ${failures.join('; ')}`);
 
   // Re-arm the exhausted-list alert: a fresh invitation means the run is no
   // longer exhausted, so a future exhaustion is allowed to alert again.
@@ -592,9 +610,11 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     ...baseResult,
     status: 'sent',
     courseRunUuid,
-    trainerName: nextTrainerName,
-    trainerEmail: trainer.email,
-    message: `Invitation sent to ${nextTrainerName}`,
+    trainerName: sentNames.join(', '),
+    trainerEmail: sentEmails.join(', '),
+    stage,
+    invited: sentNames,
+    message: `Invitation sent to ${sentNames.join(', ')}${stage === 'manual' ? '' : ` (${INVITATION_STAGE_LABEL[stage]})`}${failures.length ? `; not sent to ${failures.join('; ')}` : ''}`,
   };
 }
 
@@ -615,8 +635,8 @@ export type ExhaustedAlertResult =
  * approved trainer at all. The class needs a person.
  *
  * Safe / idempotent by design:
- *   - Sends only when no trainer is assigned and no invitation is pending or
- *     accepted for the class.
+ *   - Sends only when no trainer is assigned and no invitation is pending for the
+ *     class (an accepted one whose trainer has left the class does not hold it back).
  *   - Sends **once per round** (course_run.exhausted_alert_sent_at), and re-arms
  *     when a fresh invitation later goes out (see sender above) or an admin resets
  *     the class's invitations.
@@ -653,7 +673,7 @@ export async function sendExhaustedListAlert(
               c.title AS course_title, c.course_code, c.trainers_list, c.id::text AS course_id,
               ${await resolveClassHasTrainerSql(pool, 'cr')} AS has_trainer,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id) AS inv_total,
-              (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('pending','accepted')) AS inv_open,
+              (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status = 'pending') AS inv_open,
               (SELECT COUNT(*) FROM trainer_invitation ti WHERE ti.course_run_id = cr.id AND ti.status IN ('declined','blocked','expired')) AS inv_declined
          FROM course_run cr JOIN course c ON c.id = cr.course_id
         WHERE cr.id = $1 LIMIT 1`,
@@ -667,7 +687,7 @@ export async function sendExhaustedListAlert(
       return { status: 'skipped_already_alerted' };
     }
 
-    // Nobody left: no trainer assigned and no invitation still pending or accepted (user rule,
+    // Nobody left: no trainer assigned and no invitation still pending (user rule,
     // 2026-12-17: "no trainer is assigned after all the trainers invited"). The caller only asks when
     // the sender found nobody to invite, so this also covers a class none of whose approved trainers
     // could be invited (no Trainer account, a class at the same time) and a course with no approved
@@ -728,7 +748,7 @@ export async function sendExhaustedListAlert(
     const declinedList = outcomes.map((o) => `&bull; ${o.name}: ${o.text}`).join('<br/>');
     const htmlBody = `
 <div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.6;">
-  <p><strong>Action needed:</strong> ${why}, so no trainer is assigned. The automatic invitations have no one left to invite.</p>
+  <p><strong>Action needed:</strong> ${why}, so no trainer is assigned. The automatic invitations have no one left to invite: please source a trainer for this course.</p>
   <table style="border-collapse:collapse;margin:12px 0;">
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course</td><td style="padding:2px 0;"><strong>${run.course_title}</strong></td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#6b7280;">Course code</td><td style="padding:2px 0;">${run.course_code || 'N/A'}</td></tr>
@@ -737,7 +757,7 @@ export async function sendExhaustedListAlert(
   </table>
   <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers, in invitation order:</p>
   <p style="margin:0 0 12px;">${declinedList || '<em>none configured</em>'}</p>
-  <p><strong>Next step:</strong> add or reorder approved trainers for this course, assign a trainer manually, or reschedule/cancel the run.</p>
+  <p><strong>Next step:</strong> source a trainer, add them to the course's approved trainers and send them an invitation from Upcoming Classes, or assign a trainer manually, or reschedule/cancel the run.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:12px;margin-top:20px;">
     <p style="margin:0;font-size:12px;color:#94a3b8;font-style:italic;">Automated alert from the TMS trainer-assignment workflow.</p>
   </div>

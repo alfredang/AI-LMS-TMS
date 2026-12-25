@@ -7,7 +7,8 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
 /**
  * The EVENT trigger of the Trainer Assignment Agentic Flow (user rule, 2026-12-17): "once a new class
  * is created, or a new learner is added to an existing class with no confirmed trainer", invite the
- * next approved trainer now (rule: ./trainerInvitationTriggerRule.ts). The SCHEDULE trigger is the
+ * next stage of approved trainers now (rules: ./trainerInvitationTriggerRule.ts for when,
+ * ./invitationStageRule.ts for who). The SCHEDULE trigger is the
  * Monday sweep, pages/api/external/auto-send-trainer-invitations.ts.
  *
  * Every path that puts a learner in a class calls inviteTrainerForClassSoon: a Direct Application,
@@ -19,8 +20,8 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
  * alert (E1, once per round) when nobody is left to invite: every approved trainer already invited,
  * none who could be invited (no Trainer account, a class at the same time), or no approved trainer.
  * A decline and a "Class at the Same Time" refusal (pages/api/public/trainer-invitation/respond.ts)
- * and an expired invitation (./expireTrainerInvitations.ts) invite the next trainer through here, so
- * they pass the same checks.
+ * and expired invitations (./expireTrainerInvitations.ts) go on through here, so they pass the same
+ * checks: while another trainer of the stage has yet to answer, nothing is sent.
  *
  * `runRef` is the course_run UUID or the SSG course run ID.
  */
@@ -59,8 +60,12 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
 /** Wait before checking, so the learner's row is committed and a bulk enrolment makes one call. */
 export const INVITE_TRIGGER_DELAY_MS = 3000;
 
-/** Classes with a trigger waiting or running, shared by every API bundle of this process. */
-const queued: Set<string> = ((globalThis as any).__trainerInviteTriggerQueued ??= new Set<string>());
+/**
+ * Classes with a trigger waiting or running, shared by every API bundle of this process. A call that
+ * comes while the class is being invited runs once more afterwards: the last trainer of a stage may
+ * decline at that very moment.
+ */
+const queued: Map<string, 'waiting' | 'running' | 'again'> = ((globalThis as any).__trainerInviteTriggerState ??= new Map());
 
 /**
  * Fire-and-forget form of inviteTrainerForClassNow, for the enrolment paths. One call per class at a
@@ -68,11 +73,20 @@ const queued: Set<string> = ((globalThis as any).__trainerInviteTriggerQueued ??
  */
 export function inviteTrainerForClassSoon(runRef: string | null | undefined, why: string): void {
   const key = String(runRef ?? '').trim();
-  if (!key || queued.has(key)) return;
-  queued.add(key);
+  if (!key) return;
+  if (queued.has(key)) {
+    if (queued.get(key) === 'running') queued.set(key, 'again');
+    return;
+  }
+  queued.set(key, 'waiting');
   setTimeout(() => {
+    queued.set(key, 'running');
     inviteTrainerForClassNow(key, why)
       .catch((e) => console.warn('[trainerInvitationTrigger] failed:', e instanceof Error ? e.message : e))
-      .finally(() => queued.delete(key));
+      .finally(() => {
+        const again = queued.get(key) === 'again';
+        queued.delete(key);
+        if (again) inviteTrainerForClassSoon(key, why);
+      });
   }, INVITE_TRIGGER_DELAY_MS);
 }
