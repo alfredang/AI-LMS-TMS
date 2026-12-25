@@ -344,7 +344,7 @@ const InAppCalendar: React.FC = () => {
   }, [fetchRange]);
 
   // A WSQ/IBF run-day the calendar sweep checked and found NO Google event for.
-  // Google Calendar is the source of truth for WSQ classes, so these are drift.
+  // The Admin Calendar drives and Google Calendar follows, so these are days Google has not caught up on.
   // FullCalendar's month grid always draws 6 full weeks (fixedWeekCount), so a
   // "July" view actually renders a handful of trailing June days and a week+ of
   // August padding. Without this, those padding-month rows silently dominated
@@ -933,7 +933,7 @@ const InAppCalendar: React.FC = () => {
           background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.18), rgb(var(--c-muted) / 0.18) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-ghost-pending .fc-event-title { font-style: italic; }
 
-        /* WSQ run-day with NO matching Google Calendar event — drift from the source of truth. */
+        /* WSQ run-day with NO matching Google Calendar event yet: Google has not caught up with the Admin Calendar. */
         .fc-tms .fc-gcal-unmatched { outline: 2px dashed rgb(var(--c-danger)); outline-offset: 1px; }
         .fc-tms .fc-gcal-unmatched .fc-event-title { font-weight: 600; }
 
@@ -1069,7 +1069,7 @@ const InAppCalendar: React.FC = () => {
           <div className="flex items-center gap-3 flex-wrap">
         {gcalMatches !== null && (
             <button type="button" onClick={() => setOnlyUnmatched((v) => !v)}
-            title="WSQ run-days with no matching Google Calendar event in the visible range (Google Calendar is the source of truth). Click to show only these."
+            title="Class days on this Admin Calendar that Google Calendar has not caught up with yet, in the visible range. Click to show only these."
             className={`px-2 py-1 rounded-md text-xs font-medium border transition-colors ${onlyUnmatched
               ? 'only-unmatched border-red-600'
               : unmatchedCount > 0
@@ -1479,7 +1479,6 @@ const InAppCalendar: React.FC = () => {
                   {!eventModal.cancelledBooking && <div className="pt-2 border-t border-default">
                     <CalendarAttendeesPanel
                       courseRunId={eventModal.run.courseRunId}
-                      calendarSync={syncCalendar}
                       onChanged={() => { void refreshModalDetails(); if (range) void fetchRange(range.start, range.end); }}
                     />
                   </div>}

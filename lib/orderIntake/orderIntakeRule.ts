@@ -295,7 +295,8 @@ export const historicalOrderLearnerEnrolledSql = `(
 
 /**
  * The backfilled orders that still owe an enrolment: class not started (SGT date $1), not cancelled,
- * not enrolled, learner not found enrolled (historicalOrderLearnerEnrolledSql); `$2` (uuid[] or NULL)
+ * not enrolled, learner not found enrolled (historicalOrderLearnerEnrolledSql) and not taken off the
+ * class by staff (Admin Removed: Cancel on Upcoming Enrolment, a withdrawal); `$2` (uuid[] or NULL)
  * narrows it to some orders. Selects `oi.id`.
  */
 export const historicalOrdersOwedEnrolmentSql = `SELECT oi.id FROM order_intake oi
@@ -304,7 +305,10 @@ export const historicalOrdersOwedEnrolmentSql = `SELECT oi.id FROM order_intake 
     AND oi.state NOT IN ('cancelled', 'skipped', 'enrolled')
     AND oi.start_date >= $1::date
     AND ($2::uuid[] IS NULL OR oi.id = ANY($2::uuid[]))
-    AND NOT ${historicalOrderLearnerEnrolledSql}`;
+    AND NOT ${historicalOrderLearnerEnrolledSql}
+    AND NOT EXISTS (SELECT 1 FROM enrollment re LEFT JOIN app_user ru ON ru.id = re.user_id
+                     WHERE re.course_run_id = oi.course_run_uuid AND lower(re.enrolment_status::text) = 'admin removed'
+                       AND lower(oi.buyer_email) IN (lower(re.email), lower(ru.email)))`;
 
 /**
  * When the order's class is settled in the TMS: the learner on the class (so it shows on the Admin

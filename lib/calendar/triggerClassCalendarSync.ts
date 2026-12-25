@@ -21,33 +21,36 @@ import {
  * `courseRunId` may be the course_run UUID or the SSG run id.
  */
 export function triggerClassCalendarSync(courseRunId: string): void {
+  void syncClassCalendarNow(courseRunId);
+}
+
+/** The same work, awaitable, for a caller that follows many classes one after another. Never throws. */
+export async function syncClassCalendarNow(courseRunId: string): Promise<void> {
   if (!courseRunId) return;
-  void (async () => {
-    try {
-      const row = (await pool.query<{ id: string; class_status: string | null; has_learner: boolean; funded: boolean }>(
-        `SELECT cr.id, cr.class_status,
-                (EXISTS(SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND e.enrolment_status='Confirmed')
-                  OR ${runHasLearnersSql('cr')}) AS has_learner,
-                ${calendarWsqCourseSql('cr')} AS funded
-           FROM course_run cr
-          WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
-        [courseRunId]
-      )).rows[0];
-      if (!row) return;
-      // Deletion happens ONLY on a manual Cancel (class_status = 'Cancelled').
-      // A class that merely has no confirmed learners (but isn't cancelled) is
-      // left ALONE — we never delete its calendar events as a side effect of
-      // losing learners or a trainer. Reschedules remove empty days separately
-      // via reconcileRunCalendar (also UI-triggered).
-      if (row.class_status === 'Cancelled') {
-        await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
-      } else if (row.has_learner && row.funded) {
-        const applied = await ensureClassCalendarEvent(row.id);
-        if (applied.meetLink) await storeClassMeetIfMissing(row.id, applied.meetLink);
-        await syncClassAttendees(row.id);
-        await syncExistingCalendarCourseInfo({ courseRunId: row.id });
-      }
-      // else: not cancelled + no confirmed learners → leave the calendar untouched.
-    } catch { /* best-effort — never surface to the caller */ }
-  })();
+  try {
+    const row = (await pool.query<{ id: string; class_status: string | null; has_learner: boolean; funded: boolean }>(
+      `SELECT cr.id, cr.class_status,
+              (EXISTS(SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND e.enrolment_status='Confirmed')
+                OR ${runHasLearnersSql('cr')}) AS has_learner,
+              ${calendarWsqCourseSql('cr')} AS funded
+         FROM course_run cr
+        WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
+      [courseRunId]
+    )).rows[0];
+    if (!row) return;
+    // Deletion happens ONLY on a manual Cancel (class_status = 'Cancelled').
+    // A class that merely has no confirmed learners (but isn't cancelled) is
+    // left ALONE — we never delete its calendar events as a side effect of
+    // losing learners or a trainer. Reschedules remove empty days separately
+    // via reconcileRunCalendar (also UI-triggered).
+    if (row.class_status === 'Cancelled') {
+      await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
+    } else if (row.has_learner && row.funded) {
+      const applied = await ensureClassCalendarEvent(row.id);
+      if (applied.meetLink) await storeClassMeetIfMissing(row.id, applied.meetLink);
+      await syncClassAttendees(row.id);
+      await syncExistingCalendarCourseInfo({ courseRunId: row.id });
+    }
+    // else: not cancelled + no confirmed learners → leave the calendar untouched.
+  } catch { /* best-effort — never surface to the caller */ }
 }

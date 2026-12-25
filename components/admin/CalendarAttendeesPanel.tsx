@@ -5,22 +5,18 @@ import SearchableSelect from '../ui/SearchableSelect';
 import { HelpTip } from '../ui/HelpTip';
 
 /**
- * Shared "Calendar attendees" panel.
+ * Shared "Class attendees" panel.
  *
- *  - VIEW mode: the run's current Google Calendar attendees (per event) + "Open in Google
- *    Calendar" links and an add-attendee box.
- *  - RECONCILE mode (opened by "Sync attendees"): a single merged per-email table combining
- *    the LMS roster (learners + trainers, a person can be BOTH) with the Google Calendar
- *    attendees. Per email the admin sets the desired end-state on each system — Learner,
- *    Trainer, Calendar — and resolves discrepancies both ways in one Apply step (with a
- *    confirmation summary). A calendar attendee not in the LMS can be added as learner and/or
- *    trainer ONLY when the email belongs to a TMS user holding that role (canAdd* flags).
+ *  - VIEW mode: who is on the class's Google Calendar event(s), read-only, with links to open them.
+ *  - RECONCILE mode ("Adjust attendees"): one table per email with the class's learners and trainers
+ *    on the TMS and on TPGateway. Staff change the class here; Google Calendar is only shown, because
+ *    it follows the TMS Admin Calendar (user rule, 2026-12-25): nobody is put on or taken off the
+ *    Google event by itself. A guest who is not in the class can be added as learner and/or trainer
+ *    ONLY when the email belongs to a TMS user holding that role (canAdd* flags).
  *    Nothing is changed silently; no emails are sent.
  *
- * Writes are env-guarded server-side (ENABLE_CALENDAR_WRITES). LMS ops: assign-student /
- * remove-enrollment (learner), update-trainer-info / remove-trainer (trainer); all pass
- * syncCalendar:false so the Calendar column alone owns the GCal side. GCal ops:
- * calendar-attendees.
+ * TMS ops: assign-student / remove-enrollment (learner), update-trainer-info / remove-trainer
+ * (trainer); then applyAttendeeDiffs updates the Google event once, from the class.
  */
 interface RunAttendee { email: string; displayName: string | null; responseStatus: string | null; classification: 'desired' | 'departed' | 'external'; }
 interface RunEventAttendees { eventId: string; htmlLink: string | null; openUrl: string | null; date: string | null; summary: string | null; attendees: RunAttendee[]; }
@@ -43,16 +39,9 @@ interface Props {
    */
   staged?: boolean;
   onStagedChange?: (diffs: AttendeeDiffs, runUuid: string | null) => void;
-  /**
-   * Whether Google Calendar will actually be synced by the host action (the confirm's "Sync Google
-   * Calendar" toggle). When false the Calendar column is disabled and emits NO calendar diffs — the
-   * reschedule/move isn't touching the calendar, so adjusting calendar attendees would be incoherent
-   * (it'd patch stale old-date events). Defaults true (standalone immediate mode patches directly).
-   */
-  calendarSync?: boolean;
 }
 
-interface DraftState { isLearner: boolean; isTrainer: boolean; onTpg: boolean; onTpgLearner: boolean; onGcal: boolean; }
+interface DraftState { isLearner: boolean; isTrainer: boolean; onTpg: boolean; onTpgLearner: boolean; }
 
 const RSVP_META: Record<string, { label: string; cls: string }> = {
   accepted: { label: 'Accepted', cls: 'text-success' },
@@ -60,15 +49,12 @@ const RSVP_META: Record<string, { label: string; cls: string }> = {
   tentative: { label: 'Maybe', cls: 'text-warning' },
   needsAction: { label: 'No reply', cls: 'text-muted' },
 };
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const keyOf = (e: string) => e.toLowerCase();
-// Shown alongside the panel's inline success when a Google Calendar change was applied (the GCal view lags).
-const CAL_REFRESH_HINT = '↻ Refresh Google Calendar to see the change — it can take a moment to update.';
 // Draft key — email when present, else the name. Manually-added people may have no email (a brand-new
 // learner/trainer), so keying on email alone would drop their draft row. Roster people always have email.
 const rowKey = (p: { email: string; name: string | null }) => (p.email || p.name || '').toLowerCase();
 
-const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, className, staged = false, onStagedChange, calendarSync = true }) => {
+const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, className, staged = false, onStagedChange }) => {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<'ok' | 'skipped'>('ok');
   const [reason, setReason] = useState<string | null>(null);
@@ -76,10 +62,9 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const [events, setEvents] = useState<RunEventAttendees[]>([]);
   const [people, setPeople] = useState<ReconPerson[]>([]);
   const [runUuid, setRunUuid] = useState<string | null>(null);
-  const [newEmail, setNewEmail] = useState('');
   const [mode, setMode] = useState<'view' | 'reconcile'>('view');
   const [draft, setDraft] = useState<Record<string, DraftState>>({});
-  const [confirming, setConfirming] = useState<null | { kind: 'add'; email: string } | { kind: 'apply' }>(null);
+  const [confirming, setConfirming] = useState<null | { kind: 'apply' }>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   // Global pools (for adding someone not already on the run) + a role-aware manual-entry sub-form.
@@ -88,12 +73,6 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const [manualRole, setManualRole] = useState<'trainer' | 'learner' | null>(null);
   const [manualName, setManualName] = useState('');
   const [manualEmail, setManualEmail] = useState('');
-  // Immediate (standalone) mode has no host Sync toggle, so the panel owns one — inheriting the parent
-  // setting (calendarSync prop) by default but overridable here, mirroring the staged confirm's checkbox.
-  // In staged mode the confirm's own Sync toggle governs (via the calendarSync prop), so this is unused.
-  const localSync = calendarSync;
-  const effectiveCalendarSync = staged ? calendarSync : localSync;
-
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -103,17 +82,9 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
         setStatus(d.status); setReason(d.reason || null); setWritesEnabled(!!d.writesEnabled);
         setEvents(d.events || []); setPeople(d.people || []); setRunUuid(d.courseRunUuid || null);
         if (staged) {
-          // Staged mode goes straight into the reconcile table. The reschedule/move's calendar sync
-          // will put the DESIRED roster (learners/trainers/TPG) onto the NEW date's event, so default
-          // their Calendar box to ON regardless of whether they're on the CURRENT (old-date) event —
-          // otherwise someone who isn't on the old event (e.g. removed on a prior move) shows unticked,
-          // the sync silently re-adds them, and the exclusion never sticks (the 29->30 re-add bug).
-          // Externals (not in the roster) default to their current presence.
+          // Staged mode goes straight into the reconcile table.
           const dr: Record<string, DraftState> = {};
-          for (const p of (d.people || [])) {
-            const desired = p.isLearner || p.isTrainer || p.isTpgTrainer;
-            dr[rowKey(p)] = { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: desired ? true : p.onGcal };
-          }
+          for (const p of (d.people || [])) dr[rowKey(p)] = { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
           setDraft(dr); setMode('reconcile');
         }
       } else {
@@ -148,7 +119,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
 
   const openReconcile = () => {
     const d: Record<string, DraftState> = {};
-    for (const p of people) d[rowKey(p)] = { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
+    for (const p of people) d[rowKey(p)] = { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
     setDraft(d); setMsg(null); setConfirming(null); setMode('reconcile');
   };
 
@@ -164,7 +135,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
       userId, canAddLearner: role === 'learner', canAddTrainer: role === 'trainer',
     }]);
     setDraft((prev) => ({ ...prev, [k]: {
-      isLearner: role === 'learner', isTrainer: role === 'trainer', onTpg: false, onTpgLearner: false, onGcal: calendarSync && !!email,
+      isLearner: role === 'learner', isTrainer: role === 'trainer', onTpg: false, onTpgLearner: false,
     } }));
   };
   const addTrainerFromPool = (key: string) => { const t = trainerPool.find((x) => x.user_id === key); if (t) addPersonRow('trainer', t.email || '', t.trainer_name, t.user_id); };
@@ -180,7 +151,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
     const learnerAdd: ReconPerson[] = [], learnerRemove: ReconPerson[] = [];
     const trainerAdd: ReconPerson[] = [], trainerRemove: ReconPerson[] = [];
     const learnerTpgEnrol: ReconPerson[] = [], learnerTpgCancel: ReconPerson[] = [];
-    const gcalAdd: string[] = [], gcalRemove: string[] = [];
+    const joins: string[] = [], leaves: string[] = [];
     for (const p of people) {
       const d = draft[rowKey(p)];
       if (!d) continue;
@@ -194,18 +165,10 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
         if (!p.isTpgLearner && d.onTpgLearner && p.tpgEnrolEligible) learnerTpgEnrol.push(p);
         if (p.isTpgLearner && !d.onTpgLearner) learnerTpgCancel.push(p);
       }
-      // Calendar diff. In STAGED mode a reschedule/move sync re-adds the desired roster to the NEW
-      // event, so an exclusion must be an explicit remove even when the person isn't on the CURRENT
-      // event (the 29->30 re-add bug); desired people default to ON (see load), so only a deliberate
-      // untick removes them. In immediate mode there's no sync — diff against current presence.
-      const isDesired = p.isLearner || p.isTrainer || p.isTpgTrainer;
-      // No calendar diffs when the host isn't syncing the calendar, OR (immediate mode) there's no
-      // event to patch — adding/removing would just error ("no matching event"). Staged reschedule is
-      // exempt: it CREATES the event, so calendar overrides remain valid.
-      if (effectiveCalendarSync && (staged || events.length > 0)) {
-        if (!p.onGcal && d.onGcal) gcalAdd.push(p.email);
-        if (!d.onGcal && (staged ? (p.onGcal || isDesired) : p.onGcal)) gcalRemove.push(p.email);
-      }
+      // On the class at all, before and after: Google Calendar will follow.
+      const was = p.isLearner || p.isTrainer, will = d.isLearner || d.isTrainer;
+      if (p.email && !was && will) joins.push(p.email);
+      if (p.email && was && !will) leaves.push(p.email);
     }
     // TPG is a single official trainer per run. Diff current official vs. the one ticked.
     const curOfficial = people.find((p) => p.isTpgTrainer) || null;
@@ -213,9 +176,9 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
     const tpgChanged = (curOfficial?.email.toLowerCase() || null) !== (tgtOfficial?.email.toLowerCase() || null);
     const tpgPush = tpgChanged && tgtOfficial ? tgtOfficial : null;
     const tpgClear = tpgChanged && !tgtOfficial;
-    return { learnerAdd, learnerRemove, trainerAdd, trainerRemove, learnerTpgEnrol, learnerTpgCancel, gcalAdd, gcalRemove, tpgPush, tpgClear };
-  }, [people, draft, staged, effectiveCalendarSync, events.length]);
-  const diffCount = diffs.learnerAdd.length + diffs.learnerRemove.length + diffs.trainerAdd.length + diffs.trainerRemove.length + diffs.learnerTpgEnrol.length + diffs.learnerTpgCancel.length + diffs.gcalAdd.length + diffs.gcalRemove.length + (diffs.tpgPush ? 1 : 0) + (diffs.tpgClear ? 1 : 0);
+    return { learnerAdd, learnerRemove, trainerAdd, trainerRemove, learnerTpgEnrol, learnerTpgCancel, joins, leaves, tpgPush, tpgClear };
+  }, [people, draft]);
+  const diffCount = diffs.learnerAdd.length + diffs.learnerRemove.length + diffs.trainerAdd.length + diffs.trainerRemove.length + diffs.learnerTpgEnrol.length + diffs.learnerTpgCancel.length + (diffs.tpgPush ? 1 : 0) + (diffs.tpgClear ? 1 : 0);
 
   // Serializable form — used to apply (standalone) and to emit upward (staged).
   const serialized: AttendeeDiffs = useMemo(() => ({
@@ -227,17 +190,17 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
     tpgClear: diffs.tpgClear,
     learnerTpgEnrol: diffs.learnerTpgEnrol.map((p) => ({ email: p.email, userId: p.userId })),
     learnerTpgCancel: diffs.learnerTpgCancel.map((p) => ({ email: p.email, userId: p.userId })),
-    gcalAdd: diffs.gcalAdd,
-    gcalRemove: diffs.gcalRemove,
+    joins: diffs.joins,
+    leaves: diffs.leaves,
   }), [diffs]);
 
   // Staged mode: hand the pending diffs (+ resolved run UUID) to the parent on every change.
   useEffect(() => { if (staged) onStagedChange?.(serialized, runUuid); }, [staged, serialized, runUuid, onStagedChange]);
 
-  const toggle = (p: ReconPerson, field: 'isLearner' | 'isTrainer' | 'onGcal') => {
+  const toggle = (p: ReconPerson, field: 'isLearner' | 'isTrainer') => {
     setDraft((prev) => {
       const k = rowKey(p);
-      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
+      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
       const next = { ...cur, [field]: !cur[field] };
       // Unticking the local Trainer role also drops them from TPG (can't be the TPG trainer without being a trainer).
       if (field === 'isTrainer' && !next.isTrainer) next.onTpg = false;
@@ -249,7 +212,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const toggleTpg = (p: ReconPerson) => {
     setDraft((prev) => {
       const k = rowKey(p);
-      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
+      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
       const turningOn = !cur.onTpg;
       const next: Record<string, DraftState> = {};
       for (const [kk, v] of Object.entries(prev)) next[kk] = turningOn ? { ...v, onTpg: false } : v;
@@ -264,21 +227,16 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const toggleTpgLearner = (p: ReconPerson) => {
     setDraft((prev) => {
       const k = rowKey(p);
-      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
+      const cur = prev[k] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
       return { ...prev, [k]: { ...cur, onTpgLearner: !cur.onTpgLearner } };
     });
   };
 
-  const postJson = (url: string, body: any) => fetch(getApiUrl(url), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }).then((r) => r.json());
-
   const runApply = useCallback(async () => {
     setBusy(true); setMsg(null);
     try {
-      const { ok, fail, fails } = await applyAttendeeDiffs(courseRunId, runUuid, serialized);
-      const touchedCal = serialized.gcalAdd.length > 0 || serialized.gcalRemove.length > 0;
-      setMsg({ ok: fail === 0, text: `Applied ${ok} change${ok === 1 ? '' : 's'}${fail ? `, ${fail} failed (${fails.join(', ')})` : ''}.${touchedCal && fail === 0 ? `\n${CAL_REFRESH_HINT}` : ''}` });
+      const { ok, fail, fails, googleNote } = await applyAttendeeDiffs(courseRunId, runUuid, serialized);
+      setMsg({ ok: fail === 0, text: `Applied ${ok} change${ok === 1 ? '' : 's'}${fail ? `, ${fail} failed (${fails.join(', ')})` : ''}.${googleNote ? `\n${googleNote}` : ''}` });
       await load(); onChanged?.(); setMode('view');
     } catch (e: any) {
       setMsg({ ok: false, text: e?.message || 'Apply failed' });
@@ -287,28 +245,8 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
     }
   }, [serialized, runUuid, courseRunId, load, onChanged]);
 
-  const runAdd = useCallback(async (email: string) => {
-    setBusy(true); setMsg(null);
-    try {
-      const j = await postJson('/api/admin/calendar-attendees', { courseRunId, email, action: 'add' });
-      if (j?.success && j?.status === 'ok') { setMsg({ ok: true, text: `Added ${email} on ${j.changed}/${j.events} event(s).\n${CAL_REFRESH_HINT}` }); setNewEmail(''); }
-      else setMsg({ ok: false, text: `Not added: ${j?.reason || j?.error || 'unknown'}` });
-      await load(); onChanged?.();
-    } catch (e: any) {
-      setMsg({ ok: false, text: e?.message || 'Add failed' });
-    } finally {
-      setBusy(false); setConfirming(null);
-    }
-  }, [courseRunId, load, onChanged]);
-
   const total = events.reduce((n, e) => n + e.attendees.length, 0);
-  // Calendar column is editable only when the host syncs calendar AND there's an event to patch.
-  // Immediate mode with no event → disable (can't add to a non-existent event). Staged is exempt
-  // (the reschedule creates the event). noCalEvent drives the "create it first" hint.
-  const noCalEvent = !staged && events.length === 0;
-  const canEditCalendar = effectiveCalendarSync && !noCalEvent;
-
-  const draftOf = (p: ReconPerson): DraftState => draft[rowKey(p)] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner, onGcal: p.onGcal };
+  const draftOf = (p: ReconPerson): DraftState => draft[rowKey(p)] || { isLearner: p.isLearner, isTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onTpgLearner: p.isTpgLearner };
 
   // A disabled checkbox is rendered as a clearly DARKER grey filled box (appearance-none) so the
   // "can't change this" state is obvious — native disabled checkboxes are too faint to notice.
@@ -360,7 +298,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
   const header = staged ? null : (
     <div className="flex items-center justify-between mb-2">
       <h4 className="text-sm font-semibold text-on-surface">
-        {mode === 'reconcile' ? 'Adjust attendees' : `Google Calendar attendees${events.length > 0 ? ` (${total})` : ''}`}
+        {mode === 'reconcile' ? 'Adjust attendees' : `On the Google Calendar event${events.length > 0 ? ` (${total})` : ''}`}
       </h4>
       <div className="flex items-center gap-2">
         <button onClick={() => void load()} disabled={loading || busy}
@@ -388,11 +326,8 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
       ) : mode === 'reconcile' ? (
         <>
           <p className="text-[11px] text-muted mb-2">
-            Tick to keep, untick to remove. Applies to the <strong>whole class</strong> (all its days). No emails are sent.
+            Tick to keep, untick to remove. Applies to the <strong>whole class</strong> (all its days) on the TMS Admin Calendar; Google Calendar then follows. No emails are sent.
           </p>
-          {/* Immediate mode: own Sync toggle (inherits the page setting, overridable) so the Calendar column
-              behaves consistently with the staged confirm flows. Staged mode is governed by the confirm above. */}
-          {effectiveCalendarSync && noCalEvent && <p className="text-[11px] text-warning mb-2">No Google Calendar event for this class yet — use <strong>Create missing calendar events</strong> above first, then adjust the Calendar column.</p>}
           {!writesEnabled && <p className="text-[11px] text-warning mb-2">Editing is turned off here — view only.</p>}
           {people.length === 0 ? (
             <p className="text-xs text-muted">No people found for this class.</p>
@@ -405,8 +340,8 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                 <br /><strong>Learner / LMS</strong> &amp; <strong>Trainer / LMS</strong> — the local roster.
                 <br /><strong>Learner / TPG</strong> — this learner&apos;s own SSG enrolment (tick to enrol, untick to cancel). Needs NRIC + DOB + phone — edit in <strong>View Learners</strong> if the box is disabled.
                 <br /><strong>Trainer / TPG</strong> — the single <strong>official</strong> trainer on SSG (ticking one unticks the rest; implies the LMS Trainer role).
-                <br /><strong>Calendar / Google</strong> — who&apos;s on the Google Calendar event(s).
-                <br />Changes to Learner / Trainer / TPG apply to the whole class; Calendar is per event (day). Removing a learner who is on TPG also cancels their TPG enrolment.
+                <br /><strong>On Google</strong> — who&apos;s on the Google Calendar event(s) now. It cannot be changed here: it follows the class.
+                <br />Changes apply to the whole class. Removing a learner who is on TPG also cancels their TPG enrolment.
               </HelpTip>
             </p>
             <div className="rounded border border-default overflow-hidden">
@@ -418,7 +353,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                     <th className="text-center px-1 py-1 font-medium w-16">Trainer<span className="block text-[9px] font-normal text-muted">LMS</span></th>
                     <th className="text-center px-1 py-1 font-medium w-16">Learner<span className="block text-[9px] font-normal text-muted">TPG</span></th>
                     <th className="text-center px-1 py-1 font-medium w-16">Trainer<span className="block text-[9px] font-normal text-muted">TPG</span></th>
-                    <th className={`text-center px-1 py-1 font-medium w-20 ${canEditCalendar ? '' : 'opacity-40'}`}>Calendar<span className="block text-[9px] font-normal text-muted">Google</span></th>
+                    <th className="text-center px-1 py-1 font-medium w-20">On Google<span className="block text-[9px] font-normal text-muted">follows</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-default">
@@ -447,9 +382,11 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                         <td className="px-1 py-1.5 text-center">{tpgTrainerCell(p)}</td>
                         <td className="px-1 py-1.5">
                           <div className="flex flex-col items-center justify-center leading-tight">
-                            <input type="checkbox" disabled={!writesEnabled || busy || !canEditCalendar} checked={d.onGcal && canEditCalendar} onChange={() => toggle(p, 'onGcal')} title={!effectiveCalendarSync ? "Turn on 'Sync Google Calendar' to adjust the calendar" : noCalEvent ? "No calendar event yet — use 'Create missing calendar events' first" : undefined} className={cbClass(!writesEnabled || busy || !canEditCalendar, d.onGcal && canEditCalendar)} />
+                            {p.onGcal
+                              ? <span className="text-success" title="On the Google Calendar event">✓</span>
+                              : <span className="text-muted" title="Not on the Google Calendar event">—</span>}
                             {p.onGcal && events.length > 1 && p.gcalOnCount < events.length ? (
-                              <span className="text-[9px] mt-0.5 text-warning" title={`On ${p.gcalOnCount} of ${events.length} days — ticking adds them to all days`}>{p.gcalOnCount}/{events.length} days</span>
+                              <span className="text-[9px] mt-0.5 text-warning" title={`On ${p.gcalOnCount} of ${events.length} days`}>{p.gcalOnCount}/{events.length} days</span>
                             ) : rsvp && <span className={`text-[9px] mt-0.5 ${rsvp.cls}`}>{rsvp.label}</span>}
                           </div>
                         </td>
@@ -528,8 +465,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                 {diffs.tpgPush && <li key="tpg-push">Set <strong>{diffs.tpgPush.email}</strong> as the trainer on TPGateway</li>}
                 {diffs.learnerTpgEnrol.map((p) => <li key={`lte-${p.email}`}>Enrol <strong>{p.email}</strong> on TPGateway</li>)}
                 {diffs.learnerTpgCancel.map((p) => <li key={`ltc-${p.email}`}><span className="text-warning">Cancel <strong>{p.email}</strong>&apos;s TPGateway enrolment</span></li>)}
-                {diffs.gcalRemove.map((e) => <li key={`gr-${e}`}>Remove <strong>{e}</strong> from Google Calendar</li>)}
-                {diffs.gcalAdd.map((e) => <li key={`ga-${e}`}>Add <strong>{e}</strong> to Google Calendar</li>)}
+                <li key="google">Google Calendar then follows the class</li>
               </ul>
               <div className="flex items-center justify-end gap-2">
                 <button onClick={() => setConfirming(null)} disabled={busy} className="text-xs px-2 py-1 rounded border border-strong text-on-surface-secondary disabled:opacity-50">Cancel</button>
@@ -579,25 +515,6 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                   )}
                 </div>
               ))}
-            </div>
-          )}
-
-          {writesEnabled && (
-            <div className="flex items-center gap-2 mt-2">
-              <input type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="add attendee email…"
-                className="flex-1 text-xs px-2 py-1 rounded border border-strong bg-surface text-on-surface" />
-              <button onClick={() => { setMsg(null); setConfirming({ kind: 'add', email: newEmail.trim() }); }} disabled={busy || !EMAIL_RE.test(newEmail.trim())}
-                className="text-xs px-2 py-1 rounded bg-gray-700 text-white hover:bg-gray-800 disabled:opacity-50">Add</button>
-            </div>
-          )}
-
-          {confirming?.kind === 'add' && (
-            <div className="mt-3 rounded border border-blue-300 dark:border-blue-700 bg-info-bg p-2">
-              <p className="text-xs text-on-surface mb-2">Add <strong>{confirming.email}</strong> to this class's Google Calendar? No email is sent.</p>
-              <div className="flex items-center justify-end gap-2">
-                <button onClick={() => setConfirming(null)} disabled={busy} className="text-xs px-2 py-1 rounded border border-strong text-on-surface-secondary disabled:opacity-50">Cancel</button>
-                <button onClick={() => void runAdd(confirming.email)} disabled={busy} className="text-xs px-3 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">{busy ? 'Working…' : 'Confirm'}</button>
-              </div>
             </div>
           )}
         </>

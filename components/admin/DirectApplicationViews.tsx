@@ -58,7 +58,7 @@ interface DaResultRow {
     enrolmentId?: string | null;
     grantId?: string | null;
     invoiceId?: string | null;
-    /** Whether the learner reached the course's Google Calendar entry. */
+    /** Whether the learner's class is on the TMS Admin Calendar. */
     calendarAdded?: boolean;
     enrolError?: string | null;
 }
@@ -821,9 +821,9 @@ export const RetrieveDirectApplicationView: React.FC = () => {
                                                 <td className="px-3 py-2 whitespace-nowrap text-xs font-mono">{st?.grant_id || '—'}</td>
                                                 <td className="px-3 py-2 whitespace-nowrap text-xs">{st?.invoice_doc_number || st?.invoice_id || '—'}</td>
                                                 <td className="px-3 py-2">
-                                                    {st?.calendar_added
-                                                        ? <Icon name={IconName.Check} className="w-5 h-5 text-success" aria-label="Added to calendar" />
-                                                        : <Icon name={IconName.Close} className="w-5 h-5 text-red-500 dark:text-red-400" aria-label="Not on calendar" />}
+                                                    {st?.on_admin_calendar
+                                                        ? <Icon name={IconName.Check} className="w-5 h-5 text-success" aria-label="On the Admin Calendar" />
+                                                        : <Icon name={IconName.Close} className="w-5 h-5 text-red-500 dark:text-red-400" aria-label="Not on the Admin Calendar" />}
                                                 </td>
                                             </tr>
                                         );
@@ -1606,7 +1606,7 @@ export const UploadDirectApplicationView: React.FC = () => {
                         enrolmentId: dbRow.enrolment_id || null,
                         grantId: dbRow.grant_id || null,
                         invoiceId: dbRow.invoice_id || null,
-                        calendarAdded: dbRow.calendar_added === true,
+                        calendarAdded: dbRow.on_admin_calendar === true,
                         enrolError: dbRow.auto_enrol_error || null,
                     };
                 }));
@@ -1639,7 +1639,7 @@ export const UploadDirectApplicationView: React.FC = () => {
                 if (json.success && Array.isArray(json.data)) {
                     const byId = new Map<string, any>();
                     for (const row of json.data) { if (row.application_id && appIdSet.has(row.application_id)) byId.set(row.application_id, row); }
-                    setAllResults(prev => prev.map(r => { const dbRow = byId.get(r.application_id); if (!dbRow) return r; return { ...r, enrolStatus: dbRow.auto_enrol_status || null, enrolmentId: dbRow.enrolment_id || null, grantId: dbRow.grant_id || null, invoiceId: dbRow.invoice_id || null, calendarAdded: dbRow.calendar_added === true, enrolError: dbRow.auto_enrol_error || null }; }));
+                    setAllResults(prev => prev.map(r => { const dbRow = byId.get(r.application_id); if (!dbRow) return r; return { ...r, enrolStatus: dbRow.auto_enrol_status || null, enrolmentId: dbRow.enrolment_id || null, grantId: dbRow.grant_id || null, invoiceId: dbRow.invoice_id || null, calendarAdded: dbRow.on_admin_calendar === true, enrolError: dbRow.auto_enrol_error || null }; }));
                     // 'enroled' and 'grant_found' are NOT the end — the pipeline
                     // carries on to the QuickBooks invoice and only then reaches
                     // 'invoiced'. Treating them as final stopped the display at
@@ -1684,7 +1684,7 @@ export const UploadDirectApplicationView: React.FC = () => {
                                     setAllResults(prev => prev.map(r => {
                                         const dbRow = fresh.get(r.application_id);
                                         if (!dbRow) return r;
-                                        return { ...r, enrolStatus: dbRow.auto_enrol_status || null, enrolmentId: dbRow.enrolment_id || null, grantId: dbRow.grant_id || null, invoiceId: dbRow.invoice_id || null, calendarAdded: dbRow.calendar_added === true, enrolError: dbRow.auto_enrol_error || null };
+                                        return { ...r, enrolStatus: dbRow.auto_enrol_status || null, enrolmentId: dbRow.enrolment_id || null, grantId: dbRow.grant_id || null, invoiceId: dbRow.invoice_id || null, calendarAdded: dbRow.on_admin_calendar === true, enrolError: dbRow.auto_enrol_error || null };
                                     }));
                                 }
                             } catch { /* the Refresh button remains */ }
@@ -1933,7 +1933,7 @@ export const UploadDirectApplicationView: React.FC = () => {
                             const stages = [
                                 { label: 'Enrolled', done: isEnrolled, detail: r.enrolmentId || null },
                                 { label: 'Grant', done: !!r.grantId, detail: r.grantId || null },
-                                { label: 'Calendar', done: r.calendarAdded === true, detail: null },
+                                { label: 'Admin Calendar', done: r.calendarAdded === true, detail: null },
                                 { label: 'Invoice', done: !!r.invoiceId || st === 'invoiced', detail: r.invoiceId || null },
                             ];
                             return (
@@ -2835,11 +2835,10 @@ export const ViewDirectApplicationView: React.FC = () => {
         { label: string; message: string; kind: 'failed' | 'warning' }[]
     >([]);
 
-    const toggleDaField = async (appId: string, field: 'enrol' | 'calendar' | 'invoice', newValue: boolean) => {
+    const toggleDaField = async (appId: string, field: 'enrol' | 'invoice', newValue: boolean) => {
         setApplications(prev => prev.map(a => {
             if (a.id !== appId) return a;
             if (field === 'enrol') return { ...a, enrolment_status: newValue ? 'Confirmed' : null, enrolment_id: newValue ? (a.enrolment_id || 'MANUAL') : null };
-            if (field === 'calendar') return { ...a, calendar_added: newValue };
             if (field === 'invoice') return { ...a, invoice_id: newValue ? (a.invoice_id || 'MANUAL') : null, invoice_doc_number: newValue ? a.invoice_doc_number : null };
             return a;
         }));
@@ -2851,9 +2850,9 @@ export const ViewDirectApplicationView: React.FC = () => {
 
     const handleAddToCalendar = async () => {
         const cancelledStatuses = ['cancelled', 'rejected', 'failed'];
-        const ids = Array.from(selectedIds).filter(appId => { const app = applications.find(a => a.application_id === appId); return app && !app.calendar_added && !cancelledStatuses.includes((app.application_status || '').toLowerCase()); }).map(appId => applications.find(a => a.application_id === appId)?.id).filter(Boolean);
-        if (ids.length === 0) { alert('No eligible applications selected (all already added to calendar).'); return; }
-        if (!window.confirm(`Add ${ids.length} learner(s) to their Google Calendar events?`)) return;
+        const ids = Array.from(selectedIds).filter(appId => { const app = applications.find(a => a.application_id === appId); return app && !cancelledStatuses.includes((app.application_status || '').toLowerCase()); }).map(appId => applications.find(a => a.application_id === appId)?.id).filter(Boolean);
+        if (ids.length === 0) { alert('No eligible applications selected (cancelled applications are left out).'); return; }
+        if (!window.confirm(`Add ${ids.length} learner(s) to the TMS Admin Calendar? Google Calendar is then updated from it.`)) return;
         setIsAddingToCal(true);
         try {
             const res = await fetch('/api/admin/da-add-to-calendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ applicationIds: ids }) });
@@ -2861,11 +2860,11 @@ export const ViewDirectApplicationView: React.FC = () => {
             const succeeded = (json.results || []).filter((r: any) => r.success).length;
             const failed = (json.results || []).filter((r: any) => !r.success);
             const successIds = new Set((json.results || []).filter((r: any) => r.success).map((r: any) => r.id));
-            setApplications(prev => prev.map(a => successIds.has(a.id) ? { ...a, calendar_added: true } : a));
-            let msg = `${succeeded} learner(s) added to calendar.`;
-            if (failed.length > 0) msg += `\n${failed.length} failed:\n` + failed.map((f: any) => `- ${f.error}`).join('\n');
+            setApplications(prev => prev.map(a => successIds.has(a.id) ? { ...a, on_admin_calendar: true } : a));
+            let msg = `${succeeded} learner(s) on the Admin Calendar. Google Calendar is being updated from it.`;
+            if (failed.length > 0) msg += `\n${failed.length} not on the Admin Calendar:\n` + failed.map((f: any) => `- ${f.error}`).join('\n');
             alert(msg);
-        } catch { alert('Failed to add to calendar.'); }
+        } catch { alert('Failed to add to the Admin Calendar.'); }
         finally { setIsAddingToCal(false); }
     };
 
@@ -3073,7 +3072,7 @@ export const ViewDirectApplicationView: React.FC = () => {
         const isEnrolDone = (app: any) => {
             return !!(app.enrolment_id && String(app.enrolment_id).trim()) && !isAppCancelled(app);
         };
-        const isCalDone = (app: any) => !!app.calendar_added;
+        const isCalDone = (app: any) => !!app.on_admin_calendar && !!app.calendar_added;
         const isInvDone = (app: any) => isInvoiceCheckboxChecked(app);
 
         const cancelled = selectedRows.filter(app => isAppCancelled(app));
@@ -3155,7 +3154,7 @@ export const ViewDirectApplicationView: React.FC = () => {
     //   1. Recover Enrolment IDs — live SSG search for MANUAL/placeholder rows
     //   2. Sync Enrolment        — fill enrolment_id from the local enrollment table
     //   3. Sync Grants           — pull grants from SSG into ssg_grants
-    //   4. Sync Calendar         — reconcile the calendar_added flag
+    //   4. Sync Admin Calendar   — every confirmed application on it, Google follows
     /**
      * Two-step by design: the first click only reports the count (writes
      * nothing), the second applies it. Corrects rows marked failed that hold a
@@ -3196,7 +3195,7 @@ export const ViewDirectApplicationView: React.FC = () => {
             '1. Recover enrolment IDs (live SSG search for MANUAL records)\n' +
             '2. Reconcile enrolments from the local records\n' +
             '3. Pull grants from SSG\n' +
-            '4. Update Google Calendar flags\n\nContinue?'
+            '4. Update the TMS Admin Calendar (Google Calendar follows)\n\nContinue?'
         )) return;
 
         setIsSyncingAll(true);
@@ -3222,8 +3221,8 @@ export const ViewDirectApplicationView: React.FC = () => {
                 j => `${j.enrolmentsMatched ?? 0} enrolment(s), ${j.grantsMatched ?? 0} grant(s) matched`);
             await runStep('Sync grants', '/api/admin/da-sync-grants',
                 j => `${j.totalGrantsUpserted ?? 0} grant(s) across ${j.runsProcessed ?? 0} run(s)`);
-            await runStep('Sync calendar', '/api/admin/da-sync-calendar',
-                j => `${j.checked ?? 0} checked, ${j.matched ?? 0} already in calendar`);
+            await runStep('Sync Admin Calendar', '/api/admin/da-sync-calendar',
+                j => `${j.checked ?? 0} checked, ${j.matched ?? 0} on the Admin Calendar`);
             alert('Sync complete:\n\n' + lines.join('\n'));
             fetchApplications();
         } finally {
@@ -3448,13 +3447,13 @@ export const ViewDirectApplicationView: React.FC = () => {
             {!isLoading && applications.length > 0 && (() => {
                 const total = applications.length;
                 const enrolled = applications.filter(a => a.enrolment_id && a.enrolment_id.trim() !== '').length;
-                const calAdded = applications.filter(a => !!a.calendar_added).length;
+                const calAdded = applications.filter(a => !!a.on_admin_calendar).length;
                 const invoiced = applications.filter(a => isInvoiceCheckboxChecked(a)).length;
                 return (
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                         <Card className="p-4 text-center"><p className="text-3xl font-bold text-primary">{total}</p><p className="text-xs text-muted mt-1">Direct Applications</p></Card>
                         <Card className="p-4 text-center"><p className="text-3xl font-bold text-success">{enrolled}</p><p className="text-xs text-muted mt-1">Enrolled</p></Card>
-                        <Card className="p-4 text-center"><p className="text-3xl font-bold text-indigo-700 dark:text-indigo-300">{calAdded}</p><p className="text-xs text-muted mt-1">Added to Calendar</p></Card>
+                        <Card className="p-4 text-center"><p className="text-3xl font-bold text-indigo-700 dark:text-indigo-300">{calAdded}</p><p className="text-xs text-muted mt-1">On Admin Calendar</p></Card>
                         <Card className="p-4 text-center"><p className="text-3xl font-bold text-warning">{invoiced}</p><p className="text-xs text-muted mt-1">Invoice Created</p></Card>
                     </div>
                 );
@@ -3563,7 +3562,7 @@ export const ViewDirectApplicationView: React.FC = () => {
                                     onClick={handleSyncAll}
                                     disabled={isSyncingAll}
                                     className="inline-flex items-center px-3.5 py-2 text-xs font-semibold rounded-lg text-white bg-purple-600 hover:bg-purple-700 shadow-sm shadow-purple-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                                    title="Reconcile ALL applications against SSG & Google Calendar, whatever is ticked: recover enrolment IDs, sync enrolments, pull grants, and update calendar flags"
+                                    title="Reconcile ALL applications against SSG and the TMS Admin Calendar, whatever is ticked: recover enrolment IDs, sync enrolments, pull grants, and update the Admin Calendar (Google Calendar follows)"
                                 >
                                     {isSyncingAll ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white mr-2" />{syncAllStep ? `${syncAllStep}...` : 'Syncing...'}</> : <><Icon name={IconName.Sync} className="w-3.5 h-3.5 mr-1.5" />Sync all</>}
                                 </button>
@@ -3594,7 +3593,7 @@ export const ViewDirectApplicationView: React.FC = () => {
                                 {isEnrolling ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white mr-2" />Enrolling...</> : <><Icon name={IconName.Users} className="w-3.5 h-3.5 mr-1.5" />Enrol to SSG</>}
                             </button>
                             <button onClick={handleAddToCalendar} disabled={isAddingToCal || selectedIds.size === 0} className="inline-flex items-center px-3.5 py-2 text-xs font-semibold rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm shadow-indigo-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-                                {isAddingToCal ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white mr-2" />Adding...</> : <><Icon name={IconName.Calendar} className="w-3.5 h-3.5 mr-1.5" />Add to Calendar</>}
+                                {isAddingToCal ? <><div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white mr-2" />Adding...</> : <><Icon name={IconName.Calendar} className="w-3.5 h-3.5 mr-1.5" />Add to Admin Calendar</>}
                             </button>
                             <button
                                 onClick={handleGenerateInvoice}
@@ -3830,7 +3829,7 @@ export const ViewDirectApplicationView: React.FC = () => {
                                         <tr>
                                             <th className="px-2 py-2 w-8"><input type="checkbox" checked={paginatedApplications.length > 0 && paginatedApplications.every(app => selectedIds.has(app.application_id))} onChange={toggleSelectAll} className="w-3.5 h-3.5 text-primary rounded border-strong" /></th>
                                             <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="SSG Enrolment Done">Enrol</th>
-                                            <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="Added to Google Calendar">Cal</th>
+                                            <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="On the TMS Admin Calendar">Cal</th>
                                             <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="Invoice Generated">Inv</th>
                                             <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="Tax invoice email sent to learner">Email</th>
                                             <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Application ID</th>
@@ -3904,7 +3903,7 @@ export const ViewDirectApplicationView: React.FC = () => {
                                                         return <input type="checkbox" checked={hasEnrolmentId && !isCancelled} onChange={(e) => toggleDaField(app.id, 'enrol', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${hasEnrolmentId ? 'text-success accent-green-600' : ''}`} title={app.enrolment_id ? `Enrolled: ${app.enrolment_id}` : 'Click to mark as enrolled'} />;
                                                     })()}
                                                 </td>
-                                                <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!app.calendar_added} onChange={(e) => toggleDaField(app.id, 'calendar', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${app.calendar_added ? 'text-primary accent-blue-600' : ''}`} title={app.calendar_added ? 'Added to calendar' : 'Click to mark'} /></td>
+                                                <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!app.on_admin_calendar} readOnly className={`w-3.5 h-3.5 rounded border-strong cursor-default ${app.on_admin_calendar ? 'text-primary accent-blue-600' : ''}`} title={app.on_admin_calendar ? 'On the TMS Admin Calendar' : 'Not on the TMS Admin Calendar yet'} /></td>
                                                 <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={isInvoiceCheckboxChecked(app)} onChange={(e) => toggleDaField(app.id, 'invoice', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${isInvoiceCheckboxChecked(app) ? 'text-warning accent-amber-600' : ''}`} title={hasRealInvoice(app.invoice_id) ? (isInvoiceCheckboxChecked(app) ? `Invoice: ${getDisplayInvoiceNumber(app)} - click to uncheck` : `Invoice: ${getDisplayInvoiceNumber(app)} - document may have been deleted`) : hasInvoiceMarker(app.invoice_id) ? 'Marked as invoiced manually - no invoice document linked yet' : 'Click to mark as invoiced'} /></td>
                                                 <td className="px-2 py-1.5 text-center">
                                                     {app.invoice_sent_at ? (

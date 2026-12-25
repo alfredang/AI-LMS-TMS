@@ -70,7 +70,7 @@ const unassigned = '__unassigned';
 const trainerValue = (name: string) => name?.trim() || unassigned;
 const optionLabels: Partial<Record<UpcomingColumn, Record<string, string>>> = {
   enrolment: { enrolled: 'Has enrolled learners', provisional: 'Has provisional learners' },
-  calendar: { matched: 'Trainer matches', unmatched: 'Trainer missing', unchecked: 'Not checked' },
+  calendar: { matched: 'On calendar', unmatched: 'No trainer / not shown', unchecked: 'Not checked' },
   invitation: { accepted: 'Accepted', pending: 'Pending' },
 };
 

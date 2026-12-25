@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import { ensureCompanyApplicationsTable } from '../../../lib/companyApplicationsTable';
 import { normalizeTraineeIdentityFields } from '../../../lib/traineeIdentity';
 import { ensureSfecClaimTables } from '../../../lib/finance/sfecClaims';
+import { adminCalendarRuns } from '../../../lib/calendar/adminCalendarSync';
 
 const DB_TO_COLUMN: Record<string, string> = {
   course_title: 'Course Title*',
@@ -187,6 +188,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       WHERE ca.ca_cancelled_at IS NULL
       ORDER BY ca.created_at DESC
     `);
+    const calendar = await adminCalendarRuns(result.rows.map((r: any) => r.course_run_id), { notEnded: true });
     const rows = result.rows.map((r: any) => {
       const out: Record<string, any> = { id: r.id };
       Object.entries(DB_TO_COLUMN).forEach(([dbCol, label]) => {
@@ -263,6 +265,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         isStranded ||
         isInvoiceRemoved ||
         (warnings.length > 0 && !isInvoiced && !isDismissed);
+
+      // Cal column: the class is on the TMS Admin Calendar ('Calendar Added' is the Google Calendar event).
+      const run = calendar.get(String(r.course_run_id || '').trim());
+      out._on_admin_calendar = (run ? run.shown : r.calendar_added === true) ? '1' : '';
 
       // Read by the Type and Renewal columns.
       out._course_type = String(r.course_type || '');

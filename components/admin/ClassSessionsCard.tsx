@@ -53,7 +53,7 @@ const TH = 'px-3 py-1.5 text-left font-semibold text-muted whitespace-nowrap';
 
 const CalendarCell: React.FC<{ s: ClassSession; checked: boolean }> = ({ s, checked }) => {
   if (!checked) {
-    return <span className="text-muted" title="Calendar not checked — Google Calendar wasn't reachable in this environment.">—</span>;
+    return <span className="text-muted" title="Google Calendar could not be checked here.">—</span>;
   }
   if (s.calendarMatched && s.calendarLink) {
     return (
@@ -67,7 +67,7 @@ const CalendarCell: React.FC<{ s: ClassSession; checked: boolean }> = ({ s, chec
   if (s.calendarMatched) return <span className="text-success">Matched</span>;
   return (
     <span className="text-warning"
-          title="No calendar event matched on this date. Matching is by DATE (+ course-run-id / title), not time — so check whether the event was moved to a different date, or its title was renamed (with the 'Course Run ID' line removed from its description).">
+          title="Google Calendar has no event for this class day yet. It follows the Admin Calendar: open the class there and use Create missing calendar events.">
       Not found
     </span>
   );
@@ -113,7 +113,7 @@ export function ClassSessionsCard({ sessions, calendarChecked = false, ssgError 
               <th className={TH}>Mode</th>
               <th className={TH}>Trainer</th>
               <th className={TH}>Attendance</th>
-              <th className={TH}>Calendar</th>
+              <th className={TH}>Google event</th>
               <th className="w-full p-0"></th>
             </tr>
           </thead>
@@ -149,7 +149,7 @@ export function ClassSessionsCard({ sessions, calendarChecked = false, ssgError 
       </div>
       {anyUnmatched && (
         <div className="mt-2 text-xs text-warning">
-          ⚠ Some sessions have no matching calendar event. Check the SSG session date/time against Google Calendar, and that the event <strong>title</strong> still matches (a renamed event won’t match).
+          ⚠ Google Calendar has not caught up with some of these sessions. Open the class on the Admin Calendar and use <strong>Create missing calendar events</strong>.
         </div>
       )}
     </div>

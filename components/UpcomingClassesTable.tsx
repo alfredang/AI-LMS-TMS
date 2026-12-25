@@ -302,7 +302,7 @@ function UpcomingColumnHeader({ column, label, value, options, onChange }: {
     onChange?: (value: string) => void;
 }) {
     const values = value && !options.includes(value) ? [value, ...options] : options;
-    const title = column === 'calendar' ? 'Trainer matches Google Calendar attendee'
+    const title = column === 'calendar' ? 'On the TMS Admin Calendar with a trainer'
         : column === 'enrolment' ? 'Enrolled learners / provisional learners' : undefined;
     return <th scope="col" className={`px-3 py-2 text-xs font-medium text-muted whitespace-nowrap ${column === 'courseTitle' ? 'text-center' : 'text-left'}`}>
         <span className="block uppercase tracking-wider" title={title}>{label}</span>
@@ -1004,24 +1004,24 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                     const res = await fetch(getApiUrl('/api/admin/check-calendar-trainers'), {
                                         method: 'POST',
                                         headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ daysAhead: 60 }),
+                                        body: JSON.stringify({}),
                                     });
                                     const json = await res.json();
                                     if (json.success) {
-                                        setActionMessage({ type: 'success', text: `Calendar check: ${json.trainerInCalendar} matched, ${json.trainerNotInCalendar} not matched` });
+                                        setActionMessage({ type: 'success', text: `Admin Calendar: ${json.onAdminCalendar} of ${json.totalProcessed} class(es) shown, ${json.trainerInCalendar} with a trainer, ${json.trainerNotInCalendar} without` });
                                         fetchUpcomingClasses();
                                     } else {
-                                        setActionMessage({ type: 'error', text: json.error || 'Calendar check failed' });
+                                        setActionMessage({ type: 'error', text: json.error || 'Admin Calendar check failed' });
                                     }
                                 } catch {
-                                    setActionMessage({ type: 'error', text: 'Failed to check calendar' });
+                                    setActionMessage({ type: 'error', text: 'Failed to check the Admin Calendar' });
                                 } finally {
                                     setCheckingCalendar(false);
                                 }
                             }}
-                            title="Check if local trainers match Google Calendar attendees"
+                            title="Check which classes are on the TMS Admin Calendar, and whether each has a trainer"
                         >
-                            {checkingCalendar ? 'Checking...' : 'Check Calendar'}
+                            {checkingCalendar ? 'Checking...' : 'Check Admin Calendar'}
                         </Button>
                         <Button
                             variant="secondary"
@@ -1553,7 +1553,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         <EnrolmentCountHeader />
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (TPG)</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap">Trainer (Local)</th>
-                                        <th className="px-4 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap" title="Trainer matches Google Calendar attendee">Cal</th>
+                                        <th className="px-4 py-3 text-center text-xs font-medium text-muted uppercase tracking-wider whitespace-nowrap" title="On the TMS Admin Calendar with a trainer">Cal</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider">Attendance</th>
                                         <th className="px-4 py-3 text-left text-xs font-medium text-muted uppercase tracking-wider"></th>
                                     </tr>
@@ -1652,13 +1652,13 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                 <td className="px-4 py-2 whitespace-nowrap text-sm text-center">
                                                     {classItem.trainerInCalendar === true ? (
                                                         <span>
-                                                            <span className="text-green-500" title="Trainer matches calendar">✓</span>
+                                                            <span className="text-green-500" title="On the Admin Calendar with a trainer">✓</span>
                                                             {classItem.calendarNameMismatch && (
                                                                 <span className="text-warning ml-0.5" title="Course name might have changed (matched by course code)">⚠</span>
                                                             )}
                                                         </span>
                                                     ) : classItem.trainerInCalendar === false ? (
-                                                        <span className="text-danger" title="Trainer not in calendar">✗</span>
+                                                        <span className="text-danger" title="Not on the Admin Calendar, or no trainer yet">✗</span>
                                                     ) : (
                                                         <span className="text-muted" title="Not checked yet">—</span>
                                                     )}
@@ -1828,13 +1828,13 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-center">
                                                 {classItem.trainerInCalendar === true ? (
                                                     <span>
-                                                        <span className="text-green-500" title="Trainer matches calendar">✓</span>
+                                                        <span className="text-green-500" title="On the Admin Calendar with a trainer">✓</span>
                                                         {classItem.calendarNameMismatch && (
                                                             <span className="text-warning ml-0.5" title="Course name might have changed (matched by course code)">⚠</span>
                                                         )}
                                                     </span>
                                                 ) : classItem.trainerInCalendar === false ? (
-                                                    <span className="text-danger" title="Trainer not in calendar">✗</span>
+                                                    <span className="text-danger" title="Not on the Admin Calendar, or no trainer yet">✗</span>
                                                 ) : (
                                                     <span className="text-muted" title="Not checked yet">—</span>
                                                 )}

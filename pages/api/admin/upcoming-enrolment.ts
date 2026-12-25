@@ -1,20 +1,22 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { google } from 'googleapis';
-import { getGoogleCredentials } from '../../../lib/google-auth/googleAuth';
+import { adminCalendarRuns } from '../../../lib/calendar/adminCalendarSync';
+import { ADMIN_CALENDAR_GAP_HELP, ADMIN_CALENDAR_GAP_LABEL, adminCalendarState } from '../../../lib/calendar/adminCalendarStateRule';
+import { canCancelUpcoming } from '../../../lib/enrolment/upcomingCancelRule';
 
 /**
  * GET /api/admin/upcoming-enrolment?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
+ * GET /api/admin/upcoming-enrolment?search=...
  *
- * Queries the LOCAL enrollment table (not SSG live) for confirmed enrolments
- * whose course run starts within the given date range. Uses the same date
- * range logic as Upcoming Classes so the two views are consistent.
+ * Active enrolments from the LOCAL enrollment table (not SSG live) whose class starts in the date
+ * range (default today to today + 21 days, the same range as Upcoming Classes). With `search`, the
+ * date range is not used: every enrolment of a class starting today or later is searched by name,
+ * email, NRIC, enrolment ID, course or course run ID.
  *
- * Also checks if each learner's email is in the matching Google Calendar
- * event (same calendar-matching logic as before).
- *
- * Defaults to today → today + 21 days if no dates are provided.
+ * Each row says whether its class is on the TMS Admin Calendar (`on_admin_calendar`, and why not:
+ * lib/calendar/adminCalendarStateRule.ts; Google Calendar is not read) and whether it can be
+ * cancelled here (`can_cancel`: only a class that has not started, lib/enrolment/upcomingCancelRule.ts).
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -22,6 +24,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   const { startDate, endDate } = req.query;
+  const search = String(req.query.search || '').trim().slice(0, 100);
   const start = startDate
     ? (startDate as string)
     : new Intl.DateTimeFormat('en-CA', {
@@ -51,6 +54,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         c.course_code,
         cr.course_run_id,
         cr.start_date,
+        TO_CHAR(cr.start_date, 'YYYY-MM-DD') AS start_ymd,
+        TO_CHAR((NOW() AT TIME ZONE 'Asia/Singapore')::date, 'YYYY-MM-DD') AS today_ymd,
+        cr.id AS course_run_uuid,
         cr.class_status,
         e.calendar_added,
         e.personal_invoice_number AS invoice_id,
@@ -74,112 +80,44 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       WHERE
         LOWER(COALESCE(e.enrolment_status, '')) NOT IN ('admin removed', 'cancelled', 'withdrawn')
         AND (cr.class_status IS NULL OR cr.class_status <> 'Cancelled')
-        AND cr.start_date BETWEEN $1 AND $2
-      ORDER BY cr.start_date ASC, e.created_at DESC`,
-      [start, end]
+        AND ${search
+          ? `cr.start_date::date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+        AND (STRPOS(LOWER(COALESCE(au.full_name, '')), LOWER($1)) > 0 OR STRPOS(LOWER(COALESCE(au.email, '')), LOWER($1)) > 0
+          OR STRPOS(LOWER(COALESCE(e.email, '')), LOWER($1)) > 0 OR STRPOS(LOWER(COALESCE(e.nric, '')), LOWER($1)) > 0
+          OR STRPOS(LOWER(COALESCE(lp.nric, '')), LOWER($1)) > 0 OR STRPOS(LOWER(COALESCE(e.enrolment_id, '')), LOWER($1)) > 0
+          OR STRPOS(LOWER(c.title), LOWER($1)) > 0 OR STRPOS(LOWER(COALESCE(c.course_code, '')), LOWER($1)) > 0
+          OR STRPOS(LOWER(COALESCE(c.new_course_code, '')), LOWER($1)) > 0 OR STRPOS(LOWER(COALESCE(cr.course_run_id::text, '')), LOWER($1)) > 0)`
+          : 'cr.start_date BETWEEN $1 AND $2'}
+      ORDER BY cr.start_date ASC, e.created_at DESC
+      ${search ? 'LIMIT 500' : ''}`,
+      search ? [search] : [start, end]
     );
 
     const enrolments = enrolmentsResult.rows;
 
-    // 2. Fetch calendar events and match
-    const formatSgDate = (date: any) => {
-      if (!date) return '';
-      return new Intl.DateTimeFormat('en-CA', {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        timeZone: 'Asia/Singapore',
-      }).format(new Date(date));
-    };
-
-    let calendarEvents: any[] = [];
-    try {
-      const credentials = await getGoogleCredentials(pool);
-      const tpResult = await pool.query(
-        `SELECT google_calendar_url, sync_google_calendar FROM training_provider LIMIT 1`
-      );
-      const tpRow = tpResult.rows[0];
-
-      if (tpRow?.sync_google_calendar) {
-        let calendarId = 'primary';
-        const calUrl = tpRow.google_calendar_url || '';
-        if (calUrl) {
-          const cidMatch = calUrl.match(/[?&]cid=([^&]+)/);
-          if (cidMatch) {
-            try {
-              calendarId = Buffer.from(cidMatch[1], 'base64').toString('utf-8');
-            } catch {
-              calendarId = cidMatch[1];
-            }
-          } else if (calUrl.includes('@')) {
-            calendarId = calUrl;
-          }
-        }
-
-        const oauth2Client = new google.auth.OAuth2(
-          credentials.clientId,
-          credentials.clientSecret,
-          'https://developers.google.com/oauthplayground'
-        );
-        oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-        const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
-
-        const eventsResponse = await calendar.events.list({
-          calendarId,
-          timeMin: new Date(start).toISOString(),
-          timeMax: new Date(end + 'T23:59:59Z').toISOString(),
-          singleEvents: true,
-          maxResults: 2500,
-        });
-
-        calendarEvents = (eventsResponse.data.items || []).map(event => ({
-          title: event.summary || '',
-          description: event.description || '',
-          start: event.start?.dateTime?.slice(0, 10) || event.start?.date || '',
-          attendees: (event.attendees || []).map(a => (a.email || '').toLowerCase()),
-        }));
-      }
-    } catch (calErr) {
-      console.error('❌ Failed to fetch calendar events:', calErr);
-    }
-
-    // 3. Match enrolments with calendar events
-    const stripHtml = (html: string) => html.replace(/<[^>]*>?/gm, ' ');
-
-    const matchedEnrolments = enrolments.map(e => {
-      const eEmail = (e.email || '').trim().toLowerCase();
-      const eDate = formatSgDate(e.start_date);
-      const eCode = (e.course_code || '').trim().toLowerCase();
-
-      const fullMatch = calendarEvents.find(ce => {
-        const hasDate = ce.start === eDate;
-        let hasCode = false;
-        if (eCode && ce.description) {
-          const cleanDesc = stripHtml(ce.description).toLowerCase();
-          hasCode = cleanDesc.includes(eCode);
-        }
-        const hasEmail = ce.attendees.some((email: string) => email === eEmail);
-        return hasDate && hasCode && hasEmail;
+    // 2. The class on the TMS Admin Calendar
+    const runs = await adminCalendarRuns(enrolments.map((e) => e.course_run_uuid));
+    const data = enrolments.map(({ start_ymd, today_ymd, ...e }) => {
+      const run = runs.get(String(e.course_run_uuid));
+      const state = adminCalendarState({
+        shown: run?.shown === true,
+        removed: !run,
+        courseCode: run?.courseCode || e.course_code,
+        enrolled: !!String(e.enrolment_id || '').trim(),
       });
-
-      if (fullMatch) {
-        return { ...e, match: true, matchDetail: `Matched with: ${fullMatch.title}`, reason: null };
-      }
-
-      const eventExists = calendarEvents.find(ce => {
-        const hasDate = ce.start === eDate;
-        let hasCode = false;
-        if (eCode && ce.description) {
-          const cleanDesc = stripHtml(ce.description).toLowerCase();
-          hasCode = cleanDesc.includes(eCode);
-        }
-        return hasDate && hasCode;
-      });
-
-      return { ...e, match: false, reason: eventExists ? 'Not in Cal' : 'No Event' };
+      return {
+        ...e,
+        on_admin_calendar: state.onCalendar,
+        calendar_reason: state.gap ? ADMIN_CALENDAR_GAP_LABEL[state.gap] : null,
+        calendar_help: state.gap ? ADMIN_CALENDAR_GAP_HELP[state.gap] : null,
+        can_cancel: canCancelUpcoming({ startDate: start_ymd, today: today_ymd, status: e.enrolment_status }),
+      };
     });
 
     return res.status(200).json({
       success: true,
-      data: matchedEnrolments,
+      data,
+      search,
       start,
       end,
     });

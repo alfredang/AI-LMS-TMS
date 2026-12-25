@@ -757,36 +757,39 @@ async function companyClassTimingFor(orderIntakeId: unknown): Promise<CompanyCla
   }
 }
 
-/** One company learner onto the class: Google Calendar guest, then the TMS enrolment (which invites the trainer). */
+/**
+ * One company learner onto the class: the TMS enrolment first (it puts the class on the Admin Calendar
+ * and invites the trainer), then the Google Calendar guest (user rule, 2026-12-25).
+ */
 async function setUpCompanyLearnerClass(appId: string, row: any, run: ResolvedRun, caRecord: any,
   enrolmentReference: string | null, options: { calendarAdded: boolean }): Promise<void> {
-  let calendarSynced = options.calendarAdded;
-  if (!options.calendarAdded) {
-    try {
-      const calendarResult = await addCaLearnerToCalendar(
-        caRecord.trainee_email,
-        run.courseRunUuid,
-        caRecord.course_title,
-        run.startDate || row.course_start_date
-      );
-
-      if (calendarResult.addedTo > 0) {
-        await updateCompanyRow(appId, { calendar_added: true });
-        calendarSynced = true;
-      }
-    } catch (err) {
-      console.warn('[company auto-enrol] calendar sync failed:', err instanceof Error ? err.message : err);
-      await appendPipelineWarning(appId, 'calendar_sync', err);
-    }
-  }
-
   try {
     if (enrolmentReference) {
-      await createNativeEnrolment(caRecord, { calendarSynced });
+      await createNativeEnrolment(caRecord, { calendarSynced: options.calendarAdded });
     }
   } catch (err) {
     console.warn('[company auto-enrol] native enrolment failed:', err instanceof Error ? err.message : err);
     await appendPipelineWarning(appId, 'native_enrol', err);
+  }
+
+  if (options.calendarAdded) return;
+  try {
+    const calendarResult = await addCaLearnerToCalendar(
+      caRecord.trainee_email,
+      run.courseRunUuid,
+      caRecord.course_title,
+      run.startDate || row.course_start_date
+    );
+    if (calendarResult.addedTo > 0) {
+      await updateCompanyRow(appId, { calendar_added: true });
+      // createNativeEnrolment ran before the guest was added: its row carries the same mark.
+      if (enrolmentReference) {
+        await pool.query('UPDATE enrollment SET calendar_added = true, updated_at = NOW() WHERE enrolment_id = $1 AND calendar_added IS NOT TRUE', [enrolmentReference]);
+      }
+    }
+  } catch (err) {
+    console.warn('[company auto-enrol] calendar sync failed:', err instanceof Error ? err.message : err);
+    await appendPipelineWarning(appId, 'calendar_sync', err);
   }
 }
 

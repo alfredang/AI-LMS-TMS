@@ -6,7 +6,8 @@ import pool from '../../../lib/db';
  * POST /api/admin/da-toggle-field
  *
  * Toggles a boolean-like field on a da_application row. Used by the
- * View DA table checkboxes (Enrol, Cal, Inv) for manual overrides.
+ * View DA table checkboxes (Enrol, Inv) for manual overrides. The Cal tick is not one of them: it is
+ * read from the TMS Admin Calendar.
  *
  * Body: { id: string (da_application.id), field: string, value: boolean }
  *
@@ -15,7 +16,6 @@ import pool from '../../../lib/db';
 
 const FIELD_MAP: Record<string, { column: string; trueValue: string; falseValue: string | null }> = {
   enrol: { column: 'enrolment_status', trueValue: 'Confirmed', falseValue: null },
-  calendar: { column: 'calendar_added', trueValue: 'true', falseValue: 'false' },
   invoice: { column: 'invoice_id', trueValue: 'MANUAL', falseValue: null },
 };
 

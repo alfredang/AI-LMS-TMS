@@ -10,6 +10,7 @@ import { useSessionReschedule, type RescheduleArgs } from '@/hooks/useSessionRes
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import ClassRecordsPanel from './ClassRecordsPanel';
+import { CancelUpcomingEnrolmentDialog } from './CancelUpcomingEnrolmentDialog';
 import SearchableSelect from '../ui/SearchableSelect';
 import { maskNricFirstDigits } from '@utils/index';
 import { extractCourseRun, normalizeCourseRunResponse } from '@/lib/ssg/course-run-response';
@@ -193,9 +194,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     // Full snapshot of the session as it was when editing began, so the confirm
     // dialog can show the Old → New change.
     const [editingOriginalSession, setEditingOriginalSession] = useState<RescheduleArgs['originalSession']>(null);
-    // Defaults ON (overridable) so confirming a learner / editing a session keeps
-    // Google Calendar caught up automatically instead of relying on an admin to tick it.
-    const [syncCalendarOnSave, setSyncCalendarOnSave] = useState(true);
     // Phase 2: blocking, up-front resolution prompt shown BEFORE a reschedule runs
     // when the session's calendar event was manually moved onto a non-session date.
     // reschedulePrompt is now owned by the shared useSessionReschedule hook (below).
@@ -235,10 +233,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     const [reschedTargetRunId, setReschedTargetRunId] = useState('');
     // Target-run picker shows future runs by default; opt in to include past runs.
     const [reschedIncludeHistorical, setReschedIncludeHistorical] = useState(false);
-    // Also migrate the Google Calendar (move attendees source→target). Defaults ON
-    // (overridable) so this move keeps Google Calendar aligned automatically.
-    const [reschedSyncCalendar, setReschedSyncCalendar] = useState(true);
-    // Live linked-calendar-events preview for both runs (when calendar sync is on).
+    // Live linked-calendar-events preview for both runs (Google Calendar follows the move).
     type ReschedSess = { startDate: string | null; startTime: string | null; endTime: string | null; calendarMatched?: boolean; calendarLink?: string | null };
     const [reschedSrcSessions, setReschedSrcSessions] = useState<{ sessions: ReschedSess[]; calendarChecked: boolean } | null>(null);
     const [reschedTgtSessions, setReschedTgtSessions] = useState<{ sessions: ReschedSess[]; calendarChecked: boolean } | null>(null);
@@ -695,7 +690,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     // the SSG update/delete-session writes + opt-in calendar reconcile, also used
     // by the top-level "Reschedule & Cancel" page. Owns the calendar-resolution
     // prompt (rendered via <SessionRescheduleModal/> below).
-    // Standardized step-confirm (Sync Google Calendar + Notify attendees + email composer),
+    // Standardized step-confirm (Notify attendees + email composer),
     // shared with the calendar and the top-level "Reschedule & Cancel" page for a uniform UX.
     const { confirm: showStepConfirm, node: stepConfirmNode } = useScheduleChangeConfirm();
     const { reschedulePrompt, rescheduleSession, rescheduleDay, cancelSession } = useSessionReschedule({
@@ -720,7 +715,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             newDate: sessionDayEdit.newDate,
             sessionsOnDay: sessionsOnDay.map((s: any) => ({ id: s.id, startDate: convertSsgDateToHtml(s.startDate), endDate: convertSsgDateToHtml(s.endDate || s.startDate), startTime: s.startTime, endTime: s.endTime, modeOfTraining: s.modeOfTraining, venue: s.venue })),
             allSessions: existingSessions.map((s: any) => ({ id: s.id, startDate: convertSsgDateToHtml(s.startDate) })),
-            syncCalendar: syncCalendarOnSave,
+            syncCalendar: true,
             onApplied: () => { setSessionDayEdit(null); cancelEditingSession(); fetchExistingSessions(); },
         });
     };
@@ -1136,7 +1131,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             overrides: editFormData as any,
             session: sessionToDelete,
             sessionLabel: `S${sessionIndex + 1}`,
-            syncCalendar: syncCalendarOnSave,
+            syncCalendar: true,
             onApplied: () => { fetchExistingSessions(); },
         });
     };
@@ -1154,7 +1149,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             session: sessionToUpdate,
             originalSession: editingOriginalSession,
             allSessions: existingSessions,
-            syncCalendar: syncCalendarOnSave,
+            syncCalendar: true,
             sessionLabel: `S${sessionIndex + 1}`,
             onApplied: () => { cancelEditingSession(); fetchExistingSessions(); },
         });
@@ -1499,7 +1494,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                     trainerName: reschedTrainerName,
                     removedLearnerEmails: Array.from(reschedFlagged),
                     force,
-                    syncCalendar: reschedSyncCalendar,
+                    syncCalendar: true,
                 }),
             });
             const json = await res.json();
@@ -1512,15 +1507,13 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             if (json.success) {
                 const s = json.summary;
                 let calMsg = '';
-                if (reschedSyncCalendar) {
-                    const cal = json.calendar;
-                    if (cal?.error) calMsg = `\nCalendar update failed: ${cal.error}`;
-                    else if (cal?.target || cal?.source) {
-                        const srcPart = cal.sourceEventsRemoved
-                            ? `this run's old events removed (${cal.source?.removed ?? 0})`
-                            : `this run −${cal.source?.removed ?? 0} attendee(s)`;
-                        calMsg = `\nCalendar: target +${cal.target?.added ?? 0} attendee(s) on new events, ${srcPart}.`;
-                    }
+                const cal = json.calendar;
+                if (cal?.error) calMsg = `\nGoogle Calendar not updated: ${cal.error}`;
+                else if (cal?.target || cal?.source) {
+                    const srcPart = cal.sourceEventsRemoved
+                        ? `this run's old events removed (${cal.source?.removed ?? 0})`
+                        : `this run −${cal.source?.removed ?? 0} attendee(s)`;
+                    calMsg = `\nAdmin Calendar updated. Google Calendar followed: target +${cal.target?.added ?? 0} attendee(s), ${srcPart}.`;
                 }
                 showInfoPopup(`Rescheduled: ${s.moved} learner(s) moved, ${s.removed} removed${s.skippedConflicts?.length ? `, ${s.skippedConflicts.length} already in target run (removed from this run)` : ''}. Trainer on target: ${s.trainerTarget || 'none'}.${calMsg}`);
                 await loadRescheduleData();
@@ -1567,7 +1560,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         setReschedTargetRunId('');
         setReschedTrainerName(courseToEdit.assignedTrainerLocal || '');
         setReschedIncludeHistorical(false);
-        setReschedSyncCalendar(false);
         if (availableTrainers.length === 0) fetchAvailableTrainers();
         loadRescheduleData(false);
     }, [isEditMode, activeTab, courseToEdit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1693,32 +1685,13 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             });
             const data = await updateResponse.json();
             if (!updateResponse.ok) throw new Error(data.error || 'Failed to assign trainer');
-            showSuccessPopup(`Trainer "${trainerName}" has been added to this course run.`);
+            showSuccessPopup(`Trainer "${trainerName}" has been added to this course run and the Admin Calendar. Google Calendar follows.`);
             // Refresh the trainers list from DB
             await fetchAssignedTrainers();
             setSelectedDbTrainerId('');
             setManualTrainerName('');
             setManualTrainerEmail('');
-            // Google Calendar is NOT touched automatically — ask first (parity with Add Learner).
-            if (trainerEmail) {
-                showConfirmPopup(
-                    `Add ${trainerName} to this class's Google Calendar event(s) as an attendee? No email notification is sent.`,
-                    async () => {
-                        try {
-                            const calRes = await fetch(getApiUrl('/api/admin/calendar-attendees'), {
-                                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ courseRunId: courseToEdit.courseRunId || courseToEdit.id, email: trainerEmail, action: 'add' }),
-                            });
-                            const cd = await calRes.json();
-                            if (cd?.success && cd?.status === 'ok') showSuccessPopup(`${trainerName} added to the Google Calendar event(s).`);
-                            else showErrorPopup(`Google Calendar not updated: ${cd?.reason || cd?.error || 'unknown'}`);
-                        } catch {
-                            showErrorPopup('Failed to update Google Calendar.');
-                        }
-                    },
-                    'Update Google Calendar?', 'Add to calendar', 'Skip',
-                );
-            }
+            // On the Admin Calendar at once; the server adds the trainer to the Google Calendar event.
         } catch (err) {
             showErrorPopup(err instanceof Error ? err.message : 'Failed to assign trainer');
         } finally {
@@ -2003,12 +1976,11 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
         return () => { cancelled = true; };
     }, [isEditMode, activeTab, courseRunId, existingSessions.length]);
 
-    // Rescheduling tab — live linked-calendar-events preview. When calendar sync
-    // is enabled, fetch BOTH runs' sessions (SSG live) with their live-matched
+    // Rescheduling tab — live linked-calendar-events preview: fetch BOTH runs' sessions (SSG live) with their live-matched
     // Google Calendar events so the admin can see exactly which events exist and
     // will be worked around. Source = the run being edited; target = the picked run.
     useEffect(() => {
-        if (!isEditMode || activeTab !== 'rescheduling' || !reschedSyncCalendar) {
+        if (!isEditMode || activeTab !== 'rescheduling') {
             setReschedSrcSessions(null); setReschedTgtSessions(null);
             return;
         }
@@ -2034,7 +2006,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             finally { if (!cancelled) setReschedSessionsLoading(false); }
         })();
         return () => { cancelled = true; };
-    }, [isEditMode, activeTab, reschedSyncCalendar, reschedTargetRunId, courseToEdit?.id]);
+    }, [isEditMode, activeTab, reschedTargetRunId, courseToEdit?.id]);
 
     return (
         <div>
@@ -2440,7 +2412,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                                 </a>
                                             )}
                                             <p className="mt-1 text-xs text-muted">
-                                                Google Meet links are synced from Google Calendar; Teams links can be entered manually.
+                                                The Google Meet link comes from the class's own calendar event; Teams links can be entered manually.
                                             </p>
                                         </>
                                     )}
@@ -2712,10 +2684,10 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                                                             <td className="py-3 px-3">{getModeLabel(session.modeOfTraining)}</td>
                                                                             <td className="py-3 px-3">
                                                                                 {(() => {
-                                                                                    if (!sessionCalChecked) return <span className="text-muted" title="Calendar not checked — Google Calendar wasn't reachable in this environment.">—</span>;
+                                                                                    if (!sessionCalChecked) return <span className="text-muted" title="Google Calendar could not be checked here.">—</span>;
                                                                                     const m = sessionCalByDate[convertSsgDateToHtml(session.startDate)];
                                                                                     if (m?.calendarMatched && m.calendarLink) return <a href={m.calendarLink} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline" title={m.calendarEventDate ? `Calendar event on ${m.calendarEventDate}` : 'Open calendar event'}>View event ↗</a>;
-                                                                                    return <span className="text-warning" title="No calendar event matched on this date. Check the session date/time (from SSG) against Google Calendar, and that the event title still matches.">Not found</span>;
+                                                                                    return <span className="text-warning" title="Google Calendar has no event for this class day yet. It follows the Admin Calendar: open the class there and use Create missing calendar events.">Not found</span>;
                                                                                 })()}
                                                                             </td>
                                                                             <td className="py-3 px-3 text-right">
@@ -2969,15 +2941,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                                             </div>
 
                                                             <div className="flex items-center justify-between mt-4 gap-4">
-                                                                <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer select-none">
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={syncCalendarOnSave}
-                                                                        onChange={(e) => setSyncCalendarOnSave(e.target.checked)}
-                                                                        className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500"
-                                                                    />
-                                                                    <span>Also update Google Calendar (create/keep/remove the day's event to match)</span>
-                                                                </label>
+                                                                <p className="text-xs text-muted">Saved on the TMS Admin Calendar; Google Calendar then follows.</p>
                                                                 <div className="flex space-x-2 flex-shrink-0">
                                                                     <button
                                                                         type="button"
@@ -3349,41 +3313,6 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                             size="sm"
                                         >
                                             {loading ? 'Assigning...' : 'Assign to TPG'}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            onClick={async () => {
-                                                const localEmail = assignedTrainersList[0]?.trainer_email || localAssignedTrainerEmail;
-                                                const localName = assignedTrainersList[0]?.trainer_name || localAssignedTrainerName;
-                                                if (!localEmail) {
-                                                    showErrorPopup('No email found for the locally assigned trainer. Cannot add to calendar.');
-                                                    return;
-                                                }
-                                                setLoading(true);
-                                                try {
-                                                    const res = await fetch('/api/admin/add-trainer-to-calendar', {
-                                                        method: 'POST',
-                                                        headers: { 'Content-Type': 'application/json' },
-                                                        body: JSON.stringify({ courseRunId, trainerEmail: localEmail })
-                                                    });
-                                                    const data = await res.json();
-                                                    if (res.ok && data.success) {
-                                                        showSuccessPopup(`Trainer ${localName} added to ${data.addedCount} calendar event(s).`);
-                                                    } else {
-                                                        showErrorPopup(data.error || 'Failed to add trainer to calendar.');
-                                                    }
-                                                } catch (err) {
-                                                    console.error('Error adding to calendar:', err);
-                                                    showErrorPopup('An error occurred while adding to calendar.');
-                                                } finally {
-                                                    setLoading(false);
-                                                }
-                                            }}
-                                            disabled={loading || (!assignedTrainersList.length && !localAssignedTrainerName)}
-                                            className="bg-indigo-600 hover:bg-indigo-700 text-white"
-                                            size="sm"
-                                        >
-                                            {loading ? 'Adding...' : 'Add to Calendar'}
                                         </Button>
                                     </div>
                                 </div>
@@ -4237,7 +4166,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                         <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-300 dark:border-amber-700 bg-warning-bg p-3 text-sm text-warning">
                             <span aria-hidden className="mt-0.5">⚠️</span>
                             <span>
-                                <strong>This moves learners + trainer in the LMS only</strong> (local enrolment{reschedSyncCalendar ? ' + Google Calendar' : ''}). It does <strong>not</strong> update SSG/TPGateway. You must still <strong>move each learner's enrolment and the trainer assignment on TPGateway manually</strong> for the new run.
+                                <strong>This moves learners + trainer in the LMS only</strong> (the class and the Admin Calendar; Google Calendar follows). It does <strong>not</strong> update SSG/TPGateway. You must still <strong>move each learner's enrolment and the trainer assignment on TPGateway manually</strong> for the new run.
                             </span>
                         </div>
                         {reschedLoading && (
@@ -4295,67 +4224,53 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                 </select>
                             </div>
 
-                            <div className="mt-4">
-                                <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer select-none">
-                                    <input
-                                        type="checkbox"
-                                        checked={reschedSyncCalendar}
-                                        onChange={(e) => setReschedSyncCalendar(e.target.checked)}
-                                        className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500"
-                                    />
-                                    <span>Also migrate Google Calendar — move learners + trainer onto the target run's events, drop them from this run's</span>
-                                </label>
-                            </div>
-
-                            {/* Live linked-calendar-events preview (only when calendar sync is on) */}
-                            {reschedSyncCalendar && (
-                                <div className="mt-4 rounded-md border border-default p-3 bg-surface-elevated">
-                                    <div className="flex items-center gap-2 mb-2">
-                                        <h5 className="text-sm font-semibold text-on-surface">Linked Google Calendar events (live)</h5>
-                                        {reschedSessionsLoading && <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-blue-500" />}
-                                    </div>
-                                    <p className="text-xs text-muted mb-3">
-                                        Each session is matched live against Google Calendar (no stale cache). <strong className="text-on-surface-secondary">Ticking this box approves removing the old events.</strong> On save: the target run's events are created/adopted (never duplicated) with the moved learners + trainer; and if this run is left empty, its now-stale old events are deleted.
-                                    </p>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                        {[
-                                            { label: 'This run — old events removed', sub: 'deleted if emptied, else moved-out attendees dropped', tone: 'text-danger', data: reschedSrcSessions },
-                                            { label: 'Target run — new events created', sub: 'created/adopted with moved learners + trainer', tone: 'text-success', data: reschedTgtSessions, placeholder: !reschedTargetRunId },
-                                        ].map((col, ci) => (
-                                            <div key={ci} className="rounded border border-default bg-surface">
-                                                <div className="px-3 py-1.5 border-b border-default">
-                                                    <div className={`text-xs font-semibold ${col.tone}`}>{col.label}</div>
-                                                    <div className="text-[11px] text-muted">{col.sub}</div>
-                                                </div>
-                                                {col.placeholder ? (
-                                                    <div className="px-3 py-3 text-xs text-muted">Select a target run to preview its events.</div>
-                                                ) : !col.data ? (
-                                                    <div className="px-3 py-3 text-xs text-muted">{reschedSessionsLoading ? 'Loading…' : 'No session data.'}</div>
-                                                ) : col.data.sessions.length === 0 ? (
-                                                    <div className="px-3 py-3 text-xs text-muted">No sessions found.</div>
-                                                ) : (
-                                                    <ul className="divide-y divide-default">
-                                                        {col.data!.sessions.map((s, si) => (
-                                                            <li key={si} className="px-3 py-1.5 flex items-center justify-between text-xs">
-                                                                <span className="text-on-surface-secondary">
-                                                                    {s.startDate || '—'}{s.startTime ? ` · ${s.startTime}${s.endTime ? `–${s.endTime}` : ''}` : ''}
-                                                                </span>
-                                                                {!col.data!.calendarChecked ? (
-                                                                    <span className="text-muted" title="Google Calendar wasn't reachable in this environment.">not checked</span>
-                                                                ) : s.calendarMatched && s.calendarLink ? (
-                                                                    <a href={s.calendarLink} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">event ↗</a>
-                                                                ) : (
-                                                                    <span className="text-warning" title="No matching calendar event — one will be created/adopted on save if needed.">no event</span>
-                                                                )}
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
+                            {/* Live linked-calendar-events preview */}
+                            <div className="mt-4 rounded-md border border-default p-3 bg-surface-elevated">
+                                <div className="flex items-center gap-2 mb-2">
+                                    <h5 className="text-sm font-semibold text-on-surface">Linked Google Calendar events (live)</h5>
+                                    {reschedSessionsLoading && <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-blue-500" />}
                                 </div>
-                            )}
+                                <p className="text-xs text-muted mb-3">
+                                    The move is made on the TMS Admin Calendar and Google Calendar follows: the target run's events get the moved learners and trainer (never duplicated). <strong className="text-on-surface-secondary">If this run is left empty, its old Google events are deleted.</strong>
+                                </p>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    {[
+                                        { label: 'This run — old events removed', sub: 'deleted if emptied, else moved-out attendees dropped', tone: 'text-danger', data: reschedSrcSessions },
+                                        { label: 'Target run — new events created', sub: 'created/adopted with moved learners + trainer', tone: 'text-success', data: reschedTgtSessions, placeholder: !reschedTargetRunId },
+                                    ].map((col, ci) => (
+                                        <div key={ci} className="rounded border border-default bg-surface">
+                                            <div className="px-3 py-1.5 border-b border-default">
+                                                <div className={`text-xs font-semibold ${col.tone}`}>{col.label}</div>
+                                                <div className="text-[11px] text-muted">{col.sub}</div>
+                                            </div>
+                                            {col.placeholder ? (
+                                                <div className="px-3 py-3 text-xs text-muted">Select a target run to preview its events.</div>
+                                            ) : !col.data ? (
+                                                <div className="px-3 py-3 text-xs text-muted">{reschedSessionsLoading ? 'Loading…' : 'No session data.'}</div>
+                                            ) : col.data.sessions.length === 0 ? (
+                                                <div className="px-3 py-3 text-xs text-muted">No sessions found.</div>
+                                            ) : (
+                                                <ul className="divide-y divide-default">
+                                                    {col.data!.sessions.map((s, si) => (
+                                                        <li key={si} className="px-3 py-1.5 flex items-center justify-between text-xs">
+                                                            <span className="text-on-surface-secondary">
+                                                                {s.startDate || '—'}{s.startTime ? ` · ${s.startTime}${s.endTime ? `–${s.endTime}` : ''}` : ''}
+                                                            </span>
+                                                            {!col.data!.calendarChecked ? (
+                                                                <span className="text-muted" title="Google Calendar wasn't reachable in this environment.">not checked</span>
+                                                            ) : s.calendarMatched && s.calendarLink ? (
+                                                                <a href={s.calendarLink} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">event ↗</a>
+                                                            ) : (
+                                                                <span className="text-warning" title="No matching calendar event — one will be created/adopted on save if needed.">no event</span>
+                                                            )}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
 
                             <div className="mt-6">
                                 <h4 className="text-sm font-semibold text-on-surface mb-1">Learners ({reschedLearners.length})</h4>
@@ -5230,7 +5145,7 @@ export const AssignStudentView: React.FC = () => {
     const [manualLearnerEmail, setManualLearnerEmail] = useState('');
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-    // Confirmation gate for the Google Calendar update when adding a learner.
+    // Confirmation step when adding a learner (it holds the TPGateway choice).
     const [pendingAssign, setPendingAssign] = useState<{ run: any } | null>(null);
     // Opt-in: also create the learner's enrolment on SSG/TPGateway (hits real SSG; off by default).
     const [enrolTpgOnAssign, setEnrolTpgOnAssign] = useState(false);
@@ -5306,9 +5221,8 @@ export const AssignStudentView: React.FC = () => {
         fetchCourseRuns(search, classFilter);
     };
 
-    // Validate the form, then ask whether to also update the Google Calendar —
-    // the actual enrol + (opt-in) calendar sync happens in handleAssign after the
-    // admin confirms. Never touches the calendar silently.
+    // Validate the form, then confirm. The learner goes on the class and the Admin Calendar, and
+    // Google Calendar always follows (user rule, 2026-12-25).
     const requestAssign = (run: any) => {
         setMessage(null);
         if (learnerAssignMode === 'dropdown') {
@@ -5319,7 +5233,7 @@ export const AssignStudentView: React.FC = () => {
         setPendingAssign({ run });
     };
 
-    const handleAssign = async (run: any, syncCalendar: boolean) => {
+    const handleAssign = async (run: any) => {
         setMessage(null);
         setPendingAssign(null);
 
@@ -5331,7 +5245,7 @@ export const AssignStudentView: React.FC = () => {
                 setMessage({ type: 'error', text: 'Please select a learner.' });
                 return;
             }
-            body = { courseRunUuid: run.id, userId: selectedLearnerId, syncCalendar, syncEnrolmentToTpg: enrolTpgOnAssign };
+            body = { courseRunUuid: run.id, userId: selectedLearnerId, syncEnrolmentToTpg: enrolTpgOnAssign };
             const learner = availableLearners.find(l => l.user_id === selectedLearnerId);
             displayName = learner?.full_name || 'Learner';
         } else {
@@ -5339,7 +5253,7 @@ export const AssignStudentView: React.FC = () => {
                 setMessage({ type: 'error', text: 'Please enter the learner name.' });
                 return;
             }
-            body = { courseRunUuid: run.id, manualName: manualLearnerName.trim(), manualEmail: manualLearnerEmail.trim() || undefined, syncCalendar, syncEnrolmentToTpg: enrolTpgOnAssign };
+            body = { courseRunUuid: run.id, manualName: manualLearnerName.trim(), manualEmail: manualLearnerEmail.trim() || undefined, syncEnrolmentToTpg: enrolTpgOnAssign };
             displayName = manualLearnerName.trim();
         }
 
@@ -5360,7 +5274,7 @@ export const AssignStudentView: React.FC = () => {
                 : tpg.status === 'skipped_no_dob' ? ' ⚠️ Not sent to TPGateway — no date of birth on file.'
                 : tpg.status === 'skipped_no_phone' ? ' ⚠️ Not sent to TPGateway — no phone number on file.'
                 : ` ⚠️ TPGateway enrolment failed: ${tpg.message}`;
-            setMessage({ type: 'success', text: `"${displayName}" enrolled in ${run.courseTitle}.${syncCalendar ? ' Google Calendar is being updated.' : ''}${tpgNote}` });
+            setMessage({ type: 'success', text: `"${displayName}" enrolled in ${run.courseTitle}. The Admin Calendar is updated and Google Calendar follows.${tpgNote}` });
             setLocalEnrollmentDeltas(prev => ({ ...prev, [run.id]: (prev[run.id] || 0) + 1 }));
             setSelectedLearnerId('');
             setManualLearnerName('');
@@ -5702,15 +5616,14 @@ export const AssignStudentView: React.FC = () => {
 
                                                                 {pendingAssign?.run?.id === run.id ? (
                                                                     <div className="rounded-md border border-blue-300 dark:border-blue-700 bg-info-bg p-3">
-                                                                        <p className="text-sm text-on-surface mb-2">Also add this learner to the class's <strong>Google Calendar</strong> event(s)? No email notification is sent.</p>
+                                                                        <p className="text-sm text-on-surface mb-2">Add this learner to the class? They go on the <strong>TMS Admin Calendar</strong>, and Google Calendar is updated from it. No email is sent.</p>
                                                                         <label className="flex items-center gap-2 text-sm text-on-surface-secondary mb-2 cursor-pointer select-none">
                                                                             <input type="checkbox" checked={enrolTpgOnAssign} onChange={e => setEnrolTpgOnAssign(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
                                                                             <span>Also enrol on <strong>TPGateway</strong> (creates the SSG enrolment — needs the learner's NRIC). Off by default.</span>
                                                                         </label>
                                                                         <div className="flex justify-end gap-2 flex-wrap">
                                                                             <Button onClick={() => setPendingAssign(null)} disabled={saving} className="bg-gray-200 hover:bg-gray-300 text-on-surface dark:bg-gray-700 dark:hover:bg-gray-600">Cancel</Button>
-                                                                            <Button onClick={() => handleAssign(run, false)} disabled={saving} className="bg-gray-600 hover:bg-gray-700 text-white">{saving ? 'Adding…' : 'Add learner only'}</Button>
-                                                                            <Button onClick={() => handleAssign(run, true)} disabled={saving} className="bg-green-700 hover:bg-green-800 text-white">{saving ? 'Adding…' : 'Add learner + update calendar'}</Button>
+                                                                            <Button onClick={() => handleAssign(run)} disabled={saving} className="bg-green-700 hover:bg-green-800 text-white">{saving ? 'Adding…' : 'Add learner'}</Button>
                                                                         </div>
                                                                     </div>
                                                                 ) : (
@@ -6810,7 +6723,7 @@ export const FetchUpcomingEnrolmentsView: React.FC = () => {
     );
 };
 
-// ── Upcoming Enrolment View (with Calendar Matching) ─────────────────────────
+// ── Upcoming Enrolment View (with the Admin Calendar state) ─────────────────────────
 
 // ── Shared Enrolment Table (used by both Upcoming + New Enrolment) ───────────
 // Mirrors the View DA table columns: Enrol/Cal/Inv checkboxes, KPI cards,
@@ -6830,7 +6743,12 @@ const EnrolmentTable: React.FC<{
     endDate?: string;
     onStartDateChange?: (v: string) => void;
     onEndDateChange?: (v: string) => void;
-}> = ({ title, description, data, loading, onRefresh, onSync, syncLabel, syncing, showDateRange, startDate, endDate, onStartDateChange, onEndDateChange }) => {
+    /** Upcoming Enrolment only: a Cancel button on every record of a class that has not started. */
+    allowCancel?: boolean;
+    /** Search beyond the date range: every upcoming enrolment. An empty string goes back to the range. */
+    onSearchAll?: (query: string) => void;
+    searchedFor?: string;
+}> = ({ title, description, data, loading, onRefresh, onSync, syncLabel, syncing, showDateRange, startDate, endDate, onStartDateChange, onEndDateChange, allowCancel, onSearchAll, searchedFor }) => {
     const { setAdminPage } = useLms();
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [showPii, setShowPii] = useState(false);
@@ -6839,8 +6757,10 @@ const EnrolmentTable: React.FC<{
     const [isSyncingGrants, setIsSyncingGrants] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [localData, setLocalData] = useState<any[]>([]);
+    const [cancelTarget, setCancelTarget] = useState<any | null>(null);
+    const columnCount = allowCancel ? 28 : 27;
 
-    React.useEffect(() => { setLocalData(data); }, [data]);
+    React.useEffect(() => { setLocalData(data); setSelectedIds(new Set()); }, [data]);
 
     const filteredData = searchQuery.trim()
         ? localData.filter(r => {
@@ -6857,7 +6777,7 @@ const EnrolmentTable: React.FC<{
 
     const total = localData.length;
     const enrolled = localData.filter(r => r.enrolment_id && String(r.enrolment_id).trim()).length;
-    const calAdded = localData.filter(r => !!r.calendar_added).length;
+    const calAdded = localData.filter(r => !!r.on_admin_calendar).length;
     const invoiced = localData.filter(r => r.invoice_id && String(r.invoice_id).trim()).length;
 
     const toggleSelect = (id: string) => setSelectedIds(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
@@ -6866,17 +6786,19 @@ const EnrolmentTable: React.FC<{
         setSelectedIds(allSelected ? new Set() : new Set(filteredData.map(r => r.id)));
     };
 
-    const toggleField = async (enrollmentId: string, field: 'calendar' | 'invoice', newValue: boolean) => {
+    // The TMS enrolment a row stands for (New Enrolment lists SSG records, which have their own id).
+    const enrolmentRowId = (r: any): string => r.enrollment_row_id || r.id;
+
+    const toggleField = async (row: any, field: 'invoice', newValue: boolean) => {
         setLocalData(prev => prev.map(r => {
-            if (r.id !== enrollmentId) return r;
-            if (field === 'calendar') return { ...r, calendar_added: newValue };
+            if (r.id !== row.id) return r;
             if (field === 'invoice') return { ...r, invoice_id: newValue ? 'MANUAL' : null };
             return r;
         }));
         try {
             await fetch('/api/admin/enrolment-actions', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'toggle-field', enrollmentId, field, value: newValue }),
+                body: JSON.stringify({ action: 'toggle-field', enrollmentId: enrolmentRowId(row), field, value: newValue }),
             });
         } catch { console.error('Toggle save failed'); }
     };
@@ -6886,9 +6808,9 @@ const EnrolmentTable: React.FC<{
         try {
             const res = await fetch('/api/admin/enrolment-actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'sync-calendar' }) });
             const json = await res.json();
-            alert(json.success ? `Sync: ${json.checked} checked, ${json.matched} in calendar.` : `Failed: ${json.error}`);
+            alert(json.success ? `Admin Calendar: ${json.checked} upcoming enrolment(s) checked, ${json.matched} on the Admin Calendar. Google Calendar is being updated from it.` : `Failed: ${json.error}`);
             onRefresh();
-        } catch { alert('Sync calendar failed.'); }
+        } catch { alert('Sync Admin Calendar failed.'); }
         finally { setIsSyncingCal(false); }
     };
 
@@ -6904,18 +6826,20 @@ const EnrolmentTable: React.FC<{
     };
 
     const handleAddToCal = async () => {
-        const ids = Array.from(selectedIds).filter(id => { const r = localData.find(d => d.id === id); return r && !r.calendar_added; });
-        if (ids.length === 0) { alert('No eligible rows selected.'); return; }
-        if (!window.confirm(`Add ${ids.length} learner(s) to calendar?`)) return;
+        const chosen = localData.filter(r => selectedIds.has(r.id) && !r.on_admin_calendar);
+        if (chosen.length === 0) { alert('The selected learners are already on the Admin Calendar.'); return; }
+        if (!window.confirm(`Add ${chosen.length} learner(s) to the TMS Admin Calendar? Google Calendar is then updated from it.`)) return;
         setIsAddingToCal(true);
         try {
-            const res = await fetch('/api/admin/enrolment-actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add-to-calendar', enrollmentIds: ids }) });
+            const res = await fetch('/api/admin/enrolment-actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add-to-calendar', enrollmentIds: chosen.map(enrolmentRowId) }) });
             const json = await res.json();
-            const ok = (json.results || []).filter((r: any) => r.success).length;
-            const fail = (json.results || []).filter((r: any) => !r.success);
-            const successIds = new Set((json.results || []).filter((r: any) => r.success).map((r: any) => r.id));
-            setLocalData(prev => prev.map(r => successIds.has(r.id) ? { ...r, calendar_added: true } : r));
-            alert(`${ok} added.` + (fail.length ? `\n${fail.length} failed.` : ''));
+            if (!json.success) { alert(`Failed: ${json.error}`); return; }
+            const results: Array<{ id: string; success: boolean; error?: string }> = json.results || [];
+            const added = new Set(results.filter(r => r.success).map(r => r.id));
+            const reasons = Array.from(new Set(results.filter(r => !r.success).map(r => r.error).filter(Boolean)));
+            const failed = results.length - added.size;
+            alert(`${added.size} on the Admin Calendar.` + (failed ? `\n${failed} not added:\n${reasons.map(t => `- ${t}`).join('\n')}` : ''));
+            onRefresh();
         } catch { alert('Failed.'); }
         finally { setIsAddingToCal(false); }
     };
@@ -6952,7 +6876,7 @@ const EnrolmentTable: React.FC<{
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <Card className="p-4 text-center"><p className="text-3xl font-bold text-primary">{total}</p><p className="text-xs text-muted mt-1">Total Enrolments</p></Card>
                     <Card className="p-4 text-center"><p className="text-3xl font-bold text-success">{enrolled}</p><p className="text-xs text-muted mt-1">Enrolled (SSG)</p></Card>
-                    <Card className="p-4 text-center"><p className="text-3xl font-bold text-indigo-700 dark:text-indigo-300">{calAdded}</p><p className="text-xs text-muted mt-1">Added to Calendar</p></Card>
+                    <Card className="p-4 text-center"><p className="text-3xl font-bold text-indigo-700 dark:text-indigo-300">{calAdded}</p><p className="text-xs text-muted mt-1">On Admin Calendar</p></Card>
                     <Card className="p-4 text-center"><p className="text-3xl font-bold text-warning">{invoiced}</p><p className="text-xs text-muted mt-1">Invoice Created</p></Card>
                 </div>
             )}
@@ -6974,18 +6898,25 @@ const EnrolmentTable: React.FC<{
                     )}
                     <div className="flex-1">
                         <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">Search</label>
-                        <input type="text" placeholder="Search name, NRIC, email, course..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-full px-3 py-2 text-sm border border-strong rounded-md bg-surface text-on-surface focus:ring-2 focus:ring-blue-500 outline-none" />
+                        <input type="text" placeholder="Search name, NRIC, email, enrolment ID, course, run ID..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && onSearchAll && searchQuery.trim()) onSearchAll(searchQuery.trim()); }} className="w-full px-3 py-2 text-sm border border-strong rounded-md bg-surface text-on-surface focus:ring-2 focus:ring-blue-500 outline-none" />
                     </div>
+                    {onSearchAll && <Button variant="outline" onClick={() => onSearchAll(searchQuery.trim())} disabled={loading || !searchQuery.trim()} title="Search every upcoming enrolment, beyond the date range">Search all upcoming</Button>}
                     <Button onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh'}</Button>
                 </div>
+                {searchedFor && onSearchAll && (
+                    <p className="mt-3 text-sm text-muted">
+                        Showing every upcoming enrolment that matches <strong className="text-on-surface">{searchedFor}</strong>, whatever its start date.{' '}
+                        <button type="button" onClick={() => { setSearchQuery(''); onSearchAll(''); }} className="text-primary hover:underline">Back to the date range</button>
+                    </p>
+                )}
             </Card>
 
             {/* Action + Sync buttons */}
             <div className="flex flex-wrap items-center gap-2">
-                <button onClick={handleAddToCal} disabled={isAddingToCal || selectedIds.size === 0} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed">{isAddingToCal ? 'Adding...' : 'Add to Calendar'}</button>
+                <button onClick={handleAddToCal} disabled={isAddingToCal || selectedIds.size === 0} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed">{isAddingToCal ? 'Adding...' : 'Add to Admin Calendar'}</button>
                 <span className="w-px h-5 bg-gray-300 dark:bg-gray-600 mx-1" />
                 <button onClick={handleSyncGrants} disabled={isSyncingGrants} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-green-500 text-success hover:bg-green-50 dark:hover:bg-green-900/20 disabled:opacity-50">{isSyncingGrants ? 'Syncing...' : 'Sync Grants'}</button>
-                <button onClick={handleSyncCal} disabled={isSyncingCal} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 disabled:opacity-50">{isSyncingCal ? 'Syncing...' : 'Sync Calendar'}</button>
+                <button onClick={handleSyncCal} disabled={isSyncingCal} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 disabled:opacity-50">{isSyncingCal ? 'Syncing...' : 'Sync Admin Calendar'}</button>
             </div>
 
             {/* Table */}
@@ -6996,7 +6927,7 @@ const EnrolmentTable: React.FC<{
                             <tr>
                                 <th className="px-2 py-2 w-8"><input type="checkbox" checked={filteredData.length > 0 && filteredData.every(r => selectedIds.has(r.id))} onChange={toggleSelectAll} className="w-3.5 h-3.5" /></th>
                                 <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="SSG Enrolled">Enrol</th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="In Calendar">Cal</th>
+                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="On the TMS Admin Calendar">Cal</th>
                                 <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="Invoice">Inv</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Enrolment ID</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Enrol Date</th>
@@ -7020,20 +6951,21 @@ const EnrolmentTable: React.FC<{
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Grant ID</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Grant Amt</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Invoice #</th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Not In Cal</th>
+                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Admin Calendar</th>
+                                {allowCancel && <th className="sticky right-0 z-10 bg-surface border-l border-default px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Cancel</th>}
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-default">
                             {loading ? (
-                                <tr><td colSpan={27} className="px-3 py-8 text-center text-muted italic">Loading...</td></tr>
+                                <tr><td colSpan={columnCount} className="px-3 py-8 text-center text-muted italic">Loading...</td></tr>
                             ) : filteredData.length === 0 ? (
-                                <tr><td colSpan={27} className="px-3 py-8 text-center text-muted italic">No enrolments found.</td></tr>
+                                <tr><td colSpan={columnCount} className="px-3 py-8 text-center text-muted italic">No enrolments found.</td></tr>
                             ) : filteredData.map((row, idx) => (
                                 <tr key={row.id || idx} className="hover:bg-surface-hover">
                                     <td className="px-2 py-1.5"><input type="checkbox" checked={selectedIds.has(row.id)} onChange={() => toggleSelect(row.id)} className="w-3.5 h-3.5" /></td>
                                     <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!(row.enrolment_id && String(row.enrolment_id).trim())} readOnly className={`w-3.5 h-3.5 rounded border-strong cursor-default ${row.enrolment_id ? 'text-success accent-green-600' : ''}`} title={row.enrolment_id || 'Not enrolled'} /></td>
-                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!row.calendar_added} onChange={e => toggleField(row.id, 'calendar', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${row.calendar_added ? 'text-primary accent-blue-600' : ''}`} /></td>
-                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!(row.invoice_id && String(row.invoice_id).trim())} onChange={e => toggleField(row.id, 'invoice', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${row.invoice_id ? 'text-warning accent-amber-600' : ''}`} /></td>
+                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!row.on_admin_calendar} readOnly className={`w-3.5 h-3.5 rounded border-strong cursor-default ${row.on_admin_calendar ? 'text-primary accent-blue-600' : ''}`} title={row.on_admin_calendar ? 'On the TMS Admin Calendar' : row.calendar_help || 'Not on the TMS Admin Calendar'} /></td>
+                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!(row.invoice_id && String(row.invoice_id).trim())} onChange={e => toggleField(row, 'invoice', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${row.invoice_id ? 'text-warning accent-amber-600' : ''}`} /></td>
                                     <td className="px-2 py-1.5 whitespace-nowrap font-mono text-on-surface-secondary">{row.enrolment_id || '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{fmt(row.enrolment_date)}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-on-surface-secondary max-w-[140px] truncate" title={row.learner_name}>{row.learner_name || '—'}</td>
@@ -7057,18 +6989,36 @@ const EnrolmentTable: React.FC<{
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.grant_amount ? `$${parseFloat(row.grant_amount).toFixed(2)}` : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted">{row.invoice_id || '—'}</td>
                                     <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                                        {row.match ? (
-                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold" title={row.matchDetail}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>In Cal</span>
-                                        ) : row.reason ? (
-                                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${row.reason === 'Not in Cal' ? 'bg-amber-100 text-amber-700' : 'bg-red-50 text-red-600'}`}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>{row.reason}</span>
+                                        {row.on_admin_calendar ? (
+                                            <span className="chip-success" title="On the TMS Admin Calendar">On calendar</span>
+                                        ) : row.calendar_reason ? (
+                                            <span className="chip-warning" title={row.calendar_help}>{row.calendar_reason}</span>
                                         ) : <span className="text-muted">—</span>}
                                     </td>
+                                    {allowCancel && (
+                                        <td className="sticky right-0 z-10 bg-surface border-l border-default px-2 py-1.5 text-center whitespace-nowrap">
+                                            {row.can_cancel ? (
+                                                <button type="button" onClick={() => setCancelTarget(row)} className="px-2 py-1 text-xs font-medium rounded border border-danger text-danger hover:bg-danger-bg" aria-label={`Cancel the enrolment of ${row.learner_name || row.email || 'this learner'}`}>Cancel</button>
+                                            ) : <span className="text-muted" title="Only an upcoming enrolment can be cancelled">—</span>}
+                                        </td>
+                                    )}
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
             </Card>
+            {cancelTarget && (
+                <CancelUpcomingEnrolmentDialog
+                    row={cancelTarget}
+                    onClose={() => setCancelTarget(null)}
+                    onCancelled={() => {
+                        const gone = cancelTarget.id;
+                        setLocalData(prev => prev.filter(r => r.id !== gone));
+                        setSelectedIds(prev => { const next = new Set(prev); next.delete(gone); return next; });
+                    }}
+                />
+            )}
         </div>
     );
 };
@@ -7083,13 +7033,15 @@ export const UpcomingEnrolmentView: React.FC = () => {
     const [startDate, setStartDate] = useState(() => fmtDmy(new Date()));
     const [endDate, setEndDate] = useState(() => { const d = new Date(); d.setDate(d.getDate() + thresholdDays); return fmtDmy(d); });
     const toIsoDate = (dmy: string) => { const p = dmy.split('/'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : dmy; };
-    const fetchData = async () => {
+    const [searchedFor, setSearchedFor] = useState('');
+    const fetchData = async (search = searchedFor) => {
         setLoading(true);
-        try { const res = await fetch(`/api/admin/upcoming-enrolment?startDate=${toIsoDate(startDate)}&endDate=${toIsoDate(endDate)}`); const json = await res.json(); if (json.success) setData(json.data); }
+        const query = search ? `search=${encodeURIComponent(search)}` : `startDate=${toIsoDate(startDate)}&endDate=${toIsoDate(endDate)}`;
+        try { const res = await fetch(`/api/admin/upcoming-enrolment?${query}`); const json = await res.json(); if (json.success) { setData(json.data); setSearchedFor(search); } }
         catch { /* silent */ } finally { setLoading(false); }
     };
     useEffect(() => { fetchData(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-    return <EnrolmentTable title="Upcoming Enrolment" description={`Confirmed enrolments starting from today to ${thresholdDays} days ahead (same threshold as Upcoming Classes). Sorted by start date.`} data={data} loading={loading} onRefresh={fetchData} showDateRange startDate={startDate} endDate={endDate} onStartDateChange={setStartDate} onEndDateChange={setEndDate} />;
+    return <EnrolmentTable title="Upcoming Enrolment" description={`Confirmed enrolments starting from today to ${thresholdDays} days ahead (same threshold as Upcoming Classes). Sorted by start date.`} data={data} loading={loading} onRefresh={() => fetchData()} allowCancel onSearchAll={fetchData} searchedFor={searchedFor} showDateRange startDate={startDate} endDate={endDate} onStartDateChange={setStartDate} onEndDateChange={setEndDate} />;
 };
 
 export const NewEnrolmentView: React.FC = () => {

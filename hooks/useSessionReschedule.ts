@@ -153,16 +153,15 @@ async function applyStagedAttendees(
     const r = await applyAttendeeDiffs(courseRunId, dec.attendeeRunUuid, dec.attendeeDiffs);
     let line = `Attendees: applied ${r.ok}${r.fail ? `, ${r.fail} failed (${r.fails.join(', ')})` : ''}.`;
     // Don't declare done until the calendar actually reflects the override: the people we added
-    // are present and the people we removed are gone (the reconcile briefly adds the whole roster
-    // first, so an early read can look "wrong"). See verifyRunCalendarAttendees.
+    // are present and the people we removed are gone. See verifyRunCalendarAttendees.
     const v = await verifyRunCalendarAttendees(courseRunId, {
-      present: dec.attendeeDiffs.gcalAdd, absent: dec.attendeeDiffs.gcalRemove,
+      present: dec.attendeeDiffs.joins, absent: dec.attendeeDiffs.leaves,
     });
     const vline = describeVerify(v);
     if (vline) line += ' ' + vline;
     // Calendar refresh hint — only if the reconcile (sync) path didn't already append it (baseMsg) and
     // the staged adjust itself touched the calendar.
-    const stagedTouchedCal = (dec.attendeeDiffs.gcalAdd.length + dec.attendeeDiffs.gcalRemove.length) > 0;
+    const stagedTouchedCal = (dec.attendeeDiffs.joins.length + dec.attendeeDiffs.leaves.length) > 0;
     const hint = (!dec.sync && stagedTouchedCal) ? `\n\n${CAL_REFRESH_HINT}` : '';
     return `${baseMsg}\n\n${line}${hint}`;
   } catch (e) {

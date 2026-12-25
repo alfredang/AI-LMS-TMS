@@ -3588,7 +3588,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
   };
 
   // Run the full CA pipeline (SSG enrol → grant lookup + course-run sweep →
-  // Google Calendar add → auto-invoice) for the selected rows. Replaces the
+  // Admin Calendar, then Google Calendar → auto-invoice) for the selected rows. Replaces the
   // separate Sync Grants / Sync Calendar buttons — every stage is idempotent,
   // so re-running over already-processed rows just re-confirms them. The
   // invoice sweep is guarded server-side to bill only enroled + grant-settled
@@ -3628,7 +3628,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
         tone: 'warning',
         title: 'Nothing to auto-process',
         subtitle: `${selectedRows.length} selected row${selectedRows.length === 1 ? '' : 's'} already finished`,
-        message: `Every selected row is already enroled with SSG, has a grant ID (or is marked grant-ineligible), is on the Google Calendar, and has an invoice. Auto-Process can't run again because there's nothing left to do for these rows. Pick rows whose Enrol / Grant / Cal / Invoice tick is still missing.`,
+        message: `Every selected row is already enroled with SSG, has a grant ID (or is marked grant-ineligible), is on the calendar (Admin Calendar, then Google Calendar), and has an invoice. Auto-Process can't run again because there's nothing left to do for these rows. Pick rows whose Enrol / Grant / Cal / Invoice tick is still missing.`,
       });
       return;
     }
@@ -3991,7 +3991,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
   }, [paginatedRows]);
 
   const enroledCount = rows.filter(row => hasValue(row['Enrolment ID'])).length;
-  const calendarAddedCount = rows.filter(row => isCheckedValue(row['Calendar Added'])).length;
+  const calendarAddedCount = rows.filter(row => row._on_admin_calendar === '1').length;
   const invoiceCreatedCount = rows.filter(row => hasValue(row['Invoice ID'])).length;
 
   return (
@@ -4027,7 +4027,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
           </div>
           <div className="min-w-0">
             <p className="text-2xl font-bold text-indigo-700 dark:text-indigo-300 leading-none">{calendarAddedCount}</p>
-            <p className="text-xs text-muted mt-1.5">Added to Calendar</p>
+            <p className="text-xs text-muted mt-1.5">On Admin Calendar</p>
           </div>
         </Card>
         <Card className="p-4 flex items-center gap-4 border-l-4 border-amber-500 hover:shadow-lg transition-shadow">
@@ -4273,7 +4273,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
               <button
                 onClick={() => void runPipeline()}
                 disabled={isRunningPipeline || selectedIds.size === 0}
-                title="Auto-process the selected rows: SSG enrolment (if missing) → grant lookup + course-run sweep → Google Calendar add. Idempotent — already-done stages just re-confirm. Invoice stays on its own button."
+                title="Auto-process the selected rows: SSG enrolment (if missing) → grant lookup + course-run sweep → Admin Calendar, then Google Calendar. Idempotent — already-done stages just re-confirm. Invoice stays on its own button."
                 className="inline-flex items-center px-3.5 py-2 text-xs font-semibold rounded-lg text-white bg-purple-600 hover:bg-purple-700 shadow-sm shadow-purple-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {isRunningPipeline ? (
@@ -5039,7 +5039,7 @@ export const ViewCompanyApplicationView: React.FC = () => {
                   />
                 </th>
                 <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="SSG Enrolment Done">Enrol</th>
-                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="Added to Google Calendar">Cal</th>
+                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="On the TMS Admin Calendar">Cal</th>
                 <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="Invoice Generated">Inv</th>
                 <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase" title="Grant status — click to mark a learner as ineligible (bill at full fee) when SSG won't issue any grant for them">Grant</th>
                 {VISIBLE_COLUMNS.map((column) => {
@@ -5156,10 +5156,10 @@ export const ViewCompanyApplicationView: React.FC = () => {
                   <td className="px-2 py-1.5 text-center">
                     <input
                       type="checkbox"
-                      checked={isCheckedValue(row['Calendar Added'])}
+                      checked={row._on_admin_calendar === '1'}
                       readOnly
-                      className={statusCheckboxClass(isCheckedValue(row['Calendar Added']), 'blue')}
-                      title={isCheckedValue(row['Calendar Added']) ? 'Added to calendar' : 'Not added to calendar yet'}
+                      className={statusCheckboxClass(row._on_admin_calendar === '1', 'blue')}
+                      title={row._on_admin_calendar === '1' ? 'On the TMS Admin Calendar' : 'Not on the TMS Admin Calendar yet'}
                     />
                   </td>
                   <td className="px-2 py-1.5 text-center">

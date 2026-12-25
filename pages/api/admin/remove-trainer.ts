@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { triggerClassCalendarSync } from '@lib/calendar/triggerClassCalendarSync';
+import { removeFromGoogleEvent } from '@lib/calendar/adminCalendarSync';
 import { setUpClassTrainersSoon } from '@lib/trainers/classTrainerSetup';
 
 /**
@@ -71,24 +72,25 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    let removed: { rows: Array<{ trainer_email: string | null }> };
     if (junctionId) {
       // Remove by junction table row PK — most reliable
-      await pool.query(
-        `DELETE FROM course_run_trainer WHERE id = $1 AND course_run_id = $2`,
+      removed = await pool.query(
+        `DELETE FROM course_run_trainer WHERE id = $1 AND course_run_id = $2 RETURNING trainer_email`,
         [junctionId, courseRunUuid]
       );
       console.log(`🗑️ Removed junction row ${junctionId} from course run ${courseRunUuid}`);
     } else if (trainerId) {
       // Remove a specific trainer from the junction table by trainer_id
-      await pool.query(
-        `DELETE FROM course_run_trainer WHERE course_run_id = $1 AND trainer_id = $2`,
+      removed = await pool.query(
+        `DELETE FROM course_run_trainer WHERE course_run_id = $1 AND trainer_id = $2 RETURNING trainer_email`,
         [courseRunUuid, trainerId]
       );
       console.log(`🗑️ Removed trainer ${trainerId} from course run ${courseRunUuid}`);
     } else {
       // Remove ALL trainers (legacy behavior)
-      await pool.query(
-        `DELETE FROM course_run_trainer WHERE course_run_id = $1`,
+      removed = await pool.query(
+        `DELETE FROM course_run_trainer WHERE course_run_id = $1 RETURNING trainer_email`,
         [courseRunUuid]
       );
       console.log(`🗑️ Removed all trainers from course run ${courseRunUuid}`);
@@ -99,9 +101,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     await syncLegacyColumns(courseRunUuid);
     await syncClassStatus(courseRunUuid);
 
-    // Calendar: trainer removed -> drop them from the event's attendees.
+    // Off the class on the TMS Admin Calendar; the Google Calendar event follows.
+    await removeFromGoogleEvent(courseRunUuid, removed.rows.map((r) => r.trainer_email));
     // Skippable (syncCalendar:false) so callers that manage the calendar explicitly
-    // (e.g. the attendee reconcile panel) aren't overridden by a full auto-resync.
+    // (e.g. the Adjust attendees panel, which follows once at the end) don't sync twice.
     if (req.body?.syncCalendar !== false) triggerClassCalendarSync(courseRunUuid);
 
     // The removed trainer stops being co-host of the class's Google Meet (background).

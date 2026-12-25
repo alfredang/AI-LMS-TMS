@@ -6,7 +6,7 @@
  * The step modal shows the change summary plus two per-step toggles that DEFAULT
  * to (inherit) the page-level "parent" config but can be overridden for this one
  * action:
- *   - Sync Google Calendar   (hidden when showSync === false)
+ *   - what happens on the calendar (hidden when showSync === false)
  *   - Notify attendees        → expands the editable, branded email composer
  *
  * `confirm(args)` returns a Promise resolving to the admin's decision; the caller
@@ -113,13 +113,13 @@ export function useScheduleChangeConfirm() {
           <div>
             <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 cursor-pointer select-none">
               <input type="checkbox" checked={state.adjust} onChange={(e) => setState((s) => s && { ...s, adjust: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
-              Change who's on this class (learners / trainers / TPG / calendar)
-              <HelpTip>Updates who&apos;s on this class across the system, TPGateway and Google Calendar. Saved when you confirm — applied after the change, so it takes priority over the automatic calendar update.</HelpTip>
+              Change who's on this class (learners / trainers / TPG)
+              <HelpTip>Updates who&apos;s on this class on the TMS Admin Calendar and TPGateway. Saved when you confirm, after the date change; Google Calendar then follows.</HelpTip>
             </label>
-            <p className="text-xs text-amber-600 dark:text-amber-400 ml-6">⚠️ Adding or removing in the <strong>Learner / Trainer / TPG</strong> columns affects the <strong>whole class</strong> (all its days). Only the <strong>Calendar</strong> column applies to just this event (day).</p>
+            <p className="text-xs text-amber-600 dark:text-amber-400 ml-6">⚠️ Adding or removing someone affects the <strong>whole class</strong> (all its days).</p>
             {state.adjust && (
               <div className="mt-3 rounded-md border border-gray-200 dark:border-gray-700 p-3">
-                <CalendarAttendeesPanel courseRunId={state.args.notify.courseRunId} staged calendarSync={state.args.showSync !== false && state.sync} onStagedChange={onStagedChange} />
+                <CalendarAttendeesPanel courseRunId={state.args.notify.courseRunId} staged onStagedChange={onStagedChange} />
               </div>
             )}
           </div>

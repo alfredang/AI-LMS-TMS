@@ -24,7 +24,7 @@ import { autoShareCourseResourcesWithTrainerByRun } from '../../../lib/google-dr
  *     TARGET run (replace) and CLEARED from the SOURCE run.
  *   - The SOURCE run's class_status is left UNCHANGED.
  *
- * Google Calendar (opt-in via syncCalendar): after the move, reconciles BOTH runs'
+ * Google Calendar (always follows, unless syncCalendar:false): after the move, reconciles BOTH runs'
  * calendars to their new rosters — TARGET gains the moved learners + trainer (events
  * ensured/adopted live, never duplicated), SOURCE drops them. Ticking the calendar
  * box is the admin's EXPLICIT approval to delete now-stale events: if the SOURCE run
@@ -47,7 +47,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     trainerName,
     removedLearnerEmails = [],
     force = false,
-    syncCalendar = false,
+    syncCalendar = true,
     syncTrainerToTpg = false,
     syncEnrolmentToTpg = false,  // opt-in: re-point moved learners + cancel removed on TPGateway
     targetTrainers,        // Array<{name,email}> — LMS trainers to add to the target run

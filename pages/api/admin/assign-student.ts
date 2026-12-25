@@ -191,10 +191,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // No proforma here: the proforma is made only on the SWDA / IBF Personal Form, for the SkillsFuture
     // Credit claim (user rule, 2026-12-18).
-    // Calendar: a new/restored confirmed learner -> ensure the event + add them.
-    // OPT-IN ONLY: the admin must explicitly confirm the Google Calendar update
-    // (UI sends syncCalendar:true after a confirmation step) — never silent.
-    if (req.body?.syncCalendar === true) triggerClassCalendarSync(courseRunUuid);
+    // The learner is on the class, and so on the TMS Admin Calendar; Google Calendar always follows
+    // (user rule, 2026-12-25). Only a caller that updates Google itself afterwards sends false.
+    if (req.body?.syncCalendar !== false) triggerClassCalendarSync(courseRunUuid);
     // Trainer Assignment Agentic Flow, event trigger: a learner joined a class that may have no trainer yet.
     inviteTrainerForClassSoon(courseRunUuid, 'learner assigned by staff');
 

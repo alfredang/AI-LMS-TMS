@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureInvoiceJobsTable } from '../../../lib/services/invoiceJobs';
+import { adminCalendarRuns } from '../../../lib/calendar/adminCalendarSync';
 
 /**
  * API endpoint to fetch all DA Application data from the database.
@@ -231,6 +232,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         `);
 
         console.log(`✅ Fetched ${result.rows.length} DA applications`);
+
+        // Cal column: the class is on the TMS Admin Calendar. A past class keeps the mark it was left with.
+        const calendar = await adminCalendarRuns(result.rows.map((r) => r.course_run_id), { notEnded: true });
+        for (const row of result.rows) {
+            const run = calendar.get(String(row.course_run_id || '').trim());
+            row.on_admin_calendar = run ? run.shown : row.calendar_added === true;
+        }
 
         return res.status(200).json({
             success: true,

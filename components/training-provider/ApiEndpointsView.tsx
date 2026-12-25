@@ -1713,6 +1713,19 @@ const sections: EndpointSection[] = [
       },
       {
         method: 'POST',
+        path: '/api/admin/cancel-upcoming-enrolment',
+        title: 'Cancel Upcoming Enrolment',
+        description: 'The Cancel button on Upcoming Enrolment: cancels the enrolment on TPGateway, takes the learner off the class and the Admin Calendar, then updates Google Calendar. Refused with 409 once the class has started.',
+        headers: [
+          { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
+        ],
+        bodyFields: [
+          { name: 'enrollmentId', type: 'string', required: true, description: 'TMS enrolment id (uuid)' },
+          { name: 'allowAttended', type: 'boolean', required: false, description: 'Only after a separate confirmation: cancel a learner marked present' },
+        ],
+      },
+      {
+        method: 'POST',
         path: '/api/enrolment/search',
         title: 'Search Enrolments',
         description: 'Searches enrolments by course run ID via SSG API, then syncs matching records into the local database.',

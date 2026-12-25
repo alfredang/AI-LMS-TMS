@@ -576,7 +576,7 @@ export const BulkUploadEnrolmentView: React.FC = () => {
             }
             console.log('✅ Database insertion process completed');
 
-            // Auto-sync calendar flags for newly enrolled learners
+            // Newly enrolled learners go on the TMS Admin Calendar; Google Calendar follows
             const successCount = allItems.filter(item => item.parsedResult?.success).length;
             if (successCount > 0) {
                 console.log(`📅 Auto-syncing calendar for ${successCount} successful enrolments...`);

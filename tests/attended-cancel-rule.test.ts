@@ -29,7 +29,7 @@ test('every cancel and removal path goes through the guard', () => {
   for (const f of [
     'lib/ssg/mutateEnrolmentForLearner.ts',
     'lib/ssg/services/enrolment-service.ts',
-    'pages/api/enrolment/cancel.ts',
+    'lib/enrolment/cancelEnrolmentWithCleanup.ts',
     'pages/api/admin/remove-enrollment.ts',
     'pages/api/trainer/remove-learner-from-class.ts',
     'pages/api/external/run-attendee.ts',

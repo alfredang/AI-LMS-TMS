@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
+import { removeFromGoogleEvent } from '../../../lib/calendar/adminCalendarSync';
 
 // DELETE { nric, courseRunId, force?, allowAttended? }
 // Removes a learner from an entire class:
@@ -102,6 +103,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     await client.query('COMMIT');
+    // Off the class and the Admin Calendar; the Google Calendar event follows.
+    if (userId) {
+      const user = await pool.query(
+        `SELECT ARRAY[email, secondary_email] || COALESCE(additional_emails, '{}') AS emails FROM app_user WHERE id::text = $1`, [userId]).catch(() => ({ rows: [] as Array<{ emails: string[] }> }));
+      await removeFromGoogleEvent(courseRunId, user.rows[0]?.emails || []);
+    }
     return res.status(200).json({ success: true, message: 'Learner removed from class successfully.' });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

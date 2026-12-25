@@ -13,6 +13,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
 import { requireRole } from '@lib/auth/requireRole';
+import { adminCalendarRuns } from '@lib/calendar/adminCalendarSync';
 
 /** Guard against an unbounded IN list from a runaway caller. */
 const MAX_IDS = 500;
@@ -48,12 +49,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
               grant_id,
               invoice_id,
               invoice_doc_number,
-              calendar_added
+              calendar_added,
+              course_run_id
          FROM da_application
         WHERE application_id = ANY($1::text[])`,
       [applicationIds]
     );
-    return res.status(200).json({ success: true, data: result.rows });
+    const calendar = await adminCalendarRuns(result.rows.map((r) => r.course_run_id));
+    const data = result.rows.map(({ course_run_id, ...row }) => ({
+      ...row, on_admin_calendar: calendar.get(String(course_run_id || '').trim())?.shown === true,
+    }));
+    return res.status(200).json({ success: true, data });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Failed to read enrolment status';
     console.error('❌ da-enrol-status:', msg);

@@ -18,7 +18,6 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import NotifyComposer, { type NotifyPayload } from './NotifyComposer';
 import SearchableSelect from '../ui/SearchableSelect';
 import { HelpTip } from '@components/ui/HelpTip';
-import { applyAttendeeDiffs, emptyAttendeeDiffs } from '@/lib/calendar/attendeeDiffs';
 import { verifyRunCalendarAttendees, describeVerify } from '@/lib/calendar/verifyAttendees';
 
 interface SiblingRun {
@@ -28,7 +27,7 @@ interface SiblingRun {
 
 /** Source roster person (subset of /api/admin/calendar-attendees `people`). */
 interface MovePerson { email: string; name: string | null; isLearner: boolean; isTrainer: boolean; isTpgTrainer: boolean; }
-interface DraftRow { moveLearner: boolean; moveTrainer: boolean; onTpg: boolean; onCalendar: boolean; }
+interface DraftRow { moveLearner: boolean; moveTrainer: boolean; onTpg: boolean; }
 
 /** YYYY-MM-DD in local TZ (matches the rest of the app — avoids the UTC off-by-one). */
 const ymd = (s: string) => {
@@ -89,7 +88,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
         const all: MovePerson[] = (d?.people || []).filter((p: MovePerson) => p.isLearner || p.isTrainer);
         setPeople(all);
         const dr: Record<string, DraftRow> = {};
-        for (const p of all) dr[keyOf(p.email)] = { moveLearner: p.isLearner, moveTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onCalendar: true };
+        for (const p of all) dr[keyOf(p.email)] = { moveLearner: p.isLearner, moveTrainer: p.isTrainer, onTpg: p.isTpgTrainer };
         setDraft(dr);
       } catch { /* non-fatal */ }
       setLoading(false);
@@ -97,10 +96,10 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run.id]);
 
-  const draftOf = (p: MovePerson): DraftRow => draft[keyOf(p.email)] || { moveLearner: p.isLearner, moveTrainer: p.isTrainer, onTpg: p.isTpgTrainer, onCalendar: true };
+  const draftOf = (p: MovePerson): DraftRow => draft[keyOf(p.email)] || { moveLearner: p.isLearner, moveTrainer: p.isTrainer, onTpg: p.isTpgTrainer };
   const hasNric = (email: string) => !!trainers.find((t) => (t.email || '').toLowerCase() === keyOf(email))?.has_nric;
 
-  const toggle = (p: MovePerson, field: 'moveLearner' | 'moveTrainer' | 'onCalendar') => {
+  const toggle = (p: MovePerson, field: 'moveLearner' | 'moveTrainer') => {
     setDraft((prev) => {
       const k = keyOf(p.email);
       const cur = prev[k] || draftOf(p);
@@ -127,7 +126,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
     if (!t) return;
     const k = keyOf(t.email || t.trainer_name);
     setPeople((prev) => prev.some((p) => keyOf(p.email || p.name || '') === k) ? prev : [...prev, { email: t.email || '', name: t.trainer_name, isLearner: false, isTrainer: false, isTpgTrainer: false }]);
-    setDraft((prev) => ({ ...prev, [k]: { moveLearner: false, moveTrainer: true, onTpg: false, onCalendar: true } }));
+    setDraft((prev) => ({ ...prev, [k]: { moveLearner: false, moveTrainer: true, onTpg: false } }));
   };
 
   const movingTrainers = people.filter((p) => draftOf(p).moveTrainer);
@@ -144,7 +143,6 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
     try {
       const targetTrainers = people.filter((p) => draftOf(p).moveTrainer).map((p) => ({ name: p.name || p.email, email: p.email }));
       const removedLearnerEmails = people.filter((p) => p.isLearner && !draftOf(p).moveLearner).map((p) => keyOf(p.email));
-      const calendarExclude = people.filter((p) => { const d = draftOf(p); return (d.moveLearner || d.moveTrainer) && !d.onCalendar; }).map((p) => p.email);
 
       const res = await fetch(getApiUrl('/api/admin/move-class-to-run'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -182,23 +180,13 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
           calMsg = `\nCalendar: new run +${cal.target?.added ?? 0}, original run ${srcPart}.`;
         }
       }
-      // Per-person calendar exclusions: the move migrates everyone onto the new run's events when Sync
-      // is on; remove the people whose Calendar box was unticked (runs after — finds the new event via
-      // the durable mapping, so it isn't missed by events.list propagation lag).
-      let layerMsg = '';
-      if (syncCalendar && calendarExclude.length) {
-        try {
-          const r = await applyAttendeeDiffs(targetRunId, targetRunId, { ...emptyAttendeeDiffs(), gcalRemove: calendarExclude });
-          layerMsg = `\nCalendar: kept ${calendarExclude.length} person(s) off the new run's events (${r.ok} applied${r.fail ? `, ${r.fail} failed` : ''}).`;
-        } catch { layerMsg = '\nCalendar: could not apply the per-person calendar exclusions.'; }
-      }
-      // Don't report done until the new run's calendar reflects the final state — the people kept on
-      // calendar are present and the unticked ones are gone. The migration adds the whole roster first,
+      // Don't report done until the new run's calendar reflects the final state — everyone who
+      // moved is on its event. The migration adds the whole roster first,
       // so an early peek can look wrong; this poll waits for it to settle (saving stays true meanwhile).
       let verifyMsg = '';
       if (syncCalendar) {
-        const present = people.filter((p) => { const d = draftOf(p); return (d.moveLearner || d.moveTrainer) && d.onCalendar; }).map((p) => p.email);
-        const v = await verifyRunCalendarAttendees(targetRunId, { present, absent: calendarExclude });
+        const present = people.filter((p) => { const d = draftOf(p); return d.moveLearner || d.moveTrainer; }).map((p) => p.email);
+        const v = await verifyRunCalendarAttendees(targetRunId, { present, absent: [] });
         const vline = describeVerify(v);
         if (vline) verifyMsg = '\n' + vline;
       }
@@ -243,7 +231,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
         if (parts.length) tpgEnrMsg = `\n\nTPGateway enrolments — ${parts.join('; ')}.`;
         if (r.err || c.err) tpgEnrMsg += `\n⚠️ Some enrolments did not sync to TPGateway — check and fix them there manually.`;
       }
-      const summaryMsg = `Moved ${s.moved ?? 0} learner(s)${s.removed ? `, ${s.removed} removed` : ''}${s.skippedConflicts?.length ? `, ${s.skippedConflicts.length} already in target (removed from this run)` : ''}. Trainer on target: ${s.trainerTarget || 'none'}.${calMsg}${layerMsg}${verifyMsg}${tpgMsg}${tpgEnrMsg}${syncCalendar ? '\n\n↻ Refresh Google Calendar to see the change — it can take a moment to update.' : ''}`;
+      const summaryMsg = `Moved ${s.moved ?? 0} learner(s)${s.removed ? `, ${s.removed} removed` : ''}${s.skippedConflicts?.length ? `, ${s.skippedConflicts.length} already in target (removed from this run)` : ''}. Trainer on target: ${s.trainerTarget || 'none'}.${calMsg}${verifyMsg}${tpgMsg}${tpgEnrMsg}${syncCalendar ? '\n\n↻ Refresh Google Calendar to see the change — it can take a moment to update.' : ''}`;
       onDone();
       onClose();
 
@@ -372,7 +360,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
                 <p className="text-[11px] text-muted mb-2">
                   Ticked people move to the new run (keeping their existing enrolment). <strong>Untick to drop someone</strong> —
                   they aren't moved and are removed from the original run, which is being vacated. <strong>TPG</strong> = the one
-                  official trainer on TPGateway. <strong>Calendar</strong> = include on the new run's events.
+                  official trainer on TPGateway. Google Calendar follows the move.
                 </p>
                 <div className="rounded border border-default overflow-hidden">
                   <table className="min-w-full text-xs">
@@ -382,12 +370,11 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
                         <th className="text-center px-1 py-1 font-medium w-16">Learner</th>
                         <th className="text-center px-1 py-1 font-medium w-16">Trainer</th>
                         <th className={`text-center px-1 py-1 font-medium w-14 ${syncTrainerTpg ? '' : 'opacity-40'}`}>TPG</th>
-                        <th className={`text-center px-1 py-1 font-medium w-20 ${syncCalendar ? '' : 'opacity-40'}`}>Calendar</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-default">
                       {people.length === 0 ? (
-                        <tr><td colSpan={5} className="px-3 py-3 text-sm text-muted">No learners or trainers on this run.</td></tr>
+                        <tr><td colSpan={4} className="px-3 py-3 text-sm text-muted">No learners or trainers on this run.</td></tr>
                       ) : people.map((p, i) => {
                         const d = draftOf(p);
                         const isTrainerRow = p.isTrainer || d.moveTrainer;
@@ -401,7 +388,6 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
                             <td className="px-1 py-1.5 text-center">{cell(p.isLearner, d.moveLearner, () => toggle(p, 'moveLearner'), false, 'Move this learner')}</td>
                             <td className="px-1 py-1.5 text-center">{cell(isTrainerRow, d.moveTrainer, () => toggle(p, 'moveTrainer'), false, 'Carry this trainer')}</td>
                             <td className="px-1 py-1.5 text-center">{cell(isTrainerRow, d.onTpg, () => toggleTpg(p), !syncTrainerTpg || !nric, !syncTrainerTpg ? 'Turn on "Set the official trainer on TPGateway" above to choose' : (!nric ? 'No NRIC — not eligible for TPGateway' : 'Official trainer on TPGateway'))}</td>
-                            <td className="px-1 py-1.5 text-center">{cell(true, d.onCalendar, () => toggle(p, 'onCalendar'), !syncCalendar, !syncCalendar ? 'Turn on "Also update Google Calendar" above to adjust' : 'Include on the new run\'s Google Calendar events')}</td>
                           </tr>
                         );
                       })}

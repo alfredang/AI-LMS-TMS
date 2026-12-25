@@ -364,10 +364,10 @@ Course Run ID:`,
     },
     {
         id: 'session-calendar',
-        label: 'Sync sessions to Google Calendar',
+        label: 'Sync sessions to the TMS Admin Calendar',
         category: 'Sessions',
         keywords: 'gcal invite event attendees',
-        body: `Sync sessions to Google Calendar
+        body: `Sync sessions to the TMS Admin Calendar
 Course Title:
 Course Run ID:`,
     },

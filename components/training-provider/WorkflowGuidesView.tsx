@@ -1035,7 +1035,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/admin/upload-da-applications', description: 'Manual alternative: upload the TPGateway Direct Application Excel' },
       { method: 'POST', url: '/api/admin/auto-enrol-direct-applications', description: 'Retry the enrolment pipeline for selected applications' },
       { method: 'POST', url: '/api/admin/import-course-run', description: 'Class not in the TMS: imports it from TPGateway by its course run ID' },
-      { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Add one learner to the class\'s Google Calendar event' },
+      { method: 'POST', url: '/api/admin/da-add-to-calendar', description: 'Put one learner on the class on the Admin Calendar; Google Calendar then follows' },
       { method: 'POST', url: '/api/admin/cancel-da-applications', description: 'Staff cancel an application: learner off the class and its Google event, QuickBooks invoices removed, Finance emailed' },
       { method: 'GET', url: '/api/admin/da-automation-report', description: 'Run reports and the flow status (Active, Inactive, Stopped) shown on the chart' },
       { method: 'GET', url: '/api/public/da-form-qr', description: 'The QR code picture in the SWDA Personal form email; a live token only' },

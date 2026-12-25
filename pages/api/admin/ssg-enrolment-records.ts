@@ -1,12 +1,15 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { adminCalendarRuns } from '../../../lib/calendar/adminCalendarSync';
+import { ADMIN_CALENDAR_GAP_HELP, ADMIN_CALENDAR_GAP_LABEL, adminCalendarState } from '../../../lib/calendar/adminCalendarStateRule';
 
 /**
  * GET /api/admin/ssg-enrolment-records?limit=500&search=...
  *
  * Returns rows from ssg_enrolment_record (populated by sync-ssg-enrolments).
- * Filters to enrolments synced in the last 7 days; sorted newest first.
+ * Filters to enrolments synced in the last 7 days; sorted newest first. Each row says whether its class
+ * is on the TMS Admin Calendar, and carries the TMS enrolment (`enrollment_row_id`) the row actions use.
  */
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') {
@@ -60,9 +63,26 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       [...params, limit]
     );
 
+    const runs = await adminCalendarRuns(dataRes.rows.map((r) => r.course_run_id));
+    const local = await pool.query<{ id: string; ref: string }>(
+      `SELECT id::text AS id, enrolment_id AS ref FROM enrollment WHERE enrolment_id = ANY($1::text[])`,
+      [dataRes.rows.map((r) => r.enrolment_reference)]);
+    const localId = new Map(local.rows.map((r) => [r.ref, r.id]));
+    const data = dataRes.rows.map((r) => {
+      const run = runs.get(String(r.course_run_id || ''));
+      const state = adminCalendarState({ shown: run?.shown === true, removed: !run, courseCode: run?.courseCode || r.course_ref_code, enrolled: true });
+      return {
+        ...r,
+        enrollment_row_id: localId.get(r.enrolment_reference) || null,
+        on_admin_calendar: state.onCalendar,
+        calendar_reason: state.gap ? ADMIN_CALENDAR_GAP_LABEL[state.gap] : null,
+        calendar_help: state.gap ? ADMIN_CALENDAR_GAP_HELP[state.gap] : null,
+      };
+    });
+
     return res.status(200).json({
       success: true,
-      data: dataRes.rows,
+      data,
       total: dataRes.rows.length,
     });
   } catch (err) {

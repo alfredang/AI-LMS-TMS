@@ -644,7 +644,7 @@ const RescheduleCancelView: React.FC = () => {
                                   <HelpTip>Rescheduling moves the session to a new date; cancelling permanently deletes it from the schedule and SSG.</HelpTip>
                                 </p>
                                 <div className="pt-3 border-t border-default">
-                                  <CalendarAttendeesPanel courseRunId={run.courseRunId} calendarSync={syncCalendar} onChanged={() => { void loadSessions(run, true); void fetchClasses(); }} />
+                                  <CalendarAttendeesPanel courseRunId={run.courseRunId} onChanged={() => { void loadSessions(run, true); void fetchClasses(); }} />
                                 </div>
                               </div>
                             )}

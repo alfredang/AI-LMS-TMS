@@ -3,6 +3,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
 import { guardAttendedLearner } from '../../../lib/enrolment/attendedCancelGuard';
+import { removeFromGoogleEvent } from '../../../lib/calendar/adminCalendarSync';
 
 // POST { email, courseRunId, force?, cancelOnTpg?, allowAttended? }
 // Removes a learner from a course run. When cancelOnTpg is true (opt-in, confirm-gated
@@ -24,7 +25,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // Find user by email
     const userResult = await client.query(
-      `SELECT id FROM app_user WHERE email = $1`,
+      `SELECT id, ARRAY[email, secondary_email] || COALESCE(additional_emails, '{}') AS emails FROM app_user WHERE email = $1`,
       [email.trim().toLowerCase()]
     );
 
@@ -111,6 +112,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         tpgEnrolment = { status: 'error', message: e?.message || String(e) };
       }
     }
+
+    // Off the class and the Admin Calendar; the Google Calendar event follows.
+    if ((result.rowCount ?? 0) > 0) await removeFromGoogleEvent(courseRunId, userResult.rows[0].emails);
 
     return res.status(200).json({
       success: true,

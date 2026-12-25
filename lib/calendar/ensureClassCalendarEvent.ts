@@ -561,7 +561,7 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
 
 export interface AttendeeSyncResult { status: 'ok' | 'skipped'; added: number; removed: number; errors: number; reason?: string; }
 
-async function loadClassCalendarGuests(runId: string, includeTpgTrainer: boolean) {
+export async function loadClassCalendarGuests(runId: string, includeTpgTrainer: boolean) {
   await ensureClassMembershipTables();
 
   // Desired = confirmed learners + local trainers (+ the TPG trainer only if opted in).
