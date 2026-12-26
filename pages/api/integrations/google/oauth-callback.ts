@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
-import { useOauthState } from '@lib/auth/oauthState';
+import { redeemOauthState } from '@lib/auth/oauthState';
 import { invalidateGmailSenderCache } from '../../../../lib/gmailOauthSend';
 import { invalidateGoogleAuthCache } from '../../../../lib/google-auth/googleAuth';
 import { getGoogleOauthRedirectUri } from '../../../../lib/googleOauthRenew';
@@ -34,7 +34,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     // Validate + consume the single-use state (10 minute window).
-    if (!/^[0-9a-f]{48}$/.test(state) || !(await useOauthState(state, ['']))) {
+    if (!/^[0-9a-f]{48}$/.test(state) || !(await redeemOauthState(state, ['']))) {
       return res.status(400).send(htmlPage(
         'Sign-In Expired',
         'This sign-in link is invalid or expired. Please click "Renew via Google Sign-In" again.',

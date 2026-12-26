@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import pool from '../lib/db';
 import login from '../pages/api/auth/login';
-import { useSignInCode } from '../lib/auth/otpSignIn';
+import { redeemSignInCode } from '../lib/auth/otpSignIn';
 import { SIGN_IN_LIMITS, cleanEmail, clientAddress, headerText } from '../lib/auth/attemptLimitRule';
 import { fakeDb, fakeReq, fakeRes } from './helpers/fakeApi';
 
@@ -30,22 +30,22 @@ function codes(start: { id: number; email: string; code: string }[]) {
 test('the right code signs in once', async (t) => {
   const { db } = codes([{ id: 1, email: 'a@example.com', code: '123456' }]);
   t.mock.method(pool, 'query', db.query);
-  assert.equal(await useSignInCode('A@Example.com ', ' 123456 ', '1.1.1.1'), 'ok');
-  assert.equal(await useSignInCode('a@example.com', '123456', '1.1.1.1'), 'none');
+  assert.equal(await redeemSignInCode('A@Example.com ', ' 123456 ', '1.1.1.1'), 'ok');
+  assert.equal(await redeemSignInCode('a@example.com', '123456', '1.1.1.1'), 'none');
 });
 
 test('four wrong tries still allow the right code; the fifth voids it', async (t) => {
   const one = codes([{ id: 1, email: 'a@example.com', code: '123456' }]);
   const m = t.mock.method(pool, 'query', one.db.query);
-  for (let i = 0; i < 4; i++) assert.equal(await useSignInCode('a@example.com', '000000', '1.1.1.1'), 'wrong');
-  assert.equal(await useSignInCode('a@example.com', '123456', '1.1.1.1'), 'ok');
+  for (let i = 0; i < 4; i++) assert.equal(await redeemSignInCode('a@example.com', '000000', '1.1.1.1'), 'wrong');
+  assert.equal(await redeemSignInCode('a@example.com', '123456', '1.1.1.1'), 'ok');
   m.mock.restore();
 
   const two = codes([{ id: 2, email: 'b@example.com', code: '123456' }]);
   t.mock.method(pool, 'query', two.db.query);
-  for (let i = 0; i < 4; i++) assert.equal(await useSignInCode('b@example.com', '000000', '1.1.1.1'), 'wrong');
-  assert.equal(await useSignInCode('b@example.com', '000000', '1.1.1.1'), 'void');
-  assert.equal(await useSignInCode('b@example.com', '123456', '1.1.1.1'), 'none', 'the void code no longer works');
+  for (let i = 0; i < 4; i++) assert.equal(await redeemSignInCode('b@example.com', '000000', '1.1.1.1'), 'wrong');
+  assert.equal(await redeemSignInCode('b@example.com', '000000', '1.1.1.1'), 'void');
+  assert.equal(await redeemSignInCode('b@example.com', '123456', '1.1.1.1'), 'none', 'the void code no longer works');
 });
 
 test('wrong codes are counted per email across codes and callers', async (t) => {
@@ -54,21 +54,21 @@ test('wrong codes are counted per email across codes and callers', async (t) => 
   t.mock.method(pool, 'query', db.query);
   let wrong = 0;
   for (let i = 0; i < 40; i++) {
-    const r = await useSignInCode('a@example.com', '000000', `9.9.9.${i}`);
+    const r = await redeemSignInCode('a@example.com', '000000', `9.9.9.${i}`);
     if (r === 'too_many') break;
     wrong++;
   }
   assert.equal(wrong, SIGN_IN_LIMITS.otpWrongPerEmail.max);
-  assert.equal(await useSignInCode('a@example.com', '123456', '9.9.9.99'), 'too_many');
+  assert.equal(await redeemSignInCode('a@example.com', '123456', '9.9.9.99'), 'too_many');
 });
 
 test('a class of 40 signs in from one address, even when everybody mistypes twice', async (t) => {
   const { db } = codes(Array.from({ length: 40 }, (_, i) => ({ id: i, email: `l${i}@example.com`, code: String(100000 + i) })));
   t.mock.method(pool, 'query', db.query);
   for (let i = 0; i < 40; i++) {
-    assert.equal(await useSignInCode(`l${i}@example.com`, '000000', '203.0.113.7'), 'wrong');
-    assert.equal(await useSignInCode(`l${i}@example.com`, '000001', '203.0.113.7'), 'wrong');
-    assert.equal(await useSignInCode(`l${i}@example.com`, String(100000 + i), '203.0.113.7'), 'ok');
+    assert.equal(await redeemSignInCode(`l${i}@example.com`, '000000', '203.0.113.7'), 'wrong');
+    assert.equal(await redeemSignInCode(`l${i}@example.com`, '000001', '203.0.113.7'), 'wrong');
+    assert.equal(await redeemSignInCode(`l${i}@example.com`, String(100000 + i), '203.0.113.7'), 'ok');
   }
 });
 
@@ -79,8 +79,8 @@ test('a counter the database cannot keep falls back to memory and never blocks t
     if (/android_otp_limit/.test(String(sql))) throw new Error('no table');
     return db.query(sql, v);
   });
-  for (let i = 0; i < 3; i++) assert.equal(await useSignInCode('mem@example.com', '000000', '2.2.2.2'), 'wrong');
-  assert.equal(await useSignInCode('mem@example.com', '123456', '2.2.2.2'), 'ok');
+  for (let i = 0; i < 3; i++) assert.equal(await redeemSignInCode('mem@example.com', '000000', '2.2.2.2'), 'wrong');
+  assert.equal(await redeemSignInCode('mem@example.com', '123456', '2.2.2.2'), 'ok');
 });
 
 test('login wants text for the email, the code and the password', async (t) => {

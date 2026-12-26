@@ -8,8 +8,8 @@ import { isPayrollEnabled } from '../../../lib/payroll/featureFlag';
 import { createSession, pruneExpiredSessions } from '../../../lib/auth/session';
 import { attemptsUsedUp, countAttempt } from '../../../lib/auth/attemptLimit';
 import { SIGN_IN_LIMITS, cleanEmail, clientAddress } from '../../../lib/auth/attemptLimitRule';
-import { OTP_MESSAGES, useSignInCode } from '../../../lib/auth/otpSignIn';
-import { useTemporaryPassword } from '../../../lib/auth/temporaryPassword';
+import { OTP_MESSAGES, redeemSignInCode } from '../../../lib/auth/otpSignIn';
+import { redeemTemporaryPassword } from '../../../lib/auth/temporaryPassword';
 import { readAccountThemePreference, AccountThemePreference } from '../../../lib/auth/accountThemePreference';
 
 
@@ -134,7 +134,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       const isPasswordValid = await bcrypt.compare(password as string, user?.password || NO_ACCOUNT_HASH);
       if (
         !(user?.password && isPasswordValid) &&
-        !(user?.account_status === 'active' && (await useTemporaryPassword(user.id, password as string)))
+        !(user?.account_status === 'active' && (await redeemTemporaryPassword(user.id, password as string)))
       ) {
         await countAttempt(passwordKey, SIGN_IN_LIMITS.passwordWrongPerEmail);
         await countAttempt(addressKey, SIGN_IN_LIMITS.wrongPerIp);
@@ -169,7 +169,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       }
 
       // One place checks a code: limited tries, then the code is void; a code signs in once.
-      const checked = await useSignInCode(email, otp, address);
+      const checked = await redeemSignInCode(email, otp, address);
       if (checked !== 'ok') {
         return res.status(checked === 'too_many' ? 429 : 401).json({ success: false, error: OTP_MESSAGES[checked] });
       }

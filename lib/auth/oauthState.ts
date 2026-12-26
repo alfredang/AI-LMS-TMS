@@ -20,7 +20,7 @@ export async function newOauthState(prefix = ''): Promise<string> {
 }
 
 /** True once for a state created here with one of `prefixes` in the last 10 minutes. */
-export async function useOauthState(state: unknown, prefixes: string[]): Promise<boolean> {
+export async function redeemOauthState(state: unknown, prefixes: string[]): Promise<boolean> {
   if (typeof state !== 'string' || !prefixes.some((p) => state.startsWith(p))) return false;
   try {
     const r = await pool.query(

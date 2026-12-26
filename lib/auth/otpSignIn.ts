@@ -17,7 +17,7 @@ function same(a: string, b: string): boolean {
  * checked: each code takes a limited number of tries, then it is void, and a
  * code signs in once only.
  */
-export async function useSignInCode(emailInput: string, typed: unknown, address: string): Promise<OtpCheck> {
+export async function redeemSignInCode(emailInput: string, typed: unknown, address: string): Promise<OtpCheck> {
   const email = emailInput.trim().toLowerCase();
   const code = String(typed ?? '').trim();
   const emailKey = `otp-wrong:${email}`;

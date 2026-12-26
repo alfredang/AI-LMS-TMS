@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../../lib/db';
 import { getQboRedirectUri } from '../../../../lib/quickbooks/qboRedirect';
-import { useOauthState } from '../../../../lib/auth/oauthState';
+import { redeemOauthState } from '../../../../lib/auth/oauthState';
 import { oauthResultPage } from '../../../../lib/oauthResultPage';
 
 /**
@@ -27,7 +27,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).send(oauthResultPage('Missing Parameters', 'Missing authorization code or realmId.', false));
   }
 
-  if (typeof code !== 'string' || typeof realmId !== 'string' || !(await useOauthState(state, ['app1_', 'app2_']))) {
+  if (typeof code !== 'string' || typeof realmId !== 'string' || !(await redeemOauthState(state, ['app1_', 'app2_']))) {
     return res.status(400).send(oauthResultPage('Connection Expired', 'This connection link is invalid or expired. Please click Connect QuickBooks in Company Settings again.', false));
   }
 

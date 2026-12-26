@@ -37,7 +37,7 @@ export async function saveTemporaryPassword(userId: string, password: string): P
 }
 
 /** Is this the account's temporary password? If so it becomes the password, once. Never throws. */
-export async function useTemporaryPassword(userId: string, password: string): Promise<boolean> {
+export async function redeemTemporaryPassword(userId: string, password: string): Promise<boolean> {
   try {
     await ensureTable();
     const row = (await pool.query(

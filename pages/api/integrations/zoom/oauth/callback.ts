@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { exchangeZoomAuthorizationCode, getZoomCurrentUser, saveZoomConnectedUser } from '../../../../../lib/zoom/client';
-import { useOauthState } from '../../../../../lib/auth/oauthState';
+import { redeemOauthState } from '../../../../../lib/auth/oauthState';
 import { oauthResultPage } from '../../../../../lib/oauthResultPage';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -19,7 +19,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
-    if (!(await useOauthState(state, ['zoom_']))) {
+    if (!(await redeemOauthState(state, ['zoom_']))) {
       return res.status(400).send(oauthResultPage('Connection Expired', 'This connection link is invalid or expired. Please click Connect Zoom in Company Settings again.', false));
     }
     await exchangeZoomAuthorizationCode(code);

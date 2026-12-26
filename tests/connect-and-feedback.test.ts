@@ -6,7 +6,7 @@ import callbackQbo from '../pages/api/quickbooks/oauth/callback';
 import callbackZoom from '../pages/api/integrations/zoom/oauth/callback';
 import callbackGoogle from '../pages/api/integrations/google/oauth-callback';
 import sendFeedback from '../pages/api/training-provider/send-feedback';
-import { newOauthState, useOauthState } from '../lib/auth/oauthState';
+import { newOauthState, redeemOauthState } from '../lib/auth/oauthState';
 import { oauthResultPage } from '../lib/oauthResultPage';
 import { bearer, fakeDb, fakeReq, fakeRes } from './helpers/fakeApi';
 
@@ -26,10 +26,10 @@ test('a connection code works once, and only for the service it was made for', a
   t.mock.method(pool, 'query', withStates().query);
   const state = await newOauthState('zoom_');
   assert.match(state, /^zoom_[0-9a-f]{48}$/);
-  assert.equal(await useOauthState(state, ['app1_', 'app2_']), false);
-  assert.equal(await useOauthState(state, ['zoom_']), true);
-  assert.equal(await useOauthState(state, ['zoom_']), false);
-  for (const s of [undefined, ['zoom_x'], '', 'zoom_1713200000000']) assert.equal(await useOauthState(s, ['zoom_']), false);
+  assert.equal(await redeemOauthState(state, ['app1_', 'app2_']), false);
+  assert.equal(await redeemOauthState(state, ['zoom_']), true);
+  assert.equal(await redeemOauthState(state, ['zoom_']), false);
+  for (const s of [undefined, ['zoom_x'], '', 'zoom_1713200000000']) assert.equal(await redeemOauthState(s, ['zoom_']), false);
 });
 
 test('Connect QuickBooks gives the popup its link with a one-time code', async (t) => {

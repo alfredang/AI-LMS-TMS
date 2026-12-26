@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import pool from '../lib/db';
 import forgot from '../pages/api/auth/forgot-password';
-import { newTemporaryPassword, saveTemporaryPassword, useTemporaryPassword } from '../lib/auth/temporaryPassword';
+import { newTemporaryPassword, saveTemporaryPassword, redeemTemporaryPassword } from '../lib/auth/temporaryPassword';
 import { fakeDb, fakeReq, fakeRes } from './helpers/fakeApi';
 
 const real = pool.query;
@@ -50,9 +50,9 @@ test('the temporary password becomes the password once, when it is used', async 
   assert.match(word, /^[a-z2-9]{12}$/);
   await saveTemporaryPassword('u1', word);
   assert.deepEqual([account.hash, sessions], ['old', 2]);
-  assert.equal(await useTemporaryPassword('u1', 'wrong'), false);
+  assert.equal(await redeemTemporaryPassword('u1', 'wrong'), false);
   assert.deepEqual([account.hash, sessions], ['old', 2]);
-  assert.equal(await useTemporaryPassword('u1', word), true);
+  assert.equal(await redeemTemporaryPassword('u1', word), true);
   assert.ok(account.must && sessions === 0 && await bcrypt.compare(word, account.hash));
-  assert.equal(await useTemporaryPassword('u1', word), false);
+  assert.equal(await redeemTemporaryPassword('u1', word), false);
 });
