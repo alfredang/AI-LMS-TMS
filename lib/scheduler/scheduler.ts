@@ -16,6 +16,8 @@ import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { DA_AUTOMATION_TASK, DA_AUTOMATION_CRON } from '../directApplicationAutomation';
 import { missedSlot } from './catchUp';
+import { requireSchedulerEmailTemplate } from './emailTemplateRule';
+import { ensureSchedulerGuards, safeJobError } from './schedulerGuard';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -121,6 +123,7 @@ async function ensureSchedulerTable() {
     await pool.query(`
         ALTER TABLE scheduler_config ADD COLUMN IF NOT EXISTS last_started_at TIMESTAMPTZ
     `);
+    await ensureSchedulerGuards(pool);
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -880,8 +883,9 @@ async function executeTask(task: SchedulerTask, trigger: 'schedule' | 'manual' =
 
         return { success: true, data };
     } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : String(err);
-        console.error(`⏰ [Scheduler] "${task.name}" failed:`, errorMsg);
+        // The full error stays in the server log; the page and the status get no database text.
+        const errorMsg = safeJobError(err);
+        console.error(`⏰ [Scheduler] "${task.name}" failed:`, err instanceof Error ? err.message : err);
 
         await pool.query(
             `UPDATE scheduler_config
@@ -1097,8 +1101,10 @@ export async function updateTaskSchedule(
     }
 
     if (updates.email_template !== undefined) {
+        // It becomes a column name in SQL: only a known template may be saved.
+        const template = updates.email_template === null ? null : requireSchedulerEmailTemplate(updates.email_template);
         setClauses.push(`email_template = $${paramIdx++}`);
-        values.push(updates.email_template);
+        values.push(template);
     }
 
     if (updates.days_in_advance !== undefined) {

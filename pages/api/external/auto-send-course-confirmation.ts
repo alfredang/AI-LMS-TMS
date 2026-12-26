@@ -12,6 +12,7 @@ import { classEmailHours } from '../../../lib/email/classEmailHoursRule';
 import { loadTenantClassHours } from '../../../lib/email/classEmailHours';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../../../lib/class/classVenue';
 import { isTenantVenue } from '../../../lib/class/classVenueRule';
+import { requireSchedulerEmailTemplate } from '../../../lib/scheduler/emailTemplateRule';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -248,6 +249,8 @@ async function _runAutomationInner(taskId: string = 'auto_send_course_confirmati
                 daysInAdvance = configRes.rows[0].days_in_advance;
             }
         } catch { /* use default */ }
+        // It becomes a column name in the SQL below: a value that is not a known template stops the run.
+        templatePrefix = requireSchedulerEmailTemplate(templatePrefix);
         console.log(`[auto-send-confirmation] Using email template: ${templatePrefix}, days in advance: ${daysInAdvance}`);
 
         const subjectCol = `${templatePrefix}_email_subject`;
