@@ -1,5 +1,6 @@
 import { driveQueryText } from '../../../lib/google-drive/driveQuery';
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { isAssignedTrainer, isStaff } from '@lib/auth/courseRunAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { google, drive_v3 } from 'googleapis';
 import pool from '../../../lib/db';
@@ -85,7 +86,7 @@ function buildStartDatePrefix(startDate: Date): string {
 
 async function getCourseRunDetails(courseRunId: string) {
     const result = await pool.query(
-        `SELECT cr.start_date, cr.end_date, cr.assigned_trainer_name,
+        `SELECT cr.id::text AS id, cr.start_date, cr.end_date, cr.assigned_trainer_name,
                 COALESCE(NULLIF(btrim(c.new_course_code), ''), c.course_code) AS course_code, c.title as course_title,
                 tp.common_name as trainer_common_name
          FROM course_run cr
@@ -188,12 +189,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         });
 
         const files = filesResponse.data.files || [];
-        
+        // The page only needs to know that the files are there; the list is for staff and the class trainer.
+        const user = (req as AuthedApiRequest).authUser!;
+        const showList = isStaff(user) || (user.roles.has('trainer') && await isAssignedTrainer(user.id, runDetails.id));
+
         return res.status(200).json({
             success: true,
             exists: files.length > 0,
             count: files.length,
-            files: files.map(f => ({ id: f.id, name: f.name, createdTime: f.createdTime }))
+            files: !showList ? undefined : files.map(f => ({ id: f.id, name: f.name, createdTime: f.createdTime }))
         });
 
     } catch (error: any) {

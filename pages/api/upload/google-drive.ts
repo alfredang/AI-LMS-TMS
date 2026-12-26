@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { learnerFolderName } from '@lib/assessment/learnerFolderName';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { IncomingForm } from 'formidable';
 import fs from 'fs';
@@ -160,8 +161,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const courseCode = (req.query.courseCode as string) || '';
     const courseName = (req.query.courseName as string) || '';
-    const studentName = (req.query.studentName as string) || 'Unknown Student';
     const courseRunId = (req.query.courseRunId as string) || '';
+    const studentName = await learnerFolderName((req as AuthedApiRequest).authUser!, req.query.studentName, courseRunId);
 
     console.log('📤 Upload request received:');
     console.log(`   courseCode: "${courseCode}"`);

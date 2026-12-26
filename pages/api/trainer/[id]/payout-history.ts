@@ -8,14 +8,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ success: false, message: 'Method not allowed' });
   }
 
-  const { id } = req.query;
-  if (!id || typeof id !== 'string') {
-    return res.status(400).json({ success: false, error: 'trainer id required' });
-  }
-
   const authed = await getAuthedUser(req);
   if (!authed) {
     return res.status(401).json({ success: false, error: 'Not authenticated' });
+  }
+
+  const { id } = req.query;
+  if (!id || typeof id !== 'string') {
+    return res.status(400).json({ success: false, error: 'trainer id required' });
   }
   const isSelf = authed.id === id;
   const isPrivileged = authed.roles.has('admin') || authed.roles.has('payroll');
