@@ -252,6 +252,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   - **SSG Authentication** — SSG certificate, private key, and encryption key (with support for App1, App3, App4 credentials)
   - **LLM Credentials** — Anthropic, OpenAI, Gemini, MiniMax, Kimi, DeepSeek with default and fallback provider selection
   - **Security Settings** — OTP login, sign-in limits, one-time temporary passwords (no shared first password), sensitive data masking
+  - **Stored keys stay on the server** — Company Settings shows integration keys and passwords as dots; leave the dots to keep a key, type over them to replace it. Failed web requests are logged without their tokens
   - **Admin Settings** — Auto-send pro-forma invoices, confirmation emails, invoices on grant success, receipts, certificates, thank-you emails
   - **Funding Settings** — Normal/enhanced funding rates, GST configuration
   - **Document Templates** — Proforma invoice, invoice, receipt, and certificate templates (text IDs or file uploads)

@@ -1,4 +1,4 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withServiceAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
@@ -44,5 +44,5 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 }
 
-// Same roles as Company Settings, where this key is kept. The app itself calls Gemini on the server.
-export default withAuth(handler, { roles: ['admin', 'trainingProvider'] });
+// Server callers only (x-api-key): no page needs the key itself, the app calls Gemini on the server.
+export default withServiceAuth(handler);

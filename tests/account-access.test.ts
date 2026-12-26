@@ -70,11 +70,16 @@ for (const role of ['Learner', 'Trainer', 'Developer']) {
 test('learners and trainers cannot read keys, company settings or other learners', async (t) => {
   setup(t, ['Learner', 'Trainer']);
   for (const [name, handler, query] of [
-    ['gemini-key', geminiKey, {}], ['ai-provider', aiProvider, {}], ['training-provider-profile', tpProfile, { userId: ME }],
+    ['ai-provider', aiProvider, {}], ['training-provider-profile', tpProfile, { userId: ME }],
     ['learners/profile', learnerProfiles, {}],
   ] as [string, any, any][]) {
     assert.equal((await run(handler, { query })).statusCode, 403, name);
   }
+});
+
+test('nobody signed in reads the AI key itself, staff included', async (t) => {
+  setup(t, ['Admin', 'Training Provider']);
+  assert.equal((await run(geminiKey, { query: {} })).statusCode, 401);
 });
 
 test('a learner reads and adds only their own submissions', async (t) => {

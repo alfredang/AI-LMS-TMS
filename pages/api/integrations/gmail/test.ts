@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { SECRET_MASK } from '@lib/security/companySecrets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
 import { sendViaGmailOAuth, invalidateGmailSenderCache } from '../../../../lib/gmailOauthSend';
@@ -74,8 +75,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (config && typeof config === 'object') {
     const emailUser = String(config.emailUser || '').trim();
     const clientId = String(config.googleClientId || '').trim();
-    const clientSecret = String(config.googleClientSecret || '').trim();
-    const refreshToken = String(config.googleRefreshToken || '').trim();
+    // The page shows dots for a stored key: test with the stored one.
+    const saved = (await pool.query(
+      'SELECT google_client_secret, google_refresh_token FROM training_provider ORDER BY created_at ASC NULLS LAST LIMIT 1'
+    )).rows[0];
+    const clientSecret = String((config.googleClientSecret === SECRET_MASK ? saved?.google_client_secret : config.googleClientSecret) || '').trim();
+    const refreshToken = String((config.googleRefreshToken === SECRET_MASK ? saved?.google_refresh_token : config.googleRefreshToken) || '').trim();
     if (!emailUser || !clientId || !clientSecret || !refreshToken) {
       return res.status(400).json({ ok: false, error: 'Missing one of: Email User, Client ID, Client Secret, Refresh Token.' });
     }

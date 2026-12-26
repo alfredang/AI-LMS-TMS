@@ -9,6 +9,7 @@ import { applyPrimaryColor, useColorScheme } from '@utils/colorUtils';
 import ThemePreferencePicker from './common/ThemePreferencePicker';
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import PayrollSettingsView from './payroll/PayrollSettingsView';
+import { SECRET_MASK } from '@lib/security/companySecrets';
 
 // Constants for styling consistency
 const inputClasses = "block w-full px-3 py-2 text-on-surface bg-surface border border-default rounded-md shadow-sm placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent";
@@ -1167,7 +1168,13 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
     );
 
     return (
-        <>
+        // Clicking into a stored key selects its dots, so typing replaces the whole key.
+        <div onFocusCapture={(e) => { if (e.target instanceof HTMLInputElement && e.target.value === SECRET_MASK) e.target.select(); }}>
+            {isEditing && (
+                <p className="mb-4 rounded-md border border-default bg-info-bg px-4 py-3 text-sm text-info">
+                    Stored keys and passwords show as dots. Leave the dots to keep a key; type over them to replace it.
+                </p>
+            )}
             <Card className="overflow-visible p-8">
                 <div className="-mx-8 -mt-8 mb-6 border-b border-default bg-surface-elevated px-8 pt-8 pb-6">
                     <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
@@ -4113,6 +4120,6 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                 </>}
 
             </Card>
-        </>
+        </div>
     );
 };

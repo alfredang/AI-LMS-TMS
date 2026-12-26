@@ -1,5 +1,6 @@
 import { companyUploadPath } from '../../../lib/uploads/uploadPathRule';
 import { withAuth } from '@lib/auth/withAuth';
+import { HalfTypedSecretError, restoreCompanySecrets, storedCompanySecrets } from '@lib/security/companySecrets';
 import { invalidateExamsConfigCache } from '../../../lib/practiceExam/examsApi';
 import pool from '../../../lib/db';
 import { IncomingForm, File, Fields, Files } from 'formidable';
@@ -271,7 +272,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const profileDataStr = Array.isArray(fields.profileData) ? fields.profileData[0] : fields.profileData;
     const profileData = JSON.parse(profileDataStr || '{}');
 
-    console.log('📋 Profile data received:', JSON.stringify(profileData, null, 2));
     console.log('📁 Files received:', Object.keys(files));
     console.log('🔍 Detailed file info:');
     Object.keys(files).forEach(key => {
@@ -338,6 +338,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     console.log('🎯 Target Training Provider ID for updates:', trainingProviderId);
+
+    // The page holds dots in place of each stored key: put the stored keys back before saving.
+    try {
+      restoreCompanySecrets(profileData, await storedCompanySecrets(pool, trainingProviderId));
+    } catch (error) {
+      if (error instanceof HalfTypedSecretError) return res.status(400).json({ success: false, error: error.message });
+      throw error;
+    }
 
     // Get current profile to check for old files
     const currentProfile = await pool.query(`

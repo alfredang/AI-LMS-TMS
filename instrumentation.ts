@@ -8,6 +8,9 @@
 export async function register() {
     // Only run on the server side, not during build
     if (process.env.NEXT_RUNTIME === 'nodejs') {
+        const { installSafeErrorLog } = await import('./lib/security/safeErrorLog');
+        installSafeErrorLog();
+
         const schedulerEnabled = process.env.ENABLE_APP_SCHEDULER === 'true'
             || (process.env.NODE_ENV === 'production' && process.env.ENABLE_APP_SCHEDULER !== 'false');
 

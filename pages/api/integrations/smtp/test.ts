@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { SECRET_MASK } from '@lib/security/companySecrets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { sendViaSmtp, getSmtpConfig, SmtpConfig } from '../../../../lib/smtp';
 
@@ -32,6 +33,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const secure: 'tls' | 'ssl' = secureRaw === 'ssl' ? 'ssl' : 'tls';
     const parsedPort = parseInt(String(config.port || ''), 10);
     const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : (secure === 'ssl' ? 465 : 587);
+    // The page shows dots for the stored password. It is only ever sent to the stored server and user.
+    let password = String(config.password || '');
+    if (password === SECRET_MASK) {
+      const saved = await getSmtpConfig();
+      if (!saved || saved.host !== String(config.host || '') || saved.user !== String(config.user || '')) {
+        return res.status(400).json({ ok: false, error: 'Type the password to test a new host or username.' });
+      }
+      password = saved.password;
+    }
     cfg = {
       enabled: true,
       host: String(config.host || ''),
@@ -39,7 +49,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       secure,
       auth: String(config.auth || 'login').toLowerCase() === 'plain' ? 'plain' : 'login',
       user: String(config.user || ''),
-      password: String(config.password || ''),
+      password,
       from: String(config.from || config.user || ''),
     };
     if (!cfg.host || !cfg.user || !cfg.password) {

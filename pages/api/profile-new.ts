@@ -1,4 +1,5 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { maskCompanySecrets } from '../../lib/security/companySecrets';
 import { managesAccounts, requireAccountAccess } from '../../lib/auth/accountAccess';
 import type { NextApiRequest, NextApiResponse } from 'next'
 import pool from '../../lib/db';
@@ -58,7 +59,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } else if (role === 'trainer') {
       profileData = await getTrainerProfile(userId);
     } else if (role === 'training_provider') {
-      profileData = await getTrainingProviderProfile(userId);
+      const company = await getTrainingProviderProfile(userId);
+      profileData = company && maskCompanySecrets(company);
     } else {
       return res.status(400).json(
         createApiResponse(false, `Role ${role} not implemented yet`)
@@ -118,7 +120,6 @@ async function getLearnerProfile(userId: string) {
   `, [userId]);
 
   console.log('📊 Learner query result:', result.rows.length, 'rows found');
-  console.log("here is the dob,", result.rows[0]?.dob);
 
   if (result.rows.length === 0) {
     console.log('❌ No user found with ID:', userId);

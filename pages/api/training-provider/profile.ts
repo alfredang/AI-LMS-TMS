@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { maskCompanySecrets, SECRET_MASK } from '@lib/security/companySecrets';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
@@ -181,7 +182,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         description: profile.description,
         registrationNumber: profile.registration_number,
         taxId: profile.tax_id,
-        apiKey: profile.api_key,
+        apiKey: profile.api_key ? SECRET_MASK : profile.api_key,
         invoiceTemplateUrl: profile.invoice_template_url,
         receiptTemplateUrl: profile.receipt_template_url,
         certificateTemplateUrl: profile.certificate_template_url,
@@ -205,7 +206,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
       return res.status(200).json({ 
         success: true, 
-        data: trainingProviderProfile 
+        data: maskCompanySecrets(trainingProviderProfile)
       });
 
     } finally {
