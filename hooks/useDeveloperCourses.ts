@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { courseService } from '@lib/services/courseService';
 import { Course } from '@app-types';
 
-export const useDeveloperCourses = () => {
+/** `enabled` false: the signed-in role does not show this list, so it is not asked for. */
+export const useDeveloperCourses = (enabled = true) => {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,9 +31,10 @@ export const useDeveloperCourses = () => {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     console.log('🔄 useDeveloperCourses useEffect FIRING!');
     fetchDeveloperCourses();
-  }, []);
+  }, [enabled]);
 
   return { courses, loading, error, refetch: fetchDeveloperCourses };
 };

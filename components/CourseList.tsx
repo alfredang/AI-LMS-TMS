@@ -93,7 +93,9 @@ const ManagementCourseList: React.FC = () => {
     const { courses: trainerCourses, loading: trainerLoading, error: trainerError } = useTrainerCourses(
         role === UserRole.Trainer && currentUser?.id ? currentUser.id : undefined
     );
-    const { courses: developerCourses, loading: developerLoading, error: developerError } = useDeveloperCourses();
+    const { courses: developerCourses, loading: developerLoading, error: developerError } = useDeveloperCourses(
+        role === UserRole.Developer || role === UserRole.Admin || role === UserRole.TrainingProvider
+    );
 
     // Search and filter state
     const [searchQuery, setSearchQuery] = useState('');
