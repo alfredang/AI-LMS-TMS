@@ -9,7 +9,7 @@ import sys
 import json
 import re
 from datetime import datetime
-from docxtpl import DocxTemplate, InlineImage
+from docform import DocxTemplate, InlineImage
 from docx.shared import Mm
 import os
 
