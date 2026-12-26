@@ -9,7 +9,15 @@ RUN apk add --no-cache git \
     && git config --global --add safe.directory '*'
 
 COPY package*.json ./
-RUN npm ci
+# This stage builds on Alpine (musl) and the app runs on Debian (glibc). sharp ships one native
+# build per C library and `npm ci` installs only this stage's, so the glibc one is added by name
+# for the running image. Without it sharp fails to load there: no tab icon, no logo on the
+# attendance sheet (2026-12-26).
+RUN npm ci \
+    && SHARP_VERSION="$(node -p "require('sharp/package.json').version")" \
+    && npm install --no-save --no-audit --no-fund --os=linux --libc=glibc --cpu="$(node -p process.arch)" "sharp@${SHARP_VERSION}" \
+    && npm install --no-save --no-audit --no-fund --os=linux --libc=musl --cpu="$(node -p process.arch)" "sharp@${SHARP_VERSION}" \
+    && ls node_modules/@img
 
 COPY . .
 
@@ -110,5 +118,8 @@ COPY --from=builder /app/database ./database
 COPY --from=builder /app/package.json ./package.json
 
 EXPOSE 3000
+
+# Fail the build, not the live site, when the image library cannot load here.
+RUN node -e "require('sharp')({create:{width:2,height:2,channels:3,background:'red'}}).png().toBuffer().then(()=>console.log('sharp ok'),e=>{console.error(e.message);process.exit(1)})"
 
 CMD ["node", "server.js"]
