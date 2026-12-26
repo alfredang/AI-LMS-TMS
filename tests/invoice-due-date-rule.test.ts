@@ -61,9 +61,11 @@ test('no company or direct application invoice hardcodes a due date or the old t
   assert.match(readFileSync('lib/quickbooks/createCompanyApplicationInvoice.ts', 'utf8'), /SalesTermRef: \{ value: term\.id \}/);
 });
 
-test('non-direct main invoice: day before class start, or class end + 30 days when it has an SFC line', async () => {
-  const { nonDaMainDueDate } = await import('../lib/quickbooks/invoiceDueDateRule');
-  assert.equal(nonDaMainDueDate({ hasSfcLine: false, classStart: '2027-01-05', classEnd: '2027-01-06' }), '2027-01-04');
-  assert.equal(nonDaMainDueDate({ hasSfcLine: true, classStart: '2027-01-05', classEnd: '2027-01-06' }), '2027-02-05');
-  assert.throws(() => nonDaMainDueDate({ hasSfcLine: true, classStart: '2027-01-05', classEnd: null }));
+test('an individual pays by the day before the class starts, SkillsFuture Credit or not (user rule, 2026-12-26)', () => {
+  // The class end + 30 days for an invoice with a SkillsFuture Credit line (2026-12-24) is gone: the credit has its own invoice.
+  assert.match(readFileSync('lib/quickbooks/createDirectApplicationInvoice.ts', 'utf8'), /const dueDate = daMainDueDate\(app\.course_start_date\);/);
+  assert.match(readFileSync('lib/services/invoiceJobProcessor.ts', 'utf8'), /const mainDueDate = daMainDueDate\(hasDa \? ymdOfDbDate\(da\.course_start_date\) : ctx\.startDate\);/);
+  for (const f of ['lib/quickbooks/invoiceDueDateRule.ts', 'lib/quickbooks/createDirectApplicationInvoice.ts', 'lib/services/invoiceJobProcessor.ts']) {
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /nonDaMainDueDate/, f);
+  }
 });

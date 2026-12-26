@@ -31,7 +31,7 @@ import {
   qboResolveOosTaxCodeRef,
 } from './qboInvoiceService';
 import { getLocalYMD } from '../dateHelpers';
-import { dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END, nonDaMainDueDate } from '../quickbooks/invoiceDueDateRule';
+import { daMainDueDate, dueAfterCourseEnd, GRANT_DUE_DAYS_AFTER_COURSE_END } from '../quickbooks/invoiceDueDateRule';
 import { caCourseEndDate, daCourseEndDate } from '../quickbooks/invoiceCourseDates';
 import { ensureInvoiceJobSfcColumns } from './invoiceJobs';
 
@@ -679,13 +679,9 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
   const gtc = process.env.QBO_INVOICE_GLOBAL_TAX_CALC?.trim();
   const billToName = (hasDa ? (da.trainee_name ?? ctx.traineeName) : ctx.traineeName) || learnerEmail;
   const defaultEmailFields = await qboGetDefaultInvoiceEmailFields(undefined);
-  // Main tax invoice (user rule, 2026-12-24): the day before class start; with a SkillsFuture
-  // Credit line, class end + 30 days. Throws when a needed date is missing, so no guessed due date.
-  const mainDueDate = nonDaMainDueDate({
-    hasSfcLine: Number.isFinite(sfcCredit) && sfcCredit > 0,
-    classStart: hasDa ? ymdOfDbDate(da.course_start_date) : ctx.startDate,
-    classEnd: hasDa ? ymdOfDbDate(da.course_end_date) : ctx.endDate,
-  });
+  // Main tax invoice (user rule, 2026-12-26): the day before class start, with or without SkillsFuture
+  // Credit. Throws when the start date is missing, so no guessed due date.
+  const mainDueDate = daMainDueDate(hasDa ? ymdOfDbDate(da.course_start_date) : ctx.startDate);
   const invoiceBody: Record<string, unknown> = {
     CustomerRef: { value: customerId },
     Line: lines,

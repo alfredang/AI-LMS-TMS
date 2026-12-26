@@ -202,7 +202,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 - **Invoice Generation Subflow** (Finance; called by Direct Application and Web Registration - Personal; formerly Personal Invoice Agentic Flow)
   1. Learner enrolled on TPGateway with an enrolment ID and SSG grant
   2. QuickBooks Online API v3 (`query`, `POST invoice`, `invoice/{id}/pdf`) makes up to three invoices, never twice for one enrolment (a used number is reissued `-R2`):
-     - Net fee after the WSQ subsidy and SFC claim, plus GST: `TC<yy>-<mmdd>-<last 6 of the enrolment ID>`, customer WSQ Individual; Direct Application due the day before the class starts (no Terms), Consolidated Finance due on receipt. It names the learner's SSG enrolment ID on the course line, the grant ID on each subsidy line and, when there is one, the SkillsFuture claim ID on the credit line
+     - Net fee after the WSQ subsidy and SFC claim, plus GST: `TC<yy>-<mmdd>-<last 6 of the enrolment ID>`, customer WSQ Individual; due the day before the class starts (no Terms), with or without SkillsFuture Credit. It names the learner's SSG enrolment ID on the course line, the grant ID on each subsidy line and, when there is one, the SkillsFuture claim ID on the credit line
      - SWDA or IBF grant amount: numbered by the SSG grant ID (e.g. `GRN-2601-166607`), customer WSG, PO# = the net fee invoice
      - SkillsFuture Credit claim amount, if any: `SFC-<MySkillsFuture application ID>`, customer WSG, due 30 days after the course end, PO# = the net fee invoice
   3. PDFs to Google Drive; recorded in the learner's billing history

@@ -1,5 +1,5 @@
 /**
- * Due dates of the six Direct Application and Company Application invoices (user rules, 2026-12-24).
+ * Due dates of the company and individual invoices (user rules, 2026-12-24 and 2026-12-26).
  *
  * Nothing here is a fixed date. Each due date is worked out from the course's own dates when the
  * invoice is made. The day counts are the only constants, and they live in this file.
@@ -10,7 +10,7 @@
  *   - grant invoice: DueDate = course end date + 60 days.
  *   - Enhanced SFEC invoice: DueDate = course end date + 30 days.
  *
- * Direct Application (no Terms selected on any of the three)
+ * Individual: Direct Application, website order and Consolidated Finance (no Terms selected on any of the three)
  *   - main tax invoice: DueDate = the day before the class start date (class starts 25 Dec 2026 -> due 24 Dec 2026).
  *   - grant invoice: DueDate = course end date + 60 days.
  *   - SkillsFuture Credit invoice: DueDate = course end date + 30 days.
@@ -45,7 +45,11 @@ export function addDaysYmd(date: string | null | undefined, days: number): strin
   return d.toISOString().slice(0, 10);
 }
 
-/** Direct Application main tax invoice: the day before the class start date. */
+/**
+ * An individual's main tax invoice (Direct Application, website order or Consolidated Finance): the day
+ * before the class start date, with or without a SkillsFuture Credit line (user rule, 2026-12-26; it
+ * replaces the class end + 30 days of 2026-12-24). The SkillsFuture Credit is due on its own invoice.
+ */
 export function daMainDueDate(courseStart: string | null | undefined): string {
   return addDaysYmd(courseStart, -DA_MAIN_DUE_DAYS_BEFORE_START);
 }
@@ -53,20 +57,4 @@ export function daMainDueDate(courseStart: string | null | undefined): string {
 /** Grant, SFEC and SkillsFuture Credit invoices: the course end date plus the given days. */
 export function dueAfterCourseEnd(courseEnd: string | null | undefined, days: number): string {
   return addDaysYmd(courseEnd, days);
-}
-
-/**
- * Non-direct (Consolidated Finance) main tax invoice (user rule, 2026-12-24).
- *   - no SkillsFuture Credit line: DueDate = the day before the class start date.
- *   - with a SkillsFuture Credit line: DueDate = the class end date + 30 days.
- */
-export const NON_DA_SFC_DUE_DAYS_AFTER_CLASS_END = 30;
-
-export function nonDaMainDueDate(opts: {
-  hasSfcLine: boolean;
-  classStart: string | null | undefined;
-  classEnd: string | null | undefined;
-}): string {
-  if (opts.hasSfcLine) return dueAfterCourseEnd(opts.classEnd, NON_DA_SFC_DUE_DAYS_AFTER_CLASS_END);
-  return daMainDueDate(opts.classStart);
 }

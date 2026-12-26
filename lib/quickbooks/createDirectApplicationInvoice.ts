@@ -8,7 +8,7 @@ import { callQbProxy } from './qbProxyClient';
 import { assertGrantFeeConsistency } from './assertGrantFeeConsistency';
 import { buildSfcCreditLineDescription, realApplicationId } from '../daApplicationId';
 import { getLocalYMD } from '../dateHelpers';
-import { daMainDueDate, nonDaMainDueDate } from './invoiceDueDateRule';
+import { daMainDueDate } from './invoiceDueDateRule';
 import { refreshGrantsForEnrolments } from '../services/billingSync';
 import { resolveGrantDeductionLinesForInvoice } from '../services/daInvoiceGrantLines';
 import {
@@ -481,11 +481,9 @@ async function buildAndPostDirectApplicationInvoice(
   const customerRef = await resolveMainInvoiceCustomerRef();
 
   const txnDate = getLocalYMD(new Date());
-  // Due the day before the class starts (no Terms selected on a Direct Application invoice).
+  // Due the day before the class starts, with or without SkillsFuture Credit (no Terms selected).
   const nonDa = app.invoice_style === 'non-da';
-  const dueDate = nonDa
-    ? nonDaMainDueDate({ hasSfcLine: creditApplied > 0, classStart: app.course_start_date, classEnd: app.course_end_date })
-    : daMainDueDate(app.course_start_date);
+  const dueDate = daMainDueDate(app.course_start_date);
 
   const last6 = enrolmentId.slice(-6).padStart(6, '0');
   const now = new Date();
