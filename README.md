@@ -251,7 +251,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   - **Integrations** — Virtual class meeting provider selection (Google Meet, Zoom, Microsoft Teams), course-run meeting links override the company default, Google (Calendar, OAuth, Certificate Folder), Zoom OAuth meeting generation, Microsoft Teams meeting generation, n8n, Magento, MailerLite, AI Agent (external WhatsApp/Telegram chat links — separate ops and trainer groups), Reference Links
   - **SSG Authentication** — SSG certificate, private key, and encryption key (with support for App1, App3, App4 credentials)
   - **LLM Credentials** — Anthropic, OpenAI, Gemini, MiniMax, Kimi, DeepSeek with default and fallback provider selection
-  - **Security Settings** — OTP login, default OTP, force first password change, default password, sensitive data masking
+  - **Security Settings** — OTP login, sign-in limits, one-time temporary passwords (no shared first password), sensitive data masking
   - **Admin Settings** — Auto-send pro-forma invoices, confirmation emails, invoices on grant success, receipts, certificates, thank-you emails
   - **Funding Settings** — Normal/enhanced funding rates, GST configuration
   - **Document Templates** — Proforma invoice, invoice, receipt, and certificate templates (text IDs or file uploads)
