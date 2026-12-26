@@ -280,6 +280,7 @@ const UserManagementView: React.FC = () => {
     // Open edit role modal
     const openEditModal = (user: UserData) => {
         setEditingUser(user);
+        setResetPasswordMessage(null);
         setEditRoles([...user.roles]);
         setEditAccountStatus(user.account_status);
         setEditFullName(user.full_name || '');
@@ -368,7 +369,7 @@ const UserManagementView: React.FC = () => {
     const [resetPasswordMessage, setResetPasswordMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
     const handleResetPassword = async (userId: string) => {
-        if (!confirm('Are you sure you want to reset this user\'s password to the default password? They will be required to change it on next login.')) return;
+        if (!confirm('Are you sure you want to reset this user\'s password? Their old password stops working, and you will see a temporary one to give them.')) return;
 
         setIsResettingPassword(true);
         setResetPasswordMessage(null);
@@ -388,7 +389,6 @@ const UserManagementView: React.FC = () => {
             setResetPasswordMessage({ type: 'error', text: 'Failed to reset password. Please try again.' });
         } finally {
             setIsResettingPassword(false);
-            setTimeout(() => setResetPasswordMessage(null), 5000);
         }
     };
 
@@ -409,7 +409,7 @@ const UserManagementView: React.FC = () => {
             // Real API call
             const payload = {
                 ...newUser,
-                password: 'default' // Default password from Company Settings will be applied server-side
+                password: 'default' // No password is given out: the person signs in by OTP
             };
 
             const response = await fetch('/api/training-provider/add-user', {
@@ -1036,7 +1036,7 @@ const UserManagementView: React.FC = () => {
                                     ) : (
                                         <>
                                             <Icon name={IconName.Shield} className="w-4 h-4" />
-                                            Reset to Default Password
+                                            Reset Password
                                         </>
                                     )}
                                 </button>
@@ -1107,7 +1107,7 @@ const UserManagementView: React.FC = () => {
                         <div className="p-6 border-b border-default">
                             <h3 className="text-xl font-bold text-on-surface">Add New User</h3>
                             <p className="text-sm text-muted mt-1">
-                                Default password will be set from <strong>Company Settings</strong>
+                                No password is needed: the person signs in with an OTP sent to their email
                             </p>
                         </div>
                         <div className="p-6 space-y-4">

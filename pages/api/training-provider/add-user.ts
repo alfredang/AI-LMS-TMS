@@ -36,11 +36,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
         // Hash password
         const salt = await bcrypt.genSalt(10);
-        // The Add User form sends 'default': the default password of Company Settings.
+        // The Add User form sends 'default': no password is given out, the person signs in by OTP.
         const chosen = typeof password === 'string' && password.length >= 6 && password !== 'default'
             ? password
-            : (await client.query('SELECT default_password FROM training_provider LIMIT 1')).rows[0]?.default_password
-              || randomBytes(32).toString('hex');
+            : randomBytes(32).toString('hex');
         const hashedPassword = await bcrypt.hash(chosen, salt);
 
         // Start transaction

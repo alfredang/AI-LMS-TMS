@@ -388,7 +388,7 @@ export const BulkUploadTrainersView: React.FC<BulkUploadTrainersViewProps> = ({ 
           <li><strong className="text-on-surface">Gender</strong> defaults to "Prefer not to say" if not provided.</li>
           <li><strong className="text-on-surface">Status</strong> defaults to "Active" if not provided.</li>
           <li>If the trainer email already exists, their information will be updated.</li>
-          <li>New trainers will have their account created with the default password configured in <strong>Company Settings</strong>.</li>
+          <li>New trainers sign in with an OTP sent to their email. No password is given out.</li>
         </ol>
         <div className="mt-4">
           <Button variant="ghost" onClick={downloadTemplate}>

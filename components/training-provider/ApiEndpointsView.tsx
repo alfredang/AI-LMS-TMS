@@ -1330,7 +1330,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/admin/create-learner-account',
         title: 'Create Learner Account',
-        description: 'Creates a new learner account with default password from Company Settings. Optionally enrolls in a course run.',
+        description: 'Creates a new learner account (sign-in by OTP). Optionally enrolls in a course run.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],
@@ -1351,7 +1351,7 @@ const sections: EndpointSection[] = [
         ],
         exampleResponse: `{
   "success": true,
-  "message": "Learner account created and enrolled. Default password from Company Settings applied.",
+  "message": "Learner account created and enrolled. They sign in with an OTP.",
   "userId": "uuid-...",
   "fullName": "Jane Tan",
   "created": true
@@ -2393,7 +2393,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/admin/bulk-upload-trainers',
         title: 'Bulk Upload Trainers',
-        description: 'Imports multiple trainer records. Uses default password from Company Settings. Upserts by matching email/secondary_email against existing app_user rows.',
+        description: 'Imports multiple trainer records. New trainers sign in by OTP. Upserts by matching email/secondary_email against existing app_user rows.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],

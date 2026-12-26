@@ -6,8 +6,8 @@ export interface TrainingPartnerIdentifiers {
   code: string;
   name: string;
   companyShortname: string;
-  /** Company Settings > default password; with none set, a random one nobody knows (sign in by OTP). */
-  defaultPassword: string;
+  /** First password of an account made by the TMS: random, known to nobody. Its owner signs in by OTP. */
+  readonly defaultPassword: string;
   companyWebsite: string;
   companyEmail: string;
   supportEmail: string;
@@ -33,7 +33,7 @@ export async function getTrainingPartnerIdentifiers(): Promise<TrainingPartnerId
 
   try {
     const result = await pool.query(
-      `SELECT uen, company_name, company_shortname, default_password, company_website,
+      `SELECT uen, company_name, company_shortname, company_website,
               company_email, support_email, contact_tel, company_tel, company_address
        FROM training_provider WHERE uen IS NOT NULL LIMIT 1`
     );
@@ -46,7 +46,7 @@ export async function getTrainingPartnerIdentifiers(): Promise<TrainingPartnerId
         code: uen ? `${uen}-01` : '',
         name: row.company_name || '',
         companyShortname: row.company_shortname || row.company_name || '',
-        defaultPassword: row.default_password || randomBytes(24).toString('hex'),
+        get defaultPassword() { return randomBytes(24).toString('hex'); },
         companyWebsite: row.company_website || '',
         companyEmail: row.company_email || '',
         supportEmail: row.support_email || row.company_email || '',
@@ -67,7 +67,7 @@ export async function getTrainingPartnerIdentifiers(): Promise<TrainingPartnerId
     code: '',
     name: '',
     companyShortname: '',
-    defaultPassword: randomBytes(24).toString('hex'),
+    get defaultPassword() { return randomBytes(24).toString('hex'); },
     companyWebsite: '',
     companyEmail: '',
     supportEmail: '',

@@ -654,11 +654,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
       console.log('✅ training_provider updated, rows affected:', providerUpdateResult.rowCount);
 
-      // Safely update force_first_password_change and default_password (columns may not exist yet)
+      // Safely update force_first_password_change (column may not exist yet)
       try {
         await pool.query(
-          `UPDATE training_provider SET force_first_password_change = $1, default_password = $2 WHERE id = $3`,
-          [profileData.securitySettings?.forceFirstPasswordChange || false, profileData.securitySettings?.defaultPassword || null, trainingProviderId]
+          `UPDATE training_provider SET force_first_password_change = $1 WHERE id = $2`,
+          [profileData.securitySettings?.forceFirstPasswordChange || false, trainingProviderId]
         );
       } catch (e) {
         // Columns don't exist yet, skip

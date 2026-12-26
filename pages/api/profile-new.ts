@@ -405,7 +405,6 @@ async function getTrainingProviderProfile(userId: string) {
         tp.color_scheme AS primary_color,
         tp.id as provider_id,
         tp.force_first_password_change,
-        tp.default_password,
         tp.admin_settings,
         'member' as access_type
     FROM app_user au
@@ -479,7 +478,6 @@ async function getTrainingProviderProfile(userId: string) {
           tp.color_scheme AS primary_color,
           tp.id as provider_id,
           tp.force_first_password_change,
-          tp.default_password,
           tp.admin_settings,
           'owner' as access_type
       FROM app_user au
@@ -553,7 +551,6 @@ async function getTrainingProviderProfile(userId: string) {
           tp.color_scheme AS primary_color,
           tp.id as provider_id,
           tp.force_first_password_change,
-          tp.default_password,
           tp.admin_settings,
           'admin' as access_type
       FROM app_user au
@@ -878,8 +875,7 @@ async function getTrainingProviderProfile(userId: string) {
       enableOtpLogin: profileData.enable_otp_login || false,
       enableDefaultOtp: profileData.enable_default_otp || false,
       defaultOtpValue: profileData.default_otp || '',
-      forceFirstPasswordChange: profileData.force_first_password_change || false,
-      defaultPassword: profileData.default_password || ''
+      forceFirstPasswordChange: profileData.force_first_password_change || false
     },
     fundingSettings: {
       normalFunding: (profileData.normal_fund_rate as 50 | 70) || 70,

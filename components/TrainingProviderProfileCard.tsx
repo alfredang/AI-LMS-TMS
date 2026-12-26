@@ -3556,34 +3556,6 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                             </span>
                         )}
                     </div>
-
-                    {/* Default Password */}
-                    <div className="p-3 bg-surface-elevated rounded-md border border-default">
-                        <label className="block text-sm font-medium text-on-surface-secondary mb-1 font-semibold">
-                            Set Default Password
-                        </label>
-                        {isEditing ? (
-                            <input
-                                type="text"
-                                value={formData.securitySettings.defaultPassword || ''}
-                                onChange={(e) =>
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        securitySettings: {
-                                            ...prev.securitySettings,
-                                            defaultPassword: e.target.value,
-                                        },
-                                    }))
-                                }
-                                className={inputClasses}
-                                placeholder="Enter a strong default password (avoid common passwords)"
-                            />
-                        ) : (
-                            <p className="font-mono text-sm">
-                                {formData.securitySettings.defaultPassword || 'Not Set'}
-                            </p>
-                        )}
-                    </div>
                 </div>}
 
 

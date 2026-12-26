@@ -192,7 +192,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     return res.status(201).json({
       success: true,
-      message: `Learner account created and enrolled. Default password from Company Settings applied.`,
+      message: `Learner account created and enrolled. They sign in with an OTP.`,
       userId,
       fullName: fullName.trim(),
       created: true,

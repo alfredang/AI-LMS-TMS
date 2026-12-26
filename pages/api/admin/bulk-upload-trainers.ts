@@ -167,7 +167,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           );
 
           await client.query('COMMIT');
-          results.push({ email, full_name, action: 'created', message: 'Trainer account created with default password.' });
+          results.push({ email, full_name, action: 'created', message: 'Trainer account created. They sign in with an OTP.' });
           created++;
         }
       } catch (rowError) {
