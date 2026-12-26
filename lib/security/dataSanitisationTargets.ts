@@ -11,8 +11,9 @@
  *     older still, so a class that ran some weeks after the copy was made has also ended before the cutoff;
  *   - and in every case the row itself was made before the cutoff: a registration of the last 6 months is
  *     never masked, whatever class it names;
- *   - a learner's own profile and signature: the learner has no class ending after the cutoff, and no form,
- *     Direct Application or SSG enrolment of the last 6 months.
+ *   - a learner's own profile and signature: the learner has no class ending after the cutoff, no attendance in
+ *     one, and no form, Direct Application, company application or SSG enrolment of the last 6 months, matched
+ *     by NRIC and by every email of their account.
  * A row with no date at all is never masked.
  *
  * Never masked: trainers, assessors and staff (trainer_profile, the trainer's NRIC on an ASR, staff
@@ -58,6 +59,28 @@ const RUN_END_JOIN = (col: string) =>
 /** The end date of the TMS class by its uuid. */
 const RUN_BY_ID_JOIN = (col: string) => `LEFT JOIN course_run cre ON cre.id = ${col}`;
 
+/** Every NRIC (or `_uid_` placeholder) marked present in a class ending after the cutoff, or on a recent company application. */
+const seenIds = `SELECT upper(a.nric) FROM course_attendance a JOIN course_session cs ON cs.id = a.session_id JOIN course_run r ON r.id = cs.course_run_id
+     WHERE a.nric IS NOT NULL AND r.end_date >= $1::date
+    UNION SELECT upper(c.trainee_nric) FROM company_application c WHERE c.trainee_nric IS NOT NULL AND c.created_at >= $1::date`;
+
+/**
+ * The learner is not one seen since the cutoff under another record: marked present (by NRIC or `_uid_` placeholder)
+ * in a class ending after it, or named by any of their emails, or by NRIC, on a form, Direct Application, company
+ * application or SSG enrolment. 2026-12-26: 22 such profiles would have been masked, because a recent record was
+ * matched on NRIC only. The subqueries do not depend on the row, so each runs once.
+ */
+const notSeenSince = (userCol: string, nricCol: string) => `
+  ${userCol} NOT IN (SELECT lp.user_id FROM learner_profile lp WHERE upper(lp.nric) IN (${seenIds}) OR upper('_uid_' || lp.user_id::text) IN (${seenIds}))
+  AND COALESCE(upper(${nricCol}), '') NOT IN (${seenIds})
+  AND ${userCol} NOT IN (
+    SELECT au.id FROM app_user au CROSS JOIN LATERAL unnest(ARRAY[au.email, au.secondary_email]::text[] || COALESCE(au.additional_emails, '{}')::text[]) AS m(email)
+     WHERE lower(m.email) IN (
+       SELECT lower(r.email) FROM enrolment_detail_request r WHERE r.submitted_at >= $1::date
+       UNION SELECT lower(d.trainee_email) FROM da_application d WHERE d.created_at >= $1::date OR d.course_end_date >= $1::date
+       UNION SELECT lower(c.trainee_email) FROM company_application c WHERE c.created_at >= $1::date
+       UNION SELECT lower(s.learner_email) FROM ssg_enrolment_record s WHERE COALESCE(s.start_date, s.enrolment_date, $1::date) >= $1::date))`;
+
 /** A learner with no class ending on or after the cutoff, an account older than it, and no trainer profile. */
 const learnerIdle = (userCol: string, nricCol: string) => `
   NOT EXISTS (SELECT 1 FROM trainer_profile tp WHERE tp.user_id = ${userCol})
@@ -71,8 +94,10 @@ const learnerIdle = (userCol: string, nricCol: string) => `
     AND NOT EXISTS (SELECT 1 FROM da_application d WHERE upper(d.trainee_id) = upper(${nricCol})
                      AND (d.created_at >= $1::date OR d.course_end_date >= $1::date OR d.course_end_date IS NULL))
     AND NOT EXISTS (SELECT 1 FROM ssg_enrolment_record s WHERE upper(s.learner_nric) = upper(${nricCol})
-                     AND COALESCE(s.start_date, s.enrolment_date, $1::date) >= $1::date)))`;
-const LEARNER_GUARD_TABLES = ['trainer_profile', 'enrollment', 'course_run', 'app_user', 'enrolment_detail_request', 'da_application', 'ssg_enrolment_record'];
+                     AND COALESCE(s.start_date, s.enrolment_date, $1::date) >= $1::date)))
+  AND ${notSeenSince(userCol, nricCol)}`;
+const LEARNER_GUARD_TABLES = ['trainer_profile', 'enrollment', 'course_run', 'app_user', 'enrolment_detail_request', 'da_application', 'ssg_enrolment_record',
+  'course_attendance', 'course_session', 'company_application'];
 
 /** A DD/MM/YYYY text date (the SkillsFuture Credit import's course start), else NULL. */
 const ddmmyyyy = (col: string) => `(CASE WHEN ${col} ~ '^\\d{2}/\\d{2}/\\d{4}$' THEN to_date(${col}, 'DD/MM/YYYY') END)`;

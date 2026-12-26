@@ -205,3 +205,14 @@ test('a DATE date of birth column allows NULL before it is cleared (2026-12-26: 
   const src = require('node:fs').readFileSync(require('node:path').join(process.cwd(), 'lib/security/dataSanitisation.ts'), 'utf8');
   assert.match(src, /ALTER COLUMN \$\{c\.name\} DROP NOT NULL/);
 });
+
+test('a learner seen in the last 6 months under another record keeps their profile (2026-12-26: 22 would have been masked)', () => {
+  for (const name of ['learner_profile', 'learner_signature']) {
+    const t = SANITISE_TARGETS.find((x) => x.table === name)!;
+    for (const seen of ['course_attendance', 'company_application']) assert.ok(t.requires?.includes(seen), `${name} needs ${seen}`);
+    assert.match(t.aged, /a\.nric IS NOT NULL AND r\.end_date >= \$1::date/);
+    assert.match(t.aged, /au\.secondary_email/);
+    assert.match(t.aged, /additional_emails/);
+    for (const col of ['r.email', 'd.trainee_email', 'c.trainee_email', 's.learner_email']) assert.ok(t.aged.includes(`lower(${col})`), `${name}: ${col}`);
+  }
+});
