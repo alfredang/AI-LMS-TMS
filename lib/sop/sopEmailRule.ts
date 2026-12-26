@@ -169,6 +169,11 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },
       note: 'The request stays on Admin → Reschedule & Cancel → Learner requests with the reason', configure: 'Storefront (ai-mms) admin → Company Setting → Teams' },
   ],
+  'enrolment-cancellation': [
+    { name: 'Enrolment cancelled (to Finance)', kind: 'alert', when: 'Each time staff cancel a learner\'s enrolment on Upcoming Enrolment or Company Applications; one email per learner, also when several are cancelled together',
+      to: { template: 'enrolment_cancelled_finance', field: 'to' }, cc: { template: 'enrolment_cancelled_finance', field: 'cc' },
+      note: 'While To is empty: the Finance team. The Operations team is always added to the Cc (Company Setting → Teams). It gives the course and class details and what was cancelled: SkillsFuture Credit claim, grant and invoices. The learner is not emailed', configure: ORDER_TEMPLATES },
+  ],
   'class-withdrawal': [
     { name: 'Withdrawal alert (refund and class details)', kind: 'alert', when: 'Sent by the storefront for every withdrawal request, whether or not the learner was taken off the class',
       to: { text: 'Storefront: the Finance team' }, cc: { text: 'Storefront: the Operations team' },

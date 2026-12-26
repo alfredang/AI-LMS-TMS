@@ -48,7 +48,7 @@ export async function deleteQboInvoiceIfPresent(
  * and null out only successfully deleted invoice columns. QBO failures are returned
  * as warnings. Database write failures throw so retries retain their references.
  */
-async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoiceIfPresent): Promise<{ warnings: string[]; kept: string[] }> {
+async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoiceIfPresent, alertFinance = true): Promise<{ warnings: string[]; kept: string[] }> {
   const [mainW, grantW, sfcW] = await Promise.all([
     removeInvoice(da.invoice_id, 'main', {
       docNumber: isPlaceholderInvoiceId(da.invoice_doc_number) ? null : da.invoice_doc_number,
@@ -99,7 +99,8 @@ async function deleteDaInvoices(da: DaInvoiceRow, removeInvoice = deleteQboInvoi
 
   // Finance is told which invoices were cancelled and which are still in QuickBooks (user rule, 2026-12-16).
   const outcome = (w: string | null | undefined) => (w ? withoutKeptMarker(w) : null);
-  await alertFinanceOfDaCancellation(da.application_id, daCancelledInvoices(da, { main: outcome(mainW), grant: outcome(grantW), sfc: outcome(sfcW) }));
+  // A staff cancellation sends its own Finance email with everything in it (lib/enrolment/enrolmentCancellation.ts).
+  if (alertFinance) await alertFinanceOfDaCancellation(da.application_id, daCancelledInvoices(da, { main: outcome(mainW), grant: outcome(grantW), sfc: outcome(sfcW) }));
 
   return { warnings, kept };
 }
@@ -134,7 +135,8 @@ async function findManualDaRows(enrolmentId: string): Promise<{ rows: DaInvoiceR
  * failures are returned as warnings and never block the caller.
  */
 export async function cleanupDaInvoicesForEnrolment(
-  enrolmentId: string
+  enrolmentId: string,
+  options: { alertFinance?: boolean } = {},
 ): Promise<{ found: boolean; warnings: string[] }> {
   const r = await pool.query(
     `SELECT ${DA_COLUMNS} FROM da_application WHERE enrolment_id = $1 ORDER BY application_id`,
@@ -148,7 +150,7 @@ export async function cleanupDaInvoicesForEnrolment(
     if (manual.warning) warnings.push(manual.warning);
   }
   for (const da of rows) {
-    const w = await deleteDaInvoices(da);
+    const w = await deleteDaInvoices(da, deleteQboInvoiceIfPresent, options.alertFinance !== false);
     warnings.push(...[...w.warnings, ...w.kept].map((x) => (rows.length > 1 ? `${da.application_id} ${x}` : x)));
   }
   return { found: rows.length > 0 || warnings.length > 0, warnings };

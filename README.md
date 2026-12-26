@@ -484,7 +484,9 @@ GET  /api/enrolment/search        # Search enrolments
 GET  /api/enrolment/view          # View enrolment details
 PUT  /api/enrolment/update        # Update enrolment
 POST /api/enrolment/cancel        # Cancel enrolment
-POST /api/admin/cancel-upcoming-enrolment  # Cancel button on Upcoming Enrolment (409 once the class has started)
+POST /api/admin/cancel-upcoming-enrolment  # Enrollment Cancellation flow: TPGateway, class, Google Calendar, SFC claim, invoices, email to Finance (409 once the class has started)
+POST /api/admin/enrolment-net-fees         # Net Fee Payment column: net fee invoice balances from QuickBooks (read only)
+POST /api/admin/enrolment-google-guests    # GC tick: is the learner a guest of the class's Google event (read only)
 POST /api/enrolments/bulk-create  # Bulk create enrolments
 GET  /api/enrolments/by-run?courseRunId=  # All SSG enrolments for a course run (every page, de-duplicated by reference)
 ```

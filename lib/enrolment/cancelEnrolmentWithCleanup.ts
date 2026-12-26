@@ -179,6 +179,8 @@ export interface CancelEnrolmentInput {
   /** TPGateway answering "already cancelled" (TGS-439) counts as done, so the TMS side is still followed. */
   acceptAlreadyCancelled?: boolean;
   ssgApp?: string | null;
+  /** false when the caller emails Finance itself (lib/enrolment/enrolmentCancellation.ts). */
+  alertFinance?: boolean;
 }
 
 /** TPGateway's "this enrolment is already cancelled", never a refusal such as "cannot be cancelled". */
@@ -335,7 +337,7 @@ export async function cancelEnrolmentWithCleanup(input: CancelEnrolmentInput): P
         console.warn('[enrolment/cancel] ssg_enrolments sync:', e);
       }
 
-      let qbResult: { qbDeleted: boolean; warnings: string[] } = { qbDeleted: false, warnings: [] };
+      let qbResult: { qbDeleted: boolean; warnings: string[]; deletedGrantInvoices?: string[] } = { qbDeleted: false, warnings: [] };
       try {
         qbResult = await cancelInvoiceJobOnEnrolmentCancelled(enrolmentRef);
       } catch (e: unknown) {
@@ -358,7 +360,7 @@ export async function cancelEnrolmentWithCleanup(input: CancelEnrolmentInput): P
       // Awaited (not fire-and-forget) so the admin sees what was and wasn't removed from QuickBooks.
       let daResult: { found: boolean; warnings: string[] } = { found: false, warnings: [] };
       try {
-        daResult = await cleanupDaInvoicesForEnrolment(enrolmentRef);
+        daResult = await cleanupDaInvoicesForEnrolment(enrolmentRef, { alertFinance: input.alertFinance });
         if (daResult.warnings.length > 0) {
           console.warn(`[enrolment/cancel] ${enrolmentRef}: DA QB delete warnings: ${daResult.warnings.join('; ')}`);
         }
@@ -374,6 +376,7 @@ export async function cancelEnrolmentWithCleanup(input: CancelEnrolmentInput): P
         data: parsed?.data ?? parsed,
         qbInvoiceDeleted: qbWarnings.length === 0 && (qbResult.qbDeleted || daResult.found),
         qbWarnings,
+        deletedGrantInvoices: qbResult.deletedGrantInvoices || [],
         directApplication: daResult.found,
         calendarAttendeeRemoved: calendarResult,
       } };

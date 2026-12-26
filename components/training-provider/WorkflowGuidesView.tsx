@@ -6,7 +6,7 @@ import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
 import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
 import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
 import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
@@ -60,7 +60,7 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
   // Finance
@@ -952,6 +952,39 @@ const WORKFLOWS: Workflow[] = [
       { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
       { name: 'withdrawal_sfc_cancel', description: 'One row per SkillsFuture Credit claim the flow cancelled or tried to: the outcome, and when the learner was emailed; the NRIC masked' },
       { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
+    ],
+  },
+  {
+    id: 'enrolment-cancellation',
+    category: 'admin',
+    title: 'Enrollment Cancellation Agentic Flow',
+    icon: '🚫',
+    color: 'border-rose-500 bg-rose-50 dark:bg-rose-900/10',
+    description: 'Staff cancel an enrolment on Upcoming Enrolment: TPGateway enrolment cancelled → learner off the Admin Calendar, then off the Google Calendar event (no Google email) → SkillsFuture Credit claim, QuickBooks invoices (net fee, grant, SkillsFuture Credit) and grant cancelled → one email per learner To Finance, Cc Operations, with the course and class details.',
+    flowChart: 'phases',
+    phases: ENROLMENT_CANCELLATION_PHASES,
+    chartNote: 'It has no job: it runs when staff press Cancel. Nothing is changed when TPGateway refuses. After that a later step never undoes the cancellation: what could not be cancelled is marked To check in the email and shown in red on the Execution tab. Red boxes are left for staff.',
+    updated: '25 Dec 2026',
+    steps: [
+      { title: 'Staff press Cancel on a record, or tick several learners and press Cancel Enrolment', detail: '', type: 'action' },
+      { title: 'Class not started, learner not marked present?', detail: '', type: 'logic' },
+      { title: 'Enrolment cancelled on TPGateway; a refusal stops here and changes nothing', detail: '', type: 'action' },
+      { title: 'Learner off the class and the Admin Calendar, then off the Google Calendar event (no Google email)', detail: '', type: 'action' },
+      { title: 'SkillsFuture Credit claim read from SSG and cancelled there', detail: '', type: 'action' },
+      { title: 'Net fee, grant and SkillsFuture Credit invoices cancelled in QuickBooks; one with a payment is kept', detail: '', type: 'action' },
+      { title: 'Grant status read back from SSG, which cancels it with the enrolment', detail: '', type: 'logic' },
+      { title: 'One email per learner To the Finance team, Cc the Operations team', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/admin/cancel-upcoming-enrolment', description: 'Cancels one enrolment of an upcoming class and runs this flow; called once per learner' },
+      { method: 'POST', url: '/api/admin/ca-delete', description: 'Cancels Company Applications, at most 5 in one call; { dryRun: true } previews' },
+      { method: 'POST', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'Cancel Claim, after the claim was read' },
+      { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'The learner removed as a guest (no Google email)' },
+    ],
+    dbTables: [
+      { name: 'enrolment_cancellation', description: 'One row per cancelled learner: each step with its result, and who was emailed; no NRIC' },
+      { name: 'enrollment / ssg_enrolment_record', description: 'The learner\'s place, taken off the class' },
+      { name: 'withdrawal_sfc_cancel', description: 'Each SkillsFuture Credit claim cancelled or tried; the NRIC masked' },
     ],
   },
   {

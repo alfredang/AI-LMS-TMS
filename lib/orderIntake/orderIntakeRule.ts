@@ -625,7 +625,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
   | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma'
-  | 'withdrawal_sfc_cancelled';
+  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -637,10 +637,11 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   da_enrolment_result: 'da', ca_sfec_apply_guide: 'order', ca_sfec_claim_staff: 'order',
   attendance_tally_followup: 'all',
   withdrawal_sfc_cancelled: 'order',
+  enrolment_cancelled_finance: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result', 'ca_sfec_claim_staff'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result', 'ca_sfec_claim_staff', 'enrolment_cancelled_finance'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -654,6 +655,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
   da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
   da_cancellation_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  enrolment_cancelled_finance: { name: 'ITEMS', why: 'or the email does not list what was cancelled' },
   da_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
   da_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
@@ -732,6 +734,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     title: 'Cancelled application: invoices to Finance',
     sentTo: 'The To and Cc addresses below; when To is empty, the Finance team of Company Setting → Teams',
     when: 'When a Direct Application with QuickBooks invoices is cancelled (on TPGateway or by staff): once the invoices are removed, and again if one could not be removed',
+  },
+  enrolment_cancelled_finance: {
+    title: 'Enrolment cancelled, to Finance',
+    sentTo: 'The To address below; when it is empty, the Finance team of Company Setting → Teams. Always Cc the Operations team and the Cc addresses below',
+    when: 'Each time staff cancel a learner\'s enrolment on Upcoming Enrolment or Company Applications: one email per learner, also when several are cancelled together. The learner is not emailed',
   },
   da_invoice_learner: {
     title: 'Invoice to the learner',
@@ -812,6 +819,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_escalation_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   da_flow_stopped: ['REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_cancellation_finance: ['SUMMARY', 'APPLICATION_ID', 'LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  enrolment_cancelled_finance: ['SUMMARY', 'LEARNER_NAME', 'LEARNER_EMAIL', 'ENROLMENT_ID', 'SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'CLASS_MODE', 'CLASS_VENUE', 'TRAINER_NAME', 'ITEMS', 'CANCELLED_BY', 'COMPANY_NAME'],
   da_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
@@ -1051,6 +1059,22 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '{ITEMS}',
       '<p style="margin-top:18px;"><strong>What to do:</strong> an invoice marked <strong>Not cancelled</strong> is still in QuickBooks, usually because a payment is applied to it. Refund or unapply the payment, then void the invoice in QuickBooks. Nothing is needed for an invoice marked Cancelled.</p>',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS when a Direct Application with invoices is cancelled.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  enrolment_cancelled_finance: {
+    subject: 'Enrolment cancelled: {LEARNER_NAME}, {COURSE_TITLE} ({COURSE_RUN_ID})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello Finance team,</p>',
+      '<p>The enrolment of <strong>{LEARNER_NAME}</strong> has been cancelled. Result: {SUMMARY}.</p>',
+      '<p><strong>Learner:</strong> {LEARNER_NAME} ({LEARNER_EMAIL})<br><strong>Enrolment ID:</strong> {ENROLMENT_ID}<br><strong>Sponsorship:</strong> {SPONSORSHIP}</p>',
+      '<p><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course code:</strong> {COURSE_CODE}<br><strong>Course Run ID:</strong> {COURSE_RUN_ID}<br><strong>Class dates:</strong> {COURSE_DATES}<br><strong>Mode:</strong> {CLASS_MODE}<br><strong>Venue:</strong> {CLASS_VENUE}<br><strong>Trainer:</strong> {TRAINER_NAME}</p>',
+      '{ITEMS}',
+      '<p style="margin-top:18px;"><strong>What to do:</strong> only an item marked <strong>To check</strong> needs you; its detail says why it was not cancelled. An invoice with a payment is kept: refund or unapply the payment, then void it in QuickBooks.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Cancelled in the TMS by {CANCELLED_BY}. The learner was not emailed.</p>',
       '</div>',
     ].join('\n'),
     to: '',

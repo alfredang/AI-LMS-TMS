@@ -9,7 +9,8 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  *
  * The library, by category (lib/sop/sopSidebarItems.ts):
  *   Enrollment & Grant: TPG Enrollment Subflow (here), Enhanced SFEC Subflow (OrderEnrolmentFlowChart),
- *                       Reschedule Subflow and Withdrawal Subflow (here)
+ *                       Reschedule Subflow and Withdrawal Subflow (here); the Enrollment Cancellation
+ *                       Agentic Flow (a main flow, started by staff) is here too
  *   Class Delivery:     Class Creation Subflow (here), Trainer Assignment Subflow, Trainer Ranking
  *                       Subflow, Class Evaluation Subflow, Certificate Subflow
  *   Finance:            Proforma Invoice Subflow, Invoice Generation Subflow, Company Invoice Subflow
@@ -323,6 +324,66 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
     ] },
     { id: 'w-end', kind: 'end', who: 'Website', title: 'Class Withdrawal Confirmation emailed to the learner', lines: [
       'Sent by the website once the learner is off the class',
+    ] },
+  ] },
+];
+
+/**
+ * Enrollment Cancellation Agentic Flow (user request, 2026-12-25): staff cancel an enrolment. Code:
+ * lib/enrolment/cancelUpcomingEnrolment.ts (Upcoming Enrolment), pages/api/admin/ca-delete.ts (Company
+ * Applications), then lib/enrolment/enrolmentCancellation.ts (+ Rule) for the claim, invoices, grant and email.
+ */
+export const ENROLMENT_CANCELLATION_PHASES: FlowPhase[] = [
+  { id: 'start', title: 'Staff cancel an enrolment', hint: 'One learner, or several at once', nodes: [
+    { id: 'x-start', kind: 'start', who: 'Admin', title: 'Cancel on Upcoming Enrolment', lines: [
+      'The Cancel button on a record, or tick several learners of a class and press Cancel Enrolment',
+      'Several learners are cancelled one after the other: a learner that cannot be cancelled never stops the rest',
+      'A learner enrolled by their company is cancelled through their Company Application',
+    ] },
+    { id: 'x-upcoming', kind: 'decision', who: 'TMS', title: 'Class not started, learner not marked present?', lines: [], no: { title: 'Not cancelled', lines: [
+      'A class that has started cannot be cancelled here',
+      'A learner marked present needs a second, separate confirmation from staff',
+    ] } },
+    { id: 'x-tpg', kind: 'decision', who: 'SSG TPGateway', title: 'TPGateway cancels the enrolment?', lines: [], no: { escalate: true, title: 'Nothing is changed', lines: [
+      'The reason from TPGateway is shown to staff at once',
+      'The learner stays enrolled and on the class, and no invoice is touched',
+    ] } },
+  ] },
+  { id: 'calendar', title: 'Off the class and the calendars', hint: 'Admin Calendar first, then Google', nodes: [
+    { id: 'x-class', kind: 'step', who: 'TMS', title: 'Learner removed from the Admin Calendar', lines: [
+      'Off the class list of that course run, so off the Admin Calendar and the class emails',
+    ] },
+    { id: 'x-google', kind: 'step', who: 'TMS', title: 'Learner removed from the Google Calendar event', lines: [
+      'Google sends no email',
+    ] },
+  ] },
+  { id: 'money', title: 'Claim, invoices and grant', hint: 'What cannot be cancelled is left for Finance', nodes: [
+    { id: 'x-sfc', kind: 'decision', who: 'SSG TPGateway', title: 'SkillsFuture Credit claim cancelled?', lines: [
+      'Read from SSG first, then cancelled when it is the learner\'s, for this course and still open; no claim: nothing to cancel',
+    ], no: { escalate: true, title: 'Left for Finance to check', lines: [
+      'Paid out, for another course, or SSG could not be read or refused',
+      'An Enhanced SFEC claim is the company\'s and is never cancelled here',
+    ] } },
+    { id: 'x-invoices', kind: 'decision', who: 'QuickBooks', title: 'Invoices cancelled in QuickBooks?', lines: [
+      'INV1 net fee, INV2 grant and INV3 SkillsFuture Credit, whichever were made',
+      'A company invoice that covers other learners is reissued for them',
+    ], no: { escalate: true, title: 'Left for Finance to check', lines: [
+      'An invoice with a payment is kept, and so is one that also bills another learner',
+    ] } },
+    { id: 'x-grant', kind: 'decision', who: 'SSG TPGateway', title: 'Grant cancelled on SSG?', lines: [
+      'SSG cancels the grant itself with the enrolment; the TMS reads its status back',
+    ], no: { escalate: true, title: 'Left for Finance to check', lines: [
+      'SSG still shows the grant, or could not be read: check it again on TPGateway',
+    ] } },
+  ] },
+  { id: 'tell', title: 'Tell Finance', hint: 'One email per learner', nodes: [
+    { id: 'x-mail', kind: 'step', who: 'Finance', title: 'Email To Finance, Cc Operations', lines: [
+      'The learner, the course and class details, and each item with its number and result',
+      'One email per learner, also when several are cancelled together',
+      'The learner is not emailed',
+    ] },
+    { id: 'x-end', kind: 'end', who: 'TMS', title: 'Cancellation recorded', lines: [
+      'Every step is kept on the Execution tab; anything left to check is shown there in red',
     ] },
   ] },
 ];

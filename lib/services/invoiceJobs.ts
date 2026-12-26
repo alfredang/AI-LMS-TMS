@@ -559,7 +559,7 @@ export async function courseRunIdForEnrolment(enrolmentId: string): Promise<stri
  * confirmed gone, so whatever is left stays traceable.
  * Non-fatal — errors are returned as warnings and never block the cancellation itself.
  */
-export async function cancelInvoiceJobOnEnrolmentCancelled(enrolmentId: string): Promise<{ qbDeleted: boolean; warnings: string[] }> {
+export async function cancelInvoiceJobOnEnrolmentCancelled(enrolmentId: string): Promise<{ qbDeleted: boolean; warnings: string[]; deletedGrantInvoices?: string[] }> {
   let job: InvoiceJobRow | null = null;
   try {
     job = await getInvoiceJobByEnrolmentId(enrolmentId);
@@ -617,8 +617,10 @@ export async function cancelInvoiceJobOnEnrolmentCancelled(enrolmentId: string):
   }
 
   let grnCleared = true;
+  const deletedGrantInvoices: string[] = [];
   for (const docNum of grnDocNumbers) {
     const r = await safeDeleteInvoiceByDocNumber(docNum, `GRN ${docNum}`, { wsgCustomer: true });
+    if (r.status === 'deleted') deletedGrantInvoices.push(docNum);
     if (r.status !== 'deleted' && r.status !== 'gone') {
       grnCleared = false;
       if (r.message) warnings.push(r.message);
@@ -655,6 +657,6 @@ export async function cancelInvoiceJobOnEnrolmentCancelled(enrolmentId: string):
     warnings.push('DB clear failed');
   }
 
-  return { qbDeleted, warnings };
+  return { qbDeleted, warnings, deletedGrantInvoices };
 }
 

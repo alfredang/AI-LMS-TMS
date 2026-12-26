@@ -29,7 +29,7 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'withdrawal_sfc_cancelled'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'withdrawal_sfc_cancelled', 'enrolment_cancelled_finance'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
@@ -43,6 +43,7 @@ const TAB_LABEL: Record<OrderEmailKey, string> = {
   ca_sfec_invoice_company: 'SFEC: Net Fee Invoice to Company', ca_sfec_invoice_finance: 'SFEC Invoice to Finance',
   da_enrolment_result: 'Enrolment Result to Finance', ca_sfec_apply_guide: 'SFEC: How to Claim (Company)', ca_sfec_claim_staff: 'SFEC: Claim to Finance',
   withdrawal_sfc_cancelled: 'Withdrawal: SFC Claim Cancelled',
+  enrolment_cancelled_finance: 'Enrolment Cancelled to Finance',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },
@@ -59,6 +60,11 @@ const SPONSOR: Record<Order['sponsorship'], string> = { self: 'Self', company: '
 const FINANCE_SAMPLE: Record<string, string> = {
   SUMMARY: '2 invoices cancelled in QuickBooks',
   ITEMS: '<p><em>[A table of the invoices: which invoice, its number, and Cancelled or Not cancelled with the reason]</em></p>',
+};
+const CANCELLED_SAMPLE: Record<string, string> = {
+  SUMMARY: 'everything cancelled', ENROLMENT_ID: 'ENR-2612-000001', SPONSORSHIP: 'Self-sponsored', LEARNER_EMAIL: 'learner@example.com',
+  CLASS_MODE: 'Physical', CLASS_VENUE: 'Your training centre', TRAINER_NAME: 'John Lee', CANCELLED_BY: 'Jane Lim',
+  ITEMS: '<p><em>[A table: TPGateway enrolment, class, Google Calendar, SkillsFuture Credit claim, each invoice and the SSG grant, with its number and result]</em></p>',
 };
 const INVOICE_SAMPLE: Record<string, string> = {
   INVOICE_NUMBER: 'TC26-1216-050178', ENROLMENT_ID: 'ENR-2612-050178', GRANT_ID: 'GRN-2612-086128', SFC_CLAIM_ID: '2005163226',
@@ -140,6 +146,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   const t = draft[tab];
   const setT = (field: keyof Template, value: string) => setDraft({ ...draft, [tab]: { ...t, [field]: value } });
   const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE }
+    : tab === 'enrolment_cancelled_finance' ? { ...SAMPLE, ...CANCELLED_SAMPLE }
     : ['da_invoice_learner', 'da_invoice_finance', 'order_invoice_learner', 'order_invoice_finance'].includes(tab) ? { ...SAMPLE, ...INVOICE_SAMPLE } : SAMPLE);
   const staff = data.staffKeys.includes(tab);
   const daAlert = staff && data.groups[tab] !== 'order';
@@ -232,7 +239,9 @@ const OrderEnrolmentSettingsView: React.FC = () => {
               <label htmlFor="oe-to" className="mb-1 block text-sm font-semibold text-on-surface">To list</label>
               <input id="oe-to" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.to} onChange={(e) => setT('to', e.target.value)} />
               <p className="mt-1 text-xs text-on-surface-secondary">
-                {daAlert
+                {tab === 'enrolment_cancelled_finance'
+                  ? 'Comma-separated. While this is empty the email goes to the Finance team (Company Setting → Teams). The Operations team is always copied.'
+                  : daAlert
                   ? 'Comma-separated. While this is empty the alert goes to the Escalation Recipients of the Scheduler job Fetch & Enrol Direct Applications (first address To, the others Cc).'
                   : tab === 'order_invoice_finance'
                     ? 'Comma-separated. While this is empty the email goes to the Finance team (Company Setting → Teams).'

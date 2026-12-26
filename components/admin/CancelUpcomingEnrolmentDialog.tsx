@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Button } from '../ui/Button';
+import { cancelCompany as cancelCompanyApplications, cancelOne, previewCompany, type CancelOutcome } from '@/lib/enrolment/cancelUpcomingClient';
 
 /**
  * Cancel one enrolment from Admin → Upcoming Enrolment (POST /api/admin/cancel-upcoming-enrolment).
@@ -18,13 +19,13 @@ interface Props {
   onCancelled: () => void;
 }
 
-const post = async (url: string, body: unknown) => {
+export const post = async (url: string, body: unknown) => {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   return json as any;
 };
 
-const dateText = (value: string | null | undefined): string => {
+export const dateText = (value: string | null | undefined): string => {
   const d = value ? new Date(value) : null;
   return d && !isNaN(d.getTime())
     ? new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Singapore' }).format(d)
@@ -49,34 +50,28 @@ export const CancelUpcomingEnrolmentDialog: React.FC<Props> = ({ row, onClose, o
     }
   };
 
-  const cancel = (allowAttended: boolean) => run(async () => {
-    const json = await post('/api/admin/cancel-upcoming-enrolment', { enrollmentId: row.id, allowAttended });
-    if (json.success) {
-      setStep({ kind: 'done', lines: [json.tpgateway, json.calendar].filter(Boolean), warnings: json.warnings || [] });
+  const settle = async (outcome: CancelOutcome) => {
+    if (outcome.state === 'cancelled') {
+      setStep({ kind: 'done', lines: outcome.lines, warnings: outcome.warnings });
       onCancelled();
-      return;
+    } else if (outcome.state === 'attended') {
+      setStep({ kind: 'attended', message: outcome.message });
+    } else if (outcome.state === 'company') {
+      const actions = await previewCompany(post, [outcome.applicationId]);
+      setStep({ kind: 'company', applicationId: outcome.applicationId, message: outcome.message, actions });
+    } else {
+      throw new Error(outcome.error);
     }
-    if (json.code === 'LEARNER_ATTENDED' && !allowAttended) {
-      setStep({ kind: 'attended', message: json.error });
-      return;
-    }
-    if (json.code === 'COMPANY_APPLICATION' && json.applicationId) {
-      const preview = await post('/api/admin/ca-delete', { applicationIds: [json.applicationId], dryRun: true });
-      const found = preview.rows?.[0];
-      if (!preview.success || !found) throw new Error(preview.error || 'The Company Application could not be read.');
-      if (found.blockers?.length) throw new Error(found.blockers.join(' '));
-      setStep({ kind: 'company', applicationId: json.applicationId, message: json.error, actions: found.actions || [] });
-      return;
-    }
-    throw new Error(json.error || 'The enrolment was not cancelled.');
-  });
+  };
+
+  const cancel = (allowAttended: boolean) => run(async () => settle(await cancelOne(post, row.id, allowAttended)));
 
   const cancelCompany = (applicationId: string) => run(async () => {
-    const json = await post('/api/admin/ca-delete', { applicationIds: [applicationId], confirm: true });
-    const result = json.results?.[0];
-    if (!json.success || !result?.cancelled) throw new Error(result?.error || json.error || 'The Company Application was not cancelled.');
-    setStep({ kind: 'done', lines: ['The Company Application is cancelled.', ...(result.steps || [])], warnings: json.warnings || [] });
-    onCancelled();
+    let outcome: CancelOutcome | null = null;
+    const warnings = await cancelCompanyApplications(post, [{ id: row.id, applicationId }], (_id, o) => { outcome = o; });
+    const result = outcome as CancelOutcome | null;
+    if (!result) throw new Error('The Company Application was not cancelled.');
+    await settle(result.state === 'cancelled' ? { ...result, warnings: [...warnings, ...result.warnings] } : result);
   });
 
   const primary = step.kind === 'confirm' ? { label: 'Cancel enrolment', run: () => cancel(false) }
@@ -103,8 +98,10 @@ export const CancelUpcomingEnrolmentDialog: React.FC<Props> = ({ row, onClose, o
           <ul className="list-disc pl-5 space-y-1 text-on-surface-secondary">
             <li>The enrolment is cancelled on TPGateway.</li>
             <li>The learner leaves the class and the TMS Admin Calendar. Google Calendar is then updated.</li>
-            <li>Its QuickBooks invoices are removed. An invoice with a payment is kept.</li>
-            <li>No email is sent to the learner.</li>
+            <li>Its SkillsFuture Credit claim is cancelled with SSG. This cannot be undone.</li>
+            <li>Its QuickBooks invoices (net fee, grant and SFC) are cancelled. An invoice with a payment is kept.</li>
+            <li>SSG cancels the grant with the enrolment.</li>
+            <li>The Finance team is emailed, copied to the Operations team. The learner is not emailed.</li>
           </ul>
         )}
         {step.kind === 'attended' && <p className="rounded-md bg-warning-bg text-warning p-3">{step.message}</p>}

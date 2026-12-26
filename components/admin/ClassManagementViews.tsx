@@ -11,6 +11,10 @@ import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import ClassRecordsPanel from './ClassRecordsPanel';
 import { CancelUpcomingEnrolmentDialog } from './CancelUpcomingEnrolmentDialog';
+import { CancelManyEnrolmentsDialog } from './CancelManyEnrolmentsDialog';
+import { NetFeeCell, TickCell, TickLegend, useGoogleTicks, useNetFees } from './EnrolmentTicks';
+import { netFeePayment, withNetFee } from '../../lib/enrolment/netFeePaymentRule';
+import { adminCalendarTick, enrolTick, TICK_LEGEND, type Tick } from '../../lib/enrolment/enrolmentTicksRule';
 import SearchableSelect from '../ui/SearchableSelect';
 import { maskNricFirstDigits } from '@utils/index';
 import { extractCourseRun, normalizeCourseRunResponse } from '@/lib/ssg/course-run-response';
@@ -6728,8 +6732,16 @@ export const FetchUpcomingEnrolmentsView: React.FC = () => {
 // ── Upcoming Enrolment View (with the Admin Calendar state) ─────────────────────────
 
 // ── Shared Enrolment Table (used by both Upcoming + New Enrolment) ───────────
-// Mirrors the View DA table columns: Enrol/Cal/Inv checkboxes, KPI cards,
+// Ticks before Cancel (Enrol, Grant, AC, GC, INV1-3: EnrolmentTicks.tsx), KPI cards,
 // Sync + Action buttons, NRIC/DOB masking with eye toggle.
+
+const CancelIcon: React.FC = () => (
+    <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true"><circle cx="12" cy="12" r="9" /><path strokeLinecap="round" d="M9 9l6 6m0-6l-6 6" /></svg>
+);
+
+const NO_TICK: Tick = { on: false, facts: [], note: 'Nothing on record.' };
+
+interface UpcomingClassOption { id: string; course_run_id: string | null; course_title: string | null; course_code: string | null; start_date: string | null; learners: number }
 
 const EnrolmentTable: React.FC<{
     title: string;
@@ -6750,7 +6762,13 @@ const EnrolmentTable: React.FC<{
     /** Search beyond the date range: every upcoming enrolment. An empty string goes back to the range. */
     onSearchAll?: (query: string) => void;
     searchedFor?: string;
-}> = ({ title, description, data, loading, onRefresh, onSync, syncLabel, syncing, showDateRange, startDate, endDate, onStartDateChange, onEndDateChange, allowCancel, onSearchAll, searchedFor }) => {
+    /** Upcoming classes that have learners, to show one class alone. '' goes back to the date range. */
+    classes?: UpcomingClassOption[];
+    pickedClass?: string;
+    onPickClass?: (runUuid: string) => void;
+    /** After an enrolment is cancelled. */
+    onCancelled?: () => void;
+}> = ({ title, description, data, loading, onRefresh, onSync, syncLabel, syncing, showDateRange, startDate, endDate, onStartDateChange, onEndDateChange, allowCancel, onSearchAll, searchedFor, classes, pickedClass = '', onPickClass, onCancelled }) => {
     const { setAdminPage } = useLms();
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [showPii, setShowPii] = useState(false);
@@ -6760,7 +6778,12 @@ const EnrolmentTable: React.FC<{
     const [searchQuery, setSearchQuery] = useState('');
     const [localData, setLocalData] = useState<any[]>([]);
     const [cancelTarget, setCancelTarget] = useState<any | null>(null);
-    const columnCount = allowCancel ? 28 : 27;
+    const [cancelMany, setCancelMany] = useState<any[] | null>(null);
+    const columnCount = allowCancel ? 24 : 23;
+    const googleTicks = useGoogleTicks(data);
+    const netFees = useNetFees(data);
+    const balanceOf = (row: any) => netFees[row.ticks?.net?.invoiceId || ''];
+    const paymentOf = (row: any) => netFeePayment(balanceOf(row), row.ticks?.net || { invoiceId: null, hasInvoice: false, reported: null, company: false });
 
     React.useEffect(() => { setLocalData(data); setSelectedIds(new Set()); }, [data]);
 
@@ -6780,12 +6803,23 @@ const EnrolmentTable: React.FC<{
     const total = localData.length;
     const enrolled = localData.filter(r => r.enrolment_id && String(r.enrolment_id).trim()).length;
     const calAdded = localData.filter(r => !!r.on_admin_calendar).length;
-    const invoiced = localData.filter(r => r.invoice_id && String(r.invoice_id).trim()).length;
+    const invoiced = localData.filter(r => r.ticks?.inv1.on).length;
 
     const toggleSelect = (id: string) => setSelectedIds(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
     const toggleSelectAll = () => {
         const allSelected = filteredData.length > 0 && filteredData.every(r => selectedIds.has(r.id));
-        setSelectedIds(allSelected ? new Set() : new Set(filteredData.map(r => r.id)));
+        // Only the rows on screen: learners ticked under an earlier search stay ticked.
+        setSelectedIds(prev => { const next = new Set(prev); filteredData.forEach(r => { if (allSelected) next.delete(r.id); else next.add(r.id); }); return next; });
+    };
+
+    const cancellable = allowCancel ? localData.filter(r => selectedIds.has(r.id) && r.can_cancel) : [];
+    const handleCancelSelected = () => {
+        if (cancellable.length === 1) setCancelTarget(cancellable[0]);
+        else if (cancellable.length > 1) setCancelMany(cancellable);
+    };
+    const removeRow = (id: string) => {
+        setLocalData(prev => prev.filter(r => r.id !== id));
+        setSelectedIds(prev => { const next = new Set(prev); next.delete(id); return next; });
     };
 
     // The TMS enrolment a row stands for (New Enrolment lists SSG records, which have their own id).
@@ -6794,7 +6828,7 @@ const EnrolmentTable: React.FC<{
     const toggleField = async (row: any, field: 'invoice', newValue: boolean) => {
         setLocalData(prev => prev.map(r => {
             if (r.id !== row.id) return r;
-            if (field === 'invoice') return { ...r, invoice_id: newValue ? 'MANUAL' : null };
+            if (field === 'invoice') return { ...r, invoice_id: newValue ? 'MANUAL' : null, ticks: { ...r.ticks, inv1: { on: newValue, facts: [], note: newValue ? 'Ticked by hand: no invoice number on record.' : 'No invoice number on record.' } } };
             return r;
         }));
         try {
@@ -6883,8 +6917,8 @@ const EnrolmentTable: React.FC<{
                 </div>
             )}
 
-            {/* Date Range + Search */}
-            <Card className="p-4">
+            {/* Date Range + Search. The class list opens past the card, which clips its content by default. */}
+            <Card className="p-4 !overflow-visible">
                 <div className="flex flex-wrap items-end gap-4">
                     {showDateRange && (
                         <>
@@ -6905,6 +6939,24 @@ const EnrolmentTable: React.FC<{
                     {onSearchAll && <Button variant="outline" onClick={() => onSearchAll(searchQuery.trim())} disabled={loading || !searchQuery.trim()} title="Search every upcoming enrolment, beyond the date range">Search all upcoming</Button>}
                     <Button onClick={onRefresh} disabled={loading}>{loading ? 'Loading...' : 'Refresh'}</Button>
                 </div>
+                {onPickClass && (
+                    <div className="mt-4">
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1">Class</label>
+                        <SearchableSelect
+                            options={(classes || []).map(c => ({ value: c.id, label: `${fmt(c.start_date)} · ${c.course_title || 'Class'} · ${c.course_code || ''} · Run ${c.course_run_id || '—'} · ${c.learners} learner${c.learners === 1 ? '' : 's'}` }))}
+                            value={pickedClass}
+                            onChange={v => { if (v !== pickedClass) { setSearchQuery(''); onPickClass(v); } }}
+                            placeholder="Search a class by course title, course code, run ID or start date to list its learners"
+                            className="w-full px-3 py-2 text-sm border border-strong rounded-md bg-surface text-on-surface focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                    </div>
+                )}
+                {pickedClass && onPickClass && (
+                    <p className="mt-3 text-sm text-muted">
+                        Showing every learner of this class.{' '}
+                        <button type="button" onClick={() => onPickClass('')} className="text-primary hover:underline">Back to the date range</button>
+                    </p>
+                )}
                 {searchedFor && onSearchAll && (
                     <p className="mt-3 text-sm text-muted">
                         Showing every upcoming enrolment that matches <strong className="text-on-surface">{searchedFor}</strong>, whatever its start date.{' '}
@@ -6919,7 +6971,21 @@ const EnrolmentTable: React.FC<{
                 <span className="w-px h-5 bg-gray-300 dark:bg-gray-600 mx-1" />
                 <button onClick={handleSyncGrants} disabled={isSyncingGrants} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-green-500 text-success hover:bg-green-50 dark:hover:bg-green-900/20 disabled:opacity-50">{isSyncingGrants ? 'Syncing...' : 'Sync Grants'}</button>
                 <button onClick={handleSyncCal} disabled={isSyncingCal} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-500 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 disabled:opacity-50">{isSyncingCal ? 'Syncing...' : 'Sync Admin Calendar'}</button>
+                {allowCancel && (
+                    <>
+                        <button type="button" onClick={handleCancelSelected} disabled={cancellable.length === 0} title={cancellable.length === 0 ? 'Tick one or more learners first' : 'Cancel the enrolment of the ticked learners'} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-danger text-danger hover:bg-danger-bg disabled:opacity-50 disabled:cursor-not-allowed">
+                            <CancelIcon />{cancellable.length > 0 ? `Cancel Enrolment (${cancellable.length})` : 'Cancel Enrolment'}
+                        </button>
+                        <span className="text-xs text-muted">
+                            {selectedIds.size === 0
+                                ? 'Tick the learners to cancel, then press Cancel Enrolment.'
+                                : <>{selectedIds.size} ticked{cancellable.length < selectedIds.size ? `, ${selectedIds.size - cancellable.length} cannot be cancelled here` : ''}. <button type="button" onClick={() => setSelectedIds(new Set())} className="text-primary hover:underline">Clear</button></>}
+                        </span>
+                    </>
+                )}
             </div>
+
+            <TickLegend />
 
             {/* Table */}
             <Card className="overflow-hidden">
@@ -6927,13 +6993,11 @@ const EnrolmentTable: React.FC<{
                     <table className="w-full text-xs text-left">
                         <thead className="bg-surface-elevated border-b border-default">
                             <tr>
-                                <th className="px-2 py-2 w-8"><input type="checkbox" checked={filteredData.length > 0 && filteredData.every(r => selectedIds.has(r.id))} onChange={toggleSelectAll} className="w-3.5 h-3.5" /></th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="SSG Enrolled">Enrol</th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="On the TMS Admin Calendar">Cal</th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title="Invoice">Inv</th>
+                                <th className={`px-2 py-2 ${allowCancel ? 'sticky left-0 z-10 bg-surface w-9 min-w-[2.25rem]' : 'w-8'}`}><input type="checkbox" checked={filteredData.length > 0 && filteredData.every(r => selectedIds.has(r.id))} onChange={toggleSelectAll} className="w-3.5 h-3.5" aria-label="Tick every learner shown" /></th>
+                                {allowCancel && <th className="sticky left-9 z-10 bg-surface border-r border-default px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Name</th>}
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Enrolment ID</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Enrol Date</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Name</th>
+                                {!allowCancel && <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Name</th>}
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">NRIC <button onClick={() => setShowPii(v => !v)} className="ml-1 inline-flex align-middle text-muted hover:text-blue-500" title={showPii ? 'Hide' : 'Reveal'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d={showPii ? "M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21" : "M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"} /></svg></button></th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">DOB <button onClick={() => setShowPii(v => !v)} className="ml-1 inline-flex align-middle text-muted hover:text-blue-500" title={showPii ? 'Hide' : 'Reveal'}><svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d={showPii ? "M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21" : "M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"} /></svg></button></th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Email</th>
@@ -6941,19 +7005,14 @@ const EnrolmentTable: React.FC<{
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Course Ref No.</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Start Date</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Run ID</th>
+                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Status</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Fee</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">GST</th>
                                 <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Sponsor</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">SF Sub</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">SF Cr</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Payable</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">SF Claim ID</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Payment</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Status</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Grant ID</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Grant Amt</th>
-                                <th className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Invoice #</th>
-                                <th className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Admin Calendar</th>
+                                <th title="The learner's or company's net fee only. SWDA pays the grant and the SkillsFuture Credit after the class." className="px-2 py-2 text-left text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Net Fee Payment</th>
+                                {TICK_LEGEND.map(({ code, meaning }) => (
+                                    <th key={code} className="px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap" title={meaning}>{code}</th>
+                                ))}
                                 {allowCancel && <th className="sticky right-0 z-10 bg-surface border-l border-default px-2 py-2 text-center text-[10px] font-semibold text-muted uppercase whitespace-nowrap">Cancel</th>}
                             </tr>
                         </thead>
@@ -6963,14 +7022,12 @@ const EnrolmentTable: React.FC<{
                             ) : filteredData.length === 0 ? (
                                 <tr><td colSpan={columnCount} className="px-3 py-8 text-center text-muted italic">No enrolments found.</td></tr>
                             ) : filteredData.map((row, idx) => (
-                                <tr key={row.id || idx} className="hover:bg-surface-hover">
-                                    <td className="px-2 py-1.5"><input type="checkbox" checked={selectedIds.has(row.id)} onChange={() => toggleSelect(row.id)} className="w-3.5 h-3.5" /></td>
-                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!(row.enrolment_id && String(row.enrolment_id).trim())} readOnly className={`w-3.5 h-3.5 rounded border-strong cursor-default ${row.enrolment_id ? 'text-success accent-green-600' : ''}`} title={row.enrolment_id || 'Not enrolled'} /></td>
-                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!row.on_admin_calendar} readOnly className={`w-3.5 h-3.5 rounded border-strong cursor-default ${row.on_admin_calendar ? 'text-primary accent-blue-600' : ''}`} title={row.on_admin_calendar ? 'On the TMS Admin Calendar' : row.calendar_help || 'Not on the TMS Admin Calendar'} /></td>
-                                    <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={!!(row.invoice_id && String(row.invoice_id).trim())} onChange={e => toggleField(row, 'invoice', e.target.checked)} className={`w-3.5 h-3.5 rounded border-strong cursor-pointer ${row.invoice_id ? 'text-warning accent-amber-600' : ''}`} /></td>
+                                <tr key={row.id || idx} className="group hover:bg-surface-hover">
+                                    <td className={`px-2 py-1.5 ${allowCancel ? 'sticky left-0 z-10 bg-surface group-hover:bg-surface-hover' : ''}`}><input type="checkbox" checked={selectedIds.has(row.id)} onChange={() => toggleSelect(row.id)} className="w-3.5 h-3.5" aria-label={`Tick ${row.learner_name || row.email || 'this learner'}`} /></td>
+                                    {allowCancel && <td className="sticky left-9 z-10 bg-surface group-hover:bg-surface-hover border-r border-default px-2 py-1.5 whitespace-nowrap text-on-surface max-w-[160px] truncate" title={row.learner_name}>{row.learner_name || '—'}</td>}
                                     <td className="px-2 py-1.5 whitespace-nowrap font-mono text-on-surface-secondary">{row.enrolment_id || '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{fmt(row.enrolment_date)}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-on-surface-secondary max-w-[140px] truncate" title={row.learner_name}>{row.learner_name || '—'}</td>
+                                    {!allowCancel && <td className="px-2 py-1.5 whitespace-nowrap text-on-surface-secondary max-w-[140px] truncate" title={row.learner_name}>{row.learner_name || '—'}</td>}
                                     <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted" title={showPii ? row.nric : undefined}>{row.nric ? (showPii ? row.nric : `${row.nric.charAt(0)}****${row.nric.slice(-3)}`) : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.date_of_birth ? (showPii ? fmt(row.date_of_birth) : `**/**/${new Date(row.date_of_birth).getFullYear()}`) : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted max-w-[160px] truncate" title={row.email}>{row.email || '—'}</td>
@@ -6978,29 +7035,23 @@ const EnrolmentTable: React.FC<{
                                     <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted">{row.course_code || '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{fmt(row.start_date)}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.course_run_id || '—'}</td>
+                                    <td className="px-2 py-1.5 whitespace-nowrap"><span className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${(row.enrolment_status || row.class_status) === 'Confirmed' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-on-surface-secondary'}`}>{row.enrolment_status || row.class_status || '—'}</span></td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.fee != null ? `$${parseFloat(row.fee || 0).toFixed(2)}` : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.gst != null ? `$${parseFloat(row.gst || 0).toFixed(2)}` : '—'}</td>
                                     <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.course_sponsorship || row.sponsorship_type || '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.sf_subsidy != null ? `$${parseFloat(row.sf_subsidy || 0).toFixed(2)}` : '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.sf_credit != null ? `$${parseFloat(row.sf_credit || 0).toFixed(2)}` : '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.payable != null ? `$${parseFloat(row.payable || 0).toFixed(2)}` : '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted">{row.sf_claim_id || '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.payment_status || '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap"><span className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${(row.enrolment_status || row.class_status) === 'Confirmed' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-on-surface-secondary'}`}>{row.enrolment_status || row.class_status || '—'}</span></td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted">{row.grant_id || '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap text-muted">{row.grant_amount ? `$${parseFloat(row.grant_amount).toFixed(2)}` : '—'}</td>
-                                    <td className="px-2 py-1.5 whitespace-nowrap font-mono text-muted">{row.invoice_id || '—'}</td>
-                                    <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                                        {row.on_admin_calendar ? (
-                                            <span className="chip-success" title="On the TMS Admin Calendar">On calendar</span>
-                                        ) : row.calendar_reason ? (
-                                            <span className="chip-warning" title={row.calendar_help}>{row.calendar_reason}</span>
-                                        ) : <span className="text-muted">—</span>}
-                                    </td>
+                                    <NetFeeCell payment={paymentOf(row)} />
+                                    <TickCell label="Enrol" tone="success" tick={enrolTick({ enrolmentId: row.enrolment_id, date: row.enrolment_date ? fmt(row.enrolment_date) : null, status: row.enrolment_status })} />
+                                    <TickCell label="Grant" tone="success" tick={row.ticks?.grant || NO_TICK} />
+                                    <TickCell label="Admin Calendar" tone="primary" tick={adminCalendarTick(row.on_admin_calendar === true, row.calendar_help)} />
+                                    <TickCell label="Google Calendar" tone="primary" tick={googleTicks[String(row.id)] || null} />
+                                    {/* INV1 can be ticked by hand only while the records hold no invoice. */}
+                                    <TickCell label="INV1" tone="warning" tick={row.ticks ? withNetFee(row.ticks.inv1, balanceOf(row), paymentOf(row)) : NO_TICK} onChange={!row.ticks?.inv1.on || row.invoice_id === 'MANUAL' ? on => toggleField(row, 'invoice', on) : undefined} />
+                                    <TickCell label="INV2" tone="warning" tick={row.ticks?.inv2 || NO_TICK} />
+                                    <TickCell label="INV3" tone="warning" tick={row.ticks?.inv3 || NO_TICK} />
                                     {allowCancel && (
-                                        <td className="sticky right-0 z-10 bg-surface border-l border-default px-2 py-1.5 text-center whitespace-nowrap">
+                                        <td className="sticky right-0 z-10 bg-surface group-hover:bg-surface-hover border-l border-default px-2 py-1.5 text-center whitespace-nowrap">
                                             {row.can_cancel ? (
-                                                <button type="button" onClick={() => setCancelTarget(row)} className="px-2 py-1 text-xs font-medium rounded border border-danger text-danger hover:bg-danger-bg" aria-label={`Cancel the enrolment of ${row.learner_name || row.email || 'this learner'}`}>Cancel</button>
+                                                <button type="button" onClick={() => setCancelTarget(row)} className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-danger text-danger hover:bg-danger-bg" title="Cancel this enrolment" aria-label={`Cancel the enrolment of ${row.learner_name || row.email || 'this learner'}`}><CancelIcon />Cancel</button>
                                             ) : <span className="text-muted" title="Only an upcoming enrolment can be cancelled">—</span>}
                                         </td>
                                     )}
@@ -7014,12 +7065,11 @@ const EnrolmentTable: React.FC<{
                 <CancelUpcomingEnrolmentDialog
                     row={cancelTarget}
                     onClose={() => setCancelTarget(null)}
-                    onCancelled={() => {
-                        const gone = cancelTarget.id;
-                        setLocalData(prev => prev.filter(r => r.id !== gone));
-                        setSelectedIds(prev => { const next = new Set(prev); next.delete(gone); return next; });
-                    }}
+                    onCancelled={() => { removeRow(cancelTarget.id); onCancelled?.(); }}
                 />
+            )}
+            {cancelMany && (
+                <CancelManyEnrolmentsDialog rows={cancelMany} onClose={() => { setCancelMany(null); onCancelled?.(); }} onCancelled={removeRow} />
             )}
         </div>
     );
@@ -7036,14 +7086,26 @@ export const UpcomingEnrolmentView: React.FC = () => {
     const [endDate, setEndDate] = useState(() => { const d = new Date(); d.setDate(d.getDate() + thresholdDays); return fmtDmy(d); });
     const toIsoDate = (dmy: string) => { const p = dmy.split('/'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : dmy; };
     const [searchedFor, setSearchedFor] = useState('');
-    const fetchData = async (search = searchedFor) => {
+    const [classes, setClasses] = useState<UpcomingClassOption[]>([]);
+    const [pickedClass, setPickedClass] = useState('');
+    const lastRequest = useRef(0);
+    const fetchData = async (search = searchedFor, runUuid = pickedClass) => {
+        const request = ++lastRequest.current;
         setLoading(true);
-        const query = search ? `search=${encodeURIComponent(search)}` : `startDate=${toIsoDate(startDate)}&endDate=${toIsoDate(endDate)}`;
-        try { const res = await fetch(`/api/admin/upcoming-enrolment?${query}`); const json = await res.json(); if (json.success) { setData(json.data); setSearchedFor(search); } }
-        catch { /* silent */ } finally { setLoading(false); }
+        const query = runUuid ? `courseRunUuid=${encodeURIComponent(runUuid)}` : search ? `search=${encodeURIComponent(search)}` : `startDate=${toIsoDate(startDate)}&endDate=${toIsoDate(endDate)}`;
+        try {
+            const res = await fetch(`/api/admin/upcoming-enrolment?${query}`);
+            const json = await res.json();
+            // A slower, earlier answer never replaces the class or search chosen after it.
+            if (request === lastRequest.current && json.success) { setData(json.data); setSearchedFor(runUuid ? '' : search); setPickedClass(runUuid); }
+        } catch { /* silent */ } finally { if (request === lastRequest.current) setLoading(false); }
     };
-    useEffect(() => { fetchData(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-    return <EnrolmentTable title="Upcoming Enrolment" description={`Confirmed enrolments starting from today to ${thresholdDays} days ahead (same threshold as Upcoming Classes). Sorted by start date.`} data={data} loading={loading} onRefresh={() => fetchData()} allowCancel onSearchAll={fetchData} searchedFor={searchedFor} showDateRange startDate={startDate} endDate={endDate} onStartDateChange={setStartDate} onEndDateChange={setEndDate} />;
+    const fetchClasses = async () => {
+        try { const res = await fetch('/api/admin/upcoming-enrolment?classes=1'); const json = await res.json(); if (json.success) setClasses(json.classes || []); }
+        catch { /* the class list stays as it was */ }
+    };
+    useEffect(() => { fetchData(); fetchClasses(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return <EnrolmentTable title="Upcoming Enrolment" description={`Confirmed enrolments starting from today to ${thresholdDays} days ahead (same threshold as Upcoming Classes). Sorted by start date.`} data={data} loading={loading} onRefresh={() => { fetchData(); fetchClasses(); }} allowCancel onSearchAll={q => fetchData(q, '')} searchedFor={searchedFor} classes={classes} pickedClass={pickedClass} onPickClass={id => fetchData('', id)} onCancelled={fetchClasses} showDateRange startDate={startDate} endDate={endDate} onStartDateChange={setStartDate} onEndDateChange={setEndDate} />;
 };
 
 export const NewEnrolmentView: React.FC = () => {

@@ -46,6 +46,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
     { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
     { id: 'class-withdrawal', label: 'Withdrawal', title: 'Withdrawal Subflow', icon: '↩️' },
+    { id: 'enrolment-cancellation', label: 'Cancellation', title: 'Enrollment Cancellation Agentic Flow', icon: '🚫' },
   ],
   training: [
     { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },

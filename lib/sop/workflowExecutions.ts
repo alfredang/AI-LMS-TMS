@@ -15,6 +15,7 @@ import {
 } from './workflowExecutionRule';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
 import { INVITATION_STAGE_LABEL, type InvitationStage } from '../trainers/invitationStageRule';
+import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { companyStopKeySql, loadStops } from './workflowStop';
 import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalendarRule';
@@ -296,6 +297,26 @@ async function classChanges(kind: 'reschedule' | 'withdrawal'): Promise<Workflow
   });
 }
 
+/** Enrollment Cancellation: one execution per learner; a step left for staff is the step with the issue. */
+async function enrolmentCancellations(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT id::text AS id, learner_name, enrolment_ref, course_title, course_run_id, source, cancelled_by, steps, email_to, email_cc,
+           email_sent_at, email_error, started_at, finished_at, started_at < NOW() - INTERVAL '60 minutes' AS overdue
+      FROM enrolment_cancellation ORDER BY started_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const steps: CancelStep[] = Array.isArray(r.steps) ? r.steps : [];
+    const cutOff = !r.finished_at && r.overdue && 'The cancellation did not finish. Check the learner\'s invoices, claim and grant by hand.';
+    return item(r, `${r.source}, by ${text(r.cancelled_by) || 'staff'}`, r.learner_name || 'Learner', join(r.enrolment_ref, r.course_title, r.course_run_id && `Run ${r.course_run_id}`), [
+      ...steps.map((s) => ({
+        name: join(s.label, s.ref), done: s.result === 'done', detail: s.detail,
+        failed: s.result === 'check' && s.detail, skipped: s.result === 'none' && s.detail,
+      })),
+      { name: 'Finance emailed, Operations copied', done: r.email_sent_at, failed: text(r.email_error) || cutOff,
+        detail: join(r.email_to && `To ${r.email_to}`, r.email_cc && `Cc ${r.email_cc}`) },
+    ], r.finished_at);
+  });
+}
+
 async function enhancedSfec(): Promise<WorkflowExecution[]> {
   const { rows } = await pool.query(`
     SELECT 's' || s.id::text AS id, 'order:' || s.order_intake_id::text AS stop_key, s.company_name, s.submitted_at AS started_at, s.sfec_guide_sent_at, s.sfec_claim_id AS claim_id, s.sfec_claim_at AS claim_at, k.sfec_invoice_doc_number, k.sfec_invoice_at, k.company_emailed_at, k.finance_emailed_at
@@ -523,12 +544,14 @@ const sfecTables = async () => {
   await (await import('../finance/sfecClaims')).ensureSfecClaimTables();
 };
 const changeTable = async () => (await import('../reschedule/storefrontClassChange')).ensureStorefrontClassChangeTable();
+const cancellationTable = async () => (await import('../enrolment/enrolmentCancellation')).ensureEnrolmentCancellationTable();
 /** Beside the runs of the workflow's Scheduler jobs. A new workflow adds its source here, or a line to NO_EXECUTION_RECORD. */
 export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'direct-application': [daRuns, daApplications],
   'storefront-order': [orders()], 'storefront-order-personal': [orders('personal')], 'storefront-order-company': [orders('company')],
   'tpg-enrolment': [tpgEnrolments], 'enhanced-sfec': [after(sfecTables, enhancedSfec)],
   'class-reschedule': [after(changeTable, () => classChanges('reschedule'))], 'class-withdrawal': [after(changeTable, () => classChanges('withdrawal'))],
+  'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
   'class-processes': [classEmailRuns], certificate: [certificates],

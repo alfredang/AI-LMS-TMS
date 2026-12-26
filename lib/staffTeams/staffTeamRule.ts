@@ -77,6 +77,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   // The 7 PM email of the combined signed ASR and the signed attendance sheet to the trainer is copied to
   // the Finance and the Operations teams (user rule, 2026-12-17).
   asr_assessor: ['finance', 'operations'],
+  // An enrolment cancelled by staff goes To Finance, Cc the Operations team, one email per learner (user rule, 2026-12-25).
+  enrolment_cancelled_finance: ['operations'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */
@@ -89,6 +91,8 @@ export const EMAIL_TEAM_TO_FALLBACK: Record<string, StaffTeamId> = {
   order_invoice_finance: 'finance',
   // A Direct Application's enrolment result goes to the Finance team to check (user rule, 2026-12-17).
   da_enrolment_result: 'finance',
+  // An enrolment cancelled by staff, with what was cancelled beside it (user rule, 2026-12-25).
+  enrolment_cancelled_finance: 'finance',
 };
 
 /**

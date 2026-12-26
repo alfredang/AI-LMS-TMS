@@ -44,6 +44,8 @@ export interface WithdrawnLearner {
   endDate: string | null;
   /** The form's "SkillsFuture Credit claimed" answer. */
   formSfcClaimed?: string | null;
+  /** The learner's full NRIC when it is known: a claim of someone else under the same email is then left alone. */
+  nric?: string | null;
 }
 
 const lower = (v: unknown) => String(v ?? '').trim().toLowerCase();
@@ -77,7 +79,8 @@ export async function findLearnerSfcClaims(l: WithdrawnLearner): Promise<{ claim
   const emailList = [...emails];
 
   // The learner's NRIC, from their place on the class and their SSG enrolment for the run.
-  const nricRows = [
+  const own = upper(l.nric).includes('*') ? '' : upper(l.nric);
+  const nricRows = own ? [{ nric: own }] : [
     ...await rowsOrNone(
       `SELECT e.nric FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
         WHERE e.course_run_id::text = $1 AND (LOWER(e.email) = ANY($2::text[]) OR LOWER(u.email) = ANY($2::text[]) OR e.user_id::text = $3)`,
@@ -89,7 +92,7 @@ export async function findLearnerSfcClaims(l: WithdrawnLearner): Promise<{ claim
   const nrics = [...new Set(nricRows.map((r) => upper(r.nric)).filter((n) => n && !n.includes('*')))];
 
   const has = (col: string) => `NULLIF(TRIM(COALESCE(${col}, '')), '') IS NOT NULL`;
-  const candidates: SfcClaimCandidate[] = [
+  const found: SfcClaimCandidate[] = [
     ...(await rowsOrNone(
       `SELECT sfc_claim_id AS claim_id, nric FROM enrolment_detail_request
         WHERE course_run_uuid::text = $1 AND ${has('sfc_claim_id')}
@@ -106,6 +109,7 @@ export async function findLearnerSfcClaims(l: WithdrawnLearner): Promise<{ claim
           AND (LOWER(trainee_email) = ANY($2::text[]) OR UPPER(REPLACE(COALESCE(trainee_nric, ''), ' ', '')) = ANY($3::text[]))`,
       [l.courseRunId, emailList, nrics], 'the Company Application')).map((r) => ({ claimId: r.claim_id, nric: r.nric, source: 'company_application' as const })),
   ];
+  const candidates = own ? found.filter((c) => !c.nric || upper(c.nric).includes('*') || upper(c.nric) === own) : found;
   // A masked NRIC cannot be sent to SSG: it is not an NRIC.
   for (const c of candidates) if (String(c.nric ?? '').includes('*')) c.nric = null;
   return learnerSfcClaims(candidates, nrics.length === 1 ? nrics[0] : null);
@@ -188,8 +192,12 @@ async function notifyLearner(l: WithdrawnLearner, claimId: string, course: { tit
  * again, an email that did not go is sent), and null is answered when there is none. Nothing new is
  * cancelled then, because a learner who left this class some other way (moved to another class of
  * the course, say) may still need their claim.
+ *
+ * `notifyLearner: false` (a cancellation by staff, lib/enrolment/enrolmentCancellation.ts) sends the learner nothing.
  */
-export async function cancelWithdrawnLearnerSfcClaims(l: WithdrawnLearner, removedNow: boolean): Promise<WithdrawalSfcResult | null> {
+export async function cancelWithdrawnLearnerSfcClaims(
+  l: WithdrawnLearner, removedNow: boolean, options: { notifyLearner?: boolean } = {},
+): Promise<WithdrawalSfcResult | null> {
   const result: WithdrawalSfcResult = { outcomes: [], sfec: [], notices: {}, formSaysClaimed: formSaysSfcClaimed(l.formSfcClaimed) };
   try {
     await ensureWithdrawalSfcCancelTable();
@@ -215,7 +223,7 @@ export async function cancelWithdrawnLearnerSfcClaims(l: WithdrawnLearner, remov
     for (const claim of claims) {
       const outcome = await cancelOne(l, claim, courseCodes, enabled, code);
       result.outcomes.push(outcome);
-      if (sfcNoticeDue(outcome)) {
+      if (options.notifyLearner !== false && sfcNoticeDue(outcome)) {
         result.notices[claim.claimId] = await notifyLearner(l, claim.claimId, {
           title: String(course.title || ''), code: String(course.new_course_code || '').trim() || String(course.course_code || ''),
         });

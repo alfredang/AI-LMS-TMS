@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { adminCalendarRuns } from '../../../lib/calendar/adminCalendarSync';
+import { loadEnrolmentRecords, ticksOf } from '../../../lib/enrolment/enrolmentTicks';
 import { ADMIN_CALENDAR_GAP_HELP, ADMIN_CALENDAR_GAP_LABEL, adminCalendarState } from '../../../lib/calendar/adminCalendarStateRule';
 
 /**
@@ -64,15 +65,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     const runs = await adminCalendarRuns(dataRes.rows.map((r) => r.course_run_id));
-    const local = await pool.query<{ id: string; ref: string }>(
-      `SELECT id::text AS id, enrolment_id AS ref FROM enrollment WHERE enrolment_id = ANY($1::text[])`,
+    const local = await pool.query<{ id: string; ref: string; invoice: string | null }>(
+      `SELECT id::text AS id, enrolment_id AS ref, personal_invoice_number AS invoice FROM enrollment WHERE enrolment_id = ANY($1::text[])`,
       [dataRes.rows.map((r) => r.enrolment_reference)]);
     const localId = new Map(local.rows.map((r) => [r.ref, r.id]));
+    const localInvoice = new Map(local.rows.map((r) => [r.ref, r.invoice]));
+    const records = await loadEnrolmentRecords(dataRes.rows.map((r) => r.enrolment_reference));
     const data = dataRes.rows.map((r) => {
       const run = runs.get(String(r.course_run_id || ''));
       const state = adminCalendarState({ shown: run?.shown === true, removed: !run, courseCode: run?.courseCode || r.course_ref_code, enrolled: true });
       return {
         ...r,
+        ticks: ticksOf(records, r.enrolment_reference, { invoice: localInvoice.get(r.enrolment_reference) }),
         enrollment_row_id: localId.get(r.enrolment_reference) || null,
         on_admin_calendar: state.onCalendar,
         calendar_reason: state.gap ? ADMIN_CALENDAR_GAP_LABEL[state.gap] : null,

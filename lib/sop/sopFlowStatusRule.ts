@@ -25,6 +25,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'swda-personal-form': [], 'swda-company-form': [],
   // Reschedule and Withdrawal Subflows: the website calls the TMS when its form is submitted, no job (user request, 2026-12-21).
   'class-reschedule': [], 'class-withdrawal': [],
+  // Enrollment Cancellation: staff press Cancel, no job (user request, 2026-12-25).
+  'enrolment-cancellation': [],
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],

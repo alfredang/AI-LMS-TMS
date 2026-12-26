@@ -1715,13 +1715,39 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/admin/cancel-upcoming-enrolment',
         title: 'Cancel Upcoming Enrolment',
-        description: 'The Cancel button on Upcoming Enrolment: cancels the enrolment on TPGateway, takes the learner off the class and the Admin Calendar, then updates Google Calendar. Refused with 409 once the class has started.',
+        description: 'The Cancel button on Upcoming Enrolment: cancels the enrolment on TPGateway, takes the learner off the class and the Admin Calendar, then Google Calendar, cancels the SkillsFuture Credit claim and the QuickBooks invoices, and emails Finance (Cc Operations), one email per learner. Refused with 409 once the class has started.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],
         bodyFields: [
           { name: 'enrollmentId', type: 'string', required: true, description: 'TMS enrolment id (uuid)' },
           { name: 'allowAttended', type: 'boolean', required: false, description: 'Only after a separate confirmation: cancel a learner marked present' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/api/admin/enrolment-net-fees',
+        title: 'Net Fee Payments',
+        description: 'Total and balance of net fee invoices, read from QuickBooks for the Net Fee Payment column. Reads only.',
+        headers: [
+          { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
+        ],
+        bodyFields: [
+          { name: 'invoiceIds', type: 'string[]', required: true, description: 'QuickBooks invoice IDs, at most 500' },
+          { name: 'fresh', type: 'boolean', required: false, description: 'Skip the short cache' },
+        ],
+      },
+      {
+        method: 'POST',
+        path: '/api/admin/enrolment-google-guests',
+        title: 'Google Calendar Guests',
+        description: "Is each learner a guest of their class's Google Calendar event? Used by the GC tick. Reads only.",
+        headers: [
+          { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
+        ],
+        bodyFields: [
+          { name: 'rows', type: 'object[]', required: true, description: 'At most 100 of { key, run, email }' },
+          { name: 'fresh', type: 'boolean', required: false, description: 'Skip the short cache' },
         ],
       },
       {

@@ -6,13 +6,18 @@ import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailReq
 import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner';
 import { guardAttendedLearner } from './attendedCancelGuard';
 import { cancelEnrolmentWithCleanup } from './cancelEnrolmentWithCleanup';
+import { finishCancellation, prepareCancellation, startCancellation } from './enrolmentCancellation';
+import type { CancelStep } from './enrolmentCancellationRule';
+import { loadEnrolmentRecords } from './enrolmentTicks';
+import { distinctInvoices } from './enrolmentTicksRule';
 import { upcomingCancelBlocker, upcomingCancelVia } from './upcomingCancelRule';
 
 /**
  * The Cancel button on Admin → Upcoming Enrolment (rule: upcomingCancelRule.ts). In order: the
- * enrolment is cancelled on TPGateway (nothing else happens when TPGateway refuses), its invoices are
- * removed, the learner leaves the class in the TMS (Admin Removed, so the class list, the Admin
- * Calendar and the class emails drop them), and last the class's Google Calendar event follows.
+ * enrolment is cancelled on TPGateway (nothing else happens when TPGateway refuses), the learner leaves
+ * the class in the TMS (Admin Removed, so the class list, the Admin Calendar and the class emails drop
+ * them), the class's Google Calendar event follows, and last the SkillsFuture Credit claim, the grant and
+ * the invoices are settled and Finance is emailed, Cc Operations (enrolmentCancellation.ts).
  * A learner marked present is refused with LEARNER_ATTENDED unless staff confirm it separately.
  */
 export interface CancelUpcomingResult {
@@ -25,9 +30,14 @@ export interface CancelUpcomingResult {
     presentSessions?: number | null;
     tpgateway?: string;
     calendar?: string;
+    /** Who was told: one email per learner, To the Finance team, Cc the Operations team. */
+    email?: string;
     warnings?: string[];
   };
 }
+
+const REMOVED_BOTH = 'Removed from the TMS Admin Calendar and the Google Calendar event.';
+const REMOVED_GOOGLE = 'Removed from the class event. Google sent no email';
 
 const text = (v: unknown): string => String(v ?? '').trim();
 const errorText = (v: unknown): string => {
@@ -39,7 +49,7 @@ const errorText = (v: unknown): string => {
 const hasTable = async (name: string): Promise<boolean> =>
   (await pool.query<{ ok: boolean }>(`SELECT to_regclass($1) IS NOT NULL AS ok`, [`public.${name}`])).rows[0]?.ok === true;
 
-export async function cancelUpcomingEnrolment(input: { enrollmentId: string; allowAttended?: boolean }): Promise<CancelUpcomingResult> {
+export async function cancelUpcomingEnrolment(input: { enrollmentId: string; allowAttended?: boolean; cancelledBy?: string }): Promise<CancelUpcomingResult> {
   const refuse = (status: number, error: string, extra: Partial<CancelUpcomingResult['body']> = {}): CancelUpcomingResult =>
     ({ status, body: { success: false, error, ...extra } });
 
@@ -104,19 +114,29 @@ export async function cancelUpcomingEnrolment(input: { enrollmentId: string; all
     return refuse(409, attended.message || 'The learner attended the class.', { code: attended.code, presentSessions: attended.presentSessions });
   }
 
+  // Read before anything changes: the clean-up below forgets the invoices.
+  const flow = await prepareCancellation({ source: 'Upcoming Enrolment', cancelledBy: input.cancelledBy || 'TMS staff', enrollmentId: row.id });
+
   // 1. TPGateway first. A refusal stops here: the learner stays enrolled and nothing has changed.
   const warnings: string[] = [];
   let tpgateway: string;
   let cancelledRef = ref;
+  let removedGrantInvoices: string[] = [];
+  let invoiceWarnings: string[] = [];
+  let tpgNone = false;
+  let takenOffGoogle = false;
   if (ref) {
-    const done = await cancelEnrolmentWithCleanup({ enrolmentId: ref, courseRunId: row.run_id, allowAttended, acceptAlreadyCancelled: true });
+    const done = await cancelEnrolmentWithCleanup({ enrolmentId: ref, courseRunId: row.run_id, allowAttended, acceptAlreadyCancelled: true, alertFinance: false });
     if (!done.body.success) {
       return refuse(done.status >= 400 ? done.status : 502, `TPGateway did not cancel the enrolment (${errorText(done.body.error)}). Nothing was changed.`, { code: done.body.code });
     }
-    warnings.push(...((done.body.qbWarnings as string[]) || []).map((w) => `QuickBooks, ${w}`));
+    removedGrantInvoices = (done.body.deletedGrantInvoices as string[]) || [];
+    invoiceWarnings = (done.body.qbWarnings as string[]) || [];
+    takenOffGoogle = Number((done.body.calendarAttendeeRemoved as { removed?: number } | undefined)?.removed) > 0;
     tpgateway = `Enrolment ${ref} is cancelled on TPGateway.`;
   } else if (isStorefrontCourseCode(row.course_code)) {
     tpgateway = 'This class is not on TPGateway.';
+    tpgNone = true;
   } else {
     // No enrolment ID on the TMS: SSG is asked whether there is one to cancel.
     const done = await cancelEnrolmentForLearnerOnRun(row.run_uuid, { userId: row.user_id, email: row.email }, { allowAttended });
@@ -124,6 +144,17 @@ export async function cancelUpcomingEnrolment(input: { enrollmentId: string; all
     if (done.status === 'error') return refuse(502, `TPGateway did not cancel the enrolment (${done.message}). Nothing was changed.`);
     cancelledRef = done.status === 'synced' ? done.enrolmentRef || null : null;
     tpgateway = done.status === 'synced' ? done.message : 'The learner had no enrolment on TPGateway.';
+    tpgNone = done.status !== 'synced';
+  }
+
+  const steps: CancelStep[] = [{ key: 'tpg', label: 'TPGateway enrolment', ref: cancelledRef, result: tpgNone ? 'none' : 'done', detail: tpgateway }];
+  if (flow) {
+    if (cancelledRef && !flow.enrolmentRef) {
+      // SSG held an enrolment the TMS did not know: its invoices are looked up by it now.
+      flow.enrolmentRef = cancelledRef;
+      flow.invoices = distinctInvoices((await loadEnrolmentRecords([cancelledRef])).get(cancelledRef.toUpperCase())?.invoices || []);
+    }
+    await startCancellation(flow, steps);
   }
 
   // 2. The TMS: off the class list, and so off the Admin Calendar.
@@ -136,33 +167,40 @@ export async function cancelUpcomingEnrolment(input: { enrollmentId: string; all
   }
   // The learner's registration form for the class: a form still open keeps them on it, bills and emails them.
   await ensureEnrolmentDetailRequestTable();
-  const { rows: forms } = await pool.query<{ form: Record<string, unknown> }>(
+  await pool.query(
     `UPDATE enrolment_detail_request r SET status = 'dismissed', updated_at = NOW()
       WHERE r.course_run_uuid::text = $1 AND r.status <> 'dismissed'
         AND (r.enrollment_uuid::text = $2 OR r.user_id::text = $3 OR ($4 <> '' AND UPPER(r.nric) = $4)
-          OR ($4 = '' AND LOWER(TRIM(r.email)) = ANY($5::text[])))
-      RETURNING to_jsonb(r) AS form`,
+          OR ($4 = '' AND LOWER(TRIM(r.email)) = ANY($5::text[])))`,
     [row.run_uuid, row.id, row.user_id, nric, emails]);
-  for (const { form } of forms) {
-    // The clean-up above removes the invoices on the learner's billing row; the credit invoice is not on it.
-    const invoice = text(form.sfc_invoice_doc_number) || text(form.sfc_invoice_id);
-    if (invoice) warnings.push(`SkillsFuture Credit invoice ${invoice} was not removed. Check it in QuickBooks.`);
-    if (text(form.sfc_claim_id)) warnings.push(`SkillsFuture Credit claim ${text(form.sfc_claim_id)} was not cancelled. Finance can cancel it under Claim Management.`);
-  }
   if (row.user_id) {
     await pool.query(`UPDATE app_user SET courses_updated_at = NOW() WHERE id::text = $1`, [row.user_id]).catch(() => undefined);
   }
 
+  steps.push({ key: 'class', label: 'Class and Admin Calendar', ref: row.run_id, result: 'done', detail: 'Learner removed from the class and the TMS Admin Calendar' });
+
   // 3. Google Calendar follows (no email from Google). A miss never undoes the cancellation.
-  let calendar = 'Removed from the TMS Admin Calendar.';
+  // The TPGateway clean-up above updates the event too, so the learner can already be off it here.
+  let calendar = takenOffGoogle ? REMOVED_BOTH : 'Removed from the TMS Admin Calendar.';
+  const google: CancelStep = { key: 'google', label: 'Google Calendar', ref: null, ...(takenOffGoogle
+    ? { result: 'done' as const, detail: REMOVED_GOOGLE }
+    : { result: 'none' as const, detail: 'The learner was not a guest of the class event' }) };
   for (const email of emails) {
     const guest = await patchRunAttendee(row.run_uuid, email, 'remove')
       .catch((e) => ({ status: 'skipped' as const, noEvents: false, changed: 0, reason: e instanceof Error ? e.message : String(e) }));
-    if (guest.status === 'ok' && guest.changed) calendar = 'Removed from the TMS Admin Calendar and the Google Calendar event.';
-    else if (guest.status !== 'ok' && !guest.noEvents) {
+    if (guest.status === 'ok' && guest.changed) {
+      calendar = REMOVED_BOTH;
+      Object.assign(google, { result: 'done', detail: REMOVED_GOOGLE });
+    } else if (guest.status !== 'ok' && !guest.noEvents) {
       warnings.push(`Google Calendar was not updated (${guest.reason || guest.status}).`);
+      Object.assign(google, { result: 'check', detail: `Not updated: ${guest.reason || guest.status}` });
       break;
     }
   }
-  return { status: 200, body: { success: true, tpgateway, calendar, warnings } };
+  steps.push(google);
+
+  // 4. SkillsFuture Credit claim, invoices and grant, then the email to Finance.
+  if (!flow) return { status: 200, body: { success: true, tpgateway, calendar, warnings } };
+  const settled = await finishCancellation(flow, { before: steps, removedGrantInvoices, invoiceWarnings });
+  return { status: 200, body: { success: true, tpgateway, calendar, email: settled.told, warnings: settled.warnings } };
 }
