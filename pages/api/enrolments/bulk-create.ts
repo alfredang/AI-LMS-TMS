@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { OFFICE_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { reopenForRegistration } from '../../../lib/class/reopenForRegistration';
@@ -100,7 +101,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         `INSERT INTO app_user (
           id, email, full_name, password, password_hash, account_status, created_at
         ) VALUES ($1, $2, $3, $4, $5, 'active', NOW())`,
-        [userId, traineeEmail, traineeName || traineeEmail, tp.defaultPassword, hashedPassword]
+        [userId, traineeEmail, traineeName || traineeEmail, null, hashedPassword]
       );
 
       // Assign Learner role
@@ -330,4 +331,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: OFFICE_ROLES });

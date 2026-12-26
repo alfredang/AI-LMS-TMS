@@ -149,7 +149,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             `INSERT INTO app_user (email, secondary_email, password, password_hash, full_name, created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
              RETURNING id`,
-            [email, secondaryEmail, tp.defaultPassword, hashedPassword, full_name]
+            [email, secondaryEmail, null, hashedPassword, full_name]
           );
 
           const userId = userResult.rows[0].id;

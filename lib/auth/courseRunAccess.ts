@@ -65,6 +65,13 @@ export async function isAssignedTrainer(userId: string, courseRunId: string): Pr
   return (r.rowCount ?? 0) > 0;
 }
 
+/** The same, for a class named by its SSG course run ID. */
+export async function isTrainerOfRunCode(userId: string, runCode: string): Promise<boolean> {
+  const runs = (await pool.query(`SELECT id::text AS id FROM course_run WHERE course_run_id::text = $1`, [runCode])).rows;
+  for (const run of runs) if (await isAssignedTrainer(userId, run.id)) return true;
+  return false;
+}
+
 /**
  * Guard for trainer-mode actions on one class. Returns true when allowed;
  * otherwise writes 403 and returns false.

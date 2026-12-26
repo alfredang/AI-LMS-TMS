@@ -1,4 +1,6 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
+import { isStaff, isTrainerOfRunCode } from '@lib/auth/courseRunAccess';
+import { TEACHING_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
@@ -61,6 +63,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { courseRunId } = req.query;
   if (!courseRunId || typeof courseRunId !== 'string' || !courseRunId.trim()) {
     return res.status(400).json({ success: false, error: 'courseRunId is required' });
+  }
+
+  // A trainer reads the enrolments of their own classes only.
+  const { authUser } = req as AuthedApiRequest;
+  if (!isStaff(authUser!) && !(await isTrainerOfRunCode(authUser!.id, courseRunId.trim()))) {
+    return res.status(403).json({ success: false, error: 'You are not an assigned trainer of this class' });
   }
 
   try {
@@ -127,4 +135,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: TEACHING_ROLES });

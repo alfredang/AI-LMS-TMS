@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { COURSE_EDITOR_ROLES } from '@lib/auth/roleSets';
 import { canSeeGithubLink } from '@lib/auth/githubLinkAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import multer, { StorageEngine } from 'multer';
@@ -455,4 +456,4 @@ export const config = {
   },
 };
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: COURSE_EDITOR_ROLES });

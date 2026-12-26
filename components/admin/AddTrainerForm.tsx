@@ -43,7 +43,6 @@ const AddTrainerForm: React.FC<AddTrainerFormProps> = ({ onCancel, onSuccess }) 
   const [existingUserInfo, setExistingUserInfo] = useState<{ fullName: string; roles: string[] } | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
   
-  const defaultPassword = 'Tertiary888';
   const inputClasses = "w-full px-3 py-2 border border-strong rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-gray-700 dark:text-white dark:placeholder-gray-400";
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -213,7 +212,6 @@ const AddTrainerForm: React.FC<AddTrainerFormProps> = ({ onCancel, onSuccess }) 
       
       // Add required fields
       formDataToSend.append('email', formData.email);
-      formDataToSend.append('password', defaultPassword);
       formDataToSend.append('fullName', formData.fullName);
       formDataToSend.append('telephone', formData.telephone);
       formDataToSend.append('trainerType', formData.trainerType);
@@ -385,19 +383,10 @@ const AddTrainerForm: React.FC<AddTrainerFormProps> = ({ onCancel, onSuccess }) 
               />
             </div>
 
-            {/* Default Password (Read-only) */}
+            {/* How the trainer signs in */}
             <div>
-              <label className="block text-sm font-medium text-on-surface-secondary mb-2">
-                Default Password
-              </label>
-              <input
-                type="text"
-                value={defaultPassword}
-                className={`${inputClasses} bg-gray-100 dark:bg-gray-600 cursor-not-allowed`}
-                readOnly
-                disabled
-              />
-              <p className="text-xs text-muted mt-1">Default password from Company Settings will be assigned to the new trainer</p>
+              <p className="block text-sm font-medium text-on-surface-secondary mb-2">Sign-in</p>
+              <p className="text-sm text-muted">The trainer signs in with a one-time code (OTP) sent to this email. To use a password, they choose Forgot Password on the sign-in page.</p>
             </div>
 
             {/* Telephone */}

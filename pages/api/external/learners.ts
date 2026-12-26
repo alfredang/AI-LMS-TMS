@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 
 /**
@@ -68,14 +69,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     } else {
       // Create new user
-      const plainPassword = password || `Learn@${Date.now().toString(36)}`;
+      const plainPassword = password || randomBytes(24).toString('hex');
       const passwordHash = await bcrypt.hash(plainPassword, 10);
 
       const result = await client.query(
         `INSERT INTO app_user (email, full_name, password, password_hash, account_status)
          VALUES ($1, $2, $3, $4, 'active')
          RETURNING id`,
-        [emailLower, learner_name.trim(), plainPassword, passwordHash]
+        [emailLower, learner_name.trim(), null, passwordHash]
       );
       userId = result.rows[0].id;
       created = true;

@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import multer from 'multer';
 import { promisify } from 'util';
 import { uploadProfileImageBufferToDrive } from '../../../lib/google-drive/profile-image-helpers';
@@ -52,7 +53,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         // Parse form data
         const {
             email,
-            password,
             fullName,
             telephone,
             trainerType,
@@ -79,10 +79,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }
 
         // Validation
-        if (!email || !password || !fullName || !telephone || !trainerType || !status || !gender) {
+        if (!email || !fullName || !telephone || !trainerType || !status || !gender) {
             return res.status(400).json({
                 success: false,
-                message: 'Missing required fields: email, password, fullName, telephone, trainerType, status, gender'
+                message: 'Missing required fields: email, fullName, telephone, trainerType, status, gender'
             });
         }
 
@@ -99,7 +99,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             let storedProfilePictureUrl = finalProfilePictureUrl;
             
             // If it's a generated avatar URL, copy it into the configured Google Drive folder
-            if (finalProfilePictureUrl && finalProfilePictureUrl.startsWith('https://i.pravatar.cc')) {
+            if (typeof finalProfilePictureUrl === 'string' && finalProfilePictureUrl.startsWith('https://i.pravatar.cc/')) {
                 try {
                     const response = await fetch(finalProfilePictureUrl);
                     if (response.ok) {
@@ -151,15 +151,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     );
                 }
             } else {
-                // Brand-new user — create app_user row
-                const saltRounds = 10;
-                const hashedPassword = await bcrypt.hash(password, saltRounds);
+                // Brand-new user: a random password nobody knows. The trainer signs in with an
+                // OTP, or sets a password through Forgot Password.
+                const hashedPassword = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
 
                 const userResult = await client.query(
                     `INSERT INTO app_user (email, password, password_hash, full_name, profile_picture_url, created_at, updated_at)
-                     VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                     VALUES ($1, NULL, $2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                      RETURNING id`,
-                    [email, password, hashedPassword, fullName, storedProfilePictureUrl]
+                    [email, hashedPassword, fullName, storedProfilePictureUrl]
                 );
 
                 userId = userResult.rows[0].id;

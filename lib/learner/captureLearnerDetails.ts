@@ -8,7 +8,8 @@
  *     name made from the email, "Learner"); a real name is never overwritten;
  *   - email: an address the account does not have yet is added to
  *     app_user.additional_emails, so every later lookup finds this account
- *     (the primary email is never changed); skipped when another account uses it;
+ *     (the primary email is never changed); skipped when another account uses it,
+ *     and never on an account that also has a trainer or staff role;
  *   - phone: saved to learner_profile.tel when none is saved (never overwritten);
  *   - NRIC: from the SSG enrolment, when the profile has none (a masked one, Data Sanitisation, counts as none).
  */
@@ -27,7 +28,8 @@ export async function captureLearnerDetails(
     `SELECT au.full_name, LOWER(TRIM(au.email)) AS email, LOWER(TRIM(au.secondary_email)) AS email2,
             COALESCE(au.additional_emails, '{}') AS more,
             CASE WHEN ${maskedValueSql('lp.tel')} THEN NULL ELSE lp.tel END AS tel,
-            CASE WHEN ${maskedValueSql('lp.nric')} THEN NULL ELSE NULLIF(TRIM(lp.nric), '') END AS nric
+            CASE WHEN ${maskedValueSql('lp.nric')} THEN NULL ELSE NULLIF(TRIM(lp.nric), '') END AS nric,
+            EXISTS (SELECT 1 FROM user_role_map rm WHERE rm.user_id = au.id AND rm.role::text <> 'Learner') AS staff
        FROM app_user au LEFT JOIN learner_profile lp ON lp.user_id = au.id
       WHERE au.id = $1`,
     [userId],
@@ -42,7 +44,7 @@ export async function captureLearnerDetails(
   }
 
   const email = String(input.email ?? '').trim().toLowerCase();
-  if (isEmailAddress(email) && !known.includes(email)) {
+  if (isEmailAddress(email) && !known.includes(email) && !acct.staff) {
     const taken = (await pool.query(
       `SELECT 1 FROM app_user
         WHERE id <> $1 AND (LOWER(email) = $2 OR LOWER(secondary_email) = $2

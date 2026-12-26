@@ -258,8 +258,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                                 ) VALUES ($1, $2, $3, $4, NOW(), NOW()) RETURNING id`,
                                 [
                                     trainerEmail,
-                                    tp.defaultPassword,    // Plain text password
-                                    hashedPassword,     // Hashed password
+                                    null,               // only the hash is kept
+                                    hashedPassword,
                                     trainerName || 'Trainer'
                                 ]
                             );

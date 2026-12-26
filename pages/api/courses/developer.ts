@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { COURSE_EDITOR_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { ensureCaslSkillsColumn } from '@lib/course-casl-skills-ensure-column';
@@ -137,4 +138,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: COURSE_EDITOR_ROLES });

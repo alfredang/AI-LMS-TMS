@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { OFFICE_ROLES } from '@lib/auth/roleSets';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { HttpClient, HTTPRequestBuilder, HttpMethod } from '../../../lib/ssg/utils/http-utils';
@@ -221,4 +222,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: OFFICE_ROLES });

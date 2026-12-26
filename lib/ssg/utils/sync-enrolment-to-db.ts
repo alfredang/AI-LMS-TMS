@@ -82,7 +82,7 @@ export async function syncEnrolmentToDB(
        VALUES ($1, $2, $3, $4, $5, 'active', NOW())
        ON CONFLICT ((LOWER(email))) DO NOTHING
        RETURNING id`,
-      [newId, traineeEmail, traineeName || traineeEmail, tpIdentifiers.defaultPassword, hashedPassword]
+      [newId, traineeEmail, traineeName || traineeEmail, null, hashedPassword]
     );
 
     if (inserted.rows.length > 0) {

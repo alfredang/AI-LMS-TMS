@@ -190,8 +190,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         let userId: string;
         if (userRow.rows.length === 0) {
           const ins = await client.query(
-            `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, $3, $3, $2) ON CONFLICT ((LOWER(email))) DO NOTHING RETURNING id`,
-            [email, fullName || email, tp.defaultPassword]
+            `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, NULL, NULL, $2) ON CONFLICT ((LOWER(email))) DO NOTHING RETURNING id`,
+            [email, fullName || email]
           );
           if (ins.rows.length > 0) {
             userId = ins.rows[0].id;

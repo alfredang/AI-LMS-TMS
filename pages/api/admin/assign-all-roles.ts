@@ -2,7 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
-import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
+import { randomBytes } from 'crypto';
 
 const ALL_ROLES = ['Learner', 'Trainer', 'Admin', 'Developer', 'Finance', 'Training Provider'];
 
@@ -31,15 +31,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     let userId: string;
 
     if (result.rows.length === 0) {
-      const tp = await getTrainingPartnerIdentifiers();
-      const hashedPassword = await bcrypt.hash(tp.defaultPassword, 10);
+      // A random password nobody knows: the person signs in with an OTP or uses Forgot Password.
+      const hashedPassword = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
 
       const name = fullName || email.split('@')[0];
       const createResult = await client.query(
         `INSERT INTO public.app_user (id, email, password, password_hash, full_name, account_status, created_at, updated_at)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, 'active', NOW(), NOW())
          RETURNING id`,
-        [email.toLowerCase().trim(), tp.defaultPassword, hashedPassword, name]
+        [email.toLowerCase().trim(), null, hashedPassword, name]
       );
       userId = createResult.rows[0].id;
     } else {
@@ -143,4 +143,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });
+export default withAuth(handler, { roles: ['admin', 'trainingProvider'] });

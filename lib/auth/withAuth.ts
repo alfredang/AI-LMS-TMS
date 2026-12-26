@@ -2,6 +2,7 @@ import type { NextApiHandler, NextApiRequest, NextApiResponse } from 'next';
 import { cors } from '../cors';
 import { getAuthedUser, AuthedUser } from './requireRole';
 import { isServiceRequest } from './serviceKey';
+import { requireSelf } from './courseRunAccess';
 
 export interface WithAuthOptions {
   /**
@@ -10,6 +11,11 @@ export interface WithAuthOptions {
    * Empty/omitted = any authenticated user.
    */
   roles?: string[];
+  /**
+   * Name of the query or body field that says whose records the call is about.
+   * It must be the caller's own account; back-office roles may name anyone.
+   */
+  self?: string;
 }
 
 export interface AuthedApiRequest extends NextApiRequest {
@@ -33,6 +39,13 @@ export function withAuth(handler: NextApiHandler, opts: WithAuthOptions = {}): N
       const ok = opts.roles.some((r) => user.roles.has(r));
       if (!ok) {
         return res.status(403).json({ success: false, error: 'Forbidden' });
+      }
+    }
+
+    if (opts.self) {
+      const name = opts.self;
+      for (const given of [req.query?.[name], req.body?.[name]]) {
+        if (given !== undefined && given !== null && given !== '' && !requireSelf(user, res, given)) return;
       }
     }
 

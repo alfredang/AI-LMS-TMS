@@ -373,10 +373,12 @@ export async function publicCheckIn(
     byPhone = !!person;
     if (!person) return { ok: false, message: 'We could not find you by phone number. Please enter your name and email.' };
   }
+  let sureMatch = !!person; // by email or phone; a name alone is not enough to change contact details
   if (!person && input.name) {
     // Same person, different email than on the enrolment: match a name that fits one learner, so the
     // check-in goes to the account they already have instead of registering a second one.
     person = findRosterPersonByName(roster, input.name);
+    sureMatch = !!person && phone.length >= 8 && person.phones.some(x => phoneMatches(x, phone));
   }
 
   let registered = false;
@@ -385,6 +387,7 @@ export async function publicCheckIn(
   let name = person?.name || input.name.trim();
 
   if (!person) {
+    sureMatch = true; // the account is the one with this email
     const result = await enrolLearner({
       fullName: name,
       email,
@@ -449,9 +452,12 @@ export async function publicCheckIn(
   // Keep what the learner typed on their account (lib/learner/captureLearnerDetails.ts): their name
   // when the account has only a placeholder, an email the account does not have yet (so the next
   // lookup finds this account, not a new one), the phone when none is saved (so the next session
-  // needs it alone), and the NRIC from their SSG enrolment.
+  // needs it alone), and the NRIC from their SSG enrolment. A learner found by name only is checked
+  // in as usual, but their email and phone are left as they are; staff merge accounts from the roster.
   if (userId) {
-    await captureLearnerDetails(userId, { name: input.name, email, phone, nric })
+    await captureLearnerDetails(userId, {
+      name: input.name, email: sureMatch ? email : null, phone: sureMatch ? phone : null, nric,
+    })
       .catch((e) => console.warn('[checkin] learner details save failed:', e?.message));
   }
 

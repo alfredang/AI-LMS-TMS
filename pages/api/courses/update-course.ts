@@ -1,6 +1,7 @@
 import { removeLocalUpload } from '../../../lib/uploads/removeUpload';
 import { COURSE_UPLOAD_FOLDERS } from '../../../lib/uploads/uploadPathRule';
 import { withAuth } from '@lib/auth/withAuth';
+import { COURSE_EDITOR_ROLES } from '@lib/auth/roleSets';
 import { canSeeGithubLink } from '@lib/auth/githubLinkAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
@@ -1016,4 +1017,4 @@ async function handler(
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: COURSE_EDITOR_ROLES });

@@ -166,7 +166,7 @@ async function upsertLearner(
         `INSERT INTO app_user (email, full_name, password, password_hash, account_status, created_at, updated_at)
          VALUES ($1, $2, $3, $4, 'active', NOW(), NOW())
          RETURNING id`,
-        [email.trim().toLowerCase(), fullName.trim(), tp.defaultPassword, hash],
+        [email.trim().toLowerCase(), fullName.trim(), null, hash],
       );
       userId = ins.rows[0].id;
       await client.query(

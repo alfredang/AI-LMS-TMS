@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method !== 'POST') {
@@ -11,10 +12,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const { email, full_name, telephone, roles, password } = req.body;
 
     // Basic validation
-    if (!email || !full_name || !roles || roles.length === 0 || !password) {
+    if (!email || !full_name || !roles || roles.length === 0) {
         return res.status(400).json({
             success: false,
-            message: 'Missing required fields: email, full_name, roles, password'
+            message: 'Missing required fields: email, full_name, roles'
         });
     }
 
@@ -35,7 +36,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
         // Hash password
         const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
+        // The Add User form sends 'default': the default password of Company Settings.
+        const chosen = typeof password === 'string' && password.length >= 6 && password !== 'default'
+            ? password
+            : (await client.query('SELECT default_password FROM training_provider LIMIT 1')).rows[0]?.default_password
+              || randomBytes(32).toString('hex');
+        const hashedPassword = await bcrypt.hash(chosen, salt);
 
         // Start transaction
         await client.query('BEGIN');
@@ -51,7 +57,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 `UPDATE app_user 
                  SET full_name = $1, password = $2, password_hash = $3, account_status = 'active', updated_at = NOW() 
                  WHERE id = $4`,
-                [full_name, password, hashedPassword, newUserId]
+                [full_name, null, hashedPassword, newUserId]
             );
 
             // Update learner_profile telephone
@@ -79,7 +85,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             const insertUserResult = await client.query(insertUserQuery, [
                 email,
                 full_name,
-                password,
+                null,
                 hashedPassword
             ]);
             newUserId = insertUserResult.rows[0].id;

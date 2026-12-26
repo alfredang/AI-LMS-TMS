@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import pool from '../../../lib/db';
 import { createSession } from '../../../lib/auth/session';
 import { limited } from '../../../lib/android/auth';
+import { useTemporaryPassword } from '../../../lib/auth/temporaryPassword';
 import { loadAppRoles } from '../../../lib/mobile/roles';
 
 // PUBLIC: password sign-in for the learner/trainer apps (iOS and Android). Existing active
@@ -31,12 +32,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         WHERE (lower(email)=$1 OR lower(secondary_email)=$1 OR $1 = ANY (SELECT lower(trim(x)) FROM unnest(coalesce(additional_emails,'{}')) AS x)) AND lower(coalesce(account_status,'active'))='active'
         ORDER BY (lower(email)=$1) DESC LIMIT 1`, [email])).rows[0];
     // Compare against a fixed hash when the account is unknown so timing does not reveal it.
-    const ok = await bcrypt.compare(password, u?.password_hash || '$2a$10$CwTycUXWue0Thq9StjUM0uJ8rQbJ9bq1Y0R7G7m4uYy3Qw6q9eW3K');
-    if (!u?.password_hash || !ok) return res.status(401).json({ error: FAIL });
+    const own = await bcrypt.compare(password, u?.password_hash || '$2a$10$CwTycUXWue0Thq9StjUM0uJ8rQbJ9bq1Y0R7G7m4uYy3Qw6q9eW3K');
+    const temporary = !!u && !(u.password_hash && own) && await useTemporaryPassword(u.id, password);
+    if (!u || !((u.password_hash && own) || temporary)) return res.status(401).json({ error: FAIL });
     const roles = await loadAppRoles(u.id);
     if (!roles.length) return res.status(403).json({ error: 'This app is for learners and trainers. Your account has neither role.' });
 
-    let forcePasswordChange = !!u.must;
+    let forcePasswordChange = !!u.must || temporary;
     if (!forcePasswordChange) {
       const tp = (await pool.query(`SELECT force_first_password_change AS force, default_password AS pwd FROM training_provider LIMIT 1`).catch(() => ({ rows: [] as any[] }))).rows[0];
       if (tp?.force && tp.pwd) forcePasswordChange = await bcrypt.compare(String(tp.pwd), u.password_hash).catch(() => false);

@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { OFFICE_ROLES } from '@lib/auth/roleSets';
 import { cors } from '../../../lib/cors';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { parseFilters } from '../../../lib/analytics/filters';
@@ -29,4 +30,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: OFFICE_ROLES });

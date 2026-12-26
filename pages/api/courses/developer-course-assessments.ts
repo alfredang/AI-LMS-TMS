@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { COURSE_EDITOR_ROLES } from '@lib/auth/roleSets';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -81,4 +82,4 @@ async function handler(
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: COURSE_EDITOR_ROLES });

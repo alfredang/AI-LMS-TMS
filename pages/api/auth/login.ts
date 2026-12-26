@@ -9,6 +9,7 @@ import { createSession, pruneExpiredSessions } from '../../../lib/auth/session';
 import { attemptsUsedUp, countAttempt } from '../../../lib/auth/attemptLimit';
 import { SIGN_IN_LIMITS, cleanEmail, clientAddress } from '../../../lib/auth/attemptLimitRule';
 import { OTP_MESSAGES, useSignInCode } from '../../../lib/auth/otpSignIn';
+import { useTemporaryPassword } from '../../../lib/auth/temporaryPassword';
 import { readAccountThemePreference, AccountThemePreference } from '../../../lib/auth/accountThemePreference';
 
 
@@ -131,7 +132,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       // The same answer, after the same work, whether or not the account exists.
       const user = userResult.rows[0];
       const isPasswordValid = await bcrypt.compare(password as string, user?.password || NO_ACCOUNT_HASH);
-      if (!user?.password || !isPasswordValid) {
+      if (
+        !(user?.password && isPasswordValid) &&
+        !(user?.account_status === 'active' && (await useTemporaryPassword(user.id, password as string)))
+      ) {
         await countAttempt(passwordKey, SIGN_IN_LIMITS.passwordWrongPerEmail);
         await countAttempt(addressKey, SIGN_IN_LIMITS.wrongPerIp);
         return res.status(401).json({ success: false, error: WRONG_PASSWORD });

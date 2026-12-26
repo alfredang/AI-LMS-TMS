@@ -412,8 +412,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             let userId: string;
             if (userRow.rows.length === 0) {
               const ins = await client.query(
-                `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, $3, $3, $2) ON CONFLICT ((LOWER(email))) DO NOTHING RETURNING id`,
-                [email, fullName || email, tp.defaultPassword]
+                `INSERT INTO app_user (email, password, password_hash, full_name) VALUES ($1, NULL, NULL, $2) ON CONFLICT ((LOWER(email))) DO NOTHING RETURNING id`,
+                [email, fullName || email]
               );
               userId = ins.rows[0]?.id || (await client.query(`SELECT id FROM app_user WHERE LOWER(email) = LOWER($1) LIMIT 1`, [email])).rows[0].id;
               await client.query(`INSERT INTO learner_profile (user_id, nric, tel) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING`, [userId, nric, tel]);

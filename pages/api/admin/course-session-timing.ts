@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
+import { OFFICE_ROLES, TEACHING_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -124,6 +125,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return res.status(200).json({ success: true, data: result.rows });
   }
 
+  // Trainers may read the timings; only the office changes them.
+  const { authUser } = req as AuthedApiRequest;
+  if (!authUser?.isService && !OFFICE_ROLES.some((r) => authUser?.roles.has(r))) {
+    return res.status(403).json({ success: false, error: 'Forbidden' });
+  }
+
   // ── POST (upsert) ─────────────────────────────────────────────────────────
   if (req.method === 'POST') {
     const { courseCode, ...fields } = req.body ?? {};
@@ -178,4 +185,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   return res.status(405).json({ success: false, error: 'Method not allowed' });
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: TEACHING_ROLES });

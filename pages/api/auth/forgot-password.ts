@@ -1,9 +1,11 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { cors } from '../../../lib/cors';
 import pool from '../../../lib/db';
-import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { google } from 'googleapis';
+import { countAttempt } from '../../../lib/auth/attemptLimit';
+import { SIGN_IN_LIMITS, cleanEmail, clientAddress, headerText } from '../../../lib/auth/attemptLimitRule';
+import { TEMP_PASSWORD_HOURS, newTemporaryPassword, saveTemporaryPassword } from '../../../lib/auth/temporaryPassword';
+import { escapeHtml } from '../../../lib/orderIntake/orderIntakeRule';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (cors(req, res)) return;
@@ -12,71 +14,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { email } = req.body;
-  const requestedEmail = String(email || '').trim();
-
-  if (!requestedEmail || !requestedEmail.includes('@')) {
+  const requestedEmail = cleanEmail(req.body?.email);
+  if (!requestedEmail) {
     return res.status(400).json({ success: false, error: 'Valid email is required' });
   }
 
+  // The same answer whether or not the email has an account.
+  const sent = {
+    success: true,
+    message: 'If an account with that email exists, a temporary password has been sent.'
+  };
+
   try {
-    const colCheck = await pool.query(`
-      SELECT 1
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-        AND table_name = 'app_user'
-        AND column_name = 'secondary_email'
-    `);
-    const hasSecondaryEmail = colCheck.rows.length > 0;
-
-    // Check if user exists by primary or secondary email
-    const userQuery = hasSecondaryEmail
-      ? `SELECT id, email, secondary_email, full_name
-         FROM app_user
-         WHERE LOWER(email) = LOWER($1) OR LOWER(secondary_email) = LOWER($1)`
-      : `SELECT id, email, NULL::text AS secondary_email, full_name
-         FROM app_user
-         WHERE LOWER(email) = LOWER($1)`;
-
-    const userResult = await pool.query(userQuery, [requestedEmail]);
-
-    // Always return success to prevent email enumeration
-    if (userResult.rows.length === 0) {
-      console.log(`⚠️ Forgot password: user not found for ${requestedEmail}`);
-      return res.status(200).json({
-        success: true,
-        message: 'If an account with that email exists, a temporary password has been sent.'
+    const address = clientAddress(req.headers, req.socket?.remoteAddress);
+    if (
+      (await countAttempt(`password-reset:${requestedEmail}`, SIGN_IN_LIMITS.passwordResetPerEmail)) ||
+      (await countAttempt(`password-reset-ip:${address}`, SIGN_IN_LIMITS.passwordResetPerIp))
+    ) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many password reset requests. Please use the last email we sent you, or sign in with an OTP instead.'
       });
     }
 
-    const user = userResult.rows[0];
-
-    // Generate a temporary password (8 chars, alphanumeric)
-    const tempPassword = crypto.randomBytes(4).toString('hex'); // e.g. "a1b2c3d4"
-    const hashedPassword = await bcrypt.hash(tempPassword, 10);
-
-    // Update user's password (hash only; plaintext column cleared)
-    await pool.query(
-      'UPDATE app_user SET password = NULL, password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-      [hashedPassword, user.id]
-    );
-
-    // Revoke any live sessions — the old credential is no longer valid
-    try {
-      await pool.query('DELETE FROM user_session WHERE user_id = $1', [user.id]);
-    } catch (e) {
-      console.error('Session revocation after password reset failed:', e);
-    }
-
-    // Set per-user flag to force password change on next login
-    try {
-      await pool.query('UPDATE app_user SET must_change_password = TRUE WHERE id = $1', [user.id]);
-    } catch (e) {
-      await pool.query('ALTER TABLE app_user ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN DEFAULT FALSE');
-      await pool.query('UPDATE app_user SET must_change_password = TRUE WHERE id = $1', [user.id]);
-    }
-
-    // Fetch Gmail OAuth credentials, company info, contact person, and email template
+    // Gmail OAuth credentials, company info and contact person
     let tpResult;
     try {
       tpResult = await pool.query(
@@ -87,6 +48,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         'SELECT email_user, company_email, contact_person_name, google_client_id, google_client_secret, google_refresh_token, company_name, company_shortname FROM training_provider LIMIT 1'
       );
     }
+    const tp = tpResult.rows[0] || {};
+    const { email_user, company_email, contact_person_name, google_client_id, google_client_secret, google_refresh_token } = tp;
+    if (!email_user || !google_client_id || !google_client_secret || !google_refresh_token) {
+      console.error('❌ Gmail OAuth not configured for forgot password emails');
+      return res.status(500).json({
+        success: false,
+        error: 'Email not configured. Please contact your administrator.'
+      });
+    }
+    const replyToEmail = tp.support_email || company_email || email_user;
+    const senderName = headerText(contact_person_name || '').replace(/["<>]/g, '');
+
+    // The account by any of its emails, as at sign-in.
+    const user = (await pool.query(
+      `SELECT id, email, full_name FROM app_user
+        WHERE (LOWER(email) = $1 OR LOWER(secondary_email) = $1
+               OR $1 = ANY (SELECT LOWER(TRIM(x)) FROM unnest(COALESCE(additional_emails, '{}')) AS x))
+          AND account_status = 'active'
+        ORDER BY (LOWER(email) = $1) DESC LIMIT 1`,
+      [requestedEmail]
+    )).rows[0];
+    if (!user) return res.status(200).json(sent);
+
+    const tempPassword = newTemporaryPassword();
 
     // Try to fetch customised email template
     let dbSubject = '';
@@ -99,30 +84,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     } catch (e) {
       // columns don't exist yet, use defaults
-    }
-
-    if (tpResult.rows.length === 0) {
-      console.error('❌ No training provider found for sending email');
-      return res.status(200).json({
-        success: true,
-        message: 'If an account with that email exists, a temporary password has been sent.'
-      });
-    }
-
-    const tp = tpResult.rows[0];
-    const { email_user, company_email, contact_person_name, google_client_id, google_client_secret, google_refresh_token } = tp;
-
-    const supportEmail = tp.support_email || '';
-    const replyToEmail = supportEmail || company_email || email_user;
-    console.log('📧 Password reset reply-to:', replyToEmail, '(support_email:', supportEmail, ', company_email:', company_email, ')');
-    const senderName = contact_person_name || '';
-
-    if (!email_user || !google_client_id || !google_client_secret || !google_refresh_token) {
-      console.error('❌ Gmail OAuth not configured for forgot password emails');
-      return res.status(500).json({
-        success: false,
-        error: 'Email not configured. Please contact your administrator.'
-      });
     }
 
     // Send email with temporary password
@@ -138,10 +99,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const companyName = tp.company_name || 'Training Provider';
     const companyShortName = tp.company_shortname || companyName;
 
-    const replaceVars = (text: string) =>
+    const replaceVars = (text: string, safe: (v: unknown) => string) =>
       text
-        .replace(/\{USER_NAME\}/g, user.full_name || 'there')
-        .replace(/\{USER_EMAIL\}/g, user.email)
+        .replace(/\{USER_NAME\}/g, () => safe(user.full_name || 'there'))
+        .replace(/\{USER_EMAIL\}/g, () => safe(user.email))
         .replace(/\{TEMP_PASSWORD\}/g, tempPassword)
         .replace(/\{COMPANY_NAME\}/g, companyName)
         .replace(/\{COMPANY_SHORT_NAME\}/g, companyShortName);
@@ -155,13 +116,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           {TEMP_PASSWORD}
         </p>
         <p>Please log in with this temporary password. You will be prompted to set a new password immediately.</p>
-        <p>If you did not request this reset, please contact your administrator immediately.</p>
+        <p>It works for ${TEMP_PASSWORD_HOURS / 24} days. If you did not ask for it, you can ignore this email: your current password still works.</p>
         <br/>
         <p>Warm regards,<br/>{COMPANY_NAME}</p>
       </div>`;
 
-    const subject = replaceVars(dbSubject || defaultSubject);
-    const htmlBody = replaceVars(dbBody || defaultBody);
+    const subject = headerText(replaceVars(dbSubject || defaultSubject, String));
+    const htmlBody = replaceVars(dbBody || defaultBody, escapeHtml);
 
     const rawEmail = [
       `From: ${senderName ? `${senderName} <${email_user}>` : email_user}`,
@@ -185,12 +146,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       requestBody: { raw: encodedMessage },
     });
 
-    console.log(`✅ Temporary password email sent to ${requestedEmail} for user ${user.email}`);
+    // Kept only once the email is out; the current password and sessions stay as they are
+    // until somebody signs in with it.
+    await saveTemporaryPassword(user.id, tempPassword);
 
-    return res.status(200).json({
-      success: true,
-      message: 'If an account with that email exists, a temporary password has been sent.'
-    });
+    return res.status(200).json(sent);
   } catch (error: any) {
     console.error('❌ Forgot password error:', error?.message || error);
     return res.status(500).json({

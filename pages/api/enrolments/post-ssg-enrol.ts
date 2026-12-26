@@ -1,4 +1,5 @@
 import { withAuth } from '@lib/auth/withAuth';
+import { OFFICE_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { runPostSsgEnrolSync } from '@/lib/services/postSsgEnrolSync';
 
@@ -56,4 +57,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: OFFICE_ROLES });

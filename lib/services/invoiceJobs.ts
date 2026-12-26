@@ -262,12 +262,11 @@ async function ensureLearnerUserFromSsgRecord(input: {
     if (recheck.rows[0]?.id) {
       userId = recheck.rows[0].id;
     } else {
-      const placeholderPwd = `ssg_import_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const ins = await client.query(
         `INSERT INTO app_user (email, password, password_hash, full_name)
-         VALUES ($1, $2, $2, $3)
+         VALUES ($1, NULL, NULL, $2)
          RETURNING id`,
-        [email, placeholderPwd, fullName]
+        [email, fullName]
       );
       userId = ins.rows[0].id;
 

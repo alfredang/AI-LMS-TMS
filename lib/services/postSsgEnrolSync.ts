@@ -135,14 +135,13 @@ export async function runPostSsgEnrolSync(input: PostSsgEnrolSyncInput): Promise
 
     if (learnerRow.rows.length === 0) {
       const fullName = traineeName || nameFromEmail(traineeEmail);
-      const placeholderPwd = `ssg_import_${Date.now()}`;
 
       const inserted = await client.query(
         `INSERT INTO app_user (email, password, password_hash, full_name)
-         VALUES ($1, $2, $2, $3)
+         VALUES ($1, NULL, NULL, $2)
          ON CONFLICT ((LOWER(email))) DO NOTHING
          RETURNING id`,
-        [traineeEmail, placeholderPwd, fullName]
+        [traineeEmail, fullName]
       );
 
       if (inserted.rows.length > 0) {

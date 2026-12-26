@@ -298,7 +298,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ) VALUES (
           gen_random_uuid(), $1, $2, $3, $4, NULL, 'active', NOW(), NOW()
         ) RETURNING id
-      `, [ownerEmail, ownerPassword, hashedPassword, ownerName]);
+      `, [ownerEmail, null, hashedPassword, ownerName]);
 
         userId = userResult.rows[0].id;
         console.log('✅ Created owner user account:', userId);

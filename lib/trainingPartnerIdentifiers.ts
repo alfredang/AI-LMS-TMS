@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import pool from './db';
 
 export interface TrainingPartnerIdentifiers {
@@ -5,6 +6,7 @@ export interface TrainingPartnerIdentifiers {
   code: string;
   name: string;
   companyShortname: string;
+  /** Company Settings > default password; with none set, a random one nobody knows (sign in by OTP). */
   defaultPassword: string;
   companyWebsite: string;
   companyEmail: string;
@@ -44,7 +46,7 @@ export async function getTrainingPartnerIdentifiers(): Promise<TrainingPartnerId
         code: uen ? `${uen}-01` : '',
         name: row.company_name || '',
         companyShortname: row.company_shortname || row.company_name || '',
-        defaultPassword: row.default_password || 'changeme',
+        defaultPassword: row.default_password || randomBytes(24).toString('hex'),
         companyWebsite: row.company_website || '',
         companyEmail: row.company_email || '',
         supportEmail: row.support_email || row.company_email || '',
@@ -65,7 +67,7 @@ export async function getTrainingPartnerIdentifiers(): Promise<TrainingPartnerId
     code: '',
     name: '',
     companyShortname: '',
-    defaultPassword: 'changeme',
+    defaultPassword: randomBytes(24).toString('hex'),
     companyWebsite: '',
     companyEmail: '',
     supportEmail: '',

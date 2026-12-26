@@ -1367,7 +1367,6 @@ const sections: EndpointSection[] = [
         ],
         bodyFields: [
           { name: 'email', type: 'string', required: true, description: 'Trainer email address' },
-          { name: 'password', type: 'string', required: true, description: 'Account password' },
           { name: 'fullName', type: 'string', required: true, description: 'Trainer full name' },
           { name: 'telephone', type: 'string', required: true, description: 'Contact number' },
           { name: 'trainerType', type: 'string', required: true, description: '"ACLP", "non-ACLP", or "DACE"' },
@@ -1395,7 +1394,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/admin/assign-all-roles',
         title: 'Assign Roles to User',
-        description: 'Creates a user (if not existing) and assigns specified roles. Uses default password from Company Settings.',
+        description: 'Creates a user (if not existing) and assigns specified roles. A new user signs in with an OTP or sets a password through Forgot Password. Admin or Training Provider only.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],
