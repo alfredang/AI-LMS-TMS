@@ -953,13 +953,29 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
         return null;
     };
 
+    // The popup opens at once (browsers block one opened later), then goes to the service's own page.
+    const openConnectPopup = (path: string, features: string) => {
+        const popup = window.open('', '_blank', features);
+        fetch(getApiUrl(path), { method: 'POST' })
+            .then(async (response) => {
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data?.url) throw new Error(data?.error || 'Could not start the connection.');
+                if (popup) { popup.opener = null; popup.location.href = data.url; } else window.location.href = data.url;
+            })
+            .catch((error) => {
+                popup?.close();
+                alert(error instanceof Error ? error.message : 'Could not start the connection.');
+            });
+        return popup;
+    };
+
     const handleConnectZoom = () => {
         if (zoomPollIntervalRef.current) {
             window.clearInterval(zoomPollIntervalRef.current);
             zoomPollIntervalRef.current = null;
         }
 
-        const popup = window.open(getApiUrl('/api/integrations/zoom/oauth/connect'), '_blank', 'noopener,noreferrer,width=720,height=760');
+        const popup = openConnectPopup('/api/integrations/zoom/oauth/connect', 'width=720,height=760');
         setZoomBusy(true);
         const startedAt = Date.now();
         const timeoutMs = 120000;
@@ -4063,7 +4079,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                             type="button"
                                             onClick={() => {
                                                 const defaultApp = (formData.apiKeys || {} as any)['QUICKBOOKS_DEFAULT_APP'] || 'app1';
-                                                window.open(`/api/quickbooks/oauth/connect?app=${defaultApp}`, '_blank', 'width=600,height=700');
+                                                openConnectPopup(`/api/quickbooks/oauth/connect?app=${encodeURIComponent(defaultApp)}`, 'width=600,height=700');
                                             }}
                                             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-green-700 text-white text-sm font-medium hover:bg-green-800 transition-colors"
                                         >

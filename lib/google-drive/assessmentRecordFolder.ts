@@ -1,3 +1,4 @@
+import { driveQueryText } from './driveQuery';
 /**
  * Learner "Assessment Records" folder resolution on Google Drive:
  *
@@ -124,7 +125,7 @@ export async function ensureSessionAssessmentFolder(
         : `${courseCode} ${courseName}`.trim() || 'Unknown Course';
 
     if (tgsRef) {
-        const safeTgsRef = tgsRef.replace(/'/g, "\\'");
+        const safeTgsRef = driveQueryText(tgsRef);
         const r = await drive.files.list({
             q: `'${rootFolderId}' in parents and name contains '${safeTgsRef}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
             fields: 'files(id, name)',

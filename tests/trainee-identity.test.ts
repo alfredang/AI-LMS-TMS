@@ -8,7 +8,7 @@ import {
 test('FIN number overrides contradictory Singapore Citizen identity', () => {
   assert.deepEqual(
     normalizeTraineeIdentityFields({
-      nric: 'M4449163R',
+      nric: 'M1234567K',
       idType: 'FIN',
       identityType: 'Singapore Citizen',
     }),

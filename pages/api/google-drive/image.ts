@@ -1,6 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getDriveClient } from '../../../lib/google-drive/drive-helpers';
+import { buildGoogleDriveImageUrl, getTrainerProfileImageFolderId } from '../../../lib/google-drive/profile-image-helpers';
+import { PHOTO_TYPES } from '../../../lib/security/publicImageFetch';
 
 export const config = {
   api: {
@@ -23,11 +25,22 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const metadata = await drive.files.get({
       fileId,
-      fields: 'id,mimeType,name',
+      fields: 'id,mimeType,parents,permissions(type)',
       supportsAllDrives: true,
     });
 
-    const mimeType = metadata.data.mimeType || 'application/octet-stream';
+    const mimeType = (metadata.data.mimeType || '').toLowerCase();
+    if (!PHOTO_TYPES.includes(mimeType)) {
+      return res.status(404).json({ success: false, message: 'Image not found' });
+    }
+    // The TMS streams profile photos and pictures shared by link. For anything else Google itself
+    // decides whether the viewer may see it.
+    const folderId = await getTrainerProfileImageFolderId().catch(() => null);
+    const shown = (folderId && (metadata.data.parents || []).includes(folderId))
+      || (metadata.data.permissions || []).some((p) => p.type === 'anyone');
+    if (!shown) {
+      return res.redirect(307, buildGoogleDriveImageUrl(encodeURIComponent(fileId)));
+    }
 
     const driveResponse = await drive.files.get(
       {
@@ -41,6 +54,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     );
 
     res.setHeader('Content-Type', mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
 
     const stream = driveResponse.data;
@@ -58,7 +72,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     console.error('❌ Failed to fetch Google Drive image:', error);
     return res.status(500).json({
       success: false,
-      message: error instanceof Error ? error.message : 'Failed to fetch Google Drive image',
+      message: 'Failed to fetch Google Drive image',
     });
   }
 }

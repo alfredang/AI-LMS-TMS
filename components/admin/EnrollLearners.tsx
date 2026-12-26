@@ -1909,7 +1909,7 @@ const EnrollLearners: React.FC = () => {
                     type="text"
                     value={formData.traineeId}
                     onChange={(e) => handleInputChange('traineeId', e.target.value)}
-                    placeholder="e.g., S7020587D"
+                    placeholder="e.g., S1234567D"
                     maxLength={20}
                     className={inputClasses}
                   />

@@ -1,21 +1,32 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
 import pool from '@lib/db';
+import { countAttempt } from '@lib/auth/attemptLimit';
+import { cleanEmail, clientAddress, headerText, SIGN_IN_LIMITS } from '@lib/auth/attemptLimitRule';
+import { escapeHtml } from '@lib/orderIntake/orderIntakeRule';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { name, email, tel, message } = req.body;
+  const name = headerText(req.body?.name);
+  const email = cleanEmail(req.body?.email);
+  const tel = headerText(req.body?.tel, 40);
+  const message = String(req.body?.message ?? '').trim().slice(0, 5000);
 
-  if (!name || !email || !message) {
+  if (!name || !req.body?.email || !message) {
     return res.status(400).json({ success: false, error: 'Name, email, and message are required.' });
   }
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
+  if (!email) {
     return res.status(400).json({ success: false, error: 'Invalid email address.' });
+  }
+
+  const ip = clientAddress(req.headers, req.socket?.remoteAddress);
+  if (await countAttempt(`feedback:ip:${ip}`, SIGN_IN_LIMITS.feedbackPerIp)
+    || await countAttempt('feedback:all', SIGN_IN_LIMITS.feedbackTotal)) {
+    return res.status(429).json({ success: false, error: 'Too many messages. Please try again later.' });
   }
 
   try {
@@ -92,15 +103,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     } catch (e) { /* columns don't exist yet */ }
 
-    const replaceVars = (text: string) => text
-      .replace(/\{SENDER_NAME\}/g, name)
-      .replace(/\{SENDER_EMAIL\}/g, email)
-      .replace(/\{SENDER_TEL\}/g, tel || 'Not provided')
-      .replace(/\{MESSAGE\}/g, message)
-      .replace(/\{COMPANY_NAME\}/g, company_name || 'LMS/TMS');
+    const values: Record<string, string> = {
+      SENDER_NAME: name, SENDER_EMAIL: email, SENDER_TEL: tel || 'Not provided', MESSAGE: message, COMPANY_NAME: company_name || 'LMS/TMS',
+    };
+    const replaceVars = (text: string, show: (v: string) => string) =>
+      text.replace(/\{(SENDER_NAME|SENDER_EMAIL|SENDER_TEL|MESSAGE|COMPANY_NAME)\}/g, (_, key) => show(values[key]));
 
     const defaultSubject = 'Feedback from {SENDER_NAME} - {COMPANY_NAME}';
-    const subject = replaceVars(dbSubject || defaultSubject);
+    const subject = headerText(replaceVars(dbSubject || defaultSubject, String));
 
     const defaultBody = `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <h2 style="color: #1e40af; border-bottom: 2px solid #3b82f6; padding-bottom: 10px;">New Feedback Received</h2>
@@ -126,7 +136,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           This feedback was submitted via the {COMPANY_NAME} login page.
         </p>
       </div>`;
-    const htmlBody = replaceVars(dbBody || defaultBody);
+    const htmlBody = replaceVars(dbBody || defaultBody, escapeHtml);
 
     const ccList = dbCc ? dbCc.split(',').map((e: string) => e.trim()).filter(Boolean) : [];
 

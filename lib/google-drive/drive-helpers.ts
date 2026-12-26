@@ -1,3 +1,4 @@
+import { driveQueryText } from './driveQuery';
 /**
  * Shared Google Drive helper utilities.
  *
@@ -277,7 +278,7 @@ export async function findSubfolder(
         return folderCache.get(cacheKey)!;
     }
 
-    const safeName = folderName.replace(/'/g, "\\'");
+    const safeName = driveQueryText(folderName);
     // Try exact match first
     let response = await drive.files.list({
         q: `'${parentFolderId}' in parents and name = '${safeName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
@@ -429,7 +430,7 @@ export async function findCourseFolderByTgsRef(
     }
 
     if (tgsRef) {
-        const safeTgsRef = tgsRef.replace(/'/g, "\\'");
+        const safeTgsRef = driveQueryText(tgsRef);
         const tgsResponse = await drive.files.list({
             q: `'${rootFolderId}' in parents and name contains '${safeTgsRef}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
             fields: 'files(id, name)',

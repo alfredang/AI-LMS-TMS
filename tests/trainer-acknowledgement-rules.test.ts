@@ -7,8 +7,8 @@ import {
 } from '../lib/calendar/trainerAcknowledgementRules';
 
 const directory = [
-  { name: 'Sivanesan Sivakaruniam', email: 'nesan1967@gmail.com' },
-  { name: 'Kesston Tang', email: 'kesstontang@gmail.com' },
+  { name: 'Harish Selvarajan', email: 'trainer.three@example.com' },
+  { name: 'Adrian Seow', email: 'trainer.four@example.com' },
 ];
 
 test('an accepted trainer acknowledges the same TGS and date', () => {
@@ -16,8 +16,8 @@ test('an accepted trainer acknowledges the same TGS and date', () => {
     {
       courseCode: ' tgs-2020505545 ',
       dateIso: '2026-09-10',
-      name: 'Sivanesan Sivakaruniam',
-      email: 'NESAN1967@GMAIL.COM',
+      name: 'Harish Selvarajan',
+      email: 'TRAINER.THREE@EXAMPLE.COM',
       responseStatus: 'accepted',
     },
   ], directory);
@@ -31,8 +31,8 @@ test('one acceptance excludes every run ID sharing the TGS and date', () => {
     {
       courseCode: 'TGS-2022017524',
       dateIso: '2026-09-10',
-      name: 'Kesston Tang',
-      email: 'kesstontang@gmail.com',
+      name: 'Adrian Seow',
+      email: 'trainer.four@example.com',
       responseStatus: 'accepted',
     },
   ], directory);
@@ -52,8 +52,8 @@ test('pending, tentative and declined trainer responses remain reminder-eligible
       {
         courseCode: 'TGS-2022017524',
         dateIso: '2026-09-10',
-        name: 'Kesston Tang',
-        email: 'kesstontang@gmail.com',
+        name: 'Adrian Seow',
+        email: 'trainer.four@example.com',
         responseStatus,
       },
     ], directory);
@@ -66,7 +66,7 @@ test('an exact trainer name can acknowledge when Calendar does not expose email'
     {
       courseCode: 'TGS-2020505545',
       dateIso: '2026-09-10',
-      name: '  Sivanesan   Sivakaruniam ',
+      name: '  Harish   Selvarajan ',
       email: null,
       responseStatus: 'accepted',
     },
@@ -87,8 +87,8 @@ test('accepted learners and non-TGS courses do not trigger trainer exclusion', (
     {
       courseCode: 'C-123',
       dateIso: '2026-09-10',
-      name: 'Sivanesan Sivakaruniam',
-      email: 'nesan1967@gmail.com',
+      name: 'Harish Selvarajan',
+      email: 'trainer.three@example.com',
       responseStatus: 'accepted',
     },
   ], directory);

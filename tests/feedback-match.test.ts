@@ -46,26 +46,26 @@ test('feedbackSubmittedKeys: nothing submitted, nothing ticked', () => {
 });
 
 test('feedbackSubmittedKeys: an exact name wins over a shorter second account (run 1464483, 2026-12-07)', () => {
-  const kelvin = [
-    { key: 'gmail', user_id: 'k1', emails: ['kelvinwee11@gmail.com'], name: 'Wee Chu En Kelvin' },
-    { key: 'gmsil', user_id: 'k2', emails: ['kelvinwee11@gmsil.com'], name: 'WEE CHU EN KELVIN' },
-    { key: 'gmai', user_id: 'k3', emails: ['kelvinwee11@gmai.com'], name: 'Kelvin Wee ' },
+  const marcus = [
+    { key: 'gmail', user_id: 'k1', emails: ['marcusgoh11@gmail.com'], name: 'Goh Jia Le Marcus' },
+    { key: 'gmsil', user_id: 'k2', emails: ['marcusgoh11@gmsil.com'], name: 'GOH JIA LE MARCUS' },
+    { key: 'gmai', user_id: 'k3', emails: ['marcusgoh11@gmai.com'], name: 'Marcus Goh ' },
     { key: 'other', user_id: 'o1', emails: ['x@x.com'], name: 'Tan Wei Ming' },
   ];
-  const one = (n: string) => [...feedbackSubmittedKeys(kelvin, [{ user_id: null, learner_email: null, learner_name: n }])].sort();
-  assert.deepEqual(one('Wee Chu En Kelvin'), ['gmail', 'gmsil']);
-  assert.deepEqual(one('Kelvin Wee'), ['gmai']);
+  const one = (n: string) => [...feedbackSubmittedKeys(marcus, [{ user_id: null, learner_email: null, learner_name: n }])].sort();
+  assert.deepEqual(one('Goh Jia Le Marcus'), ['gmail', 'gmsil']);
+  assert.deepEqual(one('Marcus Goh'), ['gmai']);
   // No exact name: still only a name that fits one person.
-  assert.deepEqual(one('Kelvin Chu Wee'), []);
+  assert.deepEqual(one('Marcus Jia Goh'), []);
 });
 
 test('sameName: a given name split or joined (run 1464483, 2026-12-07)', () => {
   const roster2 = [
-    { key: 'g1', user_id: 'g1', emails: ['grmohan68@gmail.com'], name: 'GOVINDARAJULU RAJAMOHAN' },
-    { key: 'g2', user_id: 'g2', emails: ['grmohan68@yahoo.com'], name: 'Govindarajulu Rajamohan' },
+    { key: 'g1', user_id: 'g1', emails: ['skumaran68@gmail.com'], name: 'SUBRAMANIAM KUMARAN' },
+    { key: 'g2', user_id: 'g2', emails: ['skumaran68@yahoo.com'], name: 'Subramaniam Kumaran' },
     { key: 'x', user_id: 'x', emails: [], name: 'Raja Kumar' },
   ];
-  const done = feedbackSubmittedKeys(roster2, [{ user_id: null, learner_email: null, learner_name: 'Raja Mohan Govindarajulu' }]);
+  const done = feedbackSubmittedKeys(roster2, [{ user_id: null, learner_email: null, learner_name: 'Kuma Ran Subramaniam' }]);
   assert.deepEqual([...done].sort(), ['g1', 'g2']);
   assert.ok(namesMatch('Tan Weiming', 'TAN WEI MING'));
   assert.ok(!namesMatch('Tan Wei Ming', 'Tan Wei Liang'));

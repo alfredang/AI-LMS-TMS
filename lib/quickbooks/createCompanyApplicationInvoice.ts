@@ -1411,7 +1411,7 @@ export async function generateInvoicesForApplications(
        -- (same employer + run, already SSG-enrolled) is not a learner still
        -- waiting to be enrolled. Left in, it held the whole employer's invoice
        -- as "not yet SSG-enrolled" forever, because the sweep pulls in every
-       -- unbilled classmate (ITE run 1494051, Dec 2026: Terrez's NRIC-typo row
+       -- unbilled classmate (ITE run 1494051, Dec 2026: Joanna's NRIC-typo row
        -- blocked the invoice after his corrected row enrolled and was granted).
        AND NOT (
          COALESCE(ca.enrolment_id, '') !~* '^ENR-'

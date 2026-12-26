@@ -1,22 +1,23 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../../lib/db';
+import { newOauthState } from '../../../../lib/auth/oauthState';
 import { getQboRedirectUri } from '../../../../lib/quickbooks/qboRedirect';
 
 /**
- * GET /api/quickbooks/oauth/connect?app=app1
- * Redirects the user to Intuit's OAuth authorization page.
+ * POST /api/quickbooks/oauth/connect?app=app1 answers { url }: Intuit's authorization page, which
+ * Company Settings opens in a popup (a popup of its own carries no sign-in). GET redirects there.
  */
 
 const QBO_AUTH_URL = 'https://appcenter.intuit.com/connect/oauth2';
 const SCOPES = 'com.intuit.quickbooks.accounting';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'GET') {
+  if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const app = (req.query.app as string) || 'app1';
+  const app = req.query.app === 'app2' ? 'app2' : 'app1';
 
   // Get client ID from DB
   const keyName = app === 'app2' ? 'QUICKBOOKS_APP2_CLIENT_ID' : 'QUICKBOOKS_APP1_CLIENT_ID';
@@ -34,10 +35,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Resolved from Company Setting → QuickBooks (DB), env, or computed default.
   const redirectUri = await getQboRedirectUri();
 
-  const state = `${app}_${Date.now()}`;
+  const state = await newOauthState(`${app}_`);
 
   const authUrl = `${QBO_AUTH_URL}?client_id=${encodeURIComponent(clientId)}&response_type=code&scope=${encodeURIComponent(SCOPES)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
 
+  if (req.method === 'POST') return res.status(200).json({ success: true, url: authUrl });
   res.redirect(authUrl);
 }
 

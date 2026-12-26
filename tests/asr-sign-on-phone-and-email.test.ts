@@ -157,8 +157,8 @@ test('combined file name is Drive and attachment safe', () => {
 
 test('every email recipient, To and Cc, can open the class folder', () => {
   assert.deepEqual(
-    asrFolderViewers({ to: ['hiongken@gmail.com'], cc: ['sales@x.com', 'HiongKen@gmail.com'] }),
-    ['hiongken@gmail.com', 'sales@x.com'],
+    asrFolderViewers({ to: ['trainer.one@example.com'], cc: ['sales@x.com', 'Trainer.One@example.com'] }),
+    ['trainer.one@example.com', 'sales@x.com'],
   );
 });
 

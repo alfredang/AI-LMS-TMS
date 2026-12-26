@@ -1,3 +1,4 @@
+import { driveQueryText } from '../../../lib/google-drive/driveQuery';
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
@@ -66,7 +67,7 @@ async function findDriveFileIdByTrainerName(trainerName: string): Promise<string
 
   const q = [
     `'${folderId}' in parents`,
-    ...tokens.slice(0, 4).map(token => `name contains '${token.replace(/'/g, "\\'")}'`),
+    ...tokens.slice(0, 4).map(token => `name contains '${driveQueryText(token)}'`),
     'trashed = false',
   ].join(' and ');
 

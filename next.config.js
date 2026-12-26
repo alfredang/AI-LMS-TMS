@@ -19,6 +19,7 @@ const COMMIT_HASH = (() => {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   output: 'standalone',
   outputFileTracingRoot: __dirname,
   // This runtime OAuth secret must be mounted on the server, never copied into
@@ -90,6 +91,23 @@ const nextConfig = {
     };
 
     return config;
+  },
+
+  // Sent with every page, file and API answer. The app is not shown inside other sites.
+  // The referrer keeps the origin: embedded YouTube videos do not play without it.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+        ],
+      },
+    ];
   },
 
   // Send every /uploads/* request to the API file-serving route. It must be a

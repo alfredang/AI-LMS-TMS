@@ -538,7 +538,7 @@ const sections: EndpointSection[] = [
   "course_run_id": "1130294", "course_code": "TGS-2024051900", "course_title": "...",
   "start_date": "2026-07-20", "end_date": "2026-07-24", "duration_label": "5 days",
   "status": "Confirmed", "mode_of_training": "Physical",
-  "trainer": { "trainer_id": "<uuid>", "name": "Sivanesan Sivakaruniam", "email": "...", "phone_e164": "+65..." },
+  "trainer": { "trainer_id": "<uuid>", "name": "Harish Selvarajan", "email": "...", "phone_e164": "+65..." },
   "pax": 12, "attendance_code": "RA798853",
   "e_attendance_url": "https://www.myskillsfuture.gov.sg/api/take-attendance/RA798853",
   "venue": "#07-86, S(737715)"
@@ -566,7 +566,7 @@ const sections: EndpointSection[] = [
         exampleResponse: `[{
   "course_run_id": "1130294", "course_code": "TGS-2024051900", "course_title": "...",
   "start_date": "2026-07-20", "end_date": "2026-07-24",
-  "trainer": { "trainer_id": "<uuid>", "name": "Sivanesan Sivakaruniam", "phone_e164": "+65...", "email": "..." },
+  "trainer": { "trainer_id": "<uuid>", "name": "Harish Selvarajan", "phone_e164": "+65...", "email": "..." },
   "trainer_resolution": { "source": "gcal_role_match" },
   "admin_warning": null,
   "google_meet_url": null, "venue": "...",

@@ -27,20 +27,15 @@ export interface SubmissionReview {
   documents: Array<{ driveFileId: string; name: string; mimeType: string | null; bytes: number; forLearner: boolean }>;
 }
 
-/** True when the signed-in account's email (any of its addresses) is a Finance or Operations team member. */
+/** True when the signed-in account's own login email is a Finance or Operations team member (added addresses do not count). */
 export async function isStaffTeamMember(userId: string): Promise<boolean> {
   await ensureStaffTeamTable();
   const { rows } = await pool.query<{ n: number }>(
     `SELECT COUNT(*)::int AS n
        FROM staff_team_member m
        JOIN app_user u ON u.id::text = $1
-      WHERE lower(m.email) = lower(u.email)
-         OR lower(m.email) = lower(COALESCE(u.secondary_email, ''))
-         OR lower(m.email) = ANY (SELECT lower(x) FROM unnest(COALESCE(u.additional_emails, '{}'::text[])) AS x)`,
-    [userId]).catch(() => pool.query<{ n: number }>(
-    // An older database without additional_emails as text[]: the main addresses only.
-    `SELECT COUNT(*)::int AS n FROM staff_team_member m JOIN app_user u ON u.id::text = $1
-      WHERE lower(m.email) IN (lower(u.email), lower(COALESCE(u.secondary_email, '')))`, [userId]));
+      WHERE lower(trim(m.email)) = lower(trim(u.email))`,
+    [userId]);
   return (rows[0]?.n ?? 0) > 0;
 }
 

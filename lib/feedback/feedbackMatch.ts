@@ -37,8 +37,8 @@ export function nameTokens(name: string | null | undefined): string[] {
 
 /**
  * The ways a name is written with its words in any order, also with any two neighbouring
- * words run together: "Raja Mohan Govindarajulu" and "GOVINDARAJULU RAJAMOHAN" share
- * "govindarajulu rajamohan".
+ * words run together: "Kuma Ran Subramaniam" and "SUBRAMANIAM KUMARAN" share
+ * "subramaniam kumaran".
  */
 export function nameKeys(name: string | null | undefined): Set<string> {
     const t = nameTokens(name);
@@ -105,7 +105,7 @@ export function feedbackSubmittedKeys(
             continue;
         }
         // The same words as a learner's name (any order) win first: a learner with a second
-        // account under a shorter name ("Kelvin Wee" beside "Wee Chu En Kelvin") would otherwise
+        // account under a shorter name ("Marcus Goh" beside "Goh Jia Le Marcus") would otherwise
         // make the name fit "two people" and tick neither.
         const exact = roster.filter(s => sameName(r.learner_name, s.name));
         if (exact.length > 0) {

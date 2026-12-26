@@ -5,8 +5,8 @@ import { resolveEvaluationRecipients, splitEmails } from '../pages/api/external/
 const CC = ['angch@tertiaryinfotech.com', 'tansc@tertiaryinfotech.com'];
 
 test('trainer is To, the CC list is Cc', () => {
-  assert.deepEqual(resolveEvaluationRecipients(['teegmpi1@gmail.com'], CC), {
-    to: ['teegmpi1@gmail.com'], cc: CC, noTrainer: false,
+  assert.deepEqual(resolveEvaluationRecipients(['trainer.two@example.com'], CC), {
+    to: ['trainer.two@example.com'], cc: CC, noTrainer: false,
   });
 });
 

@@ -1,3 +1,4 @@
+import { driveQueryText } from '../google-drive/driveQuery';
 import { Pool } from 'pg';
 import { Readable } from 'stream';
 import { google, drive_v3, slides_v1 } from 'googleapis';
@@ -18,7 +19,7 @@ function extractFolderId(input: string): string {
 }
 
 async function findSubfolder(drive: drive_v3.Drive, parentFolderId: string, folderName: string): Promise<string | null> {
-    const safeName = folderName.replace(/'/g, "\\'");
+    const safeName = driveQueryText(folderName);
     const response = await drive.files.list({
         q: `'${parentFolderId}' in parents and name = '${safeName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
         fields: 'files(id, name)',
@@ -185,7 +186,7 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
         }
 
         // 5c. Upload & overwrite existing PDF
-        const safeFileName = fileName.replace(/'/g, "\\'");
+        const safeFileName = driveQueryText(fileName);
         const existingFileRes = await drive.files.list({
             q: `'${courseFolderId}' in parents and name = '${safeFileName}' and trashed = false`,
             fields: 'files(id)',

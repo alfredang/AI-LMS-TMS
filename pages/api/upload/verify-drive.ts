@@ -1,3 +1,4 @@
+import { driveQueryText } from '../../../lib/google-drive/driveQuery';
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { google, drive_v3 } from 'googleapis';
@@ -14,7 +15,7 @@ export const config = {
 
 
 async function findSubfolder(drive: drive_v3.Drive, parentFolderId: string, folderName: string): Promise<string | null> {
-    const safeName = folderName.replace(/'/g, "\\'");
+    const safeName = driveQueryText(folderName);
     let response = await drive.files.list({
         q: `'${parentFolderId}' in parents and name = '${safeName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
         fields: 'files(id, name)',
@@ -150,7 +151,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }
 
         if (tgsRef) {
-            const safeTgsRef = tgsRef.replace(/'/g, "\\'");
+            const safeTgsRef = driveQueryText(tgsRef);
             const tgsResponse = await drive.files.list({
                 q: `'${parentFolderId}' in parents and name contains '${safeTgsRef}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
                 fields: 'files(id, name)',

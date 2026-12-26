@@ -3,13 +3,13 @@ import test from 'node:test';
 import { isAssessmentDocument, hasFileExtension, assessmentDocumentSql } from '../lib/assessment/assessmentDocumentRule';
 
 test('the Q&A paper is a PDF, Word (DOCX), ODT or Pages file', () => {
-  for (const f of ['WA(SAQ) -Lijuan (signed).docx', 'PP Assmnt.PDF', 'Task 1.pages']) {
+  for (const f of ['WA(SAQ) -Huimin (signed).docx', 'PP Assmnt.PDF', 'Task 1.pages']) {
     assert.equal(isAssessmentDocument(f), true, f);
   }
 });
 
 test('images, video, audio and other uploads are evidence, never signed', () => {
-  for (const f of ['answers.odt', 'Lijuan.mp4', 'Social media video_V2.mp4', 'photo.JPG', 'shot.png', 'voice.mp3', 'clip.mov',
+  for (const f of ['answers.odt', 'Huimin.mp4', 'Social media video_V2.mp4', 'photo.JPG', 'shot.png', 'voice.mp3', 'clip.mov',
     'data.xlsx', 'model.ipynb', 'project.zip', 'slides.pptx', 'plan.dwg']) {
     assert.equal(isAssessmentDocument(f), false, f);
   }

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
-import crypto from 'crypto';
 import { withAuth } from '@lib/auth/withAuth';
 import pool from '@lib/db';
+import { newOauthState } from '@lib/auth/oauthState';
 import { getGoogleOauthRedirectUri, GOOGLE_OAUTH_SCOPES } from '../../../../lib/googleOauthRenew';
 
 // POST /api/integrations/google/oauth-start
@@ -26,15 +26,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   // Single-use CSRF state, validated (and deleted) by the callback route.
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS google_oauth_state (
-      state TEXT PRIMARY KEY,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
-  await pool.query(`DELETE FROM google_oauth_state WHERE created_at < now() - interval '1 hour'`);
-  const state = crypto.randomBytes(24).toString('hex');
-  await pool.query('INSERT INTO google_oauth_state (state) VALUES ($1)', [state]);
+  const state = await newOauthState();
 
   const params = new URLSearchParams({
     response_type: 'code',

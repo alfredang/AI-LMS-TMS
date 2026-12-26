@@ -14,7 +14,7 @@
  * uses `isAssessmentDocument()`; any new code that decides whether a learner's
  * assessment is signed must use the same rule.
  *
- * 2026-12-10: Tan Lijuan's two .mp4 evidence videos were reported "Unsupported
+ * 2026-12-10: Ng Huimin's two .mp4 evidence videos were reported "Unsupported
  * file type" and kept AS unticked, although both Q&A papers were signed.
  *
  * No imports: the roster API loads this without the stamping libraries.

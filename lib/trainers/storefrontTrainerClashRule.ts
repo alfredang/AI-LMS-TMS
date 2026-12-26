@@ -25,7 +25,7 @@
  *
  * Pure: no database, no network. Reader: ./storefrontTrainerClasses.ts.
  *
- * 2026-12-19: Govindarajulu Rajamohan accepted TMS run 1362356 (22 to 23 Dec, invited at
+ * 2026-12-19: Subramaniam Kumaran accepted TMS run 1362356 (22 to 23 Dec, invited at
  * his yahoo address) while the storefront had him on class C004172 the same two days,
  * under his gmail address. The TMS looked at neither the storefront nor the second account.
  */

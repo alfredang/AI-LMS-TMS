@@ -45,7 +45,7 @@ export interface TrainerResolutionResult {
 /**
  * Trainer-role app_user accounts matching any of the given emails (primary/secondary/additional).
  * Deduped by user_id — a trainer whose primary AND secondary email were both added as calendar
- * attendees (e.g. jyoti20.chopra@gmail.com + jyoti@tertiaryinfotech.com, the same person) must
+ * attendees (e.g. anita.sample@gmail.com + anita@company.example, the same person) must
  * resolve as ONE candidate, not two. Without this, a single real Trainer-role attendee could be
  * miscounted as a collision and misclassified 'ambiguous' purely because they have 2 emails on
  * the invite, even though there's no actual ambiguity about who they are.

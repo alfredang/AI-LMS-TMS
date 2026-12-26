@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../../lib/db';
 import { getQboRedirectUri } from '../../../../lib/quickbooks/qboRedirect';
+import { useOauthState } from '../../../../lib/auth/oauthState';
+import { oauthResultPage } from '../../../../lib/oauthResultPage';
 
 /**
  * GET /api/quickbooks/oauth/callback
@@ -18,14 +20,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { code, state, realmId, error: oauthError } = req.query;
 
   if (oauthError) {
-    return res.status(400).send(htmlPage('Authorization Failed', `QuickBooks returned an error: ${oauthError}`, false));
+    return res.status(400).send(oauthResultPage('Authorization Failed', `QuickBooks returned an error: ${oauthError}`, false));
   }
 
   if (!code || !realmId) {
-    return res.status(400).send(htmlPage('Missing Parameters', 'Missing authorization code or realmId.', false));
+    return res.status(400).send(oauthResultPage('Missing Parameters', 'Missing authorization code or realmId.', false));
   }
 
-  // Determine which app from state (e.g. "app1_1713200000000")
+  if (typeof code !== 'string' || typeof realmId !== 'string' || !(await useOauthState(state, ['app1_', 'app2_']))) {
+    return res.status(400).send(oauthResultPage('Connection Expired', 'This connection link is invalid or expired. Please click Connect QuickBooks in Company Settings again.', false));
+  }
+
+  // Determine which app from state (e.g. "app1_<one-time code>")
   const app = typeof state === 'string' && state.startsWith('app2') ? 'app2' : 'app1';
 
   // Get client credentials from DB
@@ -43,7 +49,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const clientSecret = credsMap[clientSecretKey] || process.env.QBO_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
-    return res.status(500).send(htmlPage('Configuration Error', 'QuickBooks client credentials not found.', false));
+    return res.status(500).send(oauthResultPage('Configuration Error', 'QuickBooks client credentials not found.', false));
   }
 
   // Must match the redirect URI used in /connect (same resolver) and registered
@@ -65,7 +71,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!tokenRes.ok) {
       const errText = await tokenRes.text();
       console.error('Token exchange failed:', errText);
-      return res.status(500).send(htmlPage('Token Exchange Failed', `Intuit returned ${tokenRes.status}: ${errText}`, false));
+      return res.status(500).send(oauthResultPage('Token Exchange Failed', `Intuit returned ${tokenRes.status}: ${errText}`, false));
     }
 
     const tokenData = await tokenRes.json();
@@ -73,14 +79,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const accessToken = tokenData.access_token;
 
     if (!refreshToken) {
-      return res.status(500).send(htmlPage('No Refresh Token', 'Token response did not include a refresh token.', false));
+      return res.status(500).send(oauthResultPage('No Refresh Token', 'Token response did not include a refresh token.', false));
     }
 
     // Get training provider ID
     const tpResult = await pool.query(`SELECT id FROM training_provider ORDER BY created_at DESC LIMIT 1`);
     const tpId = tpResult.rows[0]?.id;
     if (!tpId) {
-      return res.status(500).send(htmlPage('Error', 'No training provider found.', false));
+      return res.status(500).send(oauthResultPage('Error', 'No training provider found.', false));
     }
 
     // Save refresh token and realm ID
@@ -109,28 +115,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
-    return res.status(200).send(htmlPage(
+    return res.status(200).send(oauthResultPage(
       'QuickBooks Connected!',
       `Refresh token saved for ${app.toUpperCase()}. Realm ID: ${realmId}. You can close this window.`,
       true
     ));
   } catch (err: any) {
     console.error('OAuth callback error:', err);
-    return res.status(500).send(htmlPage('Error', err.message || 'Unexpected error during token exchange.', false));
+    return res.status(500).send(oauthResultPage('Error', err.message || 'Unexpected error during token exchange.', false));
   }
-}
-
-function htmlPage(title: string, message: string, success: boolean): string {
-  const color = success ? '#22c55e' : '#ef4444';
-  const icon = success ? '&#10004;' : '&#10008;';
-  return `<!DOCTYPE html>
-<html><head><title>${title}</title></head>
-<body style="font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#0f172a;color:white;margin:0">
-  <div style="text-align:center;max-width:500px;padding:40px">
-    <div style="font-size:64px;color:${color};margin-bottom:16px">${icon}</div>
-    <h1 style="margin:0 0 12px">${title}</h1>
-    <p style="color:#94a3b8;line-height:1.6">${message}</p>
-    <button onclick="window.close()" style="margin-top:24px;padding:10px 24px;background:#3b82f6;color:white;border:none;border-radius:8px;font-size:14px;cursor:pointer">Close Window</button>
-  </div>
-</body></html>`;
 }

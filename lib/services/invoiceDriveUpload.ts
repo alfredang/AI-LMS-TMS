@@ -1,3 +1,4 @@
+import { driveQueryText } from '../google-drive/driveQuery';
 import path from 'path';
 import { Readable } from 'stream';
 import pool from '../db';
@@ -175,7 +176,7 @@ export async function uploadInvoicePdfToDrive(params: {
   // Escape single quotes per the Drive query language. Filename is mostly
   // alphanumerics + `_-.` after cleanFileName so a stray apostrophe is
   // unlikely, but defensive.
-  const escapedName = safeName.replace(/'/g, "\\'");
+  const escapedName = driveQueryText(safeName);
   try {
     const existing = await drive.files.list({
       q: `name = '${escapedName}' and '${folderId}' in parents and trashed = false`,

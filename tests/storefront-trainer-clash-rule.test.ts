@@ -7,7 +7,7 @@ import {
 } from '../lib/trainers/storefrontTrainerClashRule';
 
 // User rule, 2026-12-21: "if the trainer schedule conflicts on the day, then move to the next
-// trainer to invite". 2026-12-19: Govindarajulu Rajamohan accepted TMS run 1362356 (22 to 23 Dec)
+// trainer to invite". 2026-12-19: Subramaniam Kumaran accepted TMS run 1362356 (22 to 23 Dec)
 // while the storefront had him on non-WSQ class C004172 the same days, under his other email.
 
 /** The storefront's answer for that trainer, as GET /courses/api_trainer_classes gave it. */
@@ -75,7 +75,7 @@ test('a reply that is not the class list is an error, never "no classes"', () =>
 });
 
 test('two accounts are one trainer only by a full name', () => {
-  assert.equal(sameTrainerName('Govindarajulu Rajamohan', 'GOVINDARAJULU  RAJAMOHAN'), true);
+  assert.equal(sameTrainerName('Subramaniam Kumaran', 'SUBRAMANIAM  KUMARAN'), true);
   assert.equal(sameTrainerName('Raja', 'raja'), false);
   assert.equal(sameTrainerName('Alan Tan', 'Alan Tay'), false);
   assert.deepEqual(distinctEmails(['A@x.com', ' a@x.com ', null, 'not-an-email', 'b@y.sg']), ['a@x.com', 'b@y.sg']);

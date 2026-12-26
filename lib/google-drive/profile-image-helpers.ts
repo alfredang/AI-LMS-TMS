@@ -35,7 +35,7 @@ export function buildGoogleDriveImageUrl(fileId: string): string {
     return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
 }
 
-async function getTrainerProfileImageFolderId(): Promise<string> {
+export async function getTrainerProfileImageFolderId(): Promise<string> {
     const result = await pool.query(
         `SELECT trainer_profile_image_url
          FROM training_provider

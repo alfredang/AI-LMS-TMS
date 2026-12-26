@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
+import { useOauthState } from '@lib/auth/oauthState';
 import { invalidateGmailSenderCache } from '../../../../lib/gmailOauthSend';
 import { invalidateGoogleAuthCache } from '../../../../lib/google-auth/googleAuth';
 import { getGoogleOauthRedirectUri } from '../../../../lib/googleOauthRenew';
@@ -25,7 +26,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (oauthError) {
-    return res.status(400).send(htmlPage('Google Sign-In Failed', `Google returned: ${oauthError}`, false));
+    return res.status(400).send(htmlPage('Google Sign-In Failed', `Google returned: ${escapeHtml(String(oauthError))}`, false));
   }
   if (!code || typeof code !== 'string' || !state || typeof state !== 'string') {
     return res.status(400).send(htmlPage('Missing Parameters', 'Google did not return an authorization code/state.', false));
@@ -33,13 +34,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     // Validate + consume the single-use state (10 minute window).
-    const stateRow = await pool.query(
-      `DELETE FROM google_oauth_state
-        WHERE state = $1 AND created_at > now() - interval '10 minutes'
-        RETURNING state`,
-      [state]
-    );
-    if (stateRow.rowCount === 0) {
+    if (!/^[0-9a-f]{48}$/.test(state) || !(await useOauthState(state, ['']))) {
       return res.status(400).send(htmlPage(
         'Sign-In Expired',
         'This sign-in link is invalid or expired. Please click "Renew via Google Sign-In" again.',

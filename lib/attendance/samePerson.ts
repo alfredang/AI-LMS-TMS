@@ -4,9 +4,9 @@
  * Keys that tie two accounts of the same person on one class (user request 2026-12-07): a learner
  * often has an SSG-enrolled account (NRIC, one email) and a self-registered one (another email or a
  * typo) that signed the ASR. Name: letters only, bracketed nicknames dropped, words sorted, at least
- * two words ("GOVINDARAJULU RAJAMOHAN" = "Govindarajulu Rajamohan", "Tan Cheng Hui (Jane)" = "TAN
- * CHENG HUI"). Email: the part before @, at least 5 characters ("kelvinwee11@gmail.com" =
- * "kelvinwee11@gmsil.com"). Use only within one class's roster.
+ * two words ("SUBRAMANIAM KUMARAN" = "Subramaniam Kumaran", "Ong Shu Ting (Jane)" = "ONG
+ * SHU TING"). Email: the part before @, at least 5 characters ("marcusgoh11@gmail.com" =
+ * "marcusgoh11@gmsil.com"). Use only within one class's roster.
  */
 export function samePersonKeys(name: unknown, email: unknown): string[] {
   const keys: string[] = [];

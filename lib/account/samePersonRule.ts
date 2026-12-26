@@ -6,19 +6,19 @@
  *
  * A learner often ends up with two accounts: the SSG-enrolled one (NRIC, work email) and one made
  * when they checked in, filled the Course Feedback form or self-registered with a personal or
- * mistyped email. The grading roster then shows them twice ("TAN CHOON KIAN JIMMY" /
- * "TAN CHOON KIAN, JIMMY"; "Ellya Hafsah Binte Abdullah" / "Ellya Abdullah", run 1494051).
+ * mistyped email. The grading roster then shows them twice ("LEE JUN HAO DANIEL" /
+ * "LEE JUN HAO, DANIEL"; "Nadia Sofea Binte Rahman" / "Nadia Rahman", run 1494051).
  *
  * Always compared within ONE class: a common name across the whole system is not evidence.
  *
  *   - Two full NRICs that differ: never the same person, whatever else matches.
- *   - `nric`   both accounts carry the same NRIC (a masked one, Sxxxx907Z, matches on its last 4).
+ *   - `nric`   both accounts carry the same NRIC (a masked one, Sxxxx001I, matches on its last 4).
  *   - `name`   the same name words in any order, punctuation and bracketed nicknames ignored.
  *   - `email`  the same email before the @ (5+ characters), e.g. a typo in the domain
- *              (kelvinwee11@gmail.com / kelvinwee11@gmsil.com), and the names share a word.
+ *              (marcusgoh11@gmail.com / marcusgoh11@gmsil.com), and the names share a word.
  *   - `subset` every word of the shorter name (2+ words) is in the longer one, and the shorter name
- *              fits only that one learner in the class ("Ellya Abdullah" in "Ellya Hafsah Binte
- *              Abdullah").
+ *              fits only that one learner in the class ("Nadia Rahman" in "Nadia Sofea Binte
+ *              Rahman").
  *
  * The automatic merge acts on any of these. A trainer may also merge accounts the rule does not
  * pair, as long as the NRICs agree and the names share two words (or a one-word name is in the
@@ -94,7 +94,7 @@ function sharesNameWord(a: LearnerAccount, b: LearnerAccount): boolean {
 
 /**
  * Names close enough for a trainer's merge: two words in common, or a one-word name found in the
- * other ("Ellya" / "Ellya Hafsah"). One shared surname ("Tan Wei Ming" / "Tan Mei Ling") is not.
+ * other ("Nadia" / "Nadia Sofea"). One shared surname ("Tan Wei Ming" / "Tan Mei Ling") is not.
  */
 function closeNames(a: LearnerAccount, b: LearnerAccount): boolean {
   const wa = Array.from(new Set(nameWords(a.name))), wb = new Set(nameWords(b.name));

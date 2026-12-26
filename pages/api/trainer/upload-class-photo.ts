@@ -1,3 +1,4 @@
+import { driveQueryText } from '../../../lib/google-drive/driveQuery';
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { IncomingForm } from 'formidable';
@@ -43,7 +44,7 @@ async function ensureSessionUploadPath(
         : (`${courseCode} ${courseName}`).trim() || 'Unknown Course';
 
     if (tgsRef) {
-        const safeTgsRef = tgsRef.replace(/'/g, "\\'");
+        const safeTgsRef = driveQueryText(tgsRef);
         const tgsResponse = await drive.files.list({
             q: `'${rootFolderId}' in parents and name contains '${safeTgsRef}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
             fields: 'files(id, name)',
