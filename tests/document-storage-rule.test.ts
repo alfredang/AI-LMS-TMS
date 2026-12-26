@@ -74,7 +74,7 @@ test('every route that stores an uploaded file asks the Drive store first', () =
 test('a Drive document is served and removed only through the stamped-file check', () => {
   const store = read('lib/uploads/documentDrive.ts');
   assert.match(store, /appProperties\?\.\[DOCUMENT_DRIVE_STAMP\] !== '1'/);
-  assert.match(store, /if \(!\(await findDriveUpload\(fileId\)\)\) return false;/);
+  assert.match(store, /const found = await findDriveUpload\(fileId\);\s+if \(!found \|\| !driveAreaIn\(found\.area, folders\)\) return false;/);
   assert.doesNotMatch(store, /permissions\.create/, 'uploaded documents stay private on Drive');
   assert.doesNotMatch(store, /files\.delete/, 'a removed document goes to the bin, never deleted outright');
   assert.match(read('pages/api/uploads/[...path].ts'), /findDriveUpload\(fileId\)/);

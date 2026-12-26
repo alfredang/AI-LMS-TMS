@@ -1,8 +1,9 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import fs from 'fs';
-import path from 'path';
+import { requireSelfOrClassTrainer } from '../../../lib/auth/courseRunAccess';
+import { removeLocalUpload, uploadUsedByOthers } from '../../../lib/uploads/removeUpload';
+import { SUBMISSION_UPLOAD_FOLDERS } from '../../../lib/uploads/uploadPathRule';
 import { cors } from '../../../lib/cors';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -25,6 +26,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
+    // A learner submits for their own enrolment; the class's trainer and staff may do it for them.
+    const enrolment = await pool.query(
+      `SELECT user_id::text AS user_id, course_run_id::text AS course_run_id FROM public.enrollment WHERE id::text = $1`,
+      [String(enrollmentId)]
+    );
+    const owner = enrolment.rows[0];
+    if (!owner) return res.status(404).json({ success: false, error: 'Enrolment not found' });
+    if (!(await requireSelfOrClassTrainer((req as AuthedApiRequest).authUser!, res, owner.user_id, owner.course_run_id))) return;
+
     // Check if there's already a submission for this enrollment and assessment
     const existingQuery = `
       SELECT file_url FROM public.submission 
@@ -51,20 +61,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // If this was a resubmission (existing submission found), delete the old file
     if (existingResult.rows.length > 0) {
       const oldFileUrl = existingResult.rows[0].file_url;
-      if (oldFileUrl && oldFileUrl !== actualFileUrl && !oldFileUrl.startsWith('/mock-data/')) {
-        try {
-          // Construct the full file path
-          const oldFilePath = path.join(process.cwd(), 'public', oldFileUrl);
-          
-          // Check if the old file exists and delete it
-          if (fs.existsSync(oldFilePath)) {
-            fs.unlinkSync(oldFilePath);
-            console.log(`🗑️ Deleted old submission file: ${oldFilePath}`);
-          }
-        } catch (deleteError) {
-          console.error('⚠️ Failed to delete old submission file:', deleteError);
-          // Continue processing even if file deletion fails
-        }
+      if (oldFileUrl && oldFileUrl !== actualFileUrl && !(await uploadUsedByOthers(oldFileUrl, owner.user_id))) {
+        removeLocalUpload(oldFileUrl, SUBMISSION_UPLOAD_FOLDERS);
       }
     }
 

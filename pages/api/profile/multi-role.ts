@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { requireAccountAccess } from '@lib/auth/accountAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -16,7 +17,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(400).json({ success: false, message: 'User ID is required' });
     }
 
-    console.log('📋 Multi-Role API: Fetching for userId:', userId);
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
 
     // 1. Get user roles
     const rolesResult = await pool.query(
@@ -30,7 +31,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     // 2. Get shared user data
     const userResult = await pool.query(`
-      SELECT id, full_name, email, secondary_email, profile_picture_url, password, password_hash
+      SELECT id, full_name, email, secondary_email, profile_picture_url
       FROM app_user WHERE id = $1
     `, [userId]);
 
@@ -175,8 +176,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       loginId: user.email,
       secondaryEmail: user.secondary_email || '',
       profilePictureUrl: user.profile_picture_url || '',
-      password: user.password,
-      passwordHash: user.password_hash,
       // Personal info - prefer trainer, fallback to developer
       tel: trainerData?.tel || developerData?.tel || '',
       gender: trainerData?.gender || developerData?.gender || '',

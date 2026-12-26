@@ -1,10 +1,11 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
-import { DocumentDriveError, removeDriveUpload, storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
+import { removeReplacedProfileUpload } from '../../../lib/uploads/removeUpload';
+import { DocumentDriveError, storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -89,7 +90,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ['Learners', fileType === 'cv' ? 'CV' : 'Certification'],
     );
     if (driveUrl) {
-      if (oldFileUrl && typeof oldFileUrl === 'string') await removeDriveUpload(oldFileUrl);
+      await removeReplacedProfileUpload((req as AuthedApiRequest).authUser!, oldFileUrl);
       return res.status(200).json({
         success: true,
         data: {
@@ -121,18 +122,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     fs.writeFileSync(destPath, fs.readFileSync(uploadedFile.filepath));
     try { fs.unlinkSync(uploadedFile.filepath); } catch {}
 
-    // Delete old file if specified
-    if (oldFileUrl && typeof oldFileUrl === 'string') {
-      try {
-        const oldFilePath = path.join(process.cwd(), 'public', oldFileUrl.replace(/^\//, ''));
-        if (fs.existsSync(oldFilePath)) {
-          fs.unlinkSync(oldFilePath);
-          console.log(`🗑️ Learner Upload: Deleted old file: ${oldFilePath}`);
-        }
-      } catch (deleteError) {
-        console.error('❌ Learner Upload: Error deleting old file:', deleteError);
-      }
-    }
+    await removeReplacedProfileUpload((req as AuthedApiRequest).authUser!, oldFileUrl);
 
     const fileUrl = `/uploads/learner/${fileType}/${fileName}`;
 

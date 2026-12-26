@@ -1,5 +1,5 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
-import { isStaff } from '../../lib/auth/courseRunAccess';
+import { managesAccounts, requireAccountAccess } from '../../lib/auth/accountAccess';
 import type { NextApiRequest, NextApiResponse } from 'next'
 import pool from '../../lib/db';
 import { cors } from '../../lib/cors';
@@ -31,12 +31,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     const { userId, role } = req.query;
 
-    console.log('🔍 Profile API called with:', { userId, role });
-
     if (!userId || !role || typeof userId !== 'string' || typeof role !== 'string') {
       return res.status(400).json(
         createApiResponse(false, 'Missing userId or role parameter')
       );
+    }
+
+    // People open their own profile; Admin, Training Provider and machine keys may open anyone's.
+    const caller = (req as AuthedApiRequest).authUser!;
+    if (!requireAccountAccess(caller, res, userId)) return;
+    // Company Settings carry the company's integration credentials: the roles that manage them only.
+    if (role === 'training_provider' && !managesAccounts(caller)) {
+      return res.status(403).json(createApiResponse(false, 'Only a Training Provider or Admin can open Company Settings'));
     }
 
     let profileData = null;
@@ -53,10 +59,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       profileData = await getTrainerProfile(userId);
     } else if (role === 'training_provider') {
       profileData = await getTrainingProviderProfile(userId);
-      // The AI Exam token is only for staff editing Company Settings — never send it to learners/trainers.
-      const caller = (req as AuthedApiRequest).authUser;
-      const integrations = (profileData as any)?.integrations;
-      if (integrations && !(caller && isStaff(caller))) integrations.examsApiToken = '';
     } else {
       return res.status(400).json(
         createApiResponse(false, `Role ${role} not implemented yet`)
@@ -99,7 +101,6 @@ async function getLearnerProfile(userId: string) {
            au.profile_picture_url,
            au.created_at,
            au.updated_at,
-           au.password,
            lp.tel,
            lp.nric,
            lp.gender,
@@ -132,7 +133,6 @@ async function getLearnerProfile(userId: string) {
     name: profile.full_name,
     email: profile.email,
     secondaryEmail: profile.secondary_email || '',
-    password: profile.password,
     loginId: profile.email,
     profilePictureUrl: profile.profile_picture_url,
     tel: profile.tel || '',
@@ -163,7 +163,6 @@ async function getAdminProfile(userId: string) {
         au.id AS user_id,
         au.full_name,
         au.email,
-        au.password,
         au.profile_picture_url,
         ap.tel AS telephone
     FROM app_user au
@@ -189,7 +188,6 @@ async function getAdminProfile(userId: string) {
     tel: profile.telephone || '',
     loginId: profile.email,
     profilePictureUrl: profile.profile_picture_url || `https://i.pravatar.cc/150?img=2`,
-    password: profile.password,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
@@ -203,7 +201,6 @@ async function getFinanceProfile(userId: string) {
         au.id AS user_id,
         au.full_name,
         au.email,
-        au.password,
         au.profile_picture_url,
         fp.tel AS telephone
     FROM app_user au
@@ -227,7 +224,6 @@ async function getFinanceProfile(userId: string) {
     tel: profile.telephone || '',
     loginId: profile.email,
     profilePictureUrl: profile.profile_picture_url || `https://i.pravatar.cc/150?img=2`,
-    password: profile.password,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
@@ -241,7 +237,6 @@ async function getPayrollProfile(userId: string) {
         au.id AS user_id,
         au.full_name,
         au.email,
-        au.password,
         au.profile_picture_url
     FROM app_user au
     WHERE au.id = $1
@@ -262,7 +257,6 @@ async function getPayrollProfile(userId: string) {
     tel: '',
     loginId: profile.email,
     profilePictureUrl: profile.profile_picture_url || `https://i.pravatar.cc/150?img=2`,
-    password: profile.password,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
@@ -343,7 +337,6 @@ async function getTrainingProviderProfile(userId: string) {
         au.email,
         au.profile_picture_url AS profile_image,
         COALESCE(tp.company_logo_url, au.profile_picture_url) AS company_logo,
-        au.password,
         tp.company_name,
         tp.company_shortname,
         tp.uen,
@@ -431,7 +424,6 @@ async function getTrainingProviderProfile(userId: string) {
           au.email,
           au.profile_picture_url AS profile_image,
           COALESCE(tp.company_logo_url, au.profile_picture_url) AS company_logo,
-          au.password,
           tp.company_name,
           tp.company_shortname,
           tp.uen,
@@ -506,7 +498,6 @@ async function getTrainingProviderProfile(userId: string) {
           au.email,
           au.profile_picture_url AS profile_image,
           COALESCE(tp.company_logo_url, au.profile_picture_url) AS company_logo,
-          au.password,
           tp.company_name,
           tp.company_shortname,
           tp.uen,
@@ -761,7 +752,6 @@ async function getTrainingProviderProfile(userId: string) {
     name: profileData.full_name,
     email: profileData.email,
     loginId: profileData.email,
-    password: profileData.password || '',
     profilePictureUrl: profileData.profile_image,
     companyName: profileData.company_name || '',
     companyShortname: profileData.company_shortname || '',

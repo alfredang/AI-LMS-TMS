@@ -99,3 +99,23 @@ export async function requireSelfTrainer(
   if (!ok) res.status(403).json({ success: false, error: 'Forbidden' });
   return ok;
 }
+
+/** A person's own records: themself or back-office staff. Writes 403 and returns false otherwise. */
+export function requireSelf(user: AuthedUser, res: NextApiResponse, userId: unknown): boolean {
+  if (isStaff(user) || (typeof userId === 'string' && userId === user.id)) return true;
+  res.status(403).json({ success: false, error: 'You can only open your own records' });
+  return false;
+}
+
+/** The same, and also an assigned trainer of the class. */
+export async function requireSelfOrClassTrainer(
+  user: AuthedUser,
+  res: NextApiResponse,
+  userId: unknown,
+  courseRunId: unknown
+): Promise<boolean> {
+  if (isStaff(user) || (typeof userId === 'string' && userId === user.id)) return true;
+  if (typeof courseRunId === 'string' && user.roles.has('trainer') && (await isAssignedTrainer(user.id, courseRunId))) return true;
+  res.status(403).json({ success: false, error: 'You can only open your own records' });
+  return false;
+}

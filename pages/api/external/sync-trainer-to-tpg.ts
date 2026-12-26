@@ -1,3 +1,4 @@
+import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
@@ -508,14 +509,9 @@ async function _runSyncTrainerToTpgInner() {
 
 // ── HTTP handler ──────────────────────────────────────────────────────────────
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  const apiKey = req.headers['x-api-key'];
-  if (apiKey !== process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT) {
-    return res.status(401).json({ error: 'Unauthorized' });
   }
 
   try {
@@ -529,3 +525,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 }
+
+export default withServiceAuth(handler);

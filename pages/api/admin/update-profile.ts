@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { passwordProblem, requireAccountAccess, setAccountPassword } from '@lib/auth/accountAccess';
 import type { NextApiRequest, NextApiResponse } from 'next'
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
@@ -30,8 +31,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const { userId, profileData, role } = req.body;
     const profileTable = role === 'Finance' ? 'finance_profile' : 'admin_profile';
 
-    console.log('🔄 Profile Update API called with:', { userId, profileData, role, profileTable });
-
     if (!userId || typeof userId !== 'string') {
       return res.status(400).json(
         createApiResponse(false, 'Missing or invalid userId parameter')
@@ -43,6 +42,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         createApiResponse(false, 'Missing or invalid profileData parameter')
       );
     }
+
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
+
+    if (profileData.password !== undefined && passwordProblem(profileData.password)) {
+      return res.status(400).json(createApiResponse(false, passwordProblem(profileData.password)!));
+    }
+
+    // Field names only: values can be personal.
+    console.log(`Updating ${profileTable} fields: ${Object.keys(profileData).join(', ')}`);
 
     // Start a transaction
     const client = await pool.connect();
@@ -73,12 +81,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         paramIndex++;
       }
 
-      if (profileData.password !== undefined) {
-        appUserFields.push(`password = $${paramIndex}`);
-        appUserValues.push(profileData.password);
-        paramIndex++;
-      }
-
       // Check email uniqueness before attempting update
       if (profileData.email !== undefined) {
         const emailCheck = await client.query(
@@ -105,11 +107,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         `;
         appUserValues.push(userId);
 
-        console.log('🔄 Executing app_user update:', appUserQuery);
-        console.log('📝 Values:', appUserValues);
-
         await client.query(appUserQuery, appUserValues);
-        console.log('✅ app_user table updated successfully');
+      }
+
+      if (profileData.password !== undefined) {
+        await setAccountPassword(client, userId, profileData.password, req);
       }
 
       // Update profile table if there are fields to update
@@ -121,11 +123,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           SET tel = EXCLUDED.tel
         `;
 
-        console.log(`🔄 Executing ${profileTable} upsert:`, profileQuery);
-        console.log('📝 Values:', [userId, profileData.tel]);
-
         await client.query(profileQuery, [userId, profileData.tel]);
-        console.log(`✅ ${profileTable} table upserted successfully`);
       }
 
       // Commit the transaction
@@ -160,8 +158,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         profilePictureUrl: updatedProfile.profile_picture_url,
         updated_at: new Date().toISOString()
       };
-
-      console.log('✅ Admin profile updated successfully:', responseData);
 
       return res.status(200).json(
         createApiResponse(true, 'Admin profile updated successfully', { profile: responseData })

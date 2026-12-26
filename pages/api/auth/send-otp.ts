@@ -2,6 +2,8 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { randomInt } from 'crypto';
 import { cors } from '../../../lib/cors';
 import pool from '../../../lib/db';
+import { countAttempt } from '../../../lib/auth/attemptLimit';
+import { SIGN_IN_LIMITS, cleanEmail, clientAddress } from '../../../lib/auth/attemptLimitRule';
 import { google } from 'googleapis';
 import { isSmtpEnabled, sendViaSmtp, getSmtpConfig } from '../../../lib/smtp';
 import { sendViaGmailOAuth, trySendViaGmailServiceAccount } from '../../../lib/gmailOauthSend';
@@ -48,9 +50,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<SendOtpResponse
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { email } = req.body;
+  const email = cleanEmail(req.body?.email);
 
-  if (!email || !email.includes('@')) {
+  if (!email) {
     return res.status(400).json({
       success: false,
       error: 'Valid email is required'
@@ -58,7 +60,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse<SendOtpResponse
   }
 
   try {
-    console.log(`📧 Send OTP request for email: ${email}`);
+    // Over the limit: the code already sent stays valid, no new one goes out.
+    const address = clientAddress(req.headers, req.socket?.remoteAddress);
+    if (
+      (await countAttempt(`otp-send:${email}`, SIGN_IN_LIMITS.otpSendPerEmail)) ||
+      (await countAttempt(`otp-send-from:${address}`, SIGN_IN_LIMITS.otpSendPerIp))
+    ) {
+      res.setHeader('Retry-After', '600');
+      return res.status(429).json({
+        success: false,
+        error: 'We have already sent you several OTPs. Please use the latest one in your inbox (check the spam folder too), or wait 10 minutes and try again.'
+      });
+    }
+
 
     // Invalidate any existing unused OTPs for this email
     await pool.query(`

@@ -579,7 +579,7 @@ const sections: EndpointSection[] = [
         title: 'Manual: Add Today’s Enrolments to Calendar (TMS → Google)',
         description: 'Manual trigger only: no scheduled job calls it (the scheduled calendar sync jobs were removed, 2026-12-21). One way, TMS to Google Calendar: creates the Google Calendar event for a class with Confirmed learners and no event, and adds today’s Confirmed learners as guests, without a Google email. Nothing is read back into the TMS.',
         headers: [
-          { name: 'x-api-key', value: '<API_KEY>', description: 'API key (or ?apiKey= query param, or x-internal-scheduler header for the internal cron)' },
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
         ],
         exampleRequest: `curl -X POST "__BASE_URL__/api/external/auto-add-today-enrolments-to-calendar" \\
   -H "x-api-key: YOUR_API_KEY"`,
@@ -795,7 +795,7 @@ const sections: EndpointSection[] = [
         title: 'Sync: Enrolment IDs from SSG (Nightly Backstop)',
         description: 'Nightly SSG → LMS pull. Reconciles local enrollment.enrolment_id against SSG’s authoritative state for current/upcoming runs — linking the live reference, clearing stale ones. Scoped ONLY to enrolment_id: never adds/removes learners and never changes roster status.',
         headers: [
-          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT (or x-internal-scheduler header for the internal cron)' },
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
         ],
         exampleRequest: `curl -X POST "__BASE_URL__/api/external/sync-enrolment-ids" \\
   -H "x-api-key: YOUR_API_KEY"`,
@@ -862,7 +862,7 @@ const sections: EndpointSection[] = [
         title: 'Sync: SSG Enrolments (Rolling 7-Day Pull)',
         description: 'Pulls SSG enrolments for each of the last 7 days (SSG’s searchEnrolment only filters by a single date, so days are queried separately) and inserts new rows into the local ssg_enrolment_record staging table, skipping duplicates by enrolment_reference. Also accepts POST; used both by the scheduler (sync_ssg_enrolments task) and the admin "Run Once" button.',
         headers: [
-          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT (calls without a key are also allowed if none is configured, or via x-internal-scheduler)' },
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT (or a signed-in Admin, Training Provider or Developer)' },
         ],
         exampleRequest: `curl -X GET "__BASE_URL__/api/external/sync-ssg-enrolments" \\
   -H "x-api-key: YOUR_API_KEY"`,
@@ -1133,7 +1133,7 @@ const sections: EndpointSection[] = [
         title: 'Reconcile Enrolment Cancellations from TPG',
         description: 'Pulls the current TPG status for active local enrolments on recently-ended / near-future course runs and writes cancellations back to the local DB. Closes the gap where a learner cancels on TPG but the local enrolment_status stays "Confirmed" — which previously let cancelled learners slip through assessment/certificate guards.',
         headers: [
-          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT (or x-internal-scheduler header)' },
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
           { name: 'Content-Type', value: 'application/json' },
         ],
         bodyFields: [

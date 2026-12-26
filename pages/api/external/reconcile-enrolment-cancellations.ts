@@ -1,3 +1,4 @@
+import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { reconcileEnrolmentCancellations } from '../../../lib/services/reconcileEnrolmentCancellations';
 
@@ -18,19 +19,9 @@ export async function runAutomation() {
   return reconcileEnrolmentCancellations();
 }
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
-  }
-
-  const apiKey = req.headers['x-api-key'] || req.query.apiKey;
-  const validKey = process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT;
-  if (!validKey) {
-    return res.status(500).json({ success: false, error: 'API key not configured on server' });
-  }
-  // Allow scheduler (internal) calls through; otherwise require the API key.
-  if (apiKey !== validKey && !req.headers['x-internal-scheduler']) {
-    return res.status(401).json({ success: false, error: 'Invalid or missing API key' });
   }
 
   try {
@@ -47,3 +38,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 }
+
+export default withServiceAuth(handler);

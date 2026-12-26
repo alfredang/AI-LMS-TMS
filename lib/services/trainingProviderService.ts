@@ -5,8 +5,6 @@ export interface TrainingProviderData {
   companyName: string;
   companyShortname: string;
   enableOtpLogin: boolean;
-  enableDefaultOtp: boolean;
-  defaultOtp: string;
   colorScheme: string | null;
   forceFirstPasswordChange: boolean;
   privacyPolicy: string | null;

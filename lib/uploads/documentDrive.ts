@@ -7,6 +7,7 @@ import {
   DOCUMENT_DRIVE_ROOT_FOLDER, DOCUMENT_DRIVE_STAMP, driveFolderName, driveUploadUrl, isDocumentFile,
   isDriveFileId, parseDriveUploadUrl, uploadStorageFor,
 } from './documentStorageRule';
+import { driveAreaIn } from './uploadPathRule';
 
 /**
  * Uploaded documents on Google Drive: the I/O side of `documentStorageRule.ts` (read the rule
@@ -91,6 +92,8 @@ export interface DriveUploadFile {
   name: string;
   mimeType: string;
   size: number | null;
+  /** The folder path under TMS Uploads it was stored in, e.g. `Trainers/CV`. */
+  area?: string | null;
 }
 
 /** The Drive file behind a stored link, only when this feature stored it and it is not trashed. */
@@ -101,7 +104,7 @@ export async function findDriveUpload(fileId: string): Promise<DriveUploadFile |
     const meta = await drive.files.get({ fileId, fields: 'id, name, mimeType, size, trashed, appProperties', supportsAllDrives: true });
     const f = meta.data;
     if (!f.id || f.trashed || f.appProperties?.[DOCUMENT_DRIVE_STAMP] !== '1') return null;
-    return { id: f.id, name: f.name || 'file', mimeType: f.mimeType || 'application/octet-stream', size: f.size ? Number(f.size) : null };
+    return { id: f.id, name: f.name || 'file', mimeType: f.mimeType || 'application/octet-stream', size: f.size ? Number(f.size) : null, area: f.appProperties?.area ?? null };
   } catch (err: any) {
     if (err?.code !== 404) console.error('[documentDrive] lookup failed:', err?.message || err);
     return null;
@@ -116,13 +119,15 @@ export async function openDriveUpload(fileId: string): Promise<Readable> {
 
 /**
  * Remove a document the owner deleted or replaced: it goes to the Drive bin (kept 30 days), and
- * only when the link is one of ours. Returns true when a Drive document was binned. Never throws.
+ * only when the link is one of ours and, with `folders`, the document is kept in one of them.
+ * Returns true when a Drive document was binned. Never throws.
  */
-export async function removeDriveUpload(link: string | null | undefined): Promise<boolean> {
+export async function removeDriveUpload(link: string | null | undefined, folders: readonly string[] | null = null): Promise<boolean> {
   const fileId = parseDriveUploadUrl(link);
   if (!fileId) return false;
   try {
-    if (!(await findDriveUpload(fileId))) return false;
+    const found = await findDriveUpload(fileId);
+    if (!found || !driveAreaIn(found.area, folders)) return false;
     const drive = await getDriveClient();
     await drive.files.update({ fileId, requestBody: { trashed: true }, supportsAllDrives: true });
     return true;

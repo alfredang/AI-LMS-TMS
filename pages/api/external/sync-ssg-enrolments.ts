@@ -1,3 +1,4 @@
+import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { reopenForRegistration } from '../../../lib/class/reopenForRegistration';
@@ -183,17 +184,7 @@ async function _runAutomationInner(): Promise<{ success: boolean; inserted: numb
   return { success: true, inserted, skipped, errors, daysChecked: daysToCheck };
 }
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // Guard with external API key
-  const apiKey = req.headers['x-api-key'] || req.query.apiKey;
-  const expectedKey = process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT;
-  if (expectedKey && apiKey !== expectedKey) {
-    // Allow if called internally (no key configured or from scheduler)
-    if (expectedKey && !req.headers['x-internal-scheduler']) {
-      return res.status(401).json({ success: false, error: 'Unauthorized' });
-    }
-  }
-
+async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     const result = await runAutomation();
     return res.status(200).json(result);
@@ -205,3 +196,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
   }
 }
+
+// Staff press Sync from SSG Now on New Enrolment; machines call it with the API key.
+export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });

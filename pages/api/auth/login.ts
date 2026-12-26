@@ -1,10 +1,14 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { cors } from '../../../lib/cors';
+import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import pool from '../../../lib/db';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { isPayrollEnabled } from '../../../lib/payroll/featureFlag';
 import { createSession, pruneExpiredSessions } from '../../../lib/auth/session';
+import { attemptsUsedUp, countAttempt } from '../../../lib/auth/attemptLimit';
+import { SIGN_IN_LIMITS, cleanEmail, clientAddress } from '../../../lib/auth/attemptLimitRule';
+import { OTP_MESSAGES, useSignInCode } from '../../../lib/auth/otpSignIn';
 import { readAccountThemePreference, AccountThemePreference } from '../../../lib/auth/accountThemePreference';
 
 
@@ -37,6 +41,10 @@ interface LoginResponse {
   error?: string;
 }
 
+// A hash no password matches, compared when there is no account.
+const NO_ACCOUNT_HASH = bcrypt.hashSync(randomBytes(24).toString('hex'), 10);
+const WRONG_PASSWORD = 'Invalid email or password. If you have not set a password, please sign in with an OTP.';
+
 async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>) {
   // Handle CORS
   if (cors(req, res)) {
@@ -47,7 +55,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const { email, password, otp, loginType }: LoginRequest = req.body;
+  const { password, otp, loginType }: LoginRequest = req.body || {};
+  const email = cleanEmail(req.body?.email);
+  const address = clientAddress(req.headers, req.socket?.remoteAddress);
   const tp = await getTrainingPartnerIdentifiers();
 
   if (!email || !loginType) {
@@ -61,14 +71,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
     return res.status(400).json({ success: false, error: 'Unknown sign-in method' });
   }
 
-  if (loginType === 'password' && !password) {
+  if (loginType === 'password' && (!password || typeof password !== 'string')) {
     return res.status(400).json({
       success: false,
       error: 'Password is required for password login'
     });
   }
 
-  if (loginType === 'otp' && !otp) {
+  if (loginType === 'otp' && (!otp || typeof otp !== 'string')) {
     return res.status(400).json({
       success: false,
       error: 'OTP is required for OTP login'
@@ -96,6 +106,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
 
     // Handle different login types
     if (loginType === 'password') {
+      const passwordKey = `password-wrong:${email}`;
+      const addressKey = `sign-in-wrong:${address}`;
+      if (
+        (await attemptsUsedUp(passwordKey, SIGN_IN_LIMITS.passwordWrongPerEmail)) ||
+        (await attemptsUsedUp(addressKey, SIGN_IN_LIMITS.wrongPerIp))
+      ) {
+        return res.status(429).json({
+          success: false,
+          error: 'Too many wrong passwords. Please wait 15 minutes, or sign in with an OTP instead.'
+        });
+      }
+
       // For password login, user MUST exist
       const userQuery = hasSecondaryEmail
         ? `SELECT id, email, password_hash as password, full_name, profile_picture_url, account_status
@@ -106,47 +128,23 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
            FROM public.app_user WHERE LOWER(email) = LOWER($1)`;
       const userResult = await pool.query(userQuery, [email]);
 
-      if (userResult.rows.length === 0) {
-        console.log(`❌ User not found: ${email}`);
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid email or user does not exist'
-        });
-      }
-
+      // The same answer, after the same work, whether or not the account exists.
       const user = userResult.rows[0];
-      console.log(`✅ User found: ${user.email}`);
+      const isPasswordValid = await bcrypt.compare(password as string, user?.password || NO_ACCOUNT_HASH);
+      if (!user?.password || !isPasswordValid) {
+        await countAttempt(passwordKey, SIGN_IN_LIMITS.passwordWrongPerEmail);
+        await countAttempt(addressKey, SIGN_IN_LIMITS.wrongPerIp);
+        return res.status(401).json({ success: false, error: WRONG_PASSWORD });
+      }
 
       // Check if account is disabled
       if (user.account_status !== 'active') {
-        console.log(`❌ Account disabled for user: ${email}`);
+        console.log('Password sign-in refused: account disabled');
         return res.status(403).json({
           success: false,
           error: `Your account has been disabled. Please contact ${tp.name || 'your training provider'} to request reactivation.`
         });
       }
-
-      // Verify password using bcrypt
-      if (!password) {
-        return res.status(400).json({
-          success: false,
-          error: 'Password is required for password login'
-        });
-      }
-
-      if (!user.password) {
-        return res.status(401).json({ success: false, error: 'No password set for this account. Please contact your administrator.' });
-      }
-      const isPasswordValid = await bcrypt.compare(password, user.password);
-
-      if (!isPasswordValid) {
-        console.log(`❌ Invalid password for user: ${email}`);
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid password'
-        });
-      }
-      console.log(`✅ Password verified for user: ${email}`);
 
     } else if (loginType === 'otp') {
       // For OTP login, verify OTP first, then create user if needed
@@ -166,44 +164,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
         });
       }
 
-      // Verify OTP against the stored OTP in otp_codes table
-      const otpQuery = `
-        SELECT id, otp_code, expires_at, used
-        FROM public.otp_codes
-        WHERE LOWER(email) = LOWER($1)
-          AND used = FALSE
-          AND expires_at > NOW()
-        ORDER BY created_at DESC
-        LIMIT 1
-      `;
-      const otpResult = await pool.query(otpQuery, [email]);
-
-      if (otpResult.rows.length === 0) {
-        console.log(`❌ No valid OTP found for user: ${email}`);
-        return res.status(401).json({
-          success: false,
-          error: 'OTP has expired or is invalid. Please request a new one.'
-        });
+      // One place checks a code: limited tries, then the code is void; a code signs in once.
+      const checked = await useSignInCode(email, otp, address);
+      if (checked !== 'ok') {
+        return res.status(checked === 'too_many' ? 429 : 401).json({ success: false, error: OTP_MESSAGES[checked] });
       }
-
-      const storedOtp = otpResult.rows[0];
-
-      if (otp !== storedOtp.otp_code) {
-        console.log(`❌ Invalid OTP for user: ${email}`);
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid OTP'
-        });
-      }
-
-      // Mark OTP as used
-      await pool.query(`
-        UPDATE public.otp_codes
-        SET used = TRUE
-        WHERE id = $1
-      `, [storedOtp.id]);
-
-      console.log(`✅ OTP verified and marked as used for user: ${email}`);
     }
 
     // After authentication, check if user exists (or create for OTP login)

@@ -1,6 +1,7 @@
 import { withAuth, type AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { requireSelfOrClassTrainer } from '../../../lib/auth/courseRunAccess';
 import { uploadFormatProblem } from '../../../lib/assessment/uploadFormats';
 
 // API endpoint for submitting link-based assessments (Written Assessment / Practical Performance Assessment)
@@ -13,6 +14,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (!userId || !courseRunId) {
       return res.status(400).json({ success: false, error: 'Missing required parameters: userId and courseRunId' });
     }
+    if (!(await requireSelfOrClassTrainer((req as AuthedApiRequest).authUser!, res, userId, courseRunId))) return;
 
     try {
       const result = await pool.query(
@@ -86,6 +88,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       error: `Invalid assessmentType. Must be one of: ${validTypes.join(', ')}`
     });
   }
+
+  if (!(await requireSelfOrClassTrainer((req as AuthedApiRequest).authUser!, res, userId, courseRunId))) return;
 
   try {
     const formatProblem = await uploadFormatProblem(String(courseRunId), String(fileName));

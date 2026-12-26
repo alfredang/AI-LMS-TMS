@@ -23,12 +23,10 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-/** Pull a candidate key from the places existing callers put it. */
+/** The key a caller sent: the x-api-key header, or `authKey` in the body. Never the URL, which ends up in logs. */
 function providedKey(req: NextApiRequest): string | null {
   const header = req.headers['x-api-key'];
   if (typeof header === 'string' && header) return header;
-  const q = req.query?.authKey ?? req.query?.key;
-  if (typeof q === 'string' && q) return q;
   const b = (req.body as any)?.authKey;
   if (typeof b === 'string' && b) return b;
   return null;

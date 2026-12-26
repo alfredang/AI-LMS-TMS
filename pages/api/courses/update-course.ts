@@ -1,3 +1,5 @@
+import { removeLocalUpload } from '../../../lib/uploads/removeUpload';
+import { COURSE_UPLOAD_FOLDERS } from '../../../lib/uploads/uploadPathRule';
 import { withAuth } from '@lib/auth/withAuth';
 import { canSeeGithubLink } from '@lib/auth/githubLinkAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
@@ -159,27 +161,9 @@ const saveUploadedFile = async (file: FormidableFile, subfolder: string): Promis
   return `/uploads/${subfolder}/${fileName}`;
 };
 
-// Helper function to delete old files
+// Remove a replaced course file from the server (course files only).
 const deleteOldFile = (fileUrl: string): void => {
-  try {
-    if (!fileUrl) return;
-    console.log(`      🔍 deleteOldFile called with: ${fileUrl}`);
-    
-    // Normalize URL -> disk path under public/
-    const relativePath = fileUrl.startsWith('/') ? fileUrl.slice(1) : fileUrl;
-    const fullPath = path.resolve(process.cwd(), 'public', relativePath);
-    console.log(`      📁 Resolved path: ${fullPath}`);
-    console.log(`      📋 File exists check: ${fs.existsSync(fullPath)}`);
-    
-    if (fs.existsSync(fullPath)) {
-      fs.unlinkSync(fullPath);
-      console.log(`      ✅ Successfully deleted: ${fullPath}`);
-    } else {
-      console.log(`      ⚠️ File not found (skip): ${fullPath}`);
-    }
-  } catch (error) {
-    console.error(`      ❌ Error deleting file ${fileUrl}:`, error);
-  }
+  removeLocalUpload(fileUrl, COURSE_UPLOAD_FOLDERS);
 };
 
 // Helper function to get assessment file URL from database

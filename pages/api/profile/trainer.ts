@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { requireAccountAccess } from '@lib/auth/accountAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -7,8 +8,6 @@ interface TrainerProfileRow {
   picture: string;
   telephone: string;
   email: string;
-  password: string;
-  password_hash: string;
   gender: string;
   trainer_type: string;
   status: string;
@@ -49,8 +48,6 @@ async function handler(
   try {
     const { userId } = req.query;
 
-    console.log('🔍 Trainer API: Received request for userId:', userId);
-
     if (!userId || typeof userId !== 'string') {
       console.log('❌ Trainer API: Invalid userId provided');
       return res.status(400).json({ 
@@ -58,6 +55,8 @@ async function handler(
         message: 'User ID is required' 
       });
     }
+
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
 
     console.log('📋 Trainer API: Executing trainer profile query...');
 
@@ -69,8 +68,6 @@ async function handler(
         u.profile_picture_url AS picture,
         t.tel AS telephone,
         u.email,
-        u.password,
-        u.password_hash,
         t.gender,
         t.trainer_type,
         t.status,
@@ -236,10 +233,7 @@ async function handler(
       secondaryEmail: row.secondary_email || '',
       nationality: row.nationality || '',
       ethnicity: row.ethnicity || '',
-      dob: row.dob || '',
-      // Additional fields for security (not exposed to frontend)
-      password: row.password,
-      passwordHash: row.password_hash
+      dob: row.dob || ''
     };
 
     console.log('✅ Trainer API: Successfully transformed profile data');

@@ -1,8 +1,8 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import fs from 'fs';
-import path from 'path';
+import { removeLocalUpload } from '../../../lib/uploads/removeUpload';
+import { COURSE_UPLOAD_FOLDERS } from '../../../lib/uploads/uploadPathRule';
 
 // CORS headers function
 const setCorsHeaders = (res: NextApiResponse) => {
@@ -11,23 +11,9 @@ const setCorsHeaders = (res: NextApiResponse) => {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 };
 
-// Helper function to safely delete file
-const deleteFile = (filePath: string) => {
-    if (!filePath) return;
-    
-    try {
-        // Convert relative path to absolute path
-        const absolutePath = path.join(process.cwd(), 'public', filePath.startsWith('/') ? filePath.slice(1) : filePath);
-        
-        if (fs.existsSync(absolutePath)) {
-            fs.unlinkSync(absolutePath);
-            console.log(`✅ Deleted file: ${absolutePath}`);
-        } else {
-            console.log(`⚠️ File not found: ${absolutePath}`);
-        }
-    } catch (error) {
-        console.error(`❌ Error deleting file ${filePath}:`, error);
-    }
+// Remove a file of the deleted course from the server (course files only).
+const deleteFile = (fileUrl: string) => {
+    removeLocalUpload(fileUrl, COURSE_UPLOAD_FOLDERS);
 };
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {

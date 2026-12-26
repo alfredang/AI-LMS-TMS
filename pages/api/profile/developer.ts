@@ -1,4 +1,5 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { requireAccountAccess } from '@lib/auth/accountAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 
@@ -16,8 +17,6 @@ interface DeveloperProfileRow {
   qualifications: any;
   education: any;
   areas_of_specialty: any;
-  password: string;
-  password_hash: string;
   nric: string;
   nationality: string;
   ethnicity: string;
@@ -55,7 +54,7 @@ async function handler(
       });
     }
 
-    console.log('📋 Developer API: Fetching profile for userId:', userId);
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
 
     // Main query to get developer profile with user data
     // Use LEFT JOIN to handle multi-role users who may not have developer_profile record yet
@@ -78,9 +77,7 @@ async function handler(
         dp.nric,
         dp.nationality,
         dp.ethnicity,
-        TO_CHAR(dp.dob, 'YYYY-MM-DD') AS dob,
-        au.password,
-        au.password_hash
+        TO_CHAR(dp.dob, 'YYYY-MM-DD') AS dob
       FROM app_user au
       LEFT JOIN developer_profile dp ON dp.user_id = au.id
       WHERE au.id = $1
@@ -235,10 +232,7 @@ async function handler(
         if (typeof row.areas_of_specialty === 'string') return JSON.parse(row.areas_of_specialty);
         return [];
       })(),
-      workExperience: workExperience, // Use data from work_experience table
-      // Additional fields for security (not exposed to frontend)
-      password: row.password,
-      passwordHash: row.password_hash
+      workExperience: workExperience // Use data from work_experience table
     };
 
     console.log('✅ Developer API: Successfully transformed profile data');

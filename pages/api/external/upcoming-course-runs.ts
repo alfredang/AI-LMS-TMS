@@ -1,3 +1,4 @@
+import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import crypto from 'crypto';
 import pool from '../../../lib/db';
@@ -570,14 +571,9 @@ async function _runUpcomingCourseRunsInner() {
 
 // ── HTTP handler ──────────────────────────────────────────────────────────────
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  const apiKey = req.headers['x-api-key'];
-  if (apiKey !== process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT) {
-    return res.status(401).json({ error: 'Unauthorized' });
   }
 
   try {
@@ -588,3 +584,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(500).json({ success: false, error: err instanceof Error ? err.message : 'Unknown error' });
   }
 }
+
+export default withServiceAuth(handler);

@@ -1,3 +1,4 @@
+import { mayAccessAccount } from '@lib/auth/accountAccess';
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import bcrypt from 'bcryptjs';
@@ -57,6 +58,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       authUser.roles.has('developer');
     if (!canEditOthers && authUser.id !== userId) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
+    }
+    // Sign-in details (emails, password) of someone else: Admin and Training Provider only.
+    const changesSignIn = [profileData.email, profileData.secondaryEmail, profileData.password].some((v) => v !== undefined);
+    if (changesSignIn && !mayAccessAccount(authUser, userId)) {
+      return res.status(403).json({ success: false, error: 'Only an admin can change the sign-in details of another account' });
     }
 
     if (profileData.password !== undefined && (typeof profileData.password !== 'string' || profileData.password.length < 6)) {

@@ -7119,7 +7119,7 @@ export const NewEnrolmentView: React.FC = () => {
     };
     const handleSync = async () => {
         setSyncing(true);
-        try { const res = await fetch('/api/external/sync-ssg-enrolments', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-internal-scheduler': '1' } }); const json = await res.json(); if (json.success) { alert(`Sync: ${json.inserted} new, ${json.skipped} existing, ${json.errors} errors`); fetchData(); } else alert(`Failed: ${json.error}`); }
+        try { const res = await fetch('/api/external/sync-ssg-enrolments', { method: 'POST', headers: { 'Content-Type': 'application/json' } }); const json = await res.json(); if (json.success) { alert(`Sync: ${json.inserted} new, ${json.skipped} existing, ${json.errors} errors`); fetchData(); } else alert(`Failed: ${json.error}`); }
         catch { alert('Sync failed.'); } finally { setSyncing(false); }
     };
     React.useEffect(() => { fetchData(); }, []);

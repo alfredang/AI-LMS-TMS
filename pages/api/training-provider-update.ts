@@ -1,3 +1,4 @@
+import { companyUploadPath } from '../../lib/uploads/uploadPathRule';
 import { withAuth } from '@lib/auth/withAuth';
 import pool from '../../lib/db';
 import { IncomingForm, File, Fields, Files } from 'formidable';
@@ -42,8 +43,8 @@ const ensureDirectoryExists = (dirPath: string) => {
 
 // Helper function to delete old file
 const deleteOldFile = (filePath: string) => {
-  if (filePath && filePath.startsWith('/uploads/')) {
-    const fullPath = path.join(process.cwd(), 'public', filePath);
+  const fullPath = companyUploadPath(filePath);
+  if (fullPath) {
     if (fs.existsSync(fullPath)) {
       try {
         fs.unlinkSync(fullPath);

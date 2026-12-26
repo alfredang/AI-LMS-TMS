@@ -113,16 +113,11 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   console.log('🎨 LoginScreen: Current trainingProviderData state:', trainingProviderData);
   console.log('🔍 LoginScreen: trainingProviderData?.companyName:', trainingProviderData?.companyName);
   console.log('🔍 LoginScreen: trainingProviderData?.companyLogoUrl:', trainingProviderData?.companyLogoUrl);
-  console.log('🔍 LoginScreen: trainingProviderData?.defaultOtp:', trainingProviderData?.defaultOtp);
 
   // Training provider security settings from database (no fallbacks)
   const securitySettings = {
-    enableOtpLogin: trainingProviderData?.enableOtpLogin ?? true,
-    enableDefaultOtp: trainingProviderData?.enableDefaultOtp ?? false,
-    defaultOtp: trainingProviderData?.defaultOtp
+    enableOtpLogin: trainingProviderData?.enableOtpLogin ?? true
   };
-
-  console.log('🔍 LoginScreen: securitySettings.defaultOtp:', securitySettings.defaultOtp);
 
   const signinHandoffDone = useRef(false);
   // Arriving from the SWDA Enrolment form (/?signin=<email>): fill in that email and send the code,

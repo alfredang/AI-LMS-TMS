@@ -1,8 +1,9 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
+import { passwordProblem, requireAccountAccess, setAccountPassword } from '@lib/auth/accountAccess';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
-import { removeDriveUpload } from '../../../lib/uploads/documentDrive';
+import { removeReplacedProfileUpload } from '../../../lib/uploads/removeUpload';
 
 interface ApiResponse {
   success: boolean;
@@ -66,8 +67,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
       });
     }
 
-    console.log('📝 Developer Update API: Starting update for userId:', userId);
-    console.log('📝 Developer Update API: Update data:', profileData);
+    if (!profileData || typeof profileData !== 'object') {
+      return res.status(400).json({ success: false, message: 'Profile data is required' });
+    }
+
+    // A developer edits only their own profile; Admin, Training Provider and machine keys may edit any.
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
+
+    if (profileData.password && passwordProblem(profileData.password)) {
+      return res.status(400).json({ success: false, message: passwordProblem(profileData.password)! });
+    }
 
     // First, verify the user exists and is a developer (user may have multiple roles)
     const roleCheckQuery = `
@@ -105,11 +114,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
 
       // Handle password update
       if (profileData.password) {
-        console.log('🔒 Developer Update API: Updating password');
-        await client.query(
-          'UPDATE app_user SET password = $1 WHERE id = $2',
-          [profileData.password, userId]
-        );
+        await setAccountPassword(client, userId, profileData.password, req);
       }
 
       // Handle app_user table updates
@@ -304,30 +309,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
               [certId, userId]
             );
             
-            // Delete physical file
-            try {
-              const fs = require('fs');
-              const path = require('path');
-              
-              if (await removeDriveUpload(fileUrl)) {
-                console.log('🗑️ Developer Update API: certification document moved to the Drive bin');
-              } else if (fileUrl && fileUrl.startsWith('/uploads/developer/certification/')) {
-                const fileName = path.basename(fileUrl);
-                const filePath = path.join(process.cwd(), 'public', 'uploads', 'developer', 'certification', fileName);
-                
-                console.log(`🗑️ Developer Update API: Attempting to delete certification file: ${filePath}`);
-                
-                if (fs.existsSync(filePath)) {
-                  fs.unlinkSync(filePath);
-                  console.log(`✅ Developer Update API: Successfully deleted certification file: ${fileName}`);
-                } else {
-                  console.log(`⚠️ Developer Update API: Certification file not found: ${filePath}`);
-                }
-              }
-            } catch (fileDeleteError) {
-              console.error('❌ Developer Update API: Error deleting certification file:', fileDeleteError);
-              // Continue execution even if file deletion fails
-            }
+            // Delete the file itself
+            await removeReplacedProfileUpload((req as AuthedApiRequest).authUser!, fileUrl);
           }
         }
       }
@@ -353,9 +336,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
           dp.nric,
           dp.nationality,
           dp.ethnicity,
-          TO_CHAR(dp.dob, 'YYYY-MM-DD') AS dob,
-          au.password,
-          au.password_hash
+          TO_CHAR(dp.dob, 'YYYY-MM-DD') AS dob
         FROM developer_profile dp
         JOIN app_user au ON dp.user_id = au.id
         WHERE dp.user_id = $1
@@ -441,9 +422,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
             endDate: exp.end_date ? formatDateForFrontend(exp.end_date) : 'Present',
             description: exp.description || ''
           };
-        }),
-        password: updatedRow.password,
-        passwordHash: updatedRow.password_hash
+        })
       };
 
       console.log('✅ Developer Update API: Profile updated successfully');

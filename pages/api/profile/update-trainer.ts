@@ -1,8 +1,8 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
-import { isStaff } from '@lib/auth/courseRunAccess';
+import { passwordProblem, requireAccountAccess, setAccountPassword } from '@lib/auth/accountAccess';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { getDeleteFileUrl } from '../../../lib/urlHelpers';
+import { removeReplacedProfileUpload } from '../../../lib/uploads/removeUpload';
 
 interface UpdateTrainerProfileRequest {
   userId: string;
@@ -62,9 +62,6 @@ async function handler(
 
   try {
     const { userId, profileData }: UpdateTrainerProfileRequest = req.body;
-    console.log('🔍 update-trainer: userId =', userId);
-    console.log('🔍 update-trainer: profileData =', JSON.stringify(profileData));
-
     if (!userId || !profileData) {
       return res.status(400).json({ 
         success: false, 
@@ -72,10 +69,11 @@ async function handler(
       });
     }
 
-    // A trainer edits only their own profile; staff (admin pages) and machine keys may edit any.
-    const authUser = (req as AuthedApiRequest).authUser!;
-    if (!authUser.isService && !isStaff(authUser) && userId !== authUser.id) {
-      return res.status(403).json({ success: false, message: 'You can only update your own profile' });
+    // A trainer edits only their own profile; Admin, Training Provider and machine keys may edit any.
+    if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
+
+    if (profileData.password && passwordProblem(profileData.password)) {
+      return res.status(400).json({ success: false, message: passwordProblem(profileData.password)! });
     }
 
     const client = await pool.connect();
@@ -106,11 +104,6 @@ async function handler(
       if (profileData.secondaryEmail) {
         userUpdates.push(`secondary_email = $${userParamIndex++}`);
         userValues.push(profileData.secondaryEmail);
-      }
-
-      if (profileData.password) {
-        userUpdates.push(`password = $${userParamIndex++}`);
-        userValues.push(profileData.password);
       }
 
       if (profileData.profilePictureUrl !== undefined) {
@@ -233,10 +226,11 @@ async function handler(
           WHERE id = $${userParamIndex}
         `;
         userValues.push(userId);
-        console.log('🔍 User update query:', userUpdateQuery);
-        console.log('🔍 User values:', userValues);
-        const userUpdateResult = await client.query(userUpdateQuery, userValues);
-        console.log('🔍 User rows affected:', userUpdateResult.rowCount);
+        await client.query(userUpdateQuery, userValues);
+      }
+
+      if (profileData.password) {
+        await setAccountPassword(client, userId, profileData.password, req);
       }
 
       // Update trainer_profile table if needed
@@ -297,17 +291,8 @@ async function handler(
               [certId, userId]
             );
             
-            // Delete the physical file
-            try {
-              const response = await fetch(getDeleteFileUrl(fileUrl), {
-                method: 'DELETE'
-              });
-              if (response.ok) {
-                console.log('🗑️ Certificate file deleted:', fileUrl);
-              }
-            } catch (error) {
-              console.error('⚠️ Failed to delete certificate file:', error);
-            }
+            // Delete the file itself
+            await removeReplacedProfileUpload((req as AuthedApiRequest).authUser!, fileUrl);
           }
         }
       }
@@ -331,8 +316,6 @@ async function handler(
           u.profile_picture_url AS picture,
           t.tel AS telephone,
           u.email,
-          u.password,
-          u.password_hash,
           t.gender,
           t.trainer_type,
           t.status,

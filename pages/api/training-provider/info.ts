@@ -42,8 +42,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           tp.company_name,
           tp.company_shortname,
           tp.enable_otp_login,
-          tp.enable_default_otp,
-          tp.default_otp,
           tp.color_scheme,
           tp.force_first_password_change,
           tp.support_email,
@@ -72,8 +70,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             tp.company_name,
             tp.company_shortname,
             tp.enable_otp_login,
-            tp.enable_default_otp,
-            tp.default_otp,
             tp.color_scheme,
             tp.force_first_password_change,
             tp.support_email,
@@ -102,8 +98,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             tp.company_name,
             tp.company_shortname,
             tp.enable_otp_login,
-            tp.enable_default_otp,
-            tp.default_otp,
             tp.color_scheme,
             tp.force_first_password_change,
             tp.support_email,
@@ -137,11 +131,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
         } catch (e) { /* columns don't exist */ }
         try {
-          const r = await pool.query(`SELECT n8n_finance_webhooks_json FROM training_provider WHERE id = $1`, [trainingProvider.id]);
-          if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
-        } catch (e) { /* columns don't exist */ }
-        try {
-          const r = await pool.query(`SELECT tertiary_courses_sg_url, tertiary_courses_sg_api_key, magento_backend_url FROM training_provider WHERE id = $1`, [trainingProvider.id]);
+          const r = await pool.query(`SELECT tertiary_courses_sg_url, magento_backend_url FROM training_provider WHERE id = $1`, [trainingProvider.id]);
           if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
         } catch (e) { /* columns don't exist */ }
         try {
@@ -153,13 +143,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           const r = await pool.query(`SELECT trainer_whatsapp_chat_url FROM training_provider WHERE id = $1`, [trainingProvider.id]);
           if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
         } catch (e) { /* column doesn't exist yet */ }
-        try {
-          const r = await pool.query(
-            `SELECT r2_endpoint, r2_access_key_id, r2_secret_access_key, r2_bucket, r2_public_url FROM training_provider WHERE id = $1`,
-            [trainingProvider.id],
-          );
-          if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
-        } catch (e) { /* columns don't exist */ }
 
         let privacyPolicy: string | null = null;
         let acceptableUsePolicy: string | null = null;
@@ -186,8 +169,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           companyName: trainingProvider.company_name || 'Training Provider',
           companyShortname: trainingProvider.company_shortname || 'TP',
           enableOtpLogin: trainingProvider.enable_otp_login || false,
-          enableDefaultOtp: trainingProvider.enable_default_otp || false,
-          defaultOtp: trainingProvider.default_otp || '',
           colorScheme: trainingProvider.color_scheme || null,
           forceFirstPasswordChange: trainingProvider.force_first_password_change || false,
           showLessonPlanLearnerView: trainingProvider.show_lesson_plan_learner_view || false,
@@ -209,15 +190,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             tertiaryTpmsUrl: refLinks.tertiary_tpms_url || '',
             n8nHost1Url: refLinks.n8n_host1_url || '',
             n8nHost2Url: refLinks.n8n_host2_url || '',
-            n8nFinanceWebhooksJson: refLinks.n8n_finance_webhooks_json || '',
             tertiaryCoursesSgUrl: refLinks.tertiary_courses_sg_url || refLinks.magento_backend_url || '',
-            tertiaryCoursesSgApiKey: refLinks.tertiary_courses_sg_api_key || '',
             whatsappChatUrl: refLinks.whatsapp_chat_url || '',
             trainerWhatsappChatUrl: refLinks.trainer_whatsapp_chat_url || '',
           },
         };
 
-        console.log('✅ Training provider info fetched for user:', responseData);
         return res.status(200).json({
           success: true,
           data: responseData
@@ -239,8 +217,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           tp.company_name,
           tp.company_shortname,
           tp.enable_otp_login,
-          tp.enable_default_otp,
-          tp.default_otp,
           tp.color_scheme,
           tp.force_first_password_change,
           tp.support_email,
@@ -289,8 +265,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         companyName: 'Training Provider',
         companyShortname: 'TP',
         enableOtpLogin: true,
-        enableDefaultOtp: false,
-        defaultOtp: '',
         colorScheme: null,
         forceFirstPasswordChange: false,
         showLessonPlanLearnerView: false,
@@ -305,7 +279,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         ...mobileAppLinks(),
       };
 
-      console.log('✅ Training provider info (default):', responseData);
       
       return res.status(200).json({
         success: true,
@@ -343,8 +316,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       companyName: trainingProvider.company_name || 'Training Provider',
       companyShortname: trainingProvider.company_shortname || 'TP',
       enableOtpLogin: trainingProvider.enable_otp_login || false,
-      enableDefaultOtp: trainingProvider.enable_default_otp || false,
-      defaultOtp: trainingProvider.default_otp || '',
       colorScheme: trainingProvider.color_scheme || null,
       forceFirstPasswordChange: trainingProvider.force_first_password_change || false,
       showLessonPlanLearnerView: trainingProvider.show_lesson_plan_learner_view || false,
@@ -360,7 +331,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       virtualMeetingProvider: fallbackVirtualMeetingProvider
     };
 
-    console.log('✅ Training provider info fetched:', responseData);
     
     res.status(200).json({
       success: true,

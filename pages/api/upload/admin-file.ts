@@ -1,9 +1,10 @@
-import { withAuth } from '@lib/auth/withAuth';
+import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { IncomingForm } from 'formidable';
 import fs from 'fs';
 import path from 'path';
 import { cors } from '../../../lib/cors';
+import { removeReplacedProfileUpload } from '../../../lib/uploads/removeUpload';
 
 // Disable body parser to handle multipart/form-data
 export const config = {
@@ -74,18 +75,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     fs.writeFileSync(destPath, fs.readFileSync(uploadedFile.filepath));
     try { fs.unlinkSync(uploadedFile.filepath); } catch {}
 
-    // Delete old file if specified
-    if (oldFileUrl && typeof oldFileUrl === 'string') {
-      try {
-        const oldFilePath = path.join(process.cwd(), 'public', oldFileUrl.replace(/^\//, ''));
-        if (fs.existsSync(oldFilePath)) {
-          fs.unlinkSync(oldFilePath);
-          console.log(`🗑️ Admin Upload: Deleted old file: ${oldFilePath}`);
-        }
-      } catch (error) {
-        console.warn('⚠️ Admin Upload: Failed to delete old file:', error);
-      }
-    }
+    await removeReplacedProfileUpload((req as AuthedApiRequest).authUser!, oldFileUrl);
 
     const relativePath = `/uploads/admin/${fileName}`;
 

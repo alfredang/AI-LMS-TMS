@@ -94,7 +94,7 @@ async function ensureStudentUploadPath(
         : (`${courseCode} ${courseName}`).trim() || 'Unknown Course';
 
     if (tgsRef) {
-        const safeTgsRef = tgsRef.replace(/'/g, "\\'");
+        const safeTgsRef = tgsRef.replace(/[\\']/g, '');
         const tgsResponse = await drive.files.list({
             q: `'${rootFolderId}' in parents and name contains '${safeTgsRef}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
             fields: 'files(id, name)',

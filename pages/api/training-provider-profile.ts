@@ -63,19 +63,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           '' as description,
           tp.uen as registration_number,
           '' as tax_id,
-          tpa.key_value as api_key,
           tp.invoice_template_url,
           tp.receipt_template_url,
           tp.certificate_template_url,
           tp.pro_forma_template_url as pro_forma_invoice_template_url,
-          tp.ssg_self_sign_cert_file as self_signing_cert_file_url,
-          tp.ssg_private_key_file as private_key_file_url,
           tp.created_at,
           tp.updated_at
         FROM app_user au
         INNER JOIN training_provider_member tpm ON au.id = tpm.user_id
         INNER JOIN training_provider tp ON tpm.provider_id = tp.id
-        LEFT JOIN training_provider_api tpa ON tpa.training_provider_id = tp.id AND tpa.key_name = 'gemini_api_key'
         WHERE au.id = $1
       `;
       
@@ -97,18 +93,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             '' as description,
             tp.uen as registration_number,
             '' as tax_id,
-            tpa.key_value as api_key,
             tp.invoice_template_url,
             tp.receipt_template_url,
             tp.certificate_template_url,
             tp.pro_forma_template_url as pro_forma_invoice_template_url,
-            tp.ssg_self_sign_cert_file as self_signing_cert_file_url,
-            tp.ssg_private_key_file as private_key_file_url,
             tp.created_at,
             tp.updated_at
           FROM app_user au
           INNER JOIN training_provider tp ON au.id = tp.id
-          LEFT JOIN training_provider_api tpa ON tpa.training_provider_id = tp.id AND tpa.key_name = 'gemini_api_key'
           WHERE au.id = $1
         `;
         profileResult = await client.query(profileQuery, [userId]);
@@ -130,19 +122,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             '' as description,
             tp.uen as registration_number,
             '' as tax_id,
-            tpa.key_value as api_key,
             tp.invoice_template_url,
             tp.receipt_template_url,
             tp.certificate_template_url,
             tp.pro_forma_template_url as pro_forma_invoice_template_url,
-            tp.ssg_self_sign_cert_file as self_signing_cert_file_url,
-            tp.ssg_private_key_file as private_key_file_url,
             tp.created_at,
             tp.updated_at
           FROM app_user au
           INNER JOIN provider_admin_user pau ON au.id = pau.user_id
           INNER JOIN training_provider tp ON pau.provider_id = tp.id
-          LEFT JOIN training_provider_api tpa ON tpa.training_provider_id = tp.id AND tpa.key_name = 'gemini_api_key'
           WHERE au.id = $1
         `;
         profileResult = await client.query(profileQuery, [userId]);
@@ -170,13 +158,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         description: profile.description,
         registrationNumber: profile.registration_number,
         taxId: profile.tax_id,
-        apiKey: profile.api_key,
         invoiceTemplateUrl: profile.invoice_template_url,
         receiptTemplateUrl: profile.receipt_template_url,
         certificateTemplateUrl: profile.certificate_template_url,
         proFormaInvoiceTemplateUrl: profile.pro_forma_invoice_template_url,
-        selfSigningCertFileUrl: profile.self_signing_cert_file_url,
-        privateKeyFileUrl: profile.private_key_file_url,
         createdAt: profile.created_at,
         updatedAt: profile.updated_at
       };
@@ -199,4 +184,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: ['admin', 'trainingProvider'] });

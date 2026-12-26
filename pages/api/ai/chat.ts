@@ -6,6 +6,7 @@ import { buildClaudeEnv } from '@lib/anthropic-auth';
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { AI_TEXT_MAX, withinAiLimit } from '../../../lib/auth/aiLimit';
 
 interface ProviderConfig {
     provider: string;
@@ -230,6 +231,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (!Array.isArray(messages) || !messages.length || messages.length > 100 || messages.some(m => !m || !['user', 'assistant', 'model'].includes(m.role) || typeof (m.content || m.text) !== 'string') || (systemPrompt !== undefined && typeof systemPrompt !== 'string')) {
             return res.status(400).json({ error: 'Messages array is required' });
         }
+        const size = messages.reduce((n: number, m: any) => n + (m.content || m.text).length, systemPrompt?.length || 0);
+        if (size > AI_TEXT_MAX) {
+            return res.status(413).json({ error: 'The conversation is too long for one AI request. Please start a new one.' });
+        }
+        if (!(await withinAiLimit(req, res))) return;
 
         const settings = await aiSettings();
         if (settings.provider === 'openai') {

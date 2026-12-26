@@ -49,7 +49,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         u.email,
         u.email AS "loginId",
         u.profile_picture_url AS "profilePictureUrl",
-        u.password,
         u.created_at AS "createdAt",
         u.updated_at AS "updatedAt",
         lp.nric,
@@ -95,7 +94,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const data = result.rows[0];
 
-    console.log('Learner profile data:', data);
     res.status(200).json({ success: true, data });
   } catch (error) {
     console.error('Error fetching learner profile:', error);
@@ -103,4 +101,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'finance', 'developer'] });

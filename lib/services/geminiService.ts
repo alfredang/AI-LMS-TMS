@@ -1,39 +1,7 @@
-﻿import { GoogleGenerativeAI } from '@google/generative-ai';
-// Note: Image generation with Imagen requires proper Google AI SDK setup
+﻿// Note: Image generation with Imagen requires proper Google AI SDK setup
 // For now, image generation will fall back to placeholder images
 import { Quiz } from '@app-types';
 import { CourseDetails } from './courseApiService';
-
-// Cache the API key in memory
-let cachedApiKey: string | null = null;
-
-// Function to fetch API key from database (via internal API)
-const getDynamicApiKey = async (): Promise<string> => {
-  // If we have a cached key, use it
-  if (cachedApiKey) return cachedApiKey;
-
-  // Check environment variable first as fallback/override
-  // REMOVED: User requested to strictly load from database
-  // if (process.env.NEXT_PUBLIC_GOOGLE_GEMINI_API_KEY) {
-  //   cachedApiKey = process.env.NEXT_PUBLIC_GOOGLE_GEMINI_API_KEY;
-  //   return cachedApiKey;
-  // }
-
-  try {
-    const response = await fetch('/api/config/gemini-key');
-    const data = await response.json();
-
-    if (data.success && data.apiKey) {
-      cachedApiKey = data.apiKey;
-      return cachedApiKey as string;
-    } else {
-      throw new Error(data.error || 'Failed to fetch Gemini API key');
-    }
-  } catch (error) {
-    console.error('Failed to retrieve Gemini API key:', error);
-    throw new Error('Gemini API key is missing. Please configuration it in your profile.');
-  }
-};
 
 // TODO: Implement proper image generation with Google AI Imagen API
 // Currently using fallback images from Unsplash
@@ -101,44 +69,17 @@ const callGeminiAPI = async (prompt: string, modelName = 'gemini-2.5-flash', opt
     }
   }
 
-  // Fall back to direct Gemini API (required for JSON mode and as fallback)
-  try {
-    const apiKey = await getDynamicApiKey();
-    const genAI = new GoogleGenerativeAI(apiKey);
-
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        temperature: 0.7,
-        topK: 40,
-        topP: 0.95,
-        responseMimeType: options.responseFormat === 'json' ? 'application/json' : undefined,
-      }
-    });
-
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const text = response.text();
-
-    let cleanedText = text;
-    if (options.responseFormat !== 'json') {
-      cleanedText = cleanMarkdownCodeBlocks(text);
-    }
-
-    return cleanedText;
-  } catch (error: any) {
-    console.error('Error calling Gemini API:', error);
-
-    if (error.message?.includes('quota')) {
-      throw new Error('API quota exceeded. Please wait a moment and try again, or check your billing settings.');
-    } else if (error.message?.includes('404')) {
-      throw new Error('Model not found. The Gemini model may not be available or you may not have access to it.');
-    } else if (error.message?.includes('API key')) {
-      throw new Error('Invalid API key. Please check your Google AI API key configuration.');
-    }
-
-    throw error;
+  // JSON mode, and the fallback: Gemini, called by the server (the API key stays there).
+  const response = await fetch('/api/ai/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, modelName, options: { responseFormat: options.responseFormat } })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || typeof data.text !== 'string') {
+    throw new Error(data.error || 'The AI service could not answer. Please try again.');
   }
+  return options.responseFormat === 'json' ? data.text : cleanMarkdownCodeBlocks(data.text);
 };
 
 // --- Image Generation ---
@@ -269,7 +210,7 @@ Return the response in the following JSON format:
  * correctIndex (0-3). Caller is responsible for assigning question IDs.
  *
  * Uses the same Gemini key + model pathway as the rest of the app — key is
- * loaded from Company Setting → Credential Setting via `/api/config/gemini-key`
+ * loaded from Company Setting → Credential Setting by `/api/ai/generate`
  * inside `callGeminiAPI`.
  */
 export interface GeneratedQuizQuestion {

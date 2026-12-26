@@ -44,4 +44,5 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 }
 
-export default withAuth(handler);
+// Same roles as Company Settings, where this key is kept. The app itself calls Gemini on the server.
+export default withAuth(handler, { roles: ['admin', 'trainingProvider'] });

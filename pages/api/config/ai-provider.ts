@@ -58,13 +58,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         // Build the response
         const defaultProvider = defaultProviderKey && configs[defaultProviderKey] ? {
             provider: defaultProviderKey,
-            apiKey: configs[defaultProviderKey].keyValue,
             model: configs[defaultProviderKey].selectedModel
         } : null;
 
         const fallbackProvider = fallbackProviderKey && configs[fallbackProviderKey] ? {
             provider: fallbackProviderKey,
-            apiKey: configs[fallbackProviderKey].keyValue,
             model: configs[fallbackProviderKey].selectedModel
         } : null;
 
@@ -89,4 +87,4 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 }
 
-export default withAuth(handler);
+export default withAuth(handler, { roles: ['admin', 'trainingProvider', 'developer'] });
