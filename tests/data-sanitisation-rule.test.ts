@@ -200,3 +200,8 @@ test('a date of birth keeps only its year (user rule, 2026-12-24: "DOB only show
   // The admin Learners screen shows the year, read so a database without the column does not fail.
   assert.match(read('pages/api/admin/learners-detail.ts'), /to_jsonb\(lp\)->>'dob_year'/);
 });
+
+test('a DATE date of birth column allows NULL before it is cleared (2026-12-26: NOT NULL failed the whole Personal Form table)', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(process.cwd(), 'lib/security/dataSanitisation.ts'), 'utf8');
+  assert.match(src, /ALTER COLUMN \$\{c\.name\} DROP NOT NULL/);
+});

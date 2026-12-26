@@ -5,3 +5,4 @@
 ALTER TABLE IF EXISTS da_application ADD COLUMN IF NOT EXISTS date_of_birth_year TEXT;
 ALTER TABLE IF EXISTS enrolment_detail_request ADD COLUMN IF NOT EXISTS date_of_birth_year TEXT;
 ALTER TABLE IF EXISTS learner_profile ADD COLUMN IF NOT EXISTS dob_year TEXT;
+ALTER TABLE IF EXISTS enrolment_detail_request ALTER COLUMN date_of_birth DROP NOT NULL;

@@ -124,7 +124,13 @@ async function sweepTarget(t: SanitiseTarget, cutoff: string, dryRun: boolean, d
   }
 
   // A DATE date of birth keeps its year beside it, in a text column made here on first use.
-  for (const c of cols) if (c.kind === 'dobDate') await pool.query(`ALTER TABLE ${t.table} ADD COLUMN IF NOT EXISTS ${dobYearColumn(c.name)} TEXT`);
+  // The date itself is cleared, so it must allow NULL (the Personal Form table was created with NOT NULL;
+  // left on, the sweep of the whole table fails and its NRIC and phone numbers stay unmasked too).
+  for (const c of cols) {
+    if (c.kind !== 'dobDate') continue;
+    await pool.query(`ALTER TABLE ${t.table} ADD COLUMN IF NOT EXISTS ${dobYearColumn(c.name)} TEXT`);
+    await pool.query(`ALTER TABLE ${t.table} ALTER COLUMN ${c.name} DROP NOT NULL`);
+  }
   let last: string | number = t.keyType === 'uuid' ? '00000000-0000-0000-0000-000000000000' : -2147483648;
   let firstError: string | null = null;
   const setList = cols.map((c, i) => (c.kind === 'dobDate'
