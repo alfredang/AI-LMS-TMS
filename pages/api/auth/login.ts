@@ -57,6 +57,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
     });
   }
 
+  if (loginType !== 'password' && loginType !== 'otp') {
+    return res.status(400).json({ success: false, error: 'Unknown sign-in method' });
+  }
+
   if (loginType === 'password' && !password) {
     return res.status(400).json({
       success: false,
