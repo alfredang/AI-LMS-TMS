@@ -228,18 +228,18 @@ const WORKFLOWS: Workflow[] = [
     title: 'Class Evaluation Subflow',
     icon: '📝',
     color: 'border-info bg-info-bg',
-    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 9 PM, the learners\' Course Feedback of each Confirmed class that ended that day goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
+    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 8 PM, the learners\' Course Feedback of each Confirmed class that ended that day goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
     flowChart: 'class-evaluation-subflow',
     updated: '18 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CLASS_EVALUATION_SUBFLOW_PHASES, which is the source of truth.
     steps: [
-      { title: 'Every day at 9 PM: Confirmed classes that ended today with Course Feedback', detail: '', type: 'logic' },
+      { title: 'Every day at 8 PM: Confirmed classes that ended today with Course Feedback', detail: '', type: 'logic' },
       { title: 'Compile the ratings and comments, learners anonymised as Learner 1, Learner 2 …', detail: '', type: 'action' },
       { title: 'Email To the class trainer(s), Cc the job\'s CC Recipients in Scheduler', detail: '', type: 'email' },
       { title: 'Post each response as a course review on the storefront website', detail: '', type: 'success' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 9 PM job (x-api-key): emails classes that ended today, then posts the reviews' },
+      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 8 PM job (x-api-key): emails classes that ended today, then posts the reviews' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Class Evaluation email, one per class' },
       { method: 'POST', url: 'lms_feedback_review_api.php', service: 'Storefront website', description: 'Posts one response as a review on the course page (STOREFRONT_REVIEW_API_URL / _KEY); the response id keeps it to one review' },
     ],
@@ -503,7 +503,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Delivery and Assessment Agentic Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the signed ASR and attendance sheet (7 PM) go to the trainer, the Class Evaluation Subflow sends the Class Evaluation (9 PM) and posts the course reviews, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
+    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the signed ASR and attendance sheet (7 PM) go to the trainer, the Class Evaluation Subflow sends the Class Evaluation (8 PM) and posts the course reviews, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
     flowChart: 'training-delivery',
     updated: '18 Dec 2026',
     steps: [
@@ -1522,7 +1522,7 @@ const WorkflowGuidesView: React.FC<WorkflowGuidesViewProps> = ({ initialWorkflow
       ) : workflow.flowChart === 'class-evaluation-subflow' ? (
         <div>
           <TrainingDeliveryFlowChart phases={CLASS_EVALUATION_SUBFLOW_PHASES} lead={sopTabs} trail={sopTrail} onOpenWorkflow={(id) => setSelectedWorkflow(id)} />
-          <p className="mt-3 text-xs text-muted">The time and the Cc list are the job&apos;s schedule and CC Recipients in Scheduler (Auto Send Class Evaluation to Trainers, daily 9 PM); the questions are the Course Feedback form; reviews need the storefront review API settings on the server.</p>
+          <p className="mt-3 text-xs text-muted">The time and the Cc list are the job&apos;s schedule and CC Recipients in Scheduler (Auto Send Class Evaluation to Trainers, daily 8 PM); the questions are the Course Feedback form; reviews need the storefront review API settings on the server.</p>
         </div>
       ) : workflow.flowChart === 'certificate-subflow' ? (
         <div>

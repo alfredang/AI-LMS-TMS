@@ -135,7 +135,7 @@ test('Pre Class Info stops at the class; Delivery and Assessment holds the after
 
 // User request, 2026-12-18: the Class Evaluation is a subflow called by Delivery and Assessment, sent in the evening
 // To the trainer, Cc the job's CC Recipients (data in Scheduler, never addresses in code), then posted as course reviews.
-test('Class Evaluation Subflow: called by Delivery and Assessment, 9 PM, Scheduler Cc, website reviews', () => {
+test('Class Evaluation Subflow: called by Delivery and Assessment, 8 PM, Scheduler Cc, website reviews', () => {
   const fs = require('node:fs');
   const read = (p: string) => fs.readFileSync(p, 'utf8');
   assert.deepEqual(SOP_FLOW_JOBS['class-evaluation'], ['auto_send_class_evaluation']);
@@ -146,7 +146,7 @@ test('Class Evaluation Subflow: called by Delivery and Assessment, 9 PM, Schedul
   assert.equal(row.name, 'Class Evaluation (trainer)');
   assert.deepEqual(row.cc.addresses, ['a@example.com', 't@example.com']);
   assert.ok(sopEmailRows('lesson-delivery', facts).some((r) => r.name === 'Class Evaluation (trainer)'));
-  assert.match(read('lib/scheduler/scheduler.ts'), /id: 'auto_send_class_evaluation',[\s\S]{0,900}cron_expression: '0 21 \* \* \*'/);
+  assert.match(read('lib/scheduler/scheduler.ts'), /id: 'auto_send_class_evaluation',[\s\S]{0,900}cron_expression: '0 20 \* \* \*'/);
   const chart = read('components/training-provider/TrainingDeliveryFlowChart.tsx');
   const main = chart.slice(0, chart.indexOf('export const CERTIFICATE_SUBFLOW_PHASES'));
   assert.match(main, /id: 'e-evaluation-subflow'[^\n]*opens: \{ id: 'class-evaluation'/);

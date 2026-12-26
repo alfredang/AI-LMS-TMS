@@ -431,8 +431,8 @@ async function seedDefaults() {
         {
             id: 'auto_send_class_evaluation',
             name: 'Auto Send Class Evaluation to Trainers',
-            description: 'Daily at 9 PM SGT (moved from 6:30 PM on 2026-12-18 so feedback sent after the class ends is included): compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
-            cron_expression: '0 21 * * *', // 9 PM SGT daily (user request, 2026-12-18: was 6:30 PM, which missed later feedback)
+            description: 'Daily at 8 PM SGT (user request 2026-12-25; 9 PM from 2026-12-18, 6:30 PM before that): compiles learner Course Feedback responses for confirmed classes that ENDED TODAY (never earlier classes) and emails the class evaluation to the trainer(s), anonymised as Learner 1, Learner 2, etc., copying the CC Recipients below (blank = the Feedback Email CC). A class with no trainer on record goes to the CC list. Each response is also posted to the storefront as a course review (needs STOREFRONT_REVIEW_API_URL/KEY). Each response is emailed and posted once.',
+            cron_expression: '0 20 * * *', // 8 PM SGT daily (user request, 2026-12-25: was 9 PM; 6:30 PM before 2026-12-18 missed later feedback)
             api_endpoint: '/api/external/auto-send-class-evaluation',
         },
         {

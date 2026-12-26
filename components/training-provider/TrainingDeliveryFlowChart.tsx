@@ -160,7 +160,7 @@ const PHASES: FlowPhase[] = [
     { id: 'a-jobs', kind: 'decision', who: 'TMS', title: 'Attendance sheets saved for any class?', lines: [], no: DELIVERY_JOB_FAILED },
   ] },
   // Moved here from the Class Info flow (user request, 2026-12-17): the last-day emails to the trainer.
-  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 7 PM and 9 PM', nodes: [
+  { id: 'trainer-after', title: 'Last day of the class: to the trainer', hint: 'Daily jobs, 7 PM and 8 PM', nodes: [
     { id: 'e-asr', kind: 'decision', who: 'TMS', title: 'Signed Assessment Summary Record?', lines: [], no: {
       title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
     { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the signed ASR and the signed attendance sheet', lines: [
@@ -171,7 +171,7 @@ const PHASES: FlowPhase[] = [
     { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
     // The Class Evaluation is its own subflow (user request, 2026-12-18: "Replace this section with the class evaluation sub flow").
     { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Call the Class Evaluation Subflow', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
-      '9 PM: the Course Feedback of each Confirmed class that ended today, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
+      '8 PM: the Course Feedback of each Confirmed class that ended today, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
       'Each response is also posted as a course review on the storefront website',
       'If the email or a review fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
     ] },
@@ -236,15 +236,15 @@ export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
 /**
  * Agentic Workflows → Class Delivery → Class Evaluation Subflow (user request, 2026-12-18: "the class evaluation
  * will be sent to the trainer in the evening and cc to tansc and angch and then added to the
- * www.tertiarycourses.com.sg reviews for the courses"; "can try to send at later time": 9 PM, was 6:30 PM),
+ * www.tertiarycourses.com.sg reviews for the courses"; "can try to send at later time": 9 PM, was 6:30 PM; 8 PM since 2026-12-25),
  * called by Delivery and Assessment. It draws job
  * auto_send_class_evaluation: pages/api/external/auto-send-class-evaluation.ts and lib/feedback/postReview.ts.
  * The Cc addresses are the job's CC Recipients in Scheduler (data, never code). Change it with the process.
  */
 export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
-  { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 9 PM', nodes: [
+  { id: 'trigger', title: 'Daily trigger', hint: 'Every day at 8 PM', nodes: [
     { id: 'v-start', kind: 'start', who: 'TMS', title: 'Called by Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
-      'Job Auto Send Class Evaluation to Trainers, every day at 9 PM (Scheduler), so feedback given after the class ends is included; staff can also run it by hand',
+      'Job Auto Send Class Evaluation to Trainers, every day at 8 PM (Scheduler), so feedback given after the class ends is included; staff can also run it by hand',
     ] },
     { id: 'v-class', kind: 'decision', who: 'TMS', title: 'Confirmed class that ended today?', lines: [], no: {
       title: 'No Class Evaluation', lines: [
@@ -253,8 +253,8 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
       ] } },
     { id: 'v-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
       title: 'No email for the class', lines: [
-        'Nothing is sent when the class has no Course Feedback by 9 PM',
-        'Feedback that arrives after the 9 PM run is not emailed, but is still posted to the website as a review at the next run',
+        'Nothing is sent when the class has no Course Feedback by 8 PM',
+        'Feedback that arrives after the 8 PM run is not emailed, but is still posted to the website as a review at the next run',
       ] } },
   ] },
   { id: 'email', title: 'Email to the trainer', hint: 'One email per class', nodes: [
@@ -282,7 +282,7 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
       'Every ended Confirmed class with a response not yet posted, so a late response goes up at the next run',
     ] },
     { id: 'v-posted', kind: 'decision', who: 'TMS', title: 'Review posted?', lines: [], no: { escalate: true, title: 'Review not posted: the workflow shows Stopped', lines: [
-      'The response is marked as failed and tried again at the next 9 PM run',
+      'The response is marked as failed and tried again at the next 8 PM run',
       STOPPED_ALERT,
     ] } },
     { id: 'v-rating', kind: 'decision', who: 'Website', title: 'Average above 2 stars?', lines: [], no: {

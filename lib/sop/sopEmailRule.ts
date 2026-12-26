@@ -44,7 +44,7 @@ const CERTIFICATE: SopEmailDef = {
 };
 /** The Class Evaluation Subflow's email, also listed on Delivery and Assessment, which calls it (user request, 2026-12-18). */
 const CLASS_EVALUATION: SopEmailDef = {
-  name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 9 PM, for Confirmed classes that ended today with Course Feedback',
+  name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 8 PM, for Confirmed classes that ended today with Course Feedback',
   to: { text: 'The class trainer(s); a class with no trainer goes to the Cc list' },
   cc: { scheduler: 'auto_send_class_evaluation', part: 'all', orColumn: 'feedback_email_cc' },
   note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront website as a course review',
