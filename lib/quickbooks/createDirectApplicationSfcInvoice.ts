@@ -46,6 +46,11 @@ export interface SfcInvoiceInput {
   applicationId: string | null;
   /** DA row's stored skillsfuture_credit amount — used as a fallback when ssg_claims has no row yet. */
   fallbackAmount: number;
+  /**
+   * The class's end date (YYYY-MM-DD), given by a caller whose learner has no Direct Application (a
+   * website order); without it the end date is read from the learner's Direct Application.
+   */
+  courseEndDate?: string | null;
 }
 
 export interface CreatedSfcInvoice {
@@ -332,7 +337,7 @@ export async function createDirectApplicationSfcInvoice(
   const customerRef = await resolveSupplementalCustomerRef();
   // Singapore calendar date (the server runs in UTC). Due 30 days after the course ends (no Terms).
   const txnDate = getLocalYMD(new Date());
-  const dueDate = dueAfterCourseEnd(await daCourseEndDate(input.enrolmentId), DA_SFC_DUE_DAYS_AFTER_COURSE_END);
+  const dueDate = dueAfterCourseEnd(input.courseEndDate || await daCourseEndDate(input.enrolmentId), DA_SFC_DUE_DAYS_AFTER_COURSE_END);
 
   const invoiceBody: Record<string, any> = {
     CustomerRef: { value: customerRef },

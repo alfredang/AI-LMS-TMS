@@ -167,3 +167,14 @@ test('the grant invoice number is recorded beside the learner invoice for Financ
   // Finance's table reads that column for its Grant Invoice number.
   assert.match(readFileSync('pages/api/finance/all-course-runs.ts', 'utf8'), /ij\.grn_doc_number/);
 });
+
+test('the grant and SkillsFuture Credit invoices of a website order are due from the class end date, not a Direct Application', () => {
+  // 2026-12-26: orders 100043079 and 100042969 stopped at "No course end date on record", because the
+  // due date was looked up on da_application, where a website order has no row.
+  const service = readFileSync('lib/orderIntake/orderInvoice.ts', 'utf8');
+  for (const maker of ['createDirectApplicationGrantInvoice', 'createDirectApplicationSfcInvoice']) {
+    const call = service.match(new RegExp(`await ${maker}\\(\\{[\\s\\S]*?\\}\\)`))?.[0] || '';
+    assert.match(call, /courseEndDate: r\.end_date/, maker);
+    assert.match(readFileSync(`lib/quickbooks/${maker}.ts`, 'utf8'), /dueAfterCourseEnd\(input\.courseEndDate \|\| await daCourseEndDate\(/, maker);
+  }
+});

@@ -90,6 +90,11 @@ export interface GrantInvoiceInput {
   fallbackOtherGrantId?: string | null;
   fallbackOtherSchemeCode?: string | null;
   fallbackOtherAmount?: number | null;
+  /**
+   * The class's end date (YYYY-MM-DD), given by a caller whose learner has no Direct Application (a
+   * website order); without it the end date is read from the learner's Direct Application.
+   */
+  courseEndDate?: string | null;
 }
 
 export interface CreatedGrantInvoice {
@@ -275,7 +280,7 @@ export async function createDirectApplicationGrantInvoice(
 
     // Singapore calendar date (the server runs in UTC). Due 60 days after the course ends (no Terms).
     const txnDate = getLocalYMD(new Date());
-    const dueDate = dueAfterCourseEnd(await daCourseEndDate(enrolmentId), GRANT_DUE_DAYS_AFTER_COURSE_END);
+    const dueDate = dueAfterCourseEnd(input.courseEndDate || await daCourseEndDate(enrolmentId), GRANT_DUE_DAYS_AFTER_COURSE_END);
 
     const invoiceBody: Record<string, any> = {
       CustomerRef: { value: customerRef },

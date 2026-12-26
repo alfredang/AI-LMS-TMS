@@ -5,7 +5,10 @@
  */
 import pool from '../db';
 
-/** Direct Application: the course end date on the learner's application, by enrolment ID. */
+/**
+ * Direct Application: the course end date on the learner's application, by enrolment ID. A website
+ * order has no application: its billing passes the class's own end date (`courseEndDate`) instead.
+ */
 export async function daCourseEndDate(enrolmentId: string): Promise<string> {
   const { rows } = await pool.query(
     `SELECT course_end_date::text AS end_date

@@ -265,7 +265,7 @@ async function billLearner(
     hasGrant: grants.length > 0, skillsfuture_credit: sfcOnInvoice, sfc_claim_id: claimId });
   if (state() === 'grant') {
     try {
-      const grant = await createDirectApplicationGrantInvoice({ enrolmentId, mainInvoiceDocNumber: docNumber, courseReferenceNumber: r.course_reference });
+      const grant = await createDirectApplicationGrantInvoice({ enrolmentId, mainInvoiceDocNumber: docNumber, courseReferenceNumber: r.course_reference, courseEndDate: r.end_date });
       if (grant) {
         grantInvoiceId = grant.invoiceId;
         grantDocNumber = grant.docNumber;
@@ -296,6 +296,7 @@ async function billLearner(
     try {
       const sfc = await createDirectApplicationSfcInvoice({
         enrolmentId, mainInvoiceDocNumber: docNumber, sfcClaimId: claimId, applicationId: null, fallbackAmount: sfcOnInvoice,
+        courseEndDate: r.end_date,
       });
       if (sfc) {
         sfcInvoiceId = sfc.invoiceId;
