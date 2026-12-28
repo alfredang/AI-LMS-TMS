@@ -257,6 +257,7 @@ const Header: React.FC = () => {
     AdminPage.CourseSessionAttendance,
     AdminPage.UploadEnrolments,
     AdminPage.SearchEnrolment,
+    AdminPage.PaymentReceipt,
     AdminPage.ViewEnrolment,
     AdminPage.UpdateEnrolment,
     AdminPage.CancelEnrolment,

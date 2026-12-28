@@ -353,6 +353,7 @@ const AdminSidebar: React.FC<AdminSidebarProps> = ({ onNavigate, onSelectWorkflo
             <NavSection title="Enrolment" icon={IconName.Users} collapsed={collapsed} isOpen={openSections.enrolment} onToggle={() => toggleSection('enrolment')}>
                 <NavItem page={AdminPage.UpcomingEnrolment} label="Upcoming Enrolment" isSubItem />
                 <NavItem page={AdminPage.NewEnrolment} label="New Enrolment" isSubItem />
+                <NavItem page={AdminPage.PaymentReceipt} label="Receipt" isSubItem />
             </NavSection>
 
             <NavSection title="TPG Management" icon={IconName.Globe} collapsed={collapsed} isOpen={openSections.tpgManagement} onToggle={() => toggleSection('tpgManagement')}>

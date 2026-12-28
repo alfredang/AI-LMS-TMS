@@ -277,7 +277,11 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { template: 'ca_sfec_invoice_finance', field: 'to' }, cc: { template: 'ca_sfec_invoice_finance', field: 'cc' },
       note: 'While To is empty: the Finance team of Company Setting → Teams', configure: ORDER_TEMPLATES },
   ],
-  receipt: [],
+  receipt: [
+    { name: 'Payment receipt (to the learner)', kind: 'email', when: 'When a learner\'s invoice is paid: the hourly QuickBooks payment check finds the payment, or staff press Paid on Finance → Invoices → Receipt; once per payment',
+      to: { text: 'The learner (the email on the invoice)' }, cc: { template: 'payment_receipt_learner', field: 'cc' },
+      note: 'QuickBooks\' receipt PDF is attached. The Finance team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES },
+  ],
   'billing-history': [],
   // Trainer Payroll Agentic Flow: no email is sent (user request, 2026-12-17: Finance charts draw the code as it is).
   payroll: [],

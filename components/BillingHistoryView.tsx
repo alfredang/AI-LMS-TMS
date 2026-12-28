@@ -14,7 +14,7 @@ interface BillingRow {
   type: string;
   document_url: string | null;
   invoice_number: string | null;
-  status: 'Issued' | 'Pending';
+  status: 'Issued' | 'Pending' | 'Paid';
   /** QB invoice completed in our system (Drive and/or QBO); PDF available via /api/billing/invoice-pdf even if web view link is missing */
   invoice_pdf_ready?: boolean;
 }
@@ -41,7 +41,7 @@ const typeBadgeClass = (type: string): string => {
     case 'Company Invoice':
       return 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300';
     case 'Receipt':
-      return 'bg-danger-bg text-danger';
+      return 'bg-success-bg text-success';
     default:
       return 'bg-surface-elevated text-muted';
   }
@@ -277,7 +277,12 @@ const BillingHistoryView: React.FC = () => {
                     </td>
                     {/* Status */}
                     <td className={`${cell} text-center`}>
-                      {row.status === 'Issued' ? (
+                      {row.status === 'Paid' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-success-bg text-success">
+                          <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                          Paid
+                        </span>
+                      ) : row.status === 'Issued' ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-success-bg text-success">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                           Issued

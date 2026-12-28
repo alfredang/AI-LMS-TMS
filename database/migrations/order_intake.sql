@@ -197,6 +197,9 @@ CREATE TABLE IF NOT EXISTS order_invoice_email_log (
   sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (request_id, kind, invoice_id)
 );
+-- Receipt Agentic Flow (user request, 2026-12-29; lib/finance/paymentReceiptRule.ts): the day the scheduled
+-- payment check first ran for real. Payments dated before it are never receipted by the check itself.
+ALTER TABLE order_intake_setting ADD COLUMN IF NOT EXISTS payment_receipt_from DATE;
 -- Templates beyond the first three are saved too (the invoice emails among them).
 ALTER TABLE order_intake_email_template DROP CONSTRAINT IF EXISTS order_intake_email_template_key_check;
 -- The invoices of each learner of a website order (one SWDA Personal form = one learner).

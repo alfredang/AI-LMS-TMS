@@ -222,32 +222,56 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Receipt Agentic Flow: not built in the TMS yet (Finance → Invoices → Receipt is a "coming soon" page;
- * the auto_send_receipt switch and receipt_template_url are saved but unused). Payments are recorded in
- * QuickBooks: SFC Payment Sync (lib/services/sfcImport/sfcImportApply.ts), Bulk Grant Payment Sync
- * (lib/services/grantImport/grantImportApply.ts) and Finance → Quickbooks → Payments.
+ * Receipt Agentic Flow (user request, 2026-12-29; rule lib/finance/paymentReceiptRule.ts, service
+ * lib/finance/paymentReceipts.ts). A learner's invoice is paid when QuickBooks holds a Payment applied to it:
+ * job check_invoice_payments finds it, or Finance / Admin press Paid on the invoice (pages/api/finance/payment-receipts.ts).
+ * The receipt is QuickBooks' own PDF of the Payment: emailed to the learner once (template payment_receipt_learner)
+ * and listed on Billing History. Change this chart with the code.
  */
 export const RECEIPT_PHASES: FlowPhase[] = [
-  { id: 'payment', title: 'Payment received', hint: 'Recorded in QuickBooks', nodes: [
-    { id: 'r-start', kind: 'start', who: 'Finance', title: 'A payment comes in', lines: [
-      'The learner or the company pays its invoice; SSG pays the SkillsFuture Credit and the grant',
+  { id: 'payment', title: 'Payment received', hint: 'Two ways the TMS learns of it', nodes: [
+    { id: 'r-start', kind: 'start', who: 'Learner', title: 'The learner pays the net fee invoice', lines: [
+      'Learner invoices only (the net fee invoice of a Direct Application, a website order or Consolidated Finance)',
+      'The grant and SkillsFuture Credit invoices are billed to SWDA: SFC Payment Sync and Bulk Grant Payment Sync record those payments, and no receipt is emailed',
     ] },
-    { id: 'r-record', kind: 'step', who: 'QuickBooks', title: 'Record the payment against the invoice', lines: [
-      'SFC Payment Sync records the SkillsFuture Credit payments against their invoices',
-      'Bulk Grant Payment Sync records the SSG grant payments against the grant invoices',
-      'Other payments: Finance → Quickbooks → Payments (find, create, PDF, send)',
+    { id: 'r-check', kind: 'step', who: 'TMS', title: 'Trigger 1: check the payments in QuickBooks', lines: [
+      'Job Check Invoice Payments and Send Receipts, every hour from 8 AM to 9 PM (Scheduler; off until a tenant switches it on)',
+      'Reads the payments QuickBooks changed in the last 7 days and keeps those applied to a learner\'s invoice',
+      'It never records a payment and never changes QuickBooks',
+      'Only payments dated on or after the day the job first ran: switching it on emails nobody about an old payment',
     ] },
+    { id: 'r-paid', kind: 'step', who: 'Finance', title: 'Trigger 2: Finance or Admin press Paid on the invoice', lines: [
+      'Finance → Invoices → Receipt, or Admin → Enrolment → Receipt: every learner invoice with a Paid button',
+      'Works for any invoice, also one paid before the job was switched on',
+    ] },
+    { id: 'r-inqb', kind: 'decision', who: 'QuickBooks', title: 'Payment already in QuickBooks?', lines: [
+      'The invoice is read from QuickBooks at that moment',
+      'A voided invoice, a nil invoice and one settled by a credit note are refused with the reason',
+    ], no: {
+      title: 'Staff confirm, then the TMS records the payment', lines: [
+        'The page shows the open balance and asks for the payment date and an optional reference',
+        'On confirm, a payment for the open balance is recorded in QuickBooks against the invoice',
+        'One Paid at a time per invoice, so two clicks never record two payments',
+      ] } },
   ] },
-  { id: 'receipt', title: 'Receipt', hint: 'From QuickBooks; not built in the TMS yet', nodes: [
-    { id: 'r-send', kind: 'step', who: 'Finance', title: 'Send the payment receipt from QuickBooks', lines: [
-      'Finance → Quickbooks → Payments: open the payment, download its PDF or send it from QuickBooks',
+  { id: 'receipt', title: 'Receipt', hint: 'QuickBooks\' own receipt of the payment', nodes: [
+    { id: 'r-pdf', kind: 'store', who: 'QuickBooks', title: 'Get the receipt PDF from QuickBooks', lines: [
+      'QuickBooks\' PDF of the payment; no PDF is drawn in the TMS',
+      'Kept with the payment (payment_receipt), one receipt per payment and invoice',
+      'QuickBooks cannot give the PDF: nothing is emailed, the hourly check tries again, and the Execution tab shows the reason',
     ] },
-    { id: 'r-tms', kind: 'check', who: 'TMS', title: 'TMS receipts: not built yet', lines: [
-      'Finance → Invoices → Receipt and Finance → Invoices → Tax Invoice are placeholders ("coming soon")',
-      'The Auto Send Receipt switch and the Receipt Template ID in Company Settings are saved, but nothing uses them yet',
+    { id: 'r-send', kind: 'step', who: 'Learner', title: 'Email the receipt to the learner', lines: [
+      'To the learner\'s email on the invoice, the receipt PDF attached; Cc the template\'s Cc and the Finance team',
+      'Template Payment Receipt to Learner (Training Provider → Templates → Order Enrolment Emails)',
+      'Once per payment; staff can press Resend',
     ] },
-    { id: 'r-end', kind: 'end', who: 'Learner', title: 'Payer has the receipt', lines: [
-      'By email from QuickBooks; not on the Billing History page yet',
+    { id: 'r-history', kind: 'store', who: 'TMS', title: 'Add the receipt to Billing History', lines: [
+      'A Receipt row, status Paid, beside the learner\'s invoice; View opens the PDF',
+      'A payment voided in QuickBooks later takes its receipt off Billing History',
+    ] },
+    { id: 'r-end', kind: 'end', who: 'Learner', title: 'Learner has the receipt', lines: [
+      'By email and on Billing History',
+      'Not built: receipts for company invoices',
     ] },
   ] },
 ];
@@ -270,7 +294,7 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
   ] },
   { id: 'view', title: 'Learner opens Billing History', hint: 'Profile menu → Billing History', nodes: [
     { id: 'b-open', kind: 'step', who: 'Learner', title: 'Open Billing History', lines: [
-      'One row per class: Proforma Invoice and Personal Invoice, or Pending while neither is made',
+      'One row per class: Proforma Invoice and Personal Invoice, or Pending while neither is made; a Receipt row for each payment',
       'Direct Application invoices are listed too',
     ] },
     { id: 'b-check', kind: 'step', who: 'TMS', title: 'Check every document link', lines: [
@@ -278,7 +302,8 @@ export const BILLING_HISTORY_PHASES: FlowPhase[] = [
       'A deleted file clears the enrolment\'s proforma link (pro_forma_url) or marks its invoice job failed, so the class shows Pending until the document is made again',
     ] },
     { id: 'b-end', kind: 'end', who: 'Learner', title: 'Learner downloads the documents', lines: [
-      'No company Billing History and no receipts yet',
+      'Receipts are listed too: one row per payment, status Paid (Receipt Agentic Flow)',
+      'No company Billing History yet',
     ] },
   ] },
 ];

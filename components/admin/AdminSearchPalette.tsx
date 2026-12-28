@@ -51,6 +51,7 @@ const ADMIN_ITEMS: AdminItem[] = [
   { id: AdminPage.UploadEnrolments, page: AdminPage.UploadEnrolments, label: 'Upload Enrolments', section: 'TPG Management → Enrolment' },
   { id: AdminPage.SearchEnrolment, page: AdminPage.SearchEnrolment, label: 'Search Enrolment', section: 'TPG Management → Enrolment' },
   { id: AdminPage.ViewEnrolment, page: AdminPage.ViewEnrolment, label: 'View Enrolment', section: 'TPG Management → Enrolment' },
+  { id: AdminPage.PaymentReceipt, page: AdminPage.PaymentReceipt, label: 'Receipt (mark invoice paid)', section: 'TPG Management → Enrolment' },
   { id: AdminPage.UpdateEnrolment, page: AdminPage.UpdateEnrolment, label: 'Update Enrolment', section: 'TPG Management → Enrolment' },
   { id: AdminPage.CancelEnrolment, page: AdminPage.CancelEnrolment, label: 'Cancel Enrolment', section: 'TPG Management → Enrolment', keywords: ['unenrol', 'unenroll', 'remove', 'withdraw'] },
   { id: AdminPage.UpdateEnrolmentFees, page: AdminPage.UpdateEnrolmentFees, label: 'Update Enrolment Fees', section: 'TPG Management → Enrolment' },

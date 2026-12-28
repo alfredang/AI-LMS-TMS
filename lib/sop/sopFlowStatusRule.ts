@@ -48,7 +48,9 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'support-ticketing': [], 'ssg-process-steps': [],
   // Invoice Generation Subflow: for Direct Applications its invoices, claim-ID sync and invoice emails run inside
   // the scheduled Direct Application run; a website order makes them when the order flow is called (no job).
-  'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], receipt: [], 'billing-history': [],
+  'personal-invoice': ['auto_retrieve_enrol_direct_applications'], 'company-invoice': [], 'billing-history': [],
+  // Receipt Agentic Flow (user request, 2026-12-29): the hourly QuickBooks payment check; staff's Paid button needs no job.
+  receipt: ['check_invoice_payments'],
   // Trainer Payroll (user rule, 2026-12-21; lib/payroll/wsqPayoutRule.ts): a class's own end triggers its
   // payroll record (a timer for a TMS class, ai-mms's push for a non-WSQ class), with no Scheduler job; the one
   // job is the daily check that every completed class is in payroll.

@@ -290,7 +290,6 @@ export const newestFirst = (a: WorkflowExecution, b: WorkflowExecution): number 
 
 /** Workflows that keep no record of an execution, with what the tab says instead of an empty list. */
 export const NO_EXECUTION_RECORD: Record<string, string> = {
-  receipt: 'The TMS makes no receipts: Finance issues them in QuickBooks, so there is no execution to list here.',
   'ssg-process-steps': 'This page is a guide to SSG\'s own steps. Nothing runs in the TMS, so there is no execution to list.',
 };
 

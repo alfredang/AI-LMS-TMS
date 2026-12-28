@@ -625,7 +625,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
   | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma'
-  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance';
+  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -638,6 +638,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   attendance_tally_followup: 'all',
   withdrawal_sfc_cancelled: 'order',
   enrolment_cancelled_finance: 'all',
+  payment_receipt_learner: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
@@ -669,6 +670,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ca_sfec_claim_staff: { name: 'ITEMS', why: 'or the email does not show the claim ID and each learner\'s amount' },
   attendance_tally_followup: { name: 'ITEMS', why: 'or the email does not show the three attendance figures' },
   withdrawal_sfc_cancelled: { name: 'SFC_CLAIM_ID', why: 'or the learner is not told which SkillsFuture Credit claim was cancelled' },
+  payment_receipt_learner: { name: 'RECEIPT_DETAILS', why: 'or the email does not show the receipt, the invoice it pays and the amount received' },
 };
 
 export interface OrderEmailTemplate {
@@ -680,6 +682,11 @@ export interface OrderEmailTemplate {
 }
 
 export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: string; when: string }> = {
+  payment_receipt_learner: {
+    title: 'Payment receipt, to the learner',
+    sentTo: 'The learner (the email on the invoice), Cc the Finance team of Company Setting → Teams and the Cc addresses below',
+    when: 'When a learner\'s invoice is paid: QuickBooks holds a payment on it (the scheduled check Check Invoice Payments and Send Receipts) or staff press Paid on Finance → Invoices → Receipt. QuickBooks\' receipt PDF is attached; once per payment',
+  },
   swda_form_request: {
     title: 'SWDA Personal form (self-sponsored website order)',
     sentTo: 'The learner who placed the order',
@@ -808,6 +815,7 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
 };
 
 export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
+  payment_receipt_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'RECEIPT_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'AMOUNT_PAID', 'PAYMENT_DATE', 'RECEIPT_DETAILS', 'RECEIPT_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ibf_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
@@ -889,6 +897,21 @@ export function orderFormLink(site: string, token: string, kind: OrderFormKind, 
 
 /** Shipped wording. Company name, phone and email come from Company Settings through the variables. */
 export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemplate> = {
+  payment_receipt_learner: {
+    subject: 'Payment received: receipt for invoice {INVOICE_NUMBER}, {COURSE_TITLE}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>Thank you. We have received your payment for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}.</p>',
+      '{RECEIPT_DETAILS}',
+      '<p>Your receipt is attached as a PDF. You can also download it at any time from Billing History on the TMS, beside your invoice.</p>',
+      '<p>Questions? Reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
   swda_form_request: {
     subject: 'Action needed: complete your enrolment for {COURSE_TITLE} ({COURSE_DATES})',
     body: [
@@ -1288,7 +1311,7 @@ export const escapeHtml = (v: unknown) => String(v ?? '')
  */
 const HTML_VARIABLES = new Set([
   'FORM_DATA', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS',
-  'RESULT', 'SFC_STEPS', 'SFEC_STEPS', 'SCREENSHOT',
+  'RESULT', 'SFC_STEPS', 'SFEC_STEPS', 'SCREENSHOT', 'RECEIPT_DETAILS',
 ]);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */

@@ -522,6 +522,15 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-leads-to-reach',
         },
         {
+            id: 'check_invoice_payments',
+            name: 'Check Invoice Payments and Send Receipts',
+            description: 'Hourly, 8 AM to 9 PM: reads the payments QuickBooks changed in the last 7 days. Each payment applied to a learner\'s invoice gets QuickBooks\' own receipt PDF emailed to the learner once (template Payment Receipt to Learner in Training Provider → Templates → Order Enrolment Emails, Cc the Finance team) and added to the learner\'s Billing History. It never records a payment and never changes QuickBooks. Only payments dated on or after the day the job first ran are receipted by the job; for an older payment, or one not yet in QuickBooks, staff press Paid on Finance → Invoices → Receipt. Rule: lib/finance/paymentReceiptRule.ts.',
+            cron_expression: '50 8-21 * * *', // :50 every hour, 8 AM to 9 PM SGT
+            api_endpoint: '/api/external/payment-receipts',
+            // Tenant opt-in: it emails learners (user request for Tertiary, 2026-12-29).
+            default_enabled: false,
+        },
+        {
             id: 'sync_course_availability',
             name: 'Sync SSG Course Availability to Website',
             description: 'Daily SSG authority check: refreshes each TGS course support period and future published runs, stores the resulting availability in TMS and sends it to Tertiary Courses SG (information only: the website never hides a course or closes its registration). For each enabled website course SSG has no future run for, the website asks for course runs and its website schedule is published to TPGateway through the WSQ schedule sync; staff are emailed what was published and what needs a person (COURSE_RUNS_NEEDED_RECIPIENTS, else FUNDING_REMINDER_RECIPIENTS). Runs daily at 6:30 AM SGT before customer emails.',
@@ -764,6 +773,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('sync_leads_to_reach', async () => {
             const { syncLeadsToReach } = await import('../marketing/reachLeadSync');
             return syncLeadsToReach({ dryRun: false });
+        });
+        directHandlers.set('check_invoice_payments', async () => {
+            const { checkQuickBooksPayments } = await import('../finance/paymentReceipts');
+            return checkQuickBooksPayments({ dryRun: false });
         });
         directHandlers.set('funding_renewal_reminder', async () => {
             const { runAutomation } = await import('../../pages/api/external/funding-renewal-reminder');

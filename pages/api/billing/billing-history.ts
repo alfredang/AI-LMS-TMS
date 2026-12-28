@@ -4,13 +4,15 @@ import pool from '../../../lib/db';
 import { BILLING_ENR_NORM_SQL } from '../../../lib/billing/canonicalEnrolmentRef';
 import { ensureInvoiceJobsTable } from '../../../lib/services/invoiceJobs';
 import { proformaLink, proformasForUser } from '../../../lib/proforma/proformaStore';
+import { receiptLink, receiptsForUser } from '../../../lib/finance/paymentReceipts';
 
 const STAFF_ROLES = ['admin', 'trainingProvider', 'finance', 'developer'];
 
 /**
  * GET /api/billing/billing-history?userId=xxx
  * Returns all billing documents for a learner from their enrollments.
- * Each enrollment can have: pro_forma_url, company_invoice_url, personal_invoice_url, receipt_url
+ * Each enrollment can have: pro_forma_url, company_invoice_url, personal_invoice_url.
+ * Receipts (2026-12-29): one row per payment on the learner's invoice, QuickBooks' receipt PDF (lib/finance/paymentReceipts.ts).
  * Each document type has its own invoice number column.
  * Proforma History (user rule, 2026-12-18): every proforma made for the learner (lib/proforma), the
  * SWDA / IBF Personal form's included, matched by account or by any of the learner's emails.
@@ -190,9 +192,31 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
     }
 
+    // Receipts (Receipt Agentic Flow, lib/finance/paymentReceiptRule.ts): QuickBooks' receipt of each payment on
+    // one of the learner's invoices. A receipt that cannot be read never hides the invoices.
+    let receiptCount = 0;
+    try {
+      for (const r of await receiptsForUser(userId)) {
+        receiptCount += 1;
+        rows.push({
+          enrollment_id: r.id,
+          enrolment_id: r.enrolment_id,
+          course_title: r.course_title || r.course_code || 'Payment receipt',
+          course_code: r.course_code,
+          course_run_id: r.course_run_id,
+          enrolment_date: r.payment_date || r.created_at,
+          type: 'Receipt',
+          document_url: receiptLink(r.id),
+          invoice_number: r.invoice_no || r.receipt_no,
+          status: 'Paid',
+        });
+      }
+    } catch (e) {
+      console.error('[billing-history] receipts:', e instanceof Error ? e.message : e);
+    }
+
     const proformaCount = rows.filter(r => r.type === 'Proforma Invoice').length;
     const invoiceCount = rows.filter(r => r.type === 'Personal Invoice' || r.type === 'Company Invoice').length;
-    const receiptCount = 0; // Receipts not yet implemented
 
     return res.status(200).json({
       success: true,

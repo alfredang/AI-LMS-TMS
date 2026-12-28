@@ -59,6 +59,7 @@ import QBEstimateView from '../components/finance/QBEstimateView';
 import QBInvoiceView from '../components/finance/QBInvoiceView';
 import QBPaymentView from '../components/finance/QBPaymentView';
 import ProFormaInvoiceView from '../components/finance/ProFormaInvoiceView';
+import PaymentReceiptView from '../components/finance/PaymentReceiptView';
 import GrantImportView from '../components/finance/GrantImportView';
 import SfcPaymentSyncView from '../components/finance/SfcPaymentSyncView';
 import ReceivablesReconView from '../components/finance/ReceivablesReconView';
@@ -287,7 +288,7 @@ const FinanceLayout: React.FC = () => {
             {[
               { key: 'proformaInvoice', label: 'ProForma Invoice', icon: IconName.FileText, description: 'Generate and manage pro forma invoices' },
               { key: 'taxInvoice', label: 'Tax Invoice', icon: IconName.DollarSign, description: 'Generate and manage tax invoices' },
-              { key: 'receipt', label: 'Receipt', icon: IconName.ClipboardCheck, description: 'Generate and manage payment receipts' },
+              { key: 'receipt', label: 'Receipt', icon: IconName.ClipboardCheck, description: 'Mark an invoice paid and send the QuickBooks receipt' },
             ].map(item => (
               <button key={item.key} onClick={() => setPage(item.key as FinancePage)} className="block w-full">
                 <Card className="p-6 flex flex-col text-center items-center dark:bg-gray-800 dark:border-gray-700 hover:shadow-lg transition-shadow cursor-pointer h-full">
@@ -324,14 +325,7 @@ const FinanceLayout: React.FC = () => {
           </div>
         );
       case 'receipt':
-        return (
-          <div>
-            <h2 className="text-3xl font-bold mb-6 dark:text-white">Receipt</h2>
-            <Card className="p-6 dark:bg-gray-800 dark:border-gray-700">
-              <p className="text-on-surface-secondary">Receipt management coming soon.</p>
-            </Card>
-          </div>
-        );
+        return <PaymentReceiptView />;
       case 'bizfile':
         return <BizfileView />;
       case 'bizfileDirectorySearch':

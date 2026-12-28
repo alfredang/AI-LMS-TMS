@@ -455,6 +455,26 @@ async function proformas(): Promise<WorkflowExecution[]> {
   ], r.qbo_synced_at));
 }
 
+/** Receipt Agentic Flow: one execution per payment on a learner's invoice (lib/finance/paymentReceipts.ts). */
+async function receipts(): Promise<WorkflowExecution[]> {
+  await (await import('../finance/paymentReceipts')).ensurePaymentReceiptTable();
+  const { rows } = await pool.query(`SELECT r.id::text, r.invoice_job_id, r.invoice_no, r.learner_name, r.learner_email, r.course_code, r.amount::text, r.source, r.recorded_payment,
+      r.marked_by, r.qbo_payment_id, r.payment_date::text, r.pdf IS NOT NULL AS has_pdf, r.emailed_at, r.emailed_to, r.email_error, r.voided_at, r.created_at AS started_at
+    FROM payment_receipt r ORDER BY r.created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const voided = r.voided_at ? 'The payment was voided in QuickBooks' : '';
+    const staff = r.source === 'staff';
+    return item({ ...r, stop_key: r.invoice_job_id ? `rec:invoice:${r.invoice_job_id}` : undefined }, staff ? 'Paid on the invoice' : 'QuickBooks payment check',
+      r.invoice_no ? `Receipt for invoice ${r.invoice_no}` : 'Receipt', join(r.learner_name || r.learner_email, r.course_code, r.amount && `S$${r.amount}`), [
+        { name: 'Payment in QuickBooks', done: r.started_at, detail: join(`Payment ${r.qbo_payment_id}`, r.payment_date, r.recorded_payment ? `recorded by the TMS${r.marked_by ? ` (${r.marked_by})` : ''}` : staff && r.marked_by ? `marked by ${r.marked_by}` : '') },
+        { name: 'QuickBooks receipt PDF', done: r.has_pdf, failed: !r.has_pdf && !voided ? text(r.email_error) || '' : '', skipped: voided },
+        { name: 'Receipt emailed to the learner', done: r.emailed_at, failed: r.has_pdf && !r.emailed_at && r.learner_email && !voided ? text(r.email_error) : '',
+          skipped: voided || (!r.learner_email ? 'The invoice has no learner email' : ''), detail: r.emailed_to },
+        { name: 'Receipt on Billing History', done: r.has_pdf && !voided, skipped: voided },
+      ], r.emailed_at);
+  });
+}
+
 const invoices = (billing: boolean) => async (): Promise<WorkflowExecution[]> => {
   const { rows } = await pool.query(`SELECT j.id::text, 'rec:invoice:' || j.id::text AS stop_key, j.status, j.enrolment_id, j.learner_email, j.course_code, j.last_error, j.qbo_doc_number, j.qbo_invoice_id, j.grn_doc_number, j.drive_web_view_link, j.created_at AS started_at, j.updated_at, j.last_attempt_at, j.invoice_sent_at
     FROM invoice_jobs j ORDER BY j.created_at DESC LIMIT ${LIMIT}`);
@@ -556,7 +576,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
   'class-processes': [classEmailRuns], certificate: [certificates],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
-  'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)],
+  'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],
   payroll: [payrollRows], 'support-ticketing': [supportTickets], 'data-sanitisation': [sanitiseHistory],
 };
 

@@ -79,6 +79,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   asr_assessor: ['finance', 'operations'],
   // An enrolment cancelled by staff goes To Finance, Cc the Operations team, one email per learner (user rule, 2026-12-25).
   enrolment_cancelled_finance: ['operations'],
+  // The payment receipt emailed to a learner is copied to Finance, who recorded or check the payment (user request, 2026-12-29).
+  payment_receipt_learner: ['finance'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */

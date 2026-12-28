@@ -7,6 +7,7 @@ import { useAppVersion } from '@hooks/useAppVersion';
 import AiChatbot from '../components/AiChatbot';
 import SsgAppSelector from '../components/finance/SsgAppSelector';
 import GrantCalculatorView from '../components/finance/GrantCalculatorView';
+import PaymentReceiptView from '../components/finance/PaymentReceiptView';
 import { useLms } from '../contexts/LmsContext';
 import { View, AdminPage } from '@app-types';
 import { ProfilePage } from '../components/ProfilePage';
@@ -208,6 +209,7 @@ const PAGE_LABELS: Partial<Record<AdminPage, string>> = {
   [AdminPage.UploadCourseRuns]: 'Upload Course Runs',
   [AdminPage.UploadEnrolments]: 'Upload Enrolments',
   [AdminPage.GrantCalculator]: 'Grant Calculator',
+  [AdminPage.PaymentReceipt]: 'Receipt',
   [AdminPage.SearchGrant]: 'Search Grant',
   [AdminPage.SearchCourseRuns]: 'Search Course Runs',
   [AdminPage.SearchAssessments]: 'Search Assessments',
@@ -304,6 +306,7 @@ const AdminLayout: React.FC = () => {
       { title: "Upload Enrolments", description: "Bulk upload enrolments using Excel.", icon: IconName.FileText, onClick: () => setAdminPage(AdminPage.UploadEnrolments) },
       { title: "Search Enrolment", description: "Search enrolment records by learner or class.", icon: IconName.Search, onClick: () => setAdminPage(AdminPage.SearchEnrolment) },
       { title: "View Enrolment", description: "Open the detailed enrolment record.", icon: IconName.Eye, onClick: () => setAdminPage(AdminPage.ViewEnrolment) },
+      { title: "Receipt", description: "Mark a learner's invoice paid and send the QuickBooks receipt.", icon: IconName.ClipboardCheck, onClick: () => setAdminPage(AdminPage.PaymentReceipt) },
       { title: "Update Enrolment", description: "Edit learner enrolment details.", icon: IconName.Create, onClick: () => setAdminPage(AdminPage.UpdateEnrolment) },
       { title: "Cancel Enrolment", description: "Cancel an enrolment that should not proceed.", icon: IconName.Delete, onClick: () => setAdminPage(AdminPage.CancelEnrolment) },
       { title: "Update Enrolment Fees", description: "Adjust the fee details for a learner enrolment.", icon: IconName.DollarSign, onClick: () => setAdminPage(AdminPage.UpdateEnrolmentFees) },
@@ -413,6 +416,8 @@ const AdminLayout: React.FC = () => {
         return <ApplyNewGrantView />;
       case AdminPage.GrantCalculator:
         return <GrantCalculatorView />;
+      case AdminPage.PaymentReceipt:
+        return <PaymentReceiptView />;
       case AdminPage.SearchGrant:
         return <SearchGrantView />;
       case AdminPage.SearchEnrolment:

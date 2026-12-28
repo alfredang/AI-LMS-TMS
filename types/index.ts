@@ -97,6 +97,7 @@ export enum AdminPage {
   CourseRun = 'courseRun',
   SearchEnrolment = 'searchEnrolment',
   ViewEnrolment = 'viewEnrolment',
+  PaymentReceipt = 'paymentReceipt',
   RetrieveDirectApplication = 'retrieveDirectApplication',
   UploadDirectApplication = 'uploadDirectApplication',
   ViewDirectApplication = 'viewDirectApplication',

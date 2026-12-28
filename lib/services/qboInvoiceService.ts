@@ -666,6 +666,20 @@ export async function qboFetchInvoicePdf(appOverride: string | undefined, invoic
   return Buffer.from(await resp.arrayBuffer());
 }
 
+/** QuickBooks' own PDF of a Payment: the payment receipt (Receipt Agentic Flow, lib/finance/paymentReceiptRule.ts). */
+export async function qboFetchPaymentPdf(appOverride: string | undefined, paymentId: string): Promise<Buffer> {
+  const creds = await getQBOCredentials(appOverride);
+  if (!creds) throw new Error('QuickBooks credentials not configured');
+  const appKey = `${creds.selectedApp}:${creds.realmId}`;
+  const token = await getAccessToken(creds, appKey);
+  const url = `${baseCompanyUrl(creds.realmId)}/payment/${encodeURIComponent(paymentId)}/pdf?minorversion=${MINOR_VERSION}`;
+  const resp = await fetch(url, { method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf' } });
+  if (!resp.ok) throw new Error(`QBO payment pdf error ${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+  const pdf = Buffer.from(await resp.arrayBuffer());
+  if (pdf.subarray(0, 4).toString('latin1') !== '%PDF') throw new Error('QuickBooks did not return a PDF for the payment');
+  return pdf;
+}
+
 // ── Estimates: the Proforma Invoice Subflow (lib/proforma, user rule 2026-12-18) ─────────────
 
 export interface QboEstimate { id: string; docNumber?: string; syncToken?: string; totalAmt: number; totalTax: number; raw: any }
