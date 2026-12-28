@@ -73,8 +73,8 @@ export async function upsertRunSessions(courseRunUuid: string, ssgSessions: any[
 }
 
 /** Fetch a run's sessions live from SSG (same endpoint the rescheduler uses). */
-export async function fetchSsgSessions(ssgRunId: string, courseCode: string): Promise<{ ok: boolean; sessions: any[]; error?: string }> {
-  const credentials = await getSSGCredentialsService().getSSGCredentials();
+export async function fetchSsgSessions(ssgRunId: string, courseCode: string, app?: string): Promise<{ ok: boolean; sessions: any[]; error?: string }> {
+  const credentials = await getSSGCredentialsService().getSSGCredentials(undefined, app);
   if (!credentials) return { ok: false, sessions: [], error: 'SSG credentials not configured' };
   const ssgBaseUrl = process.env.SSG_API_URL || 'https://api.ssg-wsg.sg';
   const tp = await getTrainingPartnerIdentifiers();

@@ -26,9 +26,10 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
       WHERE calendar_id=$1 AND class_key=$2 AND manual_cancelled_at IS NOT NULL LIMIT 1`, [client.calendarId, input.key]);
     if (cancelled.rowCount) return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(session => session.key) };
     const checkSource=async()=>{
-      if (options.restoring && input.registrationFirst && input.lmsRunId) {
+      if (input.registrationFirst && input.lmsRunId && (options.restoring || input.tentativeBooking)) {
         return !!(await db.query(`SELECT 1 FROM course_run
-          WHERE id = $1 AND is_deleted IS NOT TRUE AND class_status IS DISTINCT FROM 'Cancelled'`, [input.lmsRunId])).rowCount;
+          WHERE id = $1 AND is_deleted IS NOT TRUE AND class_status IS DISTINCT FROM 'Cancelled'
+            AND ($2::date IS NULL OR start_date = $2::date)`, [input.lmsRunId, input.tentativeBooking ? input.classStartDate : null])).rowCount;
       }
       if (!input.lmsRunId || input.registrationFirst) return true;
       const fresh=await loadBasicLmsClass(input.lmsRunId);

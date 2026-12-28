@@ -4,6 +4,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { useLms } from '@contexts/LmsContext';
 import { AdminPage } from '@app-types';
+import { matchesSavedSchedule, matchesSpan, matchingPatterns, spanDays, teachingDate, type SessionPattern, type SessionSlot } from '@/lib/class/manualSessionPattern';
 import { RefreshCw } from 'lucide-react';
 
 // FormSection component definition moved outside to prevent re-creation on re-renders
@@ -72,79 +73,28 @@ const normalizeModeOfTraining = (raw: any): string => {
     if (leading) return leading[1];
     const l = s.toLowerCase();
     if (l.includes('assess'))                           return '8';
-    if (l.includes('sync') || l.includes('synchronous')) return '9';
-    if (l.includes('async') || l.includes('asynchronous')) return '2';
+    if (l.includes('async')) return '2';
+    if (l.includes('sync')) return '9';
     if (l.includes('classroom'))                        return '1';
     if (l.includes('job') || l.includes('ojt'))         return '4';
     if (l.includes('work'))                             return '10';
     return '1';
 };
 
-const addDays = (dateStr: string, days: number): string => {
-    const d = new Date(dateStr);
-    d.setDate(d.getDate() + days);
-    return d.toISOString().split('T')[0];
-};
-
-const buildAutoSessions = (
-    timing: Record<string, any> | null,
-    type: SessionType,
-    defaultMode: string,
-    startDate: string,
-    endDate: string,
-    defaultVenueFields: { block: string; street: string; building: string; floor: string; unit: string; postalCode: string; room: string },
-) => {
-    if (!timing) return [];
-    const isOneDay = startDate && endDate && startDate === endDate;
-    const max = type === 'evening' ? 3 : 11;
-    const sessions: any[] = [];
-
-    let currentDate = startDate;
-    let prevEndTime = '';
-
-    for (let i = 1; i <= max; i++) {
-        const prefix = type === 'evening' ? `session_${i}_evening` : `session_${i}`;
-        const startTime = timing[`${prefix}_start_time`] || '';
-        const endTime   = timing[`${prefix}_end_time`]   || '';
-        if (!startTime && !endTime) break;
-
-        const mode = normalizeModeOfTraining(timing[`${prefix}_mode_of_training`]) || normalizeModeOfTraining(defaultMode) || '1';
-
-        let date = '';
-        if (startDate) {
-            if (isOneDay) {
-                date = startDate;
-            } else {
-                if (prevEndTime && startTime && startTime < prevEndTime) {
-                    const next = addDays(currentDate, 1);
-                    currentDate = (endDate && next > endDate) ? endDate : next;
-                }
-                date = currentDate;
-            }
-        }
-
-        prevEndTime = endTime;
-        sessions.push({
-            id: i - 1,
-            modeOfTraining: mode,
-            startDate: date,
-            endDate: date,
-            startTime,
-            endTime,
-            useDefaultVenue: true,
-            block: defaultVenueFields.block,
-            street: defaultVenueFields.street,
-            building: defaultVenueFields.building,
-            wheelchairAccess: OptionalSelector.YES,
-            primaryVenue: OptionalSelector.YES,
-            floor: defaultVenueFields.floor,
-            unit: defaultVenueFields.unit,
-            postalCode: defaultVenueFields.postalCode,
-            room: defaultVenueFields.room,
-        });
+function templateSlots(timing: Record<string, string> | null, type: SessionType): SessionSlot[] {
+    const slots: SessionSlot[] = [];
+    if (!timing) return slots;
+    let day = 1;
+    for (let i = 1; i <= (type === 'evening' ? 3 : 11); i++) {
+        const prefix = 'session_' + i + (type === 'evening' ? '_evening' : '');
+        const startTime = timing[prefix + '_start_time']?.slice(0, 5);
+        const endTime = timing[prefix + '_end_time']?.slice(0, 5);
+        if (!startTime || !endTime) break;
+        if (slots.length && startTime < slots[slots.length - 1].endTime) day++;
+        slots.push({ day, startTime, endTime, modeOfTraining: normalizeModeOfTraining(timing[prefix + '_mode_of_training']) });
     }
-    return sessions;
-};
+    return slots;
+}
 
 export const CreateNewClassView: React.FC = () => {
     const { setAdminPage, trainingProviderProfile } = useLms();
@@ -196,8 +146,12 @@ export const CreateNewClassView: React.FC = () => {
     const [courseVacancy, setCourseVacancy] = useState('A');
 
     // Sessions Form State
-    const [sessionCount, setSessionCount] = useState(0);
-    const [sessions, setSessions] = useState<any[]>([]);
+    const [editedSessions, setEditedSessions] = useState<ReturnType<typeof sessionRow>[] | null>(null);
+    const [patterns, setPatterns] = useState<SessionPattern[]>([]);
+    const [lookup, setLookup] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+    const [revision, setRevision] = useState(0);
+    const [selection, setSelection] = useState('');
+    const code = courseReferenceNumber.trim().toUpperCase();
 
     // Trainer Form State - Single existing trainer only
     const [trainers, setTrainers] = useState([{
@@ -216,15 +170,64 @@ export const CreateNewClassView: React.FC = () => {
     } | null>(null);
 
     // Optional sections visibility state
-    const [showSessions, setShowSessions] = useState(false);
+    const [showSessions, setShowSessions] = useState(true);
     const [showTrainer, setShowTrainer] = useState(false);
 
     // Session template state
-    const [sessionTiming, setSessionTiming] = useState<Record<string, any> | null>(null);
-    const [sessionType, setSessionType] = useState<SessionType>('day');
-    const [hasDay, setHasDay] = useState(false);
-    const [hasEvening, setHasEvening] = useState(false);
-    const [isFetchingTiming, setIsFetchingTiming] = useState(false);
+    const [sessionTiming, setSessionTiming] = useState<Record<string, string> | null>(null);
+    const available = matchingPatterns(patterns, courseStartDate, courseEndDate);
+    const chosen = available.find(p => p.runId === selection) || available.find(p => !p.evening) || available[0];
+    const template = (selection === 'day' || selection === 'evening') &&
+        matchesSpan(templateSlots(sessionTiming, selection).at(-1)?.day || 0, courseStartDate, courseEndDate) ? selection : null;
+    const slots = template ? templateSlots(sessionTiming, template) : chosen?.slots || [];
+    const days = slots.at(-1)?.day || 0;
+    const sessionRow = (id: number, date: string, slot?: SessionSlot) => ({
+        id, startDate: date, endDate: date, startTime: slot?.startTime || '', endTime: slot?.endTime || '',
+        modeOfTraining: slot?.modeOfTraining || modeOfTraining, useDefaultVenue: true,
+        block, street, building, floor, unit, postalCode, room, wheelchairAccess, primaryVenue: OptionalSelector.YES,
+    });
+    const sessions = editedSessions ?? slots.map((slot, i) =>
+        sessionRow(i, teachingDate(slot.day, days, courseStartDate, courseEndDate), slot));
+
+    const changeCourse = (value: string) => {
+        setCourseReferenceNumber(value);
+        if (value.trim().toUpperCase() === code) return;
+        setShowSessions(true);
+        setEditedSessions(null);
+        setSelection('');
+        setPatterns([]);
+        setSessionTiming(null);
+        setLookup(value.trim() ? 'loading' : 'idle');
+    };
+
+    React.useEffect(() => {
+        if (!code) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const load = async (route: string) => {
+            const res = await fetch(getApiUrl('/api/admin/' + route + '?courseCode=' + encodeURIComponent(code)), { signal });
+            if (!res.ok) throw new Error('Session lookup failed');
+            return res.json();
+        };
+        const timeout = setTimeout(() => {
+            controller.abort();
+            setLookup('error');
+        }, 15000);
+        const timer = setTimeout(async () => {
+            const [runs, timing] = await Promise.allSettled([load('course-session-patterns'), load('course-session-timing')]);
+            clearTimeout(timeout);
+            if (signal.aborted) return;
+            setPatterns(runs.status === 'fulfilled' ? runs.value.patterns || [] : []);
+            setSessionTiming(timing.status === 'fulfilled' ? timing.value.data : null);
+            setLookup(runs.status === 'fulfilled' ? 'ready' : 'error');
+        }, 300);
+        return () => { clearTimeout(timer); clearTimeout(timeout); controller.abort(); };
+    }, [code, revision]);
+
+    const addSession = () => {
+        const id = sessions.reduce((max, row) => Math.max(max, row.id + 1), 0);
+        setEditedSessions([...sessions, sessionRow(id, sessions.length ? '' : courseStartDate)]);
+    };
 
     // Optional field visibility states (only needed for intake details now)
     const [showOptionalFields, setShowOptionalFields] = useState({
@@ -260,59 +263,11 @@ export const CreateNewClassView: React.FC = () => {
         fetchAvailableCourses();
     }, []);
 
-    // Update closing registration date and first session when course start date changes
     React.useEffect(() => {
         if (courseStartDate) {
-            // Set closing registration date to course start date - 1 day
-            const startDate = new Date(courseStartDate);
-            startDate.setDate(startDate.getDate() - 1);
-            setClosingRegistrationDate(startDate.toISOString().split('T')[0]);
-
-            // Update first session's start date
-            if (sessions.length > 0) {
-                const newSessions = [...sessions];
-                newSessions[0].startDate = courseStartDate;
-                // For non-async modes, end date should match start date
-                if (newSessions[0].modeOfTraining !== '2' && newSessions[0].modeOfTraining !== '4') {
-                    newSessions[0].endDate = courseStartDate;
-                }
-                setSessions(newSessions);
-            }
+            setClosingRegistrationDate(new Date(Date.parse(courseStartDate) - 86400000).toISOString().slice(0, 10));
         }
     }, [courseStartDate]);
-
-    // Helper functions
-    const updateSessionCount = (count: number) => {
-        const newSessions = [...sessions];
-        if (count > sessions.length) {
-            // Add new sessions
-            for (let i = sessions.length; i < count; i++) {
-                newSessions.push({
-                    id: i,
-                    modeOfTraining: '1',
-                    startDate: '',
-                    endDate: '',
-                    startTime: '09:15',
-                    endTime: '13:15',
-                    useDefaultVenue: true,
-                    block: '',
-                    street: '',
-                    building: '',
-                    wheelchairAccess: OptionalSelector.YES,
-                    primaryVenue: OptionalSelector.YES,
-                    floor: '',
-                    unit: '',
-                    postalCode: '',
-                    room: ''
-                });
-            }
-        } else if (count < sessions.length) {
-            // Remove sessions
-            newSessions.splice(count);
-        }
-        setSessions(newSessions);
-        setSessionCount(count);
-    };
 
     const updateSessionField = (sessionIndex: number, field: string, value: any) => {
         const newSessions = [...sessions];
@@ -341,7 +296,7 @@ export const CreateNewClassView: React.FC = () => {
             }
         }
 
-        setSessions(newSessions);
+        setEditedSessions(newSessions);
     };
 
 
@@ -352,46 +307,6 @@ export const CreateNewClassView: React.FC = () => {
         setTrainers(newTrainers);
     };
 
-    // Fetch session timing template from course_session_timing table
-    const fetchSessionTiming = async () => {
-        const code = courseReferenceNumber.trim().toUpperCase();
-        if (!code) return;
-
-        setIsFetchingTiming(true);
-        try {
-            const res = await fetch(getApiUrl(`/api/admin/course-session-timing?courseCode=${encodeURIComponent(code)}`));
-            const json = await res.json();
-
-            const timing = json.data ?? json.rows?.[0] ?? null;
-            setSessionTiming(timing);
-
-            if (timing) {
-                const isOneDay = courseStartDate && courseEndDate && courseStartDate === courseEndDate;
-                const dayAvailable = !!(timing.session_1_start_time);
-                const eveningAvailable = !isOneDay && !!(timing.session_1_evening_start_time);
-                setHasDay(dayAvailable);
-                setHasEvening(eveningAvailable);
-
-                const type: SessionType = !eveningAvailable || dayAvailable ? 'day' : 'evening';
-                setSessionType(type);
-
-                const autoSessions = buildAutoSessions(
-                    timing, type, modeOfTraining, courseStartDate, courseEndDate,
-                    { block, street, building, floor, unit, postalCode, room }
-                );
-                if (autoSessions.length > 0) {
-                    setSessions(autoSessions);
-                    setSessionCount(autoSessions.length);
-                }
-            }
-        } catch (err) {
-            console.error('Error fetching session timing:', err);
-        } finally {
-            setIsFetchingTiming(false);
-        }
-    };
-
-    // Function to fetch course run details from SSG API and save to database
     const fetchAndSaveCourseRunData = async (courseRunId: string) => {
         try {
             const fetchResponse = await fetch(`/api/admin/ssg-get-course-run?courseRunId=${encodeURIComponent(courseRunId)}`);
@@ -471,8 +386,16 @@ export const CreateNewClassView: React.FC = () => {
             console.log('💾 Course run saved to database:', saveResult);
 
             if (saveResult.success) {
+                if (showSessions) {
+                    const synced = await fetch(getApiUrl('/api/admin/class-sessions?courseRunId=' + encodeURIComponent(courseRunId)));
+                    const data = synced.ok ? await synced.json() : null;
+                    if (data?.source !== 'ssg' || !matchesSavedSchedule(sessions, data.sessions)) {
+                        return 'The class was created. Check Sessions in Class Details because SSG has not verified all session times yet.';
+                    }
+                }
                 const status = saveResult.data?.status || 'unknown';
                 console.log(`✅ Database save successful - Status: ${status}`);
+                return showSessions ? 'Class created and sessions verified in TMS.' : 'Class created without sessions.';
             } else {
                 console.warn('⚠️ Database save returned unsuccessful:', saveResult.message);
                 console.log('ℹ️ Course run created successfully in SSG but database save reported an issue');
@@ -488,6 +411,11 @@ export const CreateNewClassView: React.FC = () => {
     };
 
     const handleSubmit = async () => {
+        if (lookup === 'loading') return;
+        if (code && showSessions && !sessions.length) {
+            document.getElementById('session-options')?.scrollIntoView({ block: 'center' });
+            return;
+        }
         // Field validation before submission
         const missingFields: string[] = [];
 
@@ -563,21 +491,18 @@ export const CreateNewClassView: React.FC = () => {
             }
         }
 
-        // 3. Check Sessions Date validation (only if sessions are enabled)
         if (showSessions) {
-            for (let i = 0; i < sessions.length; i++) {
-                const session = sessions[i];
-                if (session.startDate && session.endDate) {
-                    const sessionStartDate = new Date(session.startDate);
-                    const sessionEndDate = new Date(session.endDate);
-                    if (sessionEndDate < sessionStartDate) {
-                        alert(`Error: Session ${i + 1} End Date cannot be earlier than Start Date`);
-                        return;
-                    }
+            const ordered = [...sessions].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.startTime.localeCompare(b.startTime));
+            for (const [i, session] of ordered.entries()) {
+                const previous = ordered[i - 1];
+                if (session.startDate < courseStartDate || session.endDate > courseEndDate ||
+                    session.startDate + session.startTime >= session.endDate + session.endTime ||
+                    (previous && previous.endDate + previous.endTime > session.startDate + session.startTime)) {
+                    alert('Check the session dates and times. Sessions must be inside the course dates, end after they start and not overlap.');
+                    return;
                 }
             }
         }
-
         // If all validations pass, proceed with submission
         try {
             setIsSubmitting(true);
@@ -721,16 +646,16 @@ export const CreateNewClassView: React.FC = () => {
                     error: { message: userFriendlyMessage, details: errorDetails, status: response.status }
                 });
             } else {
-                const courseRunId = responseData?.data?.runs?.[0]?.id
-                    || responseData?.runs?.[0]?.id
-                    || responseData?.data?.run?.id;
+                const result = responseData?.data ?? responseData;
+                const published = result?.course?.runs?.[0] ?? result?.runs?.[0] ?? result?.run;
+                const courseRunId = published?.runId ?? published?.id ?? result?.runId;
 
                 if (courseRunId) {
-                    await fetchAndSaveCourseRunData(courseRunId);
+                    const message = await fetchAndSaveCourseRunData(courseRunId);
                     setSubmissionResult({
                         success: true,
                         courseRunId: courseRunId.toString(),
-                        message: 'Course run created successfully! The data has been saved to the database.'
+                        message: message || 'SSG created the class. Check the class and session details in TMS before continuing.'
                     });
                 } else {
                     setSubmissionResult({
@@ -855,7 +780,7 @@ export const CreateNewClassView: React.FC = () => {
                                                 {submissionResult.success ? (
                                                     <div className="flex items-start gap-2">
                                                         <span className="text-success">✓</span>
-                                                        <span>Success</span>
+                                                        <span>{submissionResult.message || 'Success'}</span>
                                                     </div>
                                                 ) : (
                                                     <div className="flex items-start gap-2 text-danger">
@@ -909,7 +834,7 @@ export const CreateNewClassView: React.FC = () => {
                                 <input
                                     type="text"
                                     value={courseReferenceNumber}
-                                    onChange={(e) => setCourseReferenceNumber(e.target.value)}
+                                    onChange={(e) => changeCourse(e.target.value)}
                                     className={inputClasses}
                                     placeholder="Enter course code (e.g., TGS-2024001234)"
                                 />
@@ -929,7 +854,7 @@ export const CreateNewClassView: React.FC = () => {
                                 ) : (
                                     <select
                                         value={courseReferenceNumber}
-                                        onChange={(e) => setCourseReferenceNumber(e.target.value)}
+                                        onChange={(e) => changeCourse(e.target.value)}
                                         className={inputClasses}
                                     >
                                         <option value="">Select a course...</option>
@@ -1220,86 +1145,14 @@ export const CreateNewClassView: React.FC = () => {
                                     type="checkbox"
                                     id="add-sessions"
                                     checked={showSessions}
-                                    onChange={(e) => {
-                                        const isChecked = e.target.checked;
-                                        setShowSessions(isChecked);
-                                        if (isChecked) {
-                                            // Try to fetch template sessions from course_session_timing
-                                            const code = courseReferenceNumber.trim().toUpperCase();
-                                            if (code) {
-                                                // Fetch timing and auto-populate
-                                                setIsFetchingTiming(true);
-                                                fetch(getApiUrl(`/api/admin/course-session-timing?courseCode=${encodeURIComponent(code)}`))
-                                                    .then(res => res.json())
-                                                    .then(json => {
-                                                        const timing = json.data ?? json.rows?.[0] ?? null;
-                                                        setSessionTiming(timing);
-                                                        if (timing) {
-                                                            const isOneDay = courseStartDate && courseEndDate && courseStartDate === courseEndDate;
-                                                            const dayAvailable = !!(timing.session_1_start_time);
-                                                            const eveningAvailable = !isOneDay && !!(timing.session_1_evening_start_time);
-                                                            setHasDay(dayAvailable);
-                                                            setHasEvening(eveningAvailable);
-                                                            const type: SessionType = !eveningAvailable || dayAvailable ? 'day' : 'evening';
-                                                            setSessionType(type);
-                                                            const autoSessions = buildAutoSessions(
-                                                                timing, type, modeOfTraining, courseStartDate, courseEndDate,
-                                                                { block, street, building, floor, unit, postalCode, room }
-                                                            );
-                                                            if (autoSessions.length > 0) {
-                                                                setSessions(autoSessions);
-                                                                setSessionCount(autoSessions.length);
-                                                                return;
-                                                            }
-                                                        }
-                                                        // Fallback: add one blank session if no template found
-                                                        if (sessions.length === 0) {
-                                                            setSessions([{
-                                                                id: 0, modeOfTraining: '1', startDate: '', endDate: '',
-                                                                startTime: '09:15', endTime: '13:15', useDefaultVenue: true,
-                                                                block: '', street: '', building: '',
-                                                                wheelchairAccess: OptionalSelector.YES, primaryVenue: OptionalSelector.YES,
-                                                                floor: '', unit: '', postalCode: '', room: ''
-                                                            }]);
-                                                            setSessionCount(1);
-                                                        }
-                                                    })
-                                                    .catch(() => {
-                                                        // Fallback: add one blank session
-                                                        if (sessions.length === 0) {
-                                                            setSessions([{
-                                                                id: 0, modeOfTraining: '1', startDate: '', endDate: '',
-                                                                startTime: '09:15', endTime: '13:15', useDefaultVenue: true,
-                                                                block: '', street: '', building: '',
-                                                                wheelchairAccess: OptionalSelector.YES, primaryVenue: OptionalSelector.YES,
-                                                                floor: '', unit: '', postalCode: '', room: ''
-                                                            }]);
-                                                            setSessionCount(1);
-                                                        }
-                                                    })
-                                                    .finally(() => setIsFetchingTiming(false));
-                                            } else {
-                                                // No course code yet — add one blank session
-                                                if (sessions.length === 0) {
-                                                    setSessions([{
-                                                        id: 0, modeOfTraining: '1', startDate: '', endDate: '',
-                                                        startTime: '09:15', endTime: '13:15', useDefaultVenue: true,
-                                                        block: '', street: '', building: '',
-                                                        wheelchairAccess: OptionalSelector.YES, primaryVenue: OptionalSelector.YES,
-                                                        floor: '', unit: '', postalCode: '', room: ''
-                                                    }]);
-                                                    setSessionCount(1);
-                                                }
-                                            }
-                                        }
-                                    }}
+                                    onChange={(e) => setShowSessions(e.target.checked)}
                                     className="h-4 w-4 text-primary focus:ring-blue-500 border-strong rounded"
                                 />
                                 <label htmlFor="add-sessions" className="text-sm font-medium text-on-surface-secondary">
                                     Add Sessions
                                 </label>
                                 <span className="text-xs text-muted">
-                                    (Add specific session details with dates, times, and venues)
+                                    {showSessions ? 'Review the session schedule below.' : 'This class will have no teaching times until sessions are added.'}
                                 </span>
                             </div>
 
@@ -1331,60 +1184,58 @@ export const CreateNewClassView: React.FC = () => {
                             <h3 className="text-2xl font-bold text-on-surface">Sessions</h3>
                             <Button
                                 variant="outline"
-                                onClick={fetchSessionTiming}
-                                disabled={isFetchingTiming || !courseReferenceNumber.trim()}
-                                className="flex items-center gap-1.5 text-sm px-3 py-1.5"
-                                title="Refetch template sessions from course timing"
+                                onClick={() => { setLookup('loading'); setRevision(r => r + 1); }}
+                                disabled={lookup === 'loading' || !code}
+                                className="flex items-center gap-2"
                             >
-                                <RefreshCw className={`w-3.5 h-3.5 ${isFetchingTiming ? 'animate-spin' : ''}`} />
-                                <span>{isFetchingTiming ? 'Loading...' : 'Refresh Template'}</span>
+                                <RefreshCw className="w-4 h-4" />
+                                {lookup === 'loading' ? 'Checking runs...' : 'Refresh suggestions'}
                             </Button>
-                            {/* Day / Evening toggle (only shown when both are available) */}
-                            {hasDay && hasEvening && (
-                                <div className="flex items-center gap-2 ml-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSessionType('day');
-                                            if (sessionTiming) {
-                                                const autoSessions = buildAutoSessions(
-                                                    sessionTiming, 'day', modeOfTraining, courseStartDate, courseEndDate,
-                                                    { block, street, building, floor, unit, postalCode, room }
-                                                );
-                                                if (autoSessions.length > 0) { setSessions(autoSessions); setSessionCount(autoSessions.length); }
-                                            }
-                                        }}
-                                        className={`px-3 py-1 text-sm rounded-md border ${sessionType === 'day' ? 'bg-blue-600 text-white border-blue-600' : 'bg-surface text-on-surface-secondary border-strong'}`}
-                                    >
-                                        Day
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setSessionType('evening');
-                                            if (sessionTiming) {
-                                                const autoSessions = buildAutoSessions(
-                                                    sessionTiming, 'evening', modeOfTraining, courseStartDate, courseEndDate,
-                                                    { block, street, building, floor, unit, postalCode, room }
-                                                );
-                                                if (autoSessions.length > 0) { setSessions(autoSessions); setSessionCount(autoSessions.length); }
-                                            }
-                                        }}
-                                        className={`px-3 py-1 text-sm rounded-md border ${sessionType === 'evening' ? 'bg-blue-600 text-white border-blue-600' : 'bg-surface text-on-surface-secondary border-strong'}`}
-                                    >
-                                        Evening
-                                    </button>
-                                </div>
-                            )}
                         </div>
                         <Button
                             variant="outline"
-                            onClick={() => updateSessionCount(sessions.length + 1)}
+                            onClick={addSession}
                             className="flex items-center space-x-2"
                         >
                             <span>Add New Session</span>
                         </Button>
                     </div>
+                    {code && lookup !== 'loading' && (
+                        <div id="session-options" className="mb-5 rounded-lg border border-default bg-surface p-4 space-y-3">
+                            <div className="flex flex-wrap gap-2">
+                                {available.map(p => (
+                                    <Button key={p.runId} variant={chosen === p && !template && !editedSessions ? 'primary' : 'outline'}
+                                        onClick={() => { setSelection(p.runId); setEditedSessions(null); }}>
+                                        {p.evening ? 'Evening' : 'Day'} / {p.days} {p.days === 1 ? 'day' : 'days'} / Run {p.runId}
+                                    </Button>
+                                ))}
+                                {(['day','evening'] as const).map(type => {
+                                    const rows = templateSlots(sessionTiming, type);
+                                    const count = rows.at(-1)?.day;
+                                    if (!count || !matchesSpan(count, courseStartDate, courseEndDate)) return null;
+                                    return <Button key={type} variant={type === template && !editedSessions ? 'primary' : 'outline'}
+                                        onClick={() => { setSelection(type); setEditedSessions(null); }}>Use {type} template</Button>;
+                                })}
+                            </div>
+                            {!sessions.length ? (
+                                <div role="alert" className="space-y-3">
+                                    <p>{lookup === 'error' ? 'Could not check other class runs.' : available.length
+                                        ? 'All sessions have been removed.' : 'No matching session schedule was found for this course and date range.'}
+                                        {' '}Enter the sessions now or create the class without them.</p>
+                                    <div className="flex flex-wrap gap-2">
+                                        <Button onClick={addSession}>Enter sessions</Button>
+                                        <Button variant="outline" onClick={() => setShowSessions(false)}>Proceed without sessions</Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="text-sm" role="status">
+                                    {editedSessions ? 'Review the sessions you entered.' : 'Check the suggested dates, times and training modes before creating the class.'}
+                                    {!editedSessions && days > 2 && spanDays(courseStartDate, courseEndDate) > days &&
+                                        ' Enter the intermediate teaching dates in the blank fields.'}
+                                </p>
+                            )}
+                        </div>
+                    )}
                     <div className="space-y-6">
 
                         {sessions.map((session, index) => (
@@ -1395,12 +1246,7 @@ export const CreateNewClassView: React.FC = () => {
                                         variant="ghost"
                                         onClick={() => {
                                             const newSessions = sessions.filter((_, i) => i !== index);
-                                            setSessions(newSessions);
-                                            setSessionCount(newSessions.length);
-                                            // Uncheck "Add Sessions" if no sessions left
-                                            if (newSessions.length === 0) {
-                                                setShowSessions(false);
-                                            }
+                                            setEditedSessions(newSessions);
                                         }}
                                         className="text-danger hover:text-red-700 px-2 py-1 text-sm"
                                     >
@@ -1605,8 +1451,8 @@ export const CreateNewClassView: React.FC = () => {
                 <Button variant="ghost" onClick={() => setAdminPage(AdminPage.Dashboard)}>
                     Cancel
                 </Button>
-                <Button onClick={handleSubmit} disabled={isSubmitting}>
-                    {isSubmitting ? 'Creating...' : 'Create Class'}
+                <Button onClick={handleSubmit} disabled={isSubmitting || lookup === 'loading'}>
+                    {isSubmitting ? 'Creating...' : showSessions ? 'Create Class' : 'Create Class Without Sessions'}
                 </Button>
             </div>
         </div>

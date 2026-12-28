@@ -11,7 +11,8 @@ point to them, including Google Apps Script and n8n.
 | Business action | Native code to inspect | External automation search terms |
 |---|---|---|
 | Calendar creation and learner guests | `lib/calendar/ensureClassCalendarEvent.ts`, `lib/google-calendar/da-calendar-sync.ts`, `lib/google-calendar/ca-calendar-sync.ts`, `pages/api/external/auto-add-today-enrolments-to-calendar.ts` | Add Orders to Calendar; `createEvent`, `Calendar.Events`, `addGuest`, `detectNewOrders` |
-| Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` links the booking to the TMS run and uses the shared SSG course-run writer for new dates. Upcoming Classes and Admin Calendar read `tentative_class_booking`. The existing session gap-fill handles pending SSG schedules. | TMS staff entry. Storefront intake and Google Calendar use their existing routes. |
+| Manual class sessions | `CreateNewClassView.tsx` checks `/api/admin/course-session-patterns` for same-course schedules. The shared SSG writer publishes the staff-reviewed sessions. The form reads them back through `/api/admin/class-sessions`. | TMS staff entry |
+| Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` saves the booking, then `lib/calendar/tentativeBookingCalendar.ts` adds the saved contact to Google Calendar and syncs Meet to Upcoming Classes. The daily `sync-course-run-sessions` job retries pending Calendar work. | TMS staff entry. Storefront and MMS intake remain separate. |
 | MMS application invitations (prepared 3 December update; cutover held) | `lib/calendar/mmsCalendarService.ts`, `mmsCalendarResolution.ts`, `basicClassCalendar.ts`; booking email is exposed by MMS `TmsRegistrationFeed.php` for Calendar-purpose reads | Add Orders to Calendar; `detectNewOrders`; old writer remains retained pending cutover. New rules prefer SSG timing, fall back to booking events and record enrichment issues without withholding guests. |
 | Calendar editing, reschedules and cancellations | `lib/rescheduleHelpers.ts`, `lib/directApplicationCancellation.ts`, `lib/calendar/operationalCalendarWriter.ts`, `lib/calendar/operationalCalendarProjection.ts` | `setTime`, `setDescription`, `setTitle`, `deleteEvent`, `Calendar.Events.patch`, `Calendar.Events.update` |
 | Restore a cancelled TMS class | `lib/class/updateAdminClassRun.ts` and `lib/class/autoCancelEmptyClasses.ts` call `restoreClassCalendarEvents` after the stored class status leaves Cancelled. The Google Calendar restore uses the class's original event when recoverable and the native class writer when a replacement is needed. | TMS status transition |
@@ -137,3 +138,24 @@ Local PostgreSQL checks covered both save routes and all four types. A
 localhost browser check covered the dropdown, failed saves, warnings and
 Admin Calendar display. Simulated Google events verified the per-day title
 changes, version checks and readback. No live event or class was edited.
+
+### Manual sessions and staff corporate bookings
+
+Source review on 28 December 2026 covered TMS revision `af02585e` and local changes.
+The deployed form had sessions switched off by default. Staff bookings for
+existing runs submitted the run ID and relied on the server to load sessions.
+Both new and existing runs now use the saved contact after the booking commits.
+Missing SSG times produce a single provisional booking span with a blank Class ID.
+The existing session job checks new pending bookings even when the local schedule
+has since been filled. A contact remains a Calendar guest without a learner record.
+MMS C-code routing, the paused cutover and schedules are unchanged. The local
+n8n exports and prior Add Orders to Calendar review showed no separate owner
+for this staff flow. Live external triggers were not verified.
+
+Execution evidence on 28 December 2026. Production reported version
+`26-12-2026` without a commit hash. The enabled daily session job last succeeded
+at 02:30 Singapore time. The scheduler listed no standalone Calendar job.
+Local PostgreSQL and browser tests used simulated SSG and Google responses
+to check the class form, booking saves, repeated requests, shared Meet links
+and conversion of a provisional event to verified teaching days. The manual
+repair of the original booking preceded these tests.

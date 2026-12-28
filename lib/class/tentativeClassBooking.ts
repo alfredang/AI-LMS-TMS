@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import pool from '../db';
+import { ensureColumns } from '../dbSchemaGuard';
 
 let ready: Promise<unknown> | undefined;
 
@@ -14,12 +15,13 @@ export function ensureTentativeClassBookings() {
       contact_email text NOT NULL,
       contact_phone text NOT NULL,
       quantity integer NOT NULL CHECK (quantity > 0),
+      calendar_pending boolean,
       created_by uuid REFERENCES public.app_user(id) ON DELETE SET NULL,
       created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS tentative_class_booking_run_idx
       ON public.tentative_class_booking (course_run_uuid)
-  `).catch((error) => { ready = undefined; throw error; });
+  `).then(() => ensureColumns(pool, 'tentative_class_booking', { calendar_pending: 'boolean' })).catch((error) => { ready = undefined; throw error; });
   return ready;
 }
 

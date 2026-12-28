@@ -11,7 +11,7 @@ import { extractCourseRun } from '@/lib/ssg/course-run-response';
 import { parseSsgDate } from '@/lib/ssg/courseAvailabilityRules';
 import { fetchExistingRunsByDate } from '@/lib/ssg/courseRunDuplicateGuard';
 import { CourseRunPublishBusyError } from '@/lib/ssg/courseRunPublishLock';
-import { fillBookedRunSessions } from '@/lib/ssg/fillBookedRunSessions';
+import { syncTentativeBookingCalendar } from '@/lib/calendar/tentativeBookingCalendar';
 import { OptionalSelector } from '@/lib/ssg/models/course-runs';
 import { getSSGCredentialsService } from '@/lib/ssg/services/credentials-service';
 
@@ -129,8 +129,8 @@ async function saveBooking(db: PoolClient, booking: Booking, course: Course, run
     if (!runUuid) throw new BookingError(409, 'This run is cancelled or deleted in TMS. Select another run.');
     await db.query(`
       INSERT INTO tentative_class_booking
-        (id, course_run_uuid, company_name, company_uen, contact_name, contact_email, contact_phone, quantity, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        (id, course_run_uuid, company_name, company_uen, contact_name, contact_email, contact_phone, quantity, created_by, calendar_pending)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)
     `, [booking.requestId, runUuid, booking.companyName, booking.companyUen, booking.contactName,
       booking.contactEmail.toLowerCase(), booking.contactPhone, booking.quantity, staffId]);
     await db.query('COMMIT');
@@ -141,22 +141,16 @@ async function saveBooking(db: PoolClient, booking: Booking, course: Course, run
   }
 }
 
-async function refreshSchedule(api: Api, course: Course, runId: string, runUuid: string) {
+async function liveSchedule(api: Api, course: Course, runId: string) {
   try {
     const result = await api.viewCourseSessions(course.code, runId, OptionalSelector.YES);
-    const data = result.data as { sessions?: unknown; result?: { sessions?: unknown } } | undefined;
+    type Schedule = { sessions?: unknown; result?: { sessions?: unknown } };
+    const body = result.data as (Schedule & { data?: Schedule }) | undefined;
+    const data = body?.data ?? body;
     const sessions = data?.sessions ?? data?.result?.sessions;
-    if (result.status === 200 && !result.error?.code && !result.error?.message && Array.isArray(sessions) && sessions.length) {
-      if (await fillBookedRunSessions(pool, runUuid, sessions, 'tentative')) return undefined;
-    }
-  } catch (error) {
-    console.error('Tentative class session sync failed:', runId, error);
-  }
-  const { rows: [schedule] } = await pool.query(`
-    SELECT 1 FROM course_session WHERE course_run_id = $1 AND deleted IS NOT TRUE
-      AND NULLIF(BTRIM(start_date), '') IS NOT NULL LIMIT 1
-  `, [runUuid]);
-  return schedule ? undefined : 'The booking is saved. Admin Calendar will show an all-day span until SSG sessions are available.';
+    if (result.status === 200 && !result.error?.code && !result.error?.message && Array.isArray(sessions)) return sessions;
+  } catch { /* Calendar still needs to receive the booking. */ }
+  return [];
 }
 
 async function handler(req: AuthedApiRequest, res: NextApiResponse) {
@@ -277,8 +271,8 @@ async function handler(req: AuthedApiRequest, res: NextApiResponse) {
         throw new BookingError(503, `SSG created run ${runId}. Reload the run list and select it to finish saving the booking.`);
       }
     });
-    const warning = await refreshSchedule(api, course, saved.runId, saved.runUuid).catch(() =>
-      'The booking is saved. The session schedule could not be refreshed.');
+    const sessions = await liveSchedule(api, course, saved.runId);
+    const warning = await syncTentativeBookingCalendar(saved.runUuid, sessions);
     return res.json({ ...saved, warning });
   } catch (error) {
     if (error instanceof z.ZodError) return res.status(400).json({ error: error.issues[0]?.message ?? 'Check the booking details.' });

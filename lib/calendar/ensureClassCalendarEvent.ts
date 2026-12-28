@@ -578,6 +578,13 @@ export async function loadClassCalendarGuests(runId: string, includeTpgTrainer: 
     [runId, includeTpgTrainer]
   );
   const desired = new Set(desiredRows.rows.map(r => r.email));
+  // A booking contact remains a guest even when someone else takes the reserved seat.
+  const bookings = await pool.query("SELECT to_regclass('public.tentative_class_booking') AS present");
+  if (bookings.rows[0]?.present) {
+    const contacts = await pool.query<{ email: string }>(
+      'SELECT DISTINCT lower(btrim(contact_email)) AS email FROM tentative_class_booking WHERE course_run_uuid = $1', [runId]);
+    for (const { email } of contacts.rows) if (email) desired.add(email);
+  }
   // Received MMS bookings can be invited before formal SSG enrolment. An unrelated
   // native reconciliation must not remove them merely because they are not Confirmed.
   const receiptTable = (await pool.query("SELECT to_regclass('public.mms_calendar_receipt') AS present")).rows[0]?.present;
