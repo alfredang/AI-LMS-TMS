@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { sendTrainerInvitation } from '../lib/trainers/sendInvitationClient';
 import { averageScore, canStarAnother, capStarred, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey } from '../lib/trainers/approvedTrainerRankRule';
 
 // User rule, 2026-12-17: the approved trainers of a course show how many times each conducted the
@@ -96,29 +97,47 @@ test('a new class is offered to the default trainer first, then starred, then ra
   const chart = fs.readFileSync('components/training-provider/TrainerAssignmentFlowChart.tsx', 'utf8');
   assert.match(chart, /1\. The course\\?'s default trainer/);
   assert.match(chart, /2\. All the starred trainers at once/);
-  assert.match(chart, /3\. All the backup trainers at once/);
+  assert.match(chart, /3\. All the unstarred trainers at once/);
   assert.match(chart, /4\. The default last trainer/);
   assert.match(chart, /default trainer too must accept/i);
 });
 
-test('limits: 1 default, 3 starred, 3 backups, 1 default last, the rest reserved (user rule, 2026-12-26)', () => {
+test('limits: 1 default, 3 starred, 3 unstarred, 1 default last, the rest backups (user rules, 2026-12-26 and 2026-12-29)', () => {
   const many = Array.from({ length: 12 }, (_, i) => t(`T${i + 1}`, null, 0, {}, i + 1));
   const marks = (list: any[]) => {
     const r = rankApprovedTrainers(list);
     const names = (f: (x: any) => boolean) => r.filter(f).map((x) => x.name);
-    return { stars: names((x) => x.starred), backups: names((x) => x.isBackup), reserved: names((x) => x.reserved) };
+    return { stars: names((x) => x.starred), unstarred: names((x) => x.isUnstarred), backups: names((x) => x.isBackup) };
   };
   const full = marks([t('D', null, 0, { isDefault: true }, 0), ...many, t('L', null, 0, { isLast: true }, 99)]);
-  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], backups: ['T4', 'T5', 'T6'], reserved: ['T7', 'T8', 'T9', 'T10', 'T11', 'T12'] });
+  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], unstarred: ['T4', 'T5', 'T6'], backups: ['T7', 'T8', 'T9', 'T10', 'T11', 'T12'] });
   // No default trainer set: the best ranked is invited first and is not one of the 6.
   assert.deepEqual(marks(many).stars, ['T2', 'T3', 'T4']);
-  assert.deepEqual(marks(many).reserved, ['T8', 'T9', 'T10', 'T11', 'T12']);
+  assert.deepEqual(marks(many).backups, ['T8', 'T9', 'T10', 'T11', 'T12']);
   // A score beats the order added; a star by hand beats both.
   const scored = many.map((x) => x.name === 'T12' ? { ...x, averageScore: 4.5, classesConducted: 3 } : x.name === 'T11' ? { ...x, starred: true } : x);
   assert.deepEqual(marks([t('D', null, 0, { isDefault: true }, 0), ...scored]).stars, ['T11', 'T12', 'T1']);
 });
 
-test('a reserved trainer is refused by hand too, and a failed ranking keeps the limits', () => {
-  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /t\.reserved && normalizeTrainerName\(t\.name\) === overrideNormalized/);
+test('a backup trainer is invited by hand, once staff confirm; a failed ranking keeps the limits', async () => {
+  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /!confirmBackup && ranked\.some\(\(t\) => t\.isBackup && normalizeTrainerName\(t\.name\) === overrideNormalized\)/);
+  // The screens ask first, then send again with the confirmation; "no" sends nothing more.
+  const bodies: any[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: any, init: any) => {
+    const body = JSON.parse(init.body); bodies.push(body);
+    return { json: async () => body.confirmBackup ? { success: true, message: 'sent' } : { success: false, code: 'BACKUP_TRAINER', error: 'X is a backup trainer.' } };
+  }) as any;
+  try {
+    const call = { courseRunUuid: 'u', overrideTrainerName: 'X' };
+    assert.deepEqual(await sendTrainerInvitation('/x', call, () => false), { success: false, cancelled: true });
+    assert.deepEqual(bodies, [call]);
+    assert.equal((await sendTrainerInvitation('/x', call, () => true)).success, true);
+    assert.deepEqual(bodies.slice(1), [call, { ...call, confirmBackup: true }]);
+  } finally { globalThis.fetch = realFetch; }
+  // Neither class list pre-selects a trainer from the typed list order.
+  for (const f of ['upcoming-classes', 'classes-by-date']) {
+    assert.match(fs.readFileSync(`pages/api/admin/${f}.ts`, 'utf8'), /const nextAvailableTrainer = pendingInvitation\?\.trainer_name \|\| '';/);
+  }
   assert.match(fs.readFileSync('lib/trainers/approvedTrainerStats.ts', 'utf8'), /return rankApprovedTrainers\(splitTrainerList\(fallbackList\)/);
 });

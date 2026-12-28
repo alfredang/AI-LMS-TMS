@@ -9,15 +9,16 @@ import { trainerKey } from './approvedTrainerRankRule';
  *    accept in 7 days, then send to Default Last Trainer ... if the Default Last Trainer did not
  *    accept in 7 days, then alert ... to source for trainers for the course."
  *
- * and (user rule, 2026-12-26): "Default trainer, Starred trainers (max 3), Backup trainers (max 3),
- * Default trainer (last), Reserved trainers (don't send invite to reserved trainers)".
+ * and (user rule, 2026-12-29): "the order to send to trainer is Default, Starred Trainers (sent at
+ * once), Unstarred Trainer (sent at once), Default last trainer; don't send to backup trainers, those
+ * will be send manually if needed". At most 3 starred and 3 unstarred (user rule, 2026-12-26).
  *
  * Four stages, in this order:
  *   default  one trainer: the course's default trainer, else the first of the ranked approved list
  *   star     the star trainers (at most 3, ranks 1 to 3), at the same time
- *   ranked   the backup trainers (at most 3, ranks 4 to 6), at the same time
+ *   ranked   the unstarred trainers (at most 3, ranks 4 to 6), at the same time
  *   last     the default last trainer (the course's own, else the tenant's)
- * A reserved trainer (rank 7 and after) is in no stage: they are never sent an invitation.
+ * A backup trainer (rank 7 and after) is in no stage: only staff invite them, by hand.
  *
  * A stage is over when none of its invitations is pending: every trainer declined, or the
  * invitations expired after 7 days (./trainerInvitationTriggerRule.ts). A stage whose trainers have
@@ -35,11 +36,11 @@ export type InvitationStage = 'default' | 'star' | 'ranked' | 'last';
 export const INVITATION_STAGE_LABEL: Record<InvitationStage, string> = {
   default: 'default trainer',
   star: 'starred trainers',
-  ranked: 'backup trainers',
+  ranked: 'unstarred trainers',
   last: 'default last trainer',
 };
 
-export interface StageTrainer { name: string; isDefault?: boolean; isLast?: boolean; starred?: boolean; reserved?: boolean }
+export interface StageTrainer { name: string; isDefault?: boolean; isLast?: boolean; starred?: boolean; isBackup?: boolean }
 export interface StageGroup { stage: InvitationStage; names: string[] }
 
 /** An invitation in one of these statuses does not count as "already invited". */
@@ -59,7 +60,7 @@ export function remainingStages(ranked: StageTrainer[], invited: Iterable<string
   const isAsked = (t: StageTrainer) => asked.has(trainerKey(t.name));
   const final = ranked.find((t) => t.isLast);
   const others = ranked.filter((t) => trainerKey(t.name) && !(t.isLast && !t.isDefault));
-  const open = others.filter((t) => !isAsked(t) && !t.reserved);
+  const open = others.filter((t) => !isAsked(t) && !t.isBackup);
 
   const explicit = others.find((t) => t.isDefault);
   const first = explicit

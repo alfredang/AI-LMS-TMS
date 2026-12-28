@@ -75,7 +75,7 @@ const optionLabels: Partial<Record<UpcomingColumn, Record<string, string>>> = {
 };
 
 export function upcomingColumnOptionLabel(key: UpcomingColumn, value: string): string {
-  if (value === unassigned) return key === 'nextTrainer' ? 'No next trainer' : 'Unassigned';
+  if (value === unassigned) return key === 'nextTrainer' ? 'No invitation out' : 'Unassigned';
   if ((key === 'startDate' || key === 'endDate') && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return value.split('-').reverse().join('/');
   }

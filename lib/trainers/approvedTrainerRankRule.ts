@@ -27,21 +27,22 @@
  * be the last backup trainer in the approved list"): a course may name one trainer
  * (course.last_trainer_id, else the tenant's training_provider.default_last_trainer_id) who is always
  * the LAST of the list, whatever their star or score, and is added at the end when the approved list
- * leaves them out. They are invited only after the default, starred and backup trainers, with the same
+ * leaves them out. They are invited only after the default, starred and unstarred trainers, with the same
  * reminder and expiry as everyone. A trainer who is both
  * the default and the default last trainer of a course is ranked first, and asked again at the end.
  *
  * The Trainer Assignment Subflow invites this list in stages (invitationStageRule.ts): the default
- * trainer, the starred trainers, the backup trainers, then the default last trainer; reserved
+ * trainer, the starred trainers, the unstarred trainers, then the default last trainer; backup
  * trainers never. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
- * Limits (user rule, 2026-12-26: "Default trainer, Starred trainers (max 3), Backup trainers (max 3),
- * Default trainer (last), Reserved trainers (don't send invite to reserved trainers)"): the default
- * and the default last trainer are not counted in the ranks. Ranks 1 to 3 are the star trainers, 4 to
- * 6 the backup trainers, and everyone after that is RESERVED: they stay on the approved list and are
- * never sent an invitation. A trainer starred by hand comes first and takes one of the 3 stars; the
- * best ranked take the others. A course with no default trainer set has its best ranked as the default
- * (the first invited), and the stars and backups follow.
+ * Limits (user rules, 2026-12-26 and 2026-12-29: "Default, Starred Trainers (sent at once), Unstarred
+ * Trainer (sent at once), Default last trainer; don't send to backup trainers, those will be send
+ * manually if needed"): the default and the default last trainer are not counted in the ranks. Ranks
+ * 1 to 3 are the starred trainers, 4 to 6 the unstarred trainers, and everyone after that is a BACKUP
+ * trainer: they stay on the approved list, no trigger invites them, and staff invite one by hand when
+ * needed. A trainer starred by hand comes first and takes one of the 3 stars; the best ranked take the
+ * others. A course with no default trainer set has its best ranked as the default (the first invited),
+ * and the starred and unstarred trainers follow.
  *
  *   classesConducted  this course's classes that really ran (trainingHoursClassSql) with the trainer on them
  *   averageScore      the mean of the 1–5 ratings in the Course Feedback of those classes
@@ -66,17 +67,17 @@ export interface ApprovedTrainerStats {
 /** A course has at most this many starred trainers (the default trainer is not one of them). */
 export const MAX_STARRED_TRAINERS = 3;
 
-/** ... and at most this many backup trainers, ranked 4 to 6, invited after the stars. */
-export const MAX_BACKUP_TRAINERS = 3;
+/** ... and at most this many unstarred trainers, ranked 4 to 6, invited after the stars. */
+export const MAX_UNSTARRED_TRAINERS = 3;
 
 export interface RankMarks {
   rank: number;
   /** Starred by hand, not only by rank. */
   handStarred: boolean;
-  /** One of the 3 backup trainers, invited after the starred ones. */
+  /** One of the 3 unstarred trainers, invited after the starred ones. */
+  isUnstarred: boolean;
+  /** Beyond those: stays on the approved list, invited only by hand, never by a trigger. */
   isBackup: boolean;
-  /** Beyond the stars and the backups: stays on the approved list, never sent an invitation. */
-  reserved: boolean;
 }
 
 /** Whether one more trainer may be starred, given the names already starred. */
@@ -118,8 +119,8 @@ export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T
       rank: i + 1,
       handStarred: t.starred,
       starred: counted && place <= MAX_STARRED_TRAINERS,
-      isBackup: counted && place > MAX_STARRED_TRAINERS && place <= MAX_STARRED_TRAINERS + MAX_BACKUP_TRAINERS,
-      reserved: counted && place > MAX_STARRED_TRAINERS + MAX_BACKUP_TRAINERS,
+      isUnstarred: counted && place > MAX_STARRED_TRAINERS && place <= MAX_STARRED_TRAINERS + MAX_UNSTARRED_TRAINERS,
+      isBackup: counted && place > MAX_STARRED_TRAINERS + MAX_UNSTARRED_TRAINERS,
     };
   });
 }

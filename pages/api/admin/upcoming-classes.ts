@@ -664,36 +664,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         return false;
       };
 
-      let nextAvailableTrainer = '';
-      let nextAvailableTrainerEmail = '';
-      let latestInvitationStatus = invitations[0]?.status || '';
-      let latestInvitationTrainer = invitations[0]?.trainer_name || '';
-
-      // Find index of last assigned trainer in the approved list
-      const localAssignedIndexes = normalizedTrainerPool
-        .map((normalized, idx) => isLocallyAssigned(normalized) ? idx : -1)
-        .filter((index) => index >= 0);
-      const startIndex = localAssignedIndexes.length > 0
-        ? Math.max(...localAssignedIndexes) + 1
-        : 0;
-
-      for (let index = startIndex; index < trainerPool.length; index++) {
-        const trainerName = trainerPool[index];
-        const normalized = normalizedTrainerPool[index];
-        if (!normalized || isLocallyAssigned(normalized)) continue;
-        const invitation = invitations.find((entry) => normalizeTrainerName(entry.trainer_name) === normalized);
-        if (invitation?.status === 'declined' || invitation?.status === 'blocked') continue;
-        nextAvailableTrainer = trainerName;
-        nextAvailableTrainerEmail = invitation?.trainer_email || nameToEmail.get(normalized) || '';
-        if (invitation?.status) {
-          latestInvitationStatus = invitation.status;
-          latestInvitationTrainer = invitation.trainer_name || trainerName;
-        } else {
-          latestInvitationStatus = '';
-          latestInvitationTrainer = '';
-        }
-        break;
-      }
+      // The picker's pre-selected trainer: whoever has an invitation out (Resend), else nobody, which
+      // means "next in order": the server invites the next stage (lib/trainers/invitationStageRule.ts).
+      // Never a name taken from the typed list order: that could pre-select a backup trainer, and those
+      // are invited by hand only (user rule, 2026-12-29).
+      const pendingInvitation = invitations.find((entry) => entry.status === 'pending');
+      const nextAvailableTrainer = pendingInvitation?.trainer_name || '';
+      const nextAvailableTrainerEmail = pendingInvitation?.trainer_email || '';
+      const latestInvitationStatus: string = (pendingInvitation || invitations[0])?.status || '';
+      const latestInvitationTrainer: string = (pendingInvitation || invitations[0])?.trainer_name || '';
 
       // Build per-trainer latest invitation status for the Approved Trainers panel.
       // Keyed by normalized trainer name → array with latest invitation row only.

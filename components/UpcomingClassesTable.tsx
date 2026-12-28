@@ -10,6 +10,7 @@ import { Icon, IconName } from './ui/Icon';
 import { AdminPage } from '@app-types';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
+import { sendTrainerInvitation } from '@/lib/trainers/sendInvitationClient';
 import { deriveClassStatus } from '@/lib/class/confirmedClassRule';
 import ClassExpandedRecords from './admin/ClassExpandedRecords';
 import TentativeClassModal, { type SavedTentativeClass } from './admin/TentativeClassModal';
@@ -911,17 +912,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setSendingInvitationFor(classItem.id);
         setActionMessage(null);
         try {
-            // Send what the dropdown is showing (default = nextAvailableTrainer, or admin's selection).
-            // Without this fallback, clicking RESEND without touching the dropdown sent
-            // overrideTrainerName=undefined, which made the backend auto-escalate to a
-            // different trainer than the one shown — emails went to the wrong person.
-            const overrideTrainerName = nextTrainerOverrides[classItem.id] || classItem.nextAvailableTrainer || undefined;
-            const response = await fetch(getApiUrl('/api/admin/send-trainer-invitation'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ courseRunUuid: classItem.id, overrideTrainerName }),
-            });
-            const result = await response.json();
+            // Send what the dropdown is showing: the trainer picked, else the one whose invitation is
+            // still out (Resend), else nobody named, which invites the class's next stage in order.
+            const overrideTrainerName = (nextTrainerOverrides[classItem.id] ?? classItem.nextAvailableTrainer) || undefined;
+            const result = await sendTrainerInvitation(getApiUrl('/api/admin/send-trainer-invitation'), { courseRunUuid: classItem.id, overrideTrainerName });
+            if (result.cancelled) return;
             if (!result.success) {
                 throw new Error(result.error || 'Failed to send trainer invitation.');
             }
@@ -1851,23 +1846,24 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                     >
                                                         <option value=""></option>
                                                     </select>
-                                                ) : classItem.nextAvailableTrainer ? (() => {
-                                                    const courseTrainers = splitTrainerList(classItem.trainersList);
+                                                ) : (() => {
+                                                    const listed = splitTrainerList(classItem.trainersList);
+                                                    const waiting = classItem.nextAvailableTrainer;
+                                                    const courseTrainers = waiting && !listed.includes(waiting) ? [waiting, ...listed] : listed;
                                                     return (
                                                         <select
-                                                            value={nextTrainerOverrides[classItem.id] ?? classItem.nextAvailableTrainer}
+                                                            value={nextTrainerOverrides[classItem.id] ?? waiting}
                                                             onChange={e => setNextTrainerOverrides(prev => ({ ...prev, [classItem.id]: e.target.value }))}
+                                                            title="Next in order: the default trainer, the starred trainers, the unstarred trainers, then the default last trainer. Pick a name to invite one trainer by hand, a backup trainer included."
                                                             className="w-full min-w-[160px] border border-strong rounded-md px-2 py-1 text-xs bg-surface dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                                                         >
-                                                            <option value="">-- Reassign Trainer --</option>
+                                                            <option value="">Next in order</option>
                                                             {courseTrainers.map(name => (
                                                                 <option key={name} value={name}>{name}</option>
                                                             ))}
                                                         </select>
                                                     );
-                                                })() : (
-                                                    <span className="text-muted text-xs italic">—</span>
-                                                )}
+                                                })()}
                                             </td>
                                             <td className="px-4 py-2 align-top text-sm text-on-surface-secondary">
                                                 <div className="flex flex-col gap-1.5">
@@ -1877,7 +1873,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                         variant="secondary"
                                                         size="sm"
                                                         onClick={() => handleSendTrainerInvitation(classItem)}
-                                                        disabled={!(nextTrainerOverrides[classItem.id] || classItem.nextAvailableTrainer) || sendingInvitationFor === classItem.id}
+                                                        disabled={sendingInvitationFor === classItem.id}
                                                         title={classItem.latestInvitationStatus === 'pending' ? 'Resend invitation (overwrites the previous pending one)' : 'Send trainer invitation'}
                                                         className="self-start"
                                                     >

@@ -101,7 +101,7 @@ export async function rankedTrainersToInvite(courseId: string, fallbackList?: st
   } catch (e) {
     console.warn('[approvedTrainerStats] ranking failed, using the list order:', e instanceof Error ? e.message : e);
   }
-  // The limits hold here too: without the marks every trainer of the list would be a backup.
+  // The limits hold here too: without the marks every trainer of the list would be invited at once.
   return rankApprovedTrainers(splitTrainerList(fallbackList).map((name, listIndex) =>
     ({ name, starred: false, classesConducted: 0, averageScore: null, responses: 0, listIndex })));
 }

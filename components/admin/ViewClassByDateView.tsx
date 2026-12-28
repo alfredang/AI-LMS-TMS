@@ -6,6 +6,7 @@ import { saveClassType } from '@lib/class/saveClassType';
 import UpsertFromSsgModal from './UpsertFromSsgModal';
 import { ClassSessionsCard } from './ClassSessionsCard';
 import MmsSyncControl from './MmsSyncControl';
+import { sendTrainerInvitation } from '@/lib/trainers/sendInvitationClient';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -270,7 +271,7 @@ const EventRow: React.FC<EventRowProps> = ({
     : ((event.localTrainerName || '').trim() ? 'Confirmed' : 'Pending');
   // Unconfirmed = trainer fell through, awaiting re-source — inviting IS allowed
   // (it transitions the run back to Pending). Only Cancelled blocks inviting.
-  const canInvite = !!effectiveNextTrainer && derivedStatus !== 'Cancelled';
+  const canInvite = derivedStatus !== 'Cancelled';
   const sessionLabel = formatSessionNumbers(event.sessionNumbers);
   const matchState = trainersMatchState(event);
 
@@ -485,8 +486,8 @@ const EventRow: React.FC<EventRowProps> = ({
                     onChange={(e) => onChangeNextTrainer(e.target.value)}
                     className="w-full text-sm bg-surface border border-strong rounded px-2 py-1 text-on-surface focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="">— Select —</option>
-                    {event.approvedTrainers.map((name) => (
+                    <option value="">Next in order</option>
+                    {(effectiveNextTrainer && !event.approvedTrainers.includes(effectiveNextTrainer) ? [effectiveNextTrainer, ...event.approvedTrainers] : event.approvedTrainers).map((name) => (
                       <option key={name} value={name}>{name}</option>
                     ))}
                   </select>
@@ -577,11 +578,10 @@ const EventRow: React.FC<EventRowProps> = ({
                 className="px-3 py-1.5 text-xs font-medium rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-gray-700 dark:disabled:text-gray-500"
                 title={
                   event.invitationPaused ? 'Invitations paused' :
-                  !effectiveNextTrainer ? 'No trainer selected' :
                   event.classStatus === 'Cancelled' ? 'Class is cancelled' : ''
                 }
               >
-                {inviting ? 'Sending…' : `Invite${effectiveNextTrainer ? ` ${effectiveNextTrainer}` : ' Next Trainer'}`}
+                {inviting ? 'Sending…' : `Invite${effectiveNextTrainer ? ` ${effectiveNextTrainer}` : ' next in order'}`}
               </button>
               )}
             </div>
@@ -754,32 +754,23 @@ const ViewClassByDateView: React.FC = () => {
 
   const handleInviteNext = useCallback(async (event: CalendarEvent) => {
     const key = `${event.courseRunUuid}|${event.sessionDate}`;
-    // Pick override if admin selected one from the dropdown, else fall back to
-    // the server-computed next available trainer.
+    // The trainer picked in the dropdown, else the one whose invitation is still out, else
+    // nobody named: the server invites the class's next stage in order.
     const overrideTrainerName = nextTrainerOverrides[event.courseRunUuid] || event.nextAvailableTrainer;
-    if (!overrideTrainerName) {
-      setToast('No trainer selected');
-      setTimeout(() => setToast(null), 3500);
-      return;
-    }
     setInviting((prev) => ({ ...prev, [key]: true }));
     try {
-      const res = await fetch(getApiUrl('/api/admin/send-trainer-invitation'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ courseRunUuid: event.courseRunUuid, overrideTrainerName }),
+      const json = await sendTrainerInvitation(getApiUrl('/api/admin/send-trainer-invitation'), {
+        courseRunUuid: event.courseRunUuid, overrideTrainerName: overrideTrainerName || undefined,
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || `Request failed: ${res.status}`);
-      }
+      if (json.cancelled) return;
+      if (!json.success) throw new Error(json.error || 'Failed to send invitation');
       // Optimistically flip the row's invitation status without refetching
       setEvents((prev) => prev.map((e) =>
         e.courseRunUuid === event.courseRunUuid
           ? { ...e, latestInvitationStatus: 'pending' }
           : e
       ));
-      setToast(`Invitation sent to ${overrideTrainerName}`);
+      setToast(json.message || 'Invitation sent');
       setTimeout(() => setToast(null), 3500);
     } catch (err) {
       setToast(err instanceof Error ? err.message : 'Failed to send invitation');

@@ -16,7 +16,7 @@ import QuizEditorModal, { QuizQuestion } from './QuizEditorModal';
 import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
-import { canStarAnother, MAX_STARRED_TRAINERS, MAX_BACKUP_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
+import { canStarAnother, MAX_STARRED_TRAINERS, MAX_UNSTARRED_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
 
 // Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
 // storefront's lesson builder: outlined, primary-coloured icon and label.
@@ -927,7 +927,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
     };
 
     // Set (or clear) the course's own default last trainer, invited after the
-    // backup trainers. Cleared, the course has the one set for all courses again.
+    // unstarred trainers. Cleared, the course has the one set for all courses again.
     const toggleLastTrainer = async (trainerName: string) => {
         if (!course.id || defaultTrainerBusy) return;
         const clearing = trainerKey(lastTrainerName) === trainerKey(trainerName);
@@ -965,7 +965,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                 ok: true,
                 text: clearing
                     ? `${trainerName} is no longer the default last trainer of this course.${json.trainer?.name ? ` It has the one set for all courses again: ${json.trainer.name}.` : ''}`
-                    : `${trainerName} is the default last trainer: invited after the backup trainers, to accept or decline within 7 days.${invitedCount ? ` ${invitedCount} invitation${invitedCount === 1 ? '' : 's'} sent for upcoming classes that had no trainer.` : ''}`,
+                    : `${trainerName} is the default last trainer: invited after the unstarred trainers, to accept or decline within 7 days.${invitedCount ? ` ${invitedCount} invitation${invitedCount === 1 ? '' : 's'} sent for upcoming classes that had no trainer.` : ''}`,
             });
         } catch {
             setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
@@ -2886,7 +2886,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then by average score (highest first) and classes conducted, and the default last trainer at the end. The best {MAX_STARRED_TRAINERS} are the starred trainers (★ on another trainer puts them among the {MAX_STARRED_TRAINERS}), the next {MAX_BACKUP_TRAINERS} are the backup trainers, and the rest are reserved trainers, who are not invited. A class invites the default trainer first, then the starred trainers at the same time, then the backup trainers at the same time, then the default last trainer. Each step has 7 days, and the first to accept takes the class.{lastTrainerName ? ` Default last trainer: ${lastTrainerName}${lastTrainerInherited ? ' (set for all courses)' : ''}.` : ''}
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then by average score (highest first) and classes conducted, and the default last trainer at the end. The best {MAX_STARRED_TRAINERS} are the starred trainers (★ on another trainer puts them among the {MAX_STARRED_TRAINERS}), the next {MAX_UNSTARRED_TRAINERS} are the unstarred trainers, and the rest are backup trainers, invited only by hand from Upcoming Classes. A class invites the default trainer first, then the starred trainers at the same time, then the unstarred trainers at the same time, then the default last trainer. Each step has 7 days, and the first to accept takes the class.{lastTrainerName ? ` Default last trainer: ${lastTrainerName}${lastTrainerInherited ? ' (set for all courses)' : ''}.` : ''}
                                     </div>
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
@@ -2894,14 +2894,14 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                 <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                                     <tr>
                                                         <th className="px-3 py-2 w-10">Rank</th>
-                                                        <th className="px-2 py-2 w-10" title="The 3 star trainers: the best ranked, or the ones you star. They are invited at the same time, after the default trainer and before the backup trainers">★</th>
+                                                        <th className="px-2 py-2 w-10" title="The 3 star trainers: the best ranked, or the ones you star. They are invited at the same time, after the default trainer and before the unstarred trainers">★</th>
                                                         <th className="px-3 py-2">Trainer</th>
                                                         <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
                                                         <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                         <th className="px-3 py-2">Telephone</th>
                                                         <th className="px-3 py-2">Email</th>
                                                         <th className="px-3 py-2" title="The one default trainer: invited first to every class of this course">Default</th>
-                                                        <th className="px-3 py-2" title="The one default last trainer: invited after the backup trainers">Last</th>
+                                                        <th className="px-3 py-2" title="The one default last trainer: invited after the unstarred trainers">Last</th>
                                                         <th className="px-2 py-2 w-10"></th>
                                                     </tr>
                                                 </thead>
@@ -2910,7 +2910,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                         const trainerName = t.name;
                                                         const contact = trainerContactByName.get(trainerName);
                                                         const isDefaultTrainer = !!t.isDefault;
-                                                        const group = t.reserved ? 'Reserved' : t.isBackup ? 'Backup' : '';
+                                                        const group = t.isBackup ? 'Backup' : t.isUnstarred ? 'Unstarred' : '';
                                                         return (
                                                             <tr key={trainerName} className="bg-surface">
                                                                 <td className="px-3 py-2 font-semibold text-muted">{t.rank}.</td>
@@ -2927,7 +2927,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                         {t.starred ? '★' : '☆'}
                                                                     </button>
                                                                 </td>
-                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}{group === 'Backup' && <span className="ml-2 rounded-full bg-info-bg px-2 py-0.5 text-xs font-normal text-info" title="Invited after the starred trainers">Backup</span>}{group === 'Reserved' && <span className="ml-2 text-xs font-normal text-muted" title="Stays on the approved list. Star them to have them invited.">Reserved, not invited</span>}</td>
+                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}{group === 'Unstarred' && <span className="ml-2 rounded-full bg-info-bg px-2 py-0.5 text-xs font-normal text-info" title="Invited after the starred trainers">Unstarred</span>}{group === 'Backup' && <span className="ml-2 text-xs font-normal text-muted" title="Not invited automatically. Invite them from Upcoming Classes when needed, or star them.">Backup, by hand</span>}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
                                                                     {t.averageScore != null ? <>{t.averageScore.toFixed(2)} <span className="text-xs text-muted">/ 5 ({t.responses})</span></> : '—'}
@@ -2963,8 +2963,8 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                             disabled={defaultTrainerBusy}
                                                                             aria-pressed={!!t.isLast}
                                                                             title={t.isLast
-                                                                                ? 'Default last trainer: invited after the backup trainers. Click to remove.'
-                                                                                : 'Make this the default last trainer of this course: invited only after the backup trainers.'}
+                                                                                ? 'Default last trainer: invited after the unstarred trainers. Click to remove.'
+                                                                                : 'Make this the default last trainer of this course: invited only after the unstarred trainers.'}
                                                                             className={`rounded-full px-2.5 py-0.5 text-xs font-medium disabled:opacity-50 ${t.isLast ? 'bg-info-bg text-info' : 'border border-default text-muted hover:text-on-surface'}`}
                                                                         >
                                                                             {t.isLast ? 'Default last' : 'Set last'}

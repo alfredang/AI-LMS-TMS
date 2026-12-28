@@ -20,10 +20,10 @@ import { runStopRequested } from '../../../lib/sop/workflowStop';
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * SCHEDULE: The SCHEDULE trigger of the Trainer Assignment Agentic Flow (user rule, 2026-12-17):
- *           every Monday 10:00 AM SGT, the classes starting in the next 3 weeks with no confirmed
- *           trainer. Window = `days_in_advance` on the scheduler_config row (default 21 days).
- *           The EVENT trigger (lib/trainers/trainerInvitationTrigger.ts) invites a class the moment a
- *           learner is added to it while it has no confirmed trainer.
+ *           every Monday 10:00 AM SGT, the classes starting in the next 2 weeks that still have no
+ *           confirmed trainer. Window = `days_in_advance` on the scheduler_config row (default 14 days).
+ *           The EVENT trigger (lib/trainers/trainerInvitationTrigger.ts) is the preferred one: it invites a
+ *           class the moment a learner is added to it while it has no confirmed trainer, however far ahead.
  * ─────────────────────────────────────────────────────────────────────────────
  *
  * FLOW:

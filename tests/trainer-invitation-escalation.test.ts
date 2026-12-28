@@ -28,10 +28,9 @@ test('decline and clash refusal go on to the next stage through the gated event 
 });
 
 test('the event trigger checks the job switch and the class before inviting', () => {
-  assert.match(trigger, /SELECT enabled, days_in_advance FROM scheduler_config WHERE id = \$1`, \[TRAINER_INVITATION_TASK_ID\]/);
+  assert.match(trigger, /SELECT enabled FROM scheduler_config WHERE id = \$1`, \[TRAINER_INVITATION_TASK_ID\]/);
   assert.match(trigger, /if \(job\?\.enabled !== true\) return/);
   assert.match(trigger, /inviteDecision\(\{/);
-  assert.match(trigger, /daysToStart: row\.days_to_start/);
   assert.match(trigger, /if \(!decision\.invite\) return \{ decision \}/);
 });
 
@@ -62,7 +61,7 @@ test('the E1 alert says what happened to each approved trainer', () => {
 test('the chart says what the code does', () => {
   const chart = fs.readFileSync('components/training-provider/TrainerAssignmentFlowChart.tsx', 'utf8');
   assert.match(chart, /"Class at the Same Time"\): no email/);
-  assert.match(chart, /Invited at once, while Auto Send Trainer Invitations is switched on/);
+  assert.match(chart, /Invited at once, however far ahead the class is, while Auto Send Trainer Invitations is switched on/);
   assert.match(chart, /once per round/);
   assert.match(chart, /setup_class_trainers, a tenant opt-in switch/);
   assert.match(chart, /Cc the template\\'s CC and the Operations team/);

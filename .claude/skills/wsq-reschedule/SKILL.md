@@ -90,7 +90,7 @@ refused: ask the user first.
 - Google Calendar: `GET /api/external/calendar-attendees?run_id=<new run>`: one event per class day, the
   learner a guest. Missing: `POST /api/external/ensure-run-calendar {"run_id"}`.
 - Trainer: `trainer_invitation` has a row for the class. Approved trainers are invited in
-  stages (default, starred, backups, default last; reserved trainers never); for one the user names, use `POST /api/admin/send-trainer-invitation
+  stages (default, starred, unstarred, default last; backup trainers by hand only: add `"confirmBackup":true`); for one the user names, use `POST /api/admin/send-trainer-invitation
   {"courseRunUuid","overrideTrainerName"}` (sends a real email and WhatsApp, no dry run). An acceptance
   within a minute can be a mail scanner opening the link: tell the user.
 - Old class with nobody left: Cancelled and off Google Calendar (the flow does it). To take it off the

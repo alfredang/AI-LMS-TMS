@@ -4,7 +4,10 @@ import { sendNextTrainerInvitationForCourseRun } from '@/lib/trainerInvitationSe
 
 /**
  * POST /api/admin/send-trainer-invitation
- * Body: { courseRunUuid: string, overrideTrainerName?: string }
+ * Body: { courseRunUuid: string, overrideTrainerName?: string, confirmBackup?: boolean }
+ *
+ * Naming a backup trainer without confirmBackup answers 409 code BACKUP_TRAINER and sends nothing: the
+ * screens ask first, because a backup trainer is invited by hand only (user rule, 2026-12-29).
  *
  * Thin wrapper around the shared `sendNextTrainerInvitationForCourseRun`
  * helper so the admin UI, the on-decline auto-escalation, and the weekly
@@ -16,7 +19,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    const { courseRunUuid, overrideTrainerName } = req.body || {};
+    const { courseRunUuid, overrideTrainerName, confirmBackup } = req.body || {};
     if (!courseRunUuid || typeof courseRunUuid !== 'string') {
       return res.status(400).json({ success: false, error: 'courseRunUuid is required' });
     }
@@ -28,6 +31,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // still has a pending invitation, the old one is marked 'resent' and
       // a fresh email with new accept/decline tokens goes out.
       allowResend: true,
+      confirmBackup: confirmBackup === true,
     });
 
     switch (result.status) {
@@ -42,8 +46,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       case 'skipped_no_email':
       case 'skipped_no_learners':
       case 'skipped_trainer_clash':
-      case 'skipped_reserved_trainer':
         return res.status(400).json({ success: false, error: result.message, result });
+      case 'needs_backup_confirmation':
+        return res.status(409).json({ success: false, code: 'BACKUP_TRAINER', error: result.message, result });
       case 'error':
       default:
         return res.status(500).json({ success: false, error: result.message || 'Failed to send invitation' });

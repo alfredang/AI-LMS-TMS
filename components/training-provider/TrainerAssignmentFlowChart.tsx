@@ -26,6 +26,10 @@ import { Connector, NodeBox, OeFlowStyles, STEP_MS, type FlowNode } from './Orde
  * ... finally ... Default Last Trainer ... if the Default Last Trainer did not accept in 7 days,
  * then alert ... to source for trainers for the course."
  *
+ * The event is the preferred trigger (user rule, 2026-12-29): a class is invited at once however far
+ * ahead it is; the Monday check covers only the classes of the next 14 days still without a confirmed
+ * trainer; the order is default, starred, unstarred, default last, and backup trainers are sent by hand.
+ *
  * variant 'main' (workflow trainer-invitation) draws the two triggers, the subflow card and what
  * follows an accepted invitation; variant 'subflow' (workflow trainer-assignment-subflow) draws the
  * invitation steps; variant 'ranking' (workflow trainer-ranking-subflow) draws how the approved
@@ -52,12 +56,12 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
   { id: 'event', kind: 'trigger', system: 'TMS', badge: 'Event trigger', title: 'A learner joins a class with no confirmed trainer', lines: [
     'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer; the first invitation goes to the course\'s default trainer',
     'A learner is added to an existing class on the Admin Calendar that has no confirmed trainer: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
-    'Invited at once, while Auto Send Trainer Invitations is switched on: no waiting for Monday',
+    'Invited at once, however far ahead the class is, while Auto Send Trainer Invitations is switched on: no waiting for Monday',
     'No confirmed trainer means no trainer on the TMS and none on TPGateway (the database\'s course_run_has_trainer, as on the Admin Calendar)',
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
     'First, an invitation unanswered for a week expires (the daily 9:30 AM job does this every day too)',
-    'Then checks the classes starting in the next 2 weeks (the job\'s Days ahead, default 14)',
+    'A safety net: then checks only the classes starting in the next 14 days (the job\'s Days ahead) that still have no confirmed trainer',
     'Every class with no confirmed trainer runs the subflow',
   ] },
 ];
@@ -74,9 +78,9 @@ const SUBFLOW: TaNode[] = [
     'Four stages, one after the other; every trainer of a stage is invited at the same time:',
     '1. The course\'s default trainer, alone: always the first invitation for a new class (a course with no default trainer: the first of its ranked list)',
     '2. All the starred trainers at once (up to 3, ★ in the Approved Trainers table)',
-    '3. All the backup trainers at once (up to 3, the next in rank)',
+    '3. All the unstarred trainers at once (up to 3, the next in rank)',
     '4. The default last trainer, alone: the course\'s own (Last in the Approved Trainers table), else the one set for all courses',
-    'Reserved trainers, everyone ranked after the backups, are never sent an invitation',
+    'Backup trainers, everyone ranked after those, are not invited automatically: staff send one an invitation by hand from Upcoming Classes when needed',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
     'A trainer already invited for this class is not invited again, except a default trainer who is also the default last trainer: asked once more at the end',
     'A stage with nobody to invite is skipped',
@@ -85,7 +89,7 @@ const SUBFLOW: TaNode[] = [
     side: { label: 'No', title: '', lines: [] },
     escalation: {
       no: 'E1', title: 'Nobody left to invite: every stage is over, the default last trainer included, and none took the class (declined, or no answer), none could be invited (no Trainer account, a schedule conflict on the class days), or the course has no approved trainer',
-      action: 'Source a trainer for the course: add them to its approved trainers, assign a trainer by hand, or reschedule or cancel the class',
+      action: 'Invite a backup trainer by hand, or source a trainer for the course: add them to its approved trainers, assign a trainer by hand, or reschedule or cancel the class',
       mail: 'To the Training team (Company Setting → Teams) and the saved exhausted-alert recipients, Cc the Operations team; once per round (again only after a new invitation goes out or the invitations are reset). It lists each approved trainer and what happened. The Mon–Fri 9:30 AM trainer reminder also lists the class until it has a trainer',
     } },
   { id: 'free', kind: 'decision', system: 'TMS', title: 'Trainer free on the class days?', down: 'Yes', loop: 'pick', side: { label: 'No', title: 'Schedule conflict: not invited, the others of the stage are', lines: [
@@ -177,24 +181,24 @@ const RANKING: TaNode[] = [
     'A star given by the admin comes first; the best ranked fill the rest of the 3',
     'They are all invited at the same time, once the default trainer declined or did not answer in 7 days',
   ] } },
-  { id: 'backup', kind: 'process', system: 'TMS', title: 'Backup trainers', lines: [
+  { id: 'unstarred', kind: 'process', system: 'TMS', title: 'Unstarred trainers', lines: [
     'The next 3 in rank after the starred trainers',
     'They are all invited at the same time, once every starred trainer declined or did not answer in 7 days',
   ] },
   { id: 'last', kind: 'decision', system: 'Staff', title: 'The default last trainer?', down: 'Then', side: { label: 'Yes', title: 'The default last trainer is invited last', lines: [
     'Always the last one invited whatever their star or score: the course\'s own (Last in the Approved Trainers table), else the one set for all courses (Templates → Trainer Invitation Email)',
     'Closes the list even when left off the approved list',
-    'Invited only after the default, starred and backup trainers, and accepts or declines like every trainer',
+    'Invited only after the default, starred and unstarred trainers, and accepts or declines like every trainer',
     'The same 7 days as everyone: no answer, and staff are alerted to source a trainer',
     'A trainer who is also the course\'s default trainer stays first, and is asked once more at the end',
   ] } },
-  { id: 'reserved', kind: 'process', system: 'TMS', title: 'Reserved trainers', lines: [
-    'Everyone ranked after the 3 backup trainers',
-    'They stay on the approved list and are never sent an invitation; the admin can star one to have them invited',
+  { id: 'backup', kind: 'process', system: 'Staff', title: 'Backup trainers', lines: [
+    'Everyone ranked after the 3 unstarred trainers',
+    'They stay on the approved list and are not invited automatically; staff send one an invitation by hand when needed, or star them',
   ] },
   { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
     'The Approved Trainers table shows Rank, ★, Classes conducted and Average score for every trainer',
-    'Invited by stage: the default trainer, the starred trainers, the backup trainers, then the default last trainer',
+    'Invited by stage: the default trainer, the starred trainers, the unstarred trainers, then the default last trainer',
   ] },
 ];
 
@@ -356,7 +360,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <span className="font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : '⧉ '}{TRAINER_SUBFLOW_WORKFLOW.title}</span>
                     <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">Four stages</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-muted">Default trainer → starred trainers (max 3) → backup trainers (max 3) → default last trainer, until one accepts</p>
+                  <p className="mt-0.5 text-xs text-muted">Default trainer → starred trainers (max 3) → unstarred trainers (max 3) → default last trainer, until one accepts</p>
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite every trainer of the next stage at the same time (email and WhatsApp)</li>
@@ -398,7 +402,7 @@ const TrainerAssignmentFlowChart: React.FC<{
               <span />
               <p className="hidden text-xs font-bold uppercase tracking-wider text-on-surface-secondary md:block">When the answer is No</p>
             </div>
-            {pill('from', `From ${TRAINER_FLOW_WORKFLOW.title}`, 'Event trigger (a learner joins a class with no confirmed trainer) or schedule trigger (Monday, the next 3 weeks)')}
+            {pill('from', `From ${TRAINER_FLOW_WORKFLOW.title}`, 'Event trigger (a learner joins a class with no confirmed trainer) or schedule trigger (Monday, the next 14 days)')}
             <div className={grid}><Connector lit={stateOf(SUBFLOW[0].id) !== 'idle'} /></div>
             {SUBFLOW.map((node, i) => row(node, i))}
             <div className={grid}><Connector lit={stateOf('to') !== 'idle'} /></div>

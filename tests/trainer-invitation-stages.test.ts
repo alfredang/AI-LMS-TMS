@@ -25,8 +25,8 @@ test('the four stages, in order, then nobody', () => {
   assert.equal(next(COURSE, ['Default', 'Star 1', 'Star 2', 'A', 'B', 'Backup'], true), null);
 });
 
-test('a reserved trainer is never invited', () => {
-  const ranked = [...COURSE.slice(0, 5), { name: 'Reserved', reserved: true }, COURSE[5]];
+test('a backup trainer is in no stage: only staff invite them (user rule, 2026-12-29)', () => {
+  const ranked = [...COURSE.slice(0, 5), { name: 'By hand', isBackup: true }, COURSE[5]];
   assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2']), ['ranked', ['A', 'B']]);
   assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2', 'A', 'B']), ['last', ['Backup']]);
 });

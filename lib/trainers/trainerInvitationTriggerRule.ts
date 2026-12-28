@@ -8,7 +8,7 @@
  *    email to the Training team and Cc the Operations team."
  *
  * The invitation itself walks the course's approved trainers in stages (./invitationStageRule.ts,
- * user rule, 2026-12-26: default trainer, starred, backups, default last trainer), sent by
+ * user rule, 2026-12-29: default trainer, starred, unstarred, default last trainer), sent by
  * lib/trainerInvitationSender.ts; this rule only says when to start a stage: while any invitation is
  * pending the class waits, and once every invitation of the stage was declined or expired after a
  * week (7 days) the next stage is invited. Pure: no database.
@@ -25,12 +25,16 @@ export const TRAINER_INVITATION_TASK_ID = 'auto_send_trainer_invitations';
  *
  * Event: lib/trainers/trainerInvitationTrigger.ts (inviteTrainerForClassSoon on every enrolment path).
  * Schedule: job auto_send_trainer_invitations, Mondays 10 AM SGT, classes starting in the next
- * 14 days (the job's Days ahead in Scheduler; user rule, 2026-12-25: "limit to upcoming 2 weeks
- * course that have no trainers", 3 weeks before that). Both run the same subflow (inviteDecision
- * below), and neither invites for a class further ahead: it waits for a later Monday.
+ * 14 days that still have no confirmed trainer (the job's Days ahead in Scheduler).
+ *
+ * The event is the preferred trigger (user rule, 2026-12-29: "it should be preferred to be event
+ * trigger, when there is a new class, auto trigger to send the invite to the trainer. On Monday, only
+ * search for those classes still without the confirmed trainer ... limit to the next 14 days"): it
+ * invites however far ahead the class is, and so do the later stages after a decline or an expiry.
+ * Days ahead limits the Monday sweep only. Both run the same subflow (inviteDecision below).
  */
 export const TRAINER_INVITATION_CRON = '0 10 * * 1';
-/** Only classes starting within 2 weeks are invited, by either trigger. */
+/** The Monday sweep looks this many days ahead; the event trigger has no limit. */
 export const TRAINER_INVITATION_WINDOW_DAYS = 14;
 
 export interface InviteCheck {
@@ -43,15 +47,11 @@ export interface InviteCheck {
   hasTrainer: boolean;
   pendingInvitation: boolean;
   invitationsPaused: boolean;
-  /** Days from today (SGT) to the class's first day. */
-  daysToStart: number | null;
-  /** The job's Days ahead (default TRAINER_INVITATION_WINDOW_DAYS). */
-  windowDays?: number | null;
 }
 
 export type InviteDecision =
   | { invite: true }
-  | { invite: false; reason: 'no_course_run_id' | 'cancelled' | 'ended' | 'no_learners' | 'has_trainer' | 'invitation_pending' | 'paused' | 'not_yet' };
+  | { invite: false; reason: 'no_course_run_id' | 'cancelled' | 'ended' | 'no_learners' | 'has_trainer' | 'invitation_pending' | 'paused' };
 
 export const isSsgCourseRunId = (v: unknown): boolean => /^\d{5,10}$/.test(String(v ?? '').trim());
 
@@ -63,7 +63,6 @@ export function inviteDecision(c: InviteCheck): InviteDecision {
   if (c.hasTrainer) return { invite: false, reason: 'has_trainer' };
   if (!c.hasLearners) return { invite: false, reason: 'no_learners' };
   if (c.pendingInvitation) return { invite: false, reason: 'invitation_pending' };
-  if (c.daysToStart !== null && c.daysToStart > (c.windowDays || TRAINER_INVITATION_WINDOW_DAYS)) return { invite: false, reason: 'not_yet' };
   return { invite: true };
 }
 

@@ -12,9 +12,9 @@ Each **course** has a list of **Approved Trainers**. When a class with learners 
 |---|---|
 | 1 | The course's **default trainer** (if none is set, the first of the ranked list) |
 | 2 | The **starred trainers** (up to 3, ranks 1 to 3), at the same time |
-| 3 | The **backup trainers** (up to 3, ranks 4 to 6), at the same time |
+| 3 | The **unstarred trainers** (up to 3, ranks 4 to 6), at the same time |
 | 4 | The **default last trainer** |
-| – | **Reserved trainers** (everyone else on the list): never sent an invitation |
+| – | **Backup trainers** (everyone else on the list): not invited automatically, staff invite one by hand when needed |
 
 1. Every invitation goes by email and WhatsApp. The Accept and Decline buttons open a page where the trainer presses **Confirm**.
 2. **The first to accept takes the class.** The trainer is put on the class, the Admin Calendar and TPGateway, the class is Confirmed, and everyone else's links close.
@@ -22,9 +22,9 @@ Each **course** has a list of **Approved Trainers**. When a class with learners 
 4. **Everyone in a stage declined:** the next stage is invited at once.
 5. **Nobody accepted, the default last trainer included:** staff are emailed to source a trainer (the exhausted-list alert).
 
-The default trainer and the default last trainer are not counted in the ranks. To have a reserved trainer invited, star them.
+The default trainer and the default last trainer are not counted in the ranks. To invite a backup trainer, pick them under **Next Trainer** in Upcoming Classes, press **Send Invite** and confirm. **Next in order** in that list invites the next stage.
 
-Only classes starting in the next 2 weeks are invited: when a learner joins a class with no trainer, and in a check every Monday at 10 AM. A class further ahead waits for a later Monday. Staff can send or resend an invitation to one trainer by hand.
+**When invitations go out.** As soon as a learner joins a class with no confirmed trainer (a new class with its first learner), however far ahead the class is. Every Monday at 10 AM a check catches the classes starting in the next 14 days that still have no confirmed trainer. Staff can also send or resend an invitation to one trainer by hand.
 
 A trainer who teaches another class at the same time is not invited.
 
@@ -37,7 +37,7 @@ A trainer who teaches another class at the same time is not invited.
 **Where:** **Admin View → Course Management → View Course → Edit Course → Approved Trainers** tab (Admin / Developer only).
 
 - The table shows every approved trainer with their rank, classes conducted and average score.
-- **Set default** → invited first. **★** → always one of the 3 starred trainers, whatever the rank. **Set last** → this course's own default last trainer. The table marks the **Backup** and **Reserved** trainers.
+- **Set default** → invited first. **★** → always one of the 3 starred trainers, whatever the rank. **Set last** → this course's own default last trainer. The table marks the **Unstarred** and **Backup** trainers.
 - **Add** a trainer with the search box; **×** removes one.
 
 > The list is **per course**, so changing it affects **every run** of that course.
@@ -117,7 +117,7 @@ The trainer is staffed locally but the SSG/TPG record is missing (a push likely 
 
 ### Case 3 — "List exhausted" (everyone declined)
 The whole approved list declined. Options:
-1. **Add more trainers** to the course's Approved Trainers list (Section 2) — the stages pick up new names on the next send.
+1. **Invite a backup trainer** by hand (Upcoming Classes → Next Trainer), or **add more trainers** to the course's Approved Trainers list (Section 2) — the stages pick up new names on the next send.
 2. **Reorder** to retry a stronger candidate, then **Resend** from Edit → Trainer Management.
 3. **Assign a trainer manually** if you've sourced someone outside the list.
 4. If it genuinely can't be staffed, escalate / reschedule / cancel. (The configured **Exhausted-list Alert Recipients** also get an **automatic email** when this happens — Section 5.)

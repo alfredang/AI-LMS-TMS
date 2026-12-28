@@ -14,7 +14,8 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
  * Every path that puts a learner in a class calls inviteTrainerForClassSoon: a Direct Application,
  * a website order or SWDA form (enrolLearner), a company application, Assign Student, bulk
  * enrolment, an SSG enrolment made on TMS or found on TPGateway, a learner moved to another class.
- * A new class gets its invitation with its first learner (no learners, no trainer), and the first
+ * A new class gets its invitation with its first learner (no learners, no trainer), however far ahead
+ * it starts (user rule, 2026-12-29: the event is the preferred trigger), and the first
  * invitation goes to the course's default trainer, who accepts or declines like every trainer. Runs only while
  * the Auto Send Trainer Invitations job is switched on (tenant opt-in), and sends the Training team
  * alert (E1, once per round) when nobody is left to invite: every approved trainer already invited,
@@ -26,7 +27,7 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
  * `runRef` is the course_run UUID or the SSG course run ID.
  */
 export async function inviteTrainerForClassNow(runRef: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string }> {
-  const job = (await pool.query(`SELECT enabled, days_in_advance FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
+  const job = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
     .rows[0];
   if (job?.enabled !== true) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
   // The default trainer is invited, never assigned without asking: make sure the database agrees.
@@ -37,7 +38,6 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
     `SELECT cr.course_run_id,
             (COALESCE(cr.is_deleted, false) OR cr.class_status = 'Cancelled') AS cancelled,
             (cr.end_date IS NOT NULL AND cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS ended,
-            (cr.start_date::date - (NOW() AT TIME ZONE 'Asia/Singapore')::date)::int AS days_to_start,
             ${runHasLearnersSql('cr')} AS has_learners,
             ${hasTrainerSql} AS has_trainer,
             ${pendingInvitationSql('cr')} AS pending,
@@ -48,7 +48,6 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   const decision = inviteDecision({
     courseRunId: row.course_run_id, cancelledOrDeleted: row.cancelled, ended: row.ended, hasLearners: row.has_learners,
     hasTrainer: row.has_trainer, pendingInvitation: row.pending, invitationsPaused: row.paused,
-    daysToStart: row.days_to_start, windowDays: Number(job.days_in_advance) || null,
   });
   if (!decision.invite) return { decision };
   const runUuid: string = row.uuid;

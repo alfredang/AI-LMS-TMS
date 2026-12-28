@@ -7,7 +7,7 @@ import { trainerExhaustedRecipients, STAFF_TEAMS } from '../lib/staffTeams/staff
 // User rule, 2026-12-17: a class with a course run ID and a learner invites its next approved
 // trainer at once; when all were invited and none took it, the Training team hears, Cc Operations.
 
-const base = { courseRunId: '1500123', cancelledOrDeleted: false, ended: false, hasLearners: true, hasTrainer: false, pendingInvitation: false, invitationsPaused: false, daysToStart: 10 };
+const base = { courseRunId: '1500123', cancelledOrDeleted: false, ended: false, hasLearners: true, hasTrainer: false, pendingInvitation: false, invitationsPaused: false };
 
 test('when a class invites a trainer', () => {
   assert.deepEqual(inviteDecision(base), { invite: true });
@@ -15,10 +15,15 @@ test('when a class invites a trainer', () => {
   assert.equal((inviteDecision({ ...base, hasTrainer: true }) as any).reason, 'has_trainer');
   assert.equal((inviteDecision({ ...base, pendingInvitation: true }) as any).reason, 'invitation_pending');
   assert.equal((inviteDecision({ ...base, hasLearners: false }) as any).reason, 'no_learners');
-  // Only classes of the next 2 weeks (user rule, 2026-12-25), or the job's Days ahead.
-  assert.deepEqual(inviteDecision({ ...base, daysToStart: 14 }), { invite: true });
-  assert.equal((inviteDecision({ ...base, daysToStart: 15 }) as any).reason, 'not_yet');
-  assert.deepEqual(inviteDecision({ ...base, daysToStart: 15, windowDays: 21 }), { invite: true });
+});
+
+// User rule, 2026-12-29: "it should be preferred to be event trigger ... On Monday, only search for
+// those classes still without the confirmed trainer ... limit to the next 14 days".
+test('the event trigger has no days-ahead limit; only the Monday check has one', () => {
+  const rule = fs.readFileSync('lib/trainers/trainerInvitationTriggerRule.ts', 'utf8');
+  const event = fs.readFileSync('lib/trainers/trainerInvitationTrigger.ts', 'utf8');
+  assert.doesNotMatch(rule, /not_yet|daysToStart/);
+  assert.doesNotMatch(event, /days_in_advance|daysToStart|WINDOW_DAYS/);
 });
 
 test('the schedule trigger is Monday 10 AM, two weeks ahead, and the Training team exists', () => {
