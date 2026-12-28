@@ -1,4 +1,5 @@
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
+import { formatCourseRunDates } from '@/lib/dateHelpers';
 import { saveClassType } from '@/lib/class/saveClassType';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ClassLearners } from './ClassLearners';
@@ -4200,7 +4201,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                     <option value="">Select a target run…</option>
                                     {siblingRuns.map(r => (
                                         <option key={r.id} value={r.id}>
-                                            {r.courseRunId} · {String(r.startDate).slice(0, 10)}–{String(r.endDate).slice(0, 10)} · {r.classStatus} · {r.enrolledCount} enrolled
+                                            {r.courseRunId} · {formatCourseRunDates(r)} · {r.classStatus} · {r.enrolledCount} enrolled
                                         </option>
                                     ))}
                                 </select>

@@ -15,6 +15,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { getApiUrl } from '@/lib/urlHelpers';
+import { formatCourseRunDates } from '@/lib/dateHelpers';
 import NotifyComposer, { type NotifyPayload } from './NotifyComposer';
 import SearchableSelect from '../ui/SearchableSelect';
 import { HelpTip } from '@components/ui/HelpTip';
@@ -29,11 +30,6 @@ interface SiblingRun {
 interface MovePerson { email: string; name: string | null; isLearner: boolean; isTrainer: boolean; isTpgTrainer: boolean; }
 interface DraftRow { moveLearner: boolean; moveTrainer: boolean; onTpg: boolean; }
 
-/** YYYY-MM-DD in local TZ (matches the rest of the app — avoids the UTC off-by-one). */
-const ymd = (s: string) => {
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-CA');
-};
 const keyOf = (e: string) => (e || '').toLowerCase();
 
 interface Props {
@@ -240,7 +236,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
       const sendNotify = async (): Promise<string> => {
         if (!notifyAttendees) return '';
         const sib = siblings.find((r) => r.id === targetRunId);
-        const where = sib ? ` to run ${sib.courseRunId} (${String(sib.startDate).slice(0, 10)}–${String(sib.endDate).slice(0, 10)})` : ' to another run';
+        const where = sib ? ` to run ${sib.courseRunId} (${formatCourseRunDates(sib)})` : ' to another run';
         const body = notifyPayload
           ? { courseRunId: targetRunId, changeType: 'class_reschedule', summary: notifyPayload.message, subject: notifyPayload.subject, reason: notifyPayload.reason, recipients: notifyPayload.recipients }
           : { courseRunId: targetRunId, changeType: 'class_reschedule', summary: `Your class "${run.courseTitle}" has been moved${where}.` };
@@ -318,7 +314,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
                 <select value={targetRunId} onChange={(e) => setTargetRunId(e.target.value)} className="w-full px-3 py-2 border border-strong rounded-md text-sm dark:bg-gray-700 dark:text-white">
                   <option value="">Select the new run…</option>
                   {siblings.map((r) => (
-                    <option key={r.id} value={r.id}>{r.courseRunId} · {ymd(r.startDate)}–{ymd(r.endDate)} · {r.classStatus} · {r.enrolledCount} enrolled · {r.sessionCount ?? 0} session{(r.sessionCount ?? 0) === 1 ? '' : 's'}</option>
+                    <option key={r.id} value={r.id}>{r.courseRunId} · {formatCourseRunDates(r)} · {r.classStatus} · {r.enrolledCount} enrolled · {r.sessionCount ?? 0} session{(r.sessionCount ?? 0) === 1 ? '' : 's'}</option>
                   ))}
                 </select>
                 {targetRunId && (siblings.find((s) => s.id === targetRunId)?.sessionCount ?? 0) === 0 && (
