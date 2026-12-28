@@ -193,7 +193,7 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
       'One invoice for the company\'s learners on the class; the PDF is saved to Google Drive',
     ] },
     { id: 'c-grant', kind: 'step', who: 'QuickBooks', title: 'SWDA grant invoice for each learner', lines: [
-      'Billed to WSG; not emailed',
+      'Billed to WSG, due 60 days after the course end (no Terms); not emailed',
     ] },
     { id: 'c-sfec', kind: 'decision', who: 'Company', title: 'Company uses the Enhanced SFEC?', lines: [], routes: [
       { label: 'No', node: { id: 'c-plain', kind: 'step', who: 'TMS', title: 'Invoice ready to send', lines: [

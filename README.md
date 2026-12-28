@@ -203,20 +203,21 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   1. Learner enrolled on TPGateway with an enrolment ID and SSG grant
   2. QuickBooks Online API v3 (`query`, `POST invoice`, `invoice/{id}/pdf`) makes up to three invoices, never twice for one enrolment (a used number is reissued `-R2`):
      - Net fee after the WSQ subsidy and SFC claim, plus GST: `TC<yy>-<mmdd>-<last 6 of the enrolment ID>`, customer WSQ Individual; due the day before the class starts (no Terms), with or without SkillsFuture Credit. It names the learner's SSG enrolment ID on the course line, the grant ID on each subsidy line and, when there is one, the SkillsFuture claim ID on the credit line
-     - SWDA or IBF grant amount: numbered by the SSG grant ID (e.g. `GRN-2601-166607`), customer WSG, PO# = the net fee invoice
+     - SWDA or IBF grant amount: numbered by the SSG grant ID (e.g. `GRN-2601-166607`), customer WSG, due 60 days after the course end (no Terms), PO# = the net fee invoice
      - SkillsFuture Credit claim amount, if any: `SFC-<MySkillsFuture application ID>`, customer WSG, due 30 days after the course end, PO# = the net fee invoice
   3. PDFs to Google Drive; recorded in the learner's billing history
   4. Net fee invoice emailed to the learner (Cc Finance); grant and SFC invoices to Finance once the claim ID is in
   5. A website order (self-sponsored, Order invoices switch on): the invoice is made as soon as the learner is enrolled, with or without a trainer on the class. While SSG has not issued the grant yet the TMS tries again by itself, 5, 15 and 45 minutes after the enrolment and then with every scheduled Direct Application run, so the learner always ends with the net-fee invoice
-- **Company Invoice Subflow**
-  1. Send Excel template to company contact
-  2. Receive completed Excel file
-  3. Upload Excel file to TMS
-  4. Create enrollment and grant for each record on SSG
-  5. Retrieve Enrolment ID and Grant ID from SSG
-  6. Trigger QuickBooks consolidated invoice and send to company contact
-  7. Download PDF to Google Drive
-  8. Record in company contact's billing history
+- **Company Invoice Subflow** (Finance; called by Web Registration - Company)
+  1. The company submits the SWDA or IBF Company Form; its learners are enrolled on TPGateway once the supporting documents are in
+  2. The invoice is held until every learner of the group has an enrolment ID and an SSG grant (or is marked grant-ineligible)
+  3. QuickBooks invoices, one group = one company on one class:
+     - Company invoice at the net fee: due 30 days from the invoice date (QuickBooks "30 Days Term")
+     - SWDA grant invoice for each learner, customer WSG: due 60 days after the course end (no Terms)
+     - Enhanced SFEC invoice, if the company claims it, customer WSG: due 30 days after the course end (no Terms); the same amount comes off the company invoice
+  4. PDFs to Google Drive
+  5. Net fee invoice emailed to the company contact when the invoice email switch is on and the documents are verified (an Enhanced SFEC company's waits for its claim)
+- **Invoice due dates** are worked out in one place, `lib/quickbooks/invoiceDueDateRule.ts`, when the invoice is made; an invoice with no class date on record is not made
 
 ### Developer Features
 - **Sidebar order** — Course Management, Course Image Generator, Course Funding Validity, Expired Course List, Course Change Control, Courseware Tools, Skills Frameworks (`components/developer/DeveloperSidebar.tsx`)
