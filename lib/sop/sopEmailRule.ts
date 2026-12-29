@@ -259,6 +259,12 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'class-evaluation': [CLASS_EVALUATION],
   'asr-signing': [ASR_SIGNATURE_REMINDER],
   certificate: [CERTIFICATE],
+  'certificate-request': [
+    { ...CERTIFICATE, when: 'As soon as a Certificate Request form is matched to an enrolment that passes the usual check (class ended, attendance minimum met); not sent again within 24 hours of the last one' },
+    { name: 'Certificate request to follow up', kind: 'alert', when: 'When a request cannot be answered by itself: no matching enrolment, attendance below the minimum, or the certificate or its email failed; once per request, and again when the reason changes',
+      to: { template: 'certificate_request_review', field: 'to' }, cc: { template: 'certificate_request_review', field: 'cc' },
+      note: 'While To is empty: the Operations team, which is always added to the Cc (Company Setting → Teams). The learner is not emailed', configure: ORDER_TEMPLATES },
+  ],
   'proforma-invoice': [
     { name: 'Proforma invoice for the SkillsFuture Credit claim (website order)', kind: 'email', when: 'When a self-sponsored website order skips the Personal Form with SkillsFuture Credit = Yes and the amount to claim: once per learner, before the enrolment, which never waits for it',
       to: { text: 'The learner on the order, with the proforma invoice (PDF) and the steps to claim on MySkillsFuture' }, cc: { template: 'order_sfc_proforma', field: 'cc' },

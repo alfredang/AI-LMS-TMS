@@ -6,7 +6,7 @@ import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
 import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { ASR_SIGNING_SUBFLOW_PHASES, CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CERTIFICATE_REQUEST_PHASES, CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
 import { COURSE_FEEDBACK_PHASES } from './courseFeedbackPhases';
 import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
@@ -63,7 +63,7 @@ const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
   // Class Delivery (id training)
-  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate',
+  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate', 'certificate-request',
   // Finance
   'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
   // Marketing
@@ -1004,6 +1004,32 @@ const WORKFLOWS: Workflow[] = [
       { name: 'enrollment', description: 'The learner\'s place, set to Admin Removed' },
       { name: 'withdrawal_sfc_cancel', description: 'One row per SkillsFuture Credit claim the flow cancelled or tried to: the outcome, and when the learner was emailed; the NRIC masked' },
       { name: 'course_run / class_auto_cancel', description: 'A class with nobody left, Cancelled, and the status it returns to' },
+    ],
+  },
+  {
+    id: 'certificate-request',
+    category: 'training',
+    title: 'Certificate Request Agentic Flow',
+    icon: '📜',
+    color: 'border-amber-500 bg-amber-50 dark:bg-amber-900/10',
+    description: 'A learner fills in the Certificate Request form on the website: the TMS finds their class, checks that it has ended and that they met the attendance minimum, makes the Certificate of Achievement and emails it to their registered email. A request it cannot answer goes to the Operations team with the reason.',
+    flowChart: 'phases',
+    phases: CERTIFICATE_REQUEST_PHASES,
+    chartNote: 'It has no job of its own: it runs as each form is submitted, and the daily certificate job tries the open requests again for 60 days. The follow-up email\'s wording and lists are in Training Provider → Templates → Order Enrolment Emails. Red boxes are left for staff.',
+    updated: '29 Dec 2026',
+    steps: [
+      { title: 'Learner submits the Certificate Request form on the website', detail: '', type: 'action' },
+      { title: 'Request saved in the TMS (funded courses; the website handles non-WSQ ones)', detail: '', type: 'storage' },
+      { title: 'Learner enrolled on this class, class ended, attendance minimum met?', detail: '', type: 'logic' },
+      { title: 'Certificate made and emailed to the registered email', detail: '', type: 'email' },
+      { title: 'Anything else: the Operations team is emailed the reason', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/certificate-request', description: 'One form from the website (x-api-key); dryRun (the default) says what would happen' },
+    ],
+    dbTables: [
+      { name: 'certificate_request', description: 'Each request, where it stopped and why' },
+      { name: 'certificate_delivery_log', description: 'Each certificate email' },
     ],
   },
   {

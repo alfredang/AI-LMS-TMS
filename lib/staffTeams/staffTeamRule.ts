@@ -85,6 +85,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   enrolment_cancelled_finance: ['operations'],
   // The payment receipt emailed to a learner is copied to Finance, who recorded or check the payment (user request, 2026-12-29).
   payment_receipt_learner: ['finance'],
+  // A certificate request the TMS could not answer by itself (user request, 2026-12-29).
+  certificate_request_review: ['operations'],
 };
 
 /** Staff alerts that go To a team while the template's own To list is empty. */
@@ -99,6 +101,8 @@ export const EMAIL_TEAM_TO_FALLBACK: Record<string, StaffTeamId> = {
   da_enrolment_result: 'finance',
   // An enrolment cancelled by staff, with what was cancelled beside it (user rule, 2026-12-25).
   enrolment_cancelled_finance: 'finance',
+  // A certificate request left for staff (user request, 2026-12-29).
+  certificate_request_review: 'operations',
 };
 
 /**

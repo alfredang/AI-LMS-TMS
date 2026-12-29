@@ -59,6 +59,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'course-feedback', label: 'Course Feedback', title: 'Course Feedback Agentic Flow', icon: '💬' },
     { id: 'class-evaluation', label: 'Evaluation Subflow', title: 'Class Evaluation Subflow', icon: '📝' },
     { id: 'certificate', label: 'Certificate Subflow', title: 'Certificate Subflow', icon: '🎓' },
+    // User request, 2026-12-29: the website's Certificate Request form.
+    { id: 'certificate-request', label: 'Certificate Request', title: 'Certificate Request Agentic Flow', icon: '📜' },
   ],
   finance: [
     // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS,

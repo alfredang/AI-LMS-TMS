@@ -41,6 +41,10 @@ export async function changeExecution(workflow: string, id: string, action: 'sto
     const { postReviewSoon } = await import('../feedback/storefrontReview');
     postReviewSoon(responseId);
   }
+  for (const requestId of idsOf(execution, 'cert')) {
+    const { processCertificateRequestSoon } = await import('../certificates/certificateRequests');
+    processCertificateRequestSoon(requestId);
+  }
   const orders = idsOf(execution, 'order'); const applications = idsOf(execution, 'ca');
   if (orders.length || applications.length) setImmediate(() => { carryOn(orders, applications).catch((e) => console.error('[workflow-stop] resume:', e?.message)); });
   return { ok: true };

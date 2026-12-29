@@ -8,6 +8,7 @@ import { CertificateIssueError, issueCertificate } from '../../../lib/services/c
 import { getCertificateAttendanceThreshold } from '../../../lib/services/certificateIssuance';
 import { REGISTERED_LEARNER_JOIN_SQL } from '../../../lib/learner/registeredLearner';
 import { ensureEnrolmentDetailRequestTable } from '../../../lib/learner/enrolmentDetailRequest';
+import { processOpenCertificateRequests } from '../../../lib/certificates/certificateRequests';
 import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
@@ -272,7 +273,11 @@ export async function runAutomation(targetDate?: string) {
     g.__certAutomationRunning = true;
 
     try {
-    return await _runAutomationInner(targetDate);
+    const result = await _runAutomationInner(targetDate);
+    // Certificate Request forms still open (class ended today, attendance or enrolment corrected since): never fails this run.
+    const certificateRequests = await processOpenCertificateRequests()
+        .catch((e) => { console.error('[auto-create-certificates] certificate requests not checked:', e); return undefined; });
+    return certificateRequests?.checked ? { ...result, certificateRequests } : result;
     } finally {
         g.__certAutomationRunning = false;
     }

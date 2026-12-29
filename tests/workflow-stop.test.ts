@@ -69,6 +69,7 @@ test('the code that moves a record on asks whether it is stopped', () => {
     'pages/api/external/withdrawal-request.ts': [/classChangeStopped\(record\)/],
     'lib/feedback/storefrontReview.ts': [/isStopped\(`feedback:/, /notStoppedSql\(feedbackStopKeySql/],
     'pages/api/external/auto-send-class-evaluation.ts': [/notStoppedSql\(feedbackStopKeySql/],
+    'lib/certificates/certificateRequests.ts': [/isStopped\(`cert:\$\{id\}`\)/, /notStoppedSql\(`'cert:'/, /runStopRequested\(\)/],
   };
   for (const [file, patterns] of Object.entries(guards)) for (const p of patterns) assert.match(src(file), p, file);
   // The trainer flow's own switch is the stop, so the two never disagree.

@@ -46,6 +46,9 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // ASR Signing Subflow, called by Delivery and Assessment (user request, 2027-01-01): the last-day signature check.
   'asr-signing': ['asr_signature_check'],
   certificate: ['auto_create_certificates'],
+  // Certificate Request: the website sends each form as it is submitted, no job of its own (user request, 2026-12-29);
+  // the Certificate Subflow's daily job tries the open ones again.
+  'certificate-request': [],
   // Proforma Invoice Subflow: the SkillsFuture Credit step of the Personal form is its only trigger, so it is
   // Active with no job (user rule, 2026-12-18: "make it active").
   'proforma-invoice': [],

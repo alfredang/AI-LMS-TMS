@@ -124,7 +124,7 @@ export function formatDuration(ms: number | null): string {
 /* ---------- Stop and Resume ---------- */
 
 /** The records a Stop is kept on: `<kind>:<id>`. */
-export type StopKind = 'run' | 'da' | 'order' | 'form' | 'ca' | 'trainer' | 'change' | 'recording' | 'feedback' | 'rec';
+export type StopKind = 'run' | 'da' | 'order' | 'form' | 'ca' | 'trainer' | 'change' | 'recording' | 'feedback' | 'cert' | 'rec';
 export const stopKindOf = (key: string | undefined): StopKind => {
   const kind = String(key ?? '').split(':')[0];
   return kind in STOP_NOTES ? kind as StopKind : 'rec';
@@ -144,6 +144,7 @@ export const STOP_NOTES: Record<StopKind, { stop: string; resume: string }> = {
     resume: 'It carries on with the next hourly run.' },
   feedback: { stop: `This feedback is not sent to the website as a review and is left out of the trainer's Class Evaluation email. ${KEEPS}`,
     resume: 'Its review is sent now, and it goes with the next 7:30 PM Class Evaluation (up to 14 days after the class ended).' },
+  cert: { stop: `The TMS stops working on this certificate request: no certificate and no email. ${KEEPS}`, resume: 'The request carries on now.' },
   rec: { stop: 'Nothing runs by itself for this one: it waits for a person. Stopping it only marks it Stopped.', resume: 'It is shown as Processing again.' },
 };
 

@@ -545,6 +545,26 @@ async function summaryRecords(): Promise<WorkflowExecution[]> {
       asrClassFacts(r as unknown as AsrClassRow), latest(r.last_made_at, r.emailed_at, r.reminded_at)));
 }
 
+/** Certificate Request: the steps of its chart (CERTIFICATE_REQUEST_PHASES); the step with the issue is where it stopped.
+ *  The subtitle starts with the website's own reference (CERT-<id>): the storefront's page lists a request once by it. */
+async function certificateRequests(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT r.id::text, 'cert:' || r.id::text AS stop_key, r.source_id, r.learner_name, r.course_code, r.course_title, r.course_run_id, r.state, r.step, r.reason,
+      r.matched_by, r.matched_at, r.certificate_sent_at, r.alerted_at, r.created_at AS started_at, r.updated_at
+    FROM certificate_request r ORDER BY r.created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const sent = r.state === 'sent' && (r.certificate_sent_at || true);
+    const at = (step: string) => (r.state === 'review' && r.step === step ? join(r.reason, r.alerted_at && 'Operations team emailed') : '');
+    const past = (...steps: string[]) => sent || steps.includes(text(r.step));
+    return item(r, 'Website form', r.learner_name || 'Certificate request', join(r.source_id && `CERT-${r.source_id}`, r.course_code, r.course_run_id && `Run ${r.course_run_id}`, r.course_title), [
+      { name: 'Request received', done: r.started_at },
+      { name: 'Learner and class found', done: r.matched_at || sent, failed: at('match'), detail: r.matched_by && `Matched by ${r.matched_by}` },
+      { name: 'Class ended and attendance met', done: past('certificate', 'email') && true, failed: at('eligibility'), detail: r.state === 'waiting' && `${text(r.reason)} Tried again every evening.` },
+      { name: 'Certificate made', done: past('email') && true, failed: at('certificate') },
+      { name: 'Emailed to the registered email', done: sent, failed: at('email'), detail: sent && r.reason },
+    ], latest(r.certificate_sent_at, r.updated_at));
+  });
+}
+
 /* ---------- Finance ---------- */
 
 async function proformas(): Promise<WorkflowExecution[]> {
@@ -693,6 +713,7 @@ const sfecTables = async () => {
 };
 const changeTable = async () => (await import('../reschedule/storefrontClassChange')).ensureStorefrontClassChangeTable();
 const feedbackColumns = async () => (await import('../feedback/storefrontReview')).ensureFeedbackTrackingColumns();
+const certificateRequestTable = async () => (await import('../certificates/certificateRequests')).ensureCertificateRequestTable();
 const cancellationTable = async () => (await import('../enrolment/enrolmentCancellation')).ensureEnrolmentCancellationTable();
 /** Beside the runs of the workflow's Scheduler jobs. A new workflow adds its source here, or a line to NO_EXECUTION_RECORD. */
 export const EXECUTION_SOURCES: Record<string, Source[]> = {
@@ -705,6 +726,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
   'course-feedback': [after(feedbackColumns, courseFeedback)],
   'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords, after(recordingTables, classRecordings)], 'asr-signing': [summaryRecords], certificate: [certificates],
+  'certificate-request': [after(certificateRequestTable, certificateRequests)],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],
   payroll: [payrollRows], 'support-ticketing': [supportTickets], 'data-sanitisation': [sanitiseHistory],

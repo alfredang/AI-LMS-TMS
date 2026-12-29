@@ -12,7 +12,8 @@ import type { FlowPhase } from './TrainingDeliveryFlowChart';
  *                       Reschedule Subflow and Withdrawal Subflow (here); the Enrollment Cancellation
  *                       Agentic Flow (a main flow, started by staff) is here too
  *   Class Delivery:     Class Creation Subflow (here), Trainer Assignment Subflow, Trainer Ranking
- *                       Subflow, Class Evaluation Subflow, Certificate Subflow
+ *                       Subflow, Class Evaluation Subflow, Certificate Subflow; the Certificate Request
+ *                       Agentic Flow (a main flow, started by the website's form) is here too
  *   Finance:            Proforma Invoice Subflow, Invoice Generation Subflow, Company Invoice Subflow
  *   Marketing:          Upload Reach Subscribers Subflow (here)
  */
@@ -584,6 +585,59 @@ export const REACH_SUBSCRIBER_PHASES: FlowPhase[] = [
     ] } },
     { id: 'rs-end', kind: 'end', who: 'Reach', title: 'Gets the site\'s next newsletter', lines: [
       'Every newsletter carries an unsubscribe link; Reach takes the person off the list at once',
+    ] },
+  ] },
+];
+
+/**
+ * Class Delivery → Certificate Request Agentic Flow (user request, 2026-12-29): a learner asks for their certificate
+ * on the website. Code: ai-mms MMD_Certificate (/certificate/request/), then pages/api/external/certificate-request.ts and
+ * lib/certificates/certificateRequests.ts (+ Rule); the certificate is made and sent by the Certificate Subflow's
+ * own code (lib/services/certificateDelivery.ts). Its Execution tab names the same steps.
+ */
+export const CERTIFICATE_REQUEST_PHASES: FlowPhase[] = [
+  { id: 'form', title: 'Learner asks', hint: 'Certificate Request form on the website', nodes: [
+    { id: 'q-start', kind: 'start', who: 'Learner', title: 'Certificate Request form submitted', lines: [
+      'Name, email, course title, course code, course start date and course end date',
+      'The link is in the automatic reply to every email that asks for a certificate, and on the website',
+    ] },
+    { id: 'q-funded', kind: 'decision', who: 'Website', title: 'Funded course (TGS code)?', lines: [], no: { title: 'Handled on the website', lines: [
+      'A non-WSQ (C code) class keeps its attendance and certificates there: see Certificate on its own Agentic Workflows',
+    ] } },
+    { id: 'q-save', kind: 'store', who: 'TMS', title: 'Request saved in the TMS', lines: [
+      'Sent as the form is submitted, and again every hour while the TMS cannot be reached',
+      'The same form is never saved twice',
+    ] },
+  ] },
+  { id: 'check', title: 'Check', hint: 'What is typed only finds the class', nodes: [
+    { id: 'q-match', kind: 'decision', who: 'TMS', title: 'Learner enrolled on this class?', lines: [
+      'By any email the TMS or SSG holds for the learner, else by name, with the course code and dates',
+    ], no: { escalate: true, title: 'Left for the Operations team', lines: [
+      'No enrolment found, or more than one fits: nothing is made',
+      'Certificate request to follow up: To the Operations team, with the reason',
+    ] } },
+    { id: 'q-ended', kind: 'decision', who: 'TMS', title: 'Class has ended?', lines: [], no: { title: 'Waits for the class to end', lines: [
+      'Tried again every evening after the 6:30 PM certificate job',
+    ] } },
+    { id: 'q-attended', kind: 'decision', who: 'TMS', title: 'Attendance minimum met?', lines: [
+      'The same minimum as the Certificate Subflow (Company Settings, default 60%); assessment is not checked',
+      'A certificate already issued is simply sent again',
+    ], no: { escalate: true, title: 'Left for the Operations team', lines: [
+      'The email gives the attendance on record and the minimum',
+      'Once staff correct it, the evening run sends the certificate by itself',
+    ] } },
+  ] },
+  { id: 'send', title: 'Certificate', hint: 'To the registered email only', nodes: [
+    { id: 'q-issue', kind: 'step', who: 'TMS', title: 'Certificate of Achievement made and emailed', opens: { id: 'certificate', label: 'Open the Certificate Subflow' }, lines: [
+      'The registered name and the class\'s real dates are printed, not what was typed on the form',
+      'To the learner\'s registered email, never to another address typed on the form; Cc the template\'s Cc list and the Operations team',
+      'Not sent twice within 24 hours',
+    ] },
+    { id: 'q-sent', kind: 'decision', who: 'TMS', title: 'Certificate and email went?', lines: [], no: { escalate: true, title: 'Left for the Operations team', lines: [
+      'The reason is in the email and on the Execution tab',
+    ] } },
+    { id: 'q-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
+      'In the email, and to download in the TMS',
     ] },
   ] },
 ];
