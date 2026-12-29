@@ -11,14 +11,15 @@ import { trainerKey } from './approvedTrainerRankRule';
  *
  * and (user rule, 2026-12-29): "the order to send to trainer is Default, Starred Trainers (sent at
  * once), Unstarred Trainer (sent at once), Default last trainer; don't send to backup trainers, those
- * will be send manually if needed". At most 3 starred and 3 unstarred (user rule, 2026-12-26).
+ * will be send manually if needed". At most 3 starred and 4 unstarred (user rules, 2026-12-26 and 2026-12-29:
+ * "limit for star is 3 and unstar trainers is 4").
  *
  * Four stages, in this order:
  *   default  one trainer: the course's default trainer, else the first of the ranked approved list
  *   star     the star trainers (at most 3, ranks 1 to 3), at the same time
- *   ranked   the unstarred trainers (at most 3, ranks 4 to 6), at the same time
+ *   ranked   the unstarred trainers (at most 4, ranks 4 to 7), at the same time
  *   last     the default last trainer (the course's own, else the tenant's)
- * A backup trainer (rank 7 and after) is in no stage: only staff invite them, by hand.
+ * A backup trainer (rank 8 and after) is in no stage: only staff invite them, by hand.
  *
  * A stage is over when none of its invitations is pending: every trainer declined, or the
  * invitations expired after 7 days (./trainerInvitationTriggerRule.ts). A stage whose trainers have

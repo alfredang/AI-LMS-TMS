@@ -102,7 +102,7 @@ test('a new class is offered to the default trainer first, then starred, then ra
   assert.match(chart, /default trainer too must accept/i);
 });
 
-test('limits: 1 default, 3 starred, 3 unstarred, 1 default last, the rest backups (user rules, 2026-12-26 and 2026-12-29)', () => {
+test('limits: 1 default, 3 starred, 4 unstarred, 1 default last, the rest backups (user rules, 2026-12-26 and 2026-12-29)', () => {
   const many = Array.from({ length: 12 }, (_, i) => t(`T${i + 1}`, null, 0, {}, i + 1));
   const marks = (list: any[]) => {
     const r = rankApprovedTrainers(list);
@@ -110,10 +110,10 @@ test('limits: 1 default, 3 starred, 3 unstarred, 1 default last, the rest backup
     return { stars: names((x) => x.starred), unstarred: names((x) => x.isUnstarred), backups: names((x) => x.isBackup) };
   };
   const full = marks([t('D', null, 0, { isDefault: true }, 0), ...many, t('L', null, 0, { isLast: true }, 99)]);
-  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], unstarred: ['T4', 'T5', 'T6'], backups: ['T7', 'T8', 'T9', 'T10', 'T11', 'T12'] });
-  // No default trainer set: the best ranked is invited first and is not one of the 6.
+  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], unstarred: ['T4', 'T5', 'T6', 'T7'], backups: ['T8', 'T9', 'T10', 'T11', 'T12'] });
+  // No default trainer set: the best ranked is invited first and is not one of the 7.
   assert.deepEqual(marks(many).stars, ['T2', 'T3', 'T4']);
-  assert.deepEqual(marks(many).backups, ['T8', 'T9', 'T10', 'T11', 'T12']);
+  assert.deepEqual(marks(many).backups, ['T9', 'T10', 'T11', 'T12']);
   // A score beats the order added; a star by hand beats both.
   const scored = many.map((x) => x.name === 'T12' ? { ...x, averageScore: 4.5, classesConducted: 3 } : x.name === 'T11' ? { ...x, starred: true } : x);
   assert.deepEqual(marks([t('D', null, 0, { isDefault: true }, 0), ...scored]).stars, ['T11', 'T12', 'T1']);

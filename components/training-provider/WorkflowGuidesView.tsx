@@ -160,7 +160,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Assignment Subflow',
     icon: '🔁',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → the starred trainers (up to 3) at the same time → the unstarred trainers (up to 3) at the same time → the default last trainer. Backup trainers are invited by hand only. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
+    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → the starred trainers (up to 3) at the same time → the unstarred trainers (up to 4) at the same time → the default last trainer. Backup trainers are invited by hand only. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
     flowChart: 'trainer-assignment-subflow',
     updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
@@ -201,7 +201,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Ranking Subflow',
     icon: '⭐',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then 3 starred trainers, 3 unstarred trainers and the default last trainer; everyone else is a backup trainer, invited by hand only. Starred and unstarred follow the average Course Feedback score and classes conducted, and a star given by the admin comes first. Every trainer shows their score and classes conducted.',
+    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then 3 starred trainers, 4 unstarred trainers and the default last trainer; everyone else is a backup trainer, invited by hand only. Starred and unstarred follow the average Course Feedback score and classes conducted, and a star given by the admin comes first. Every trainer shows their score and classes conducted.',
     flowChart: 'trainer-ranking-subflow',
     updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="ranking", which is the source of truth.
@@ -209,7 +209,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Count the classes each approved trainer conducted for the course', detail: '', type: 'logic' },
       { title: 'Average the 1 to 5 Course Feedback ratings of those classes', detail: '', type: 'logic' },
       { title: 'Automatic rank: highest average score, then most classes conducted', detail: '', type: 'logic' },
-      { title: 'The default trainer first, then 3 starred trainers, 3 unstarred trainers and the default last trainer; the rest are backup trainers, invited by hand', detail: '', type: 'success' },
+      { title: 'The default trainer first, then 3 starred trainers, 4 unstarred trainers and the default last trainer; the rest are backup trainers, invited by hand', detail: '', type: 'success' },
       { title: 'The next stage with a trainer not yet invited for the class is invited', detail: '', type: 'email' },
     ],
     endpoints: [

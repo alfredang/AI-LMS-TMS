@@ -12,7 +12,7 @@ Each **course** has a list of **Approved Trainers**. When a class with learners 
 |---|---|
 | 1 | The course's **default trainer** (if none is set, the first of the ranked list) |
 | 2 | The **starred trainers** (up to 3, ranks 1 to 3), at the same time |
-| 3 | The **unstarred trainers** (up to 3, ranks 4 to 6), at the same time |
+| 3 | The **unstarred trainers** (up to 4, ranks 4 to 7), at the same time |
 | 4 | The **default last trainer** |
 | – | **Backup trainers** (everyone else on the list): not invited automatically, staff invite one by hand when needed |
 

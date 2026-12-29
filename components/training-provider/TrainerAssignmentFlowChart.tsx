@@ -78,7 +78,7 @@ const SUBFLOW: TaNode[] = [
     'Four stages, one after the other; every trainer of a stage is invited at the same time:',
     '1. The course\'s default trainer, alone: always the first invitation for a new class (a course with no default trainer: the first of its ranked list)',
     '2. All the starred trainers at once (up to 3, ★ in the Approved Trainers table)',
-    '3. All the unstarred trainers at once (up to 3, the next in rank)',
+    '3. All the unstarred trainers at once (up to 4, the next in rank)',
     '4. The default last trainer, alone: the course\'s own (Last in the Approved Trainers table), else the one set for all courses',
     'Backup trainers, everyone ranked after those, are not invited automatically: staff send one an invitation by hand from Upcoming Classes when needed',
     'The default trainer too must accept the invitation: never put on a class without accepting, so the class has no trainer until someone accepts',
@@ -193,7 +193,7 @@ const RANKING: TaNode[] = [
     'A trainer who is also the course\'s default trainer stays first, and is asked once more at the end',
   ] } },
   { id: 'backup', kind: 'process', system: 'Staff', title: 'Backup trainers', lines: [
-    'Everyone ranked after the 3 unstarred trainers',
+    'Everyone ranked after the 4 unstarred trainers',
     'They stay on the approved list and are not invited automatically; staff send one an invitation by hand when needed, or star them',
   ] },
   { id: 'order', kind: 'process', system: 'TMS', title: 'Ranked list', lines: [
@@ -360,7 +360,7 @@ const TrainerAssignmentFlowChart: React.FC<{
                     <span className="font-bold text-on-surface">{state === 'done' ? <span className="oe-flow-tick mr-1 text-success" aria-label="Done">✓</span> : '⧉ '}{TRAINER_SUBFLOW_WORKFLOW.title}</span>
                     <span className="shrink-0 rounded-full bg-info-bg px-2 py-0.5 text-[10px] font-semibold text-info">Four stages</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-muted">Default trainer → starred trainers (max 3) → unstarred trainers (max 3) → default last trainer, until one accepts</p>
+                  <p className="mt-0.5 text-xs text-muted">Default trainer → starred trainers (max 3) → unstarred trainers (max 4) → default last trainer, until one accepts</p>
                   <ol className="mt-2 space-y-0.5 text-xs text-on-surface-secondary">
                     <li>1. Ready to invite? (course run ID, a learner, no trainer, no invitation out)</li>
                     <li>2. Invite every trainer of the next stage at the same time (email and WhatsApp)</li>

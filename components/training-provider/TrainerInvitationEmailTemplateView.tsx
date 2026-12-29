@@ -229,7 +229,7 @@ const TrainerInvitationEmailTemplateView: React.FC = () => {
               Trainer Invitation Email Template
             </h3>
             <p className="mt-2 max-w-4xl text-sm text-muted">
-              The invitation each stage of the Trainer Assignment Subflow sends: the default trainer, then the starred trainers (up to 3), then the unstarred trainers (up to 3), then the default last trainer. Backup trainers are invited by hand only.
+              The invitation each stage of the Trainer Assignment Subflow sends: the default trainer, then the starred trainers (up to 3), then the unstarred trainers (up to 4), then the default last trainer. Backup trainers are invited by hand only.
             </p>
           </div>
           <div className="flex items-center gap-3">

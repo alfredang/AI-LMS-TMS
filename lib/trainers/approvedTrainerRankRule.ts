@@ -38,7 +38,7 @@
  * Limits (user rules, 2026-12-26 and 2026-12-29: "Default, Starred Trainers (sent at once), Unstarred
  * Trainer (sent at once), Default last trainer; don't send to backup trainers, those will be send
  * manually if needed"): the default and the default last trainer are not counted in the ranks. Ranks
- * 1 to 3 are the starred trainers, 4 to 6 the unstarred trainers, and everyone after that is a BACKUP
+ * 1 to 3 are the starred trainers, 4 to 7 the unstarred trainers, and everyone after that is a BACKUP
  * trainer: they stay on the approved list, no trigger invites them, and staff invite one by hand when
  * needed. A trainer starred by hand comes first and takes one of the 3 stars; the best ranked take the
  * others. A course with no default trainer set has its best ranked as the default (the first invited),
@@ -67,14 +67,14 @@ export interface ApprovedTrainerStats {
 /** A course has at most this many starred trainers (the default trainer is not one of them). */
 export const MAX_STARRED_TRAINERS = 3;
 
-/** ... and at most this many unstarred trainers, ranked 4 to 6, invited after the stars. */
-export const MAX_UNSTARRED_TRAINERS = 3;
+/** ... and at most this many unstarred trainers, ranked 4 to 7, invited after the stars. */
+export const MAX_UNSTARRED_TRAINERS = 4;
 
 export interface RankMarks {
   rank: number;
   /** Starred by hand, not only by rank. */
   handStarred: boolean;
-  /** One of the 3 unstarred trainers, invited after the starred ones. */
+  /** One of the 4 unstarred trainers, invited after the starred ones. */
   isUnstarred: boolean;
   /** Beyond those: stays on the approved list, invited only by hand, never by a trigger. */
   isBackup: boolean;

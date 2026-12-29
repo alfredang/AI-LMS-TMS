@@ -198,7 +198,7 @@ export async function sendGmail(
 /**
  * Core logic: for a given course_run, invite the next STAGE of the course's approved trainers
  * (user rule, 2026-12-25; lib/trainers/invitationStageRule.ts): the default trainer alone, then every
- * starred trainer (at most 3) at the same time, then every unstarred trainer (at most 3) at the same time,
+ * starred trainer (at most 3) at the same time, then every unstarred trainer (at most 4) at the same time,
  * then the default last trainer. A backup trainer is invited only by hand (`overrideTrainerName`). While
  * any invitation for the class is pending, nobody else is invited.
  *
