@@ -23,6 +23,7 @@ point to them, including Google Apps Script and n8n.
 | Registration intake and enrolment | `lib/directApplicationAutomation.ts`, `lib/autoEnrolDirectApplications.ts`, `lib/autoEnrolCompanyApplications.ts`, `lib/mmsSync/`, `lib/registration/` | Auto Create Enrolment; Enrolment; Direct Applications Email Automation; `UrlFetchApp`, `SpreadsheetApp` |
 | Grants and invoice instructions | relevant TPG/finance routes, scheduler configuration and business email templates | Actions Required for Grant Application; Grant Application; QuickBooks; `sendEmail`, `UrlFetchApp` |
 | Enquiries and follow-up emails | relevant enquiry routes, email templates and scheduler configuration | AutoReplyEmailCourseLink; Google Forms Contact Us; Thank You Email |
+| Singapore storefront Certificate Request (prepared 29 December 2026) | MMS `MMD_Courses_CertificateController`, `MMD_Certificate_Helper_Request` → TMS `pages/api/external/certificates/request.ts`, `lib/services/certificateRequest.ts` | Learner-initiated link emails. Separate from the daily PDF jobs and Orion's staff issue endpoint. |
 
 For each investigated process, record:
 
@@ -159,3 +160,45 @@ Local PostgreSQL and browser tests used simulated SSG and Google responses
 to check the class form, booking saves, repeated requests, shared Meet links
 and conversion of a provisional event to verified teaching days. The manual
 repair of the original booking preceded these tests.
+
+### Singapore Certificate Request
+
+Source reviewed 29 December 2026. TMS `af02585e` and MMS `06bf1d84` with
+local changes, prepared for release on TMS `1446a9e9` and MMS `3694c090`. Deploy TMS
+first. MMS migration `2050-sg-certificate-request.sql` adds the Singapore
+CMS page and the Enquiries → Learner Support link. Verify the normal storefront
+catalog_url and catalog_category_flat reindex after deployment. The form
+uses the existing MMS-to-TMS HTTPS service connection for every request,
+including historical non-funded courses. Both checkboxes start selected.
+
+TMS coordinates the reply, limits repeat submissions and requires
+one account match before filtering by course code. It sends links only to the
+active account's primary email. Competent or Passed results qualify, excluding
+cancelled, withdrawn, removed and deleted records. New PDFs also require the
+standard attendance check. A Drive failure for one enrolment leaves the other
+links available. A process interruption after acceptance requires resubmission.
+Edit the separate Certificate Request message in Congratulations and Certificate
+Email. No change to Orion, n8n, Calendar or the daily certificate schedules.
+
+Selecting Non-funded Courses also checks the MMS roster and issued C-course
+certificates. MMS migration `2051-sg-certificate-request-emails.sql` adds
+the transactional templates Certificate Request - Non-funded Courses and
+Certificate Request - No Competent Record. MMS sends its own token links,
+never TMS links. Both systems can send positive replies. When neither finds a
+matching result, TMS sends one status email, or delegates it to MMS for an
+MMS-only learner. Unknown or ambiguous identities receive no email. A failed
+lookup or a missing Drive file does not establish a missing competency result.
+
+Execution evidence on 29 December 2026. The live SG site reported a 28 December
+build and showed Learner Support without this request. TMS reported version
+29-12-2026. Its daily 18:30 SGT certificate job last succeeded on 28 December
+at 18:33 SGT. Local MariaDB tested the SG migration twice and a non-SG no-op.
+Local PostgreSQL tested 21 enrolments with simulated Google services, including
+three regenerated files and a recovered upload. Additional tests verified
+historical C courses, both senders, no-record routing, MMS template rendering,
+checkbox validation and the generic browser receipt. PHP and browser fixtures
+used sample data. The release check used isolated MySQL 5.7 and Magento.
+Both migrations passed through apply.php. The CMS page rendered its own layout
+with both checkboxes, without changing CMS permissions. The Magento helper
+matched the sample C course by email and name and rendered both templates.
+Local checks made no live Google writes and sent no learner messages.

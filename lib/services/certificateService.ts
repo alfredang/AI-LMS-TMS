@@ -37,7 +37,7 @@ async function findSubfolder(drive: drive_v3.Drive, parentFolderId: string, fold
  * @param pool Database connection pool
  * @returns The webViewLink (URL) of the uploaded PDF
  */
-export async function generateAndUploadCertificate(enrolmentId: string, pool: Pool, overrideLearnerName?: string): Promise<string> {
+export async function generateAndUploadCertificate(enrolmentId: string, pool: Pool, overrideLearnerName?: string, forRequest = false): Promise<string> {
     // 1. Fetch the enrollment details
     const enrollQuery = `
         SELECT
@@ -151,7 +151,8 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
 
         // 5. Upload PDF to Google Drive certificate folder
         const rootFolderId = extractFolderId(certificateFolderUrl);
-        const fileName = `Certificate_${learnerName.replace(/\s+/g, '_')}_${data.course_name.replace(/\s+/g, '_')}.pdf`;
+        // Reissuing must never replace another learner's PDF with the same name and course.
+        const fileName = `Certificate_${learnerName.replace(/\s+/g, '_')}_${data.course_name.replace(/\s+/g, '_')}${forRequest ? '_' + enrolmentId : ''}.pdf`;
 
         // 5a. Locate or create 'Certificates' subfolder inside the root
         let certificatesFolderId = await findSubfolder(drive, rootFolderId, 'Certificates');
@@ -187,14 +188,14 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
 
         // 5c. Upload & overwrite existing PDF
         const safeFileName = driveQueryText(fileName);
-        const existingFileRes = await drive.files.list({
+        const existingFileRes = forRequest ? null : await drive.files.list({
             q: `'${courseFolderId}' in parents and name = '${safeFileName}' and trashed = false`,
             fields: 'files(id)',
             spaces: 'drive',
         });
 
         let fileUrl = '';
-        if (existingFileRes.data.files && existingFileRes.data.files.length > 0) {
+        if (existingFileRes?.data.files && existingFileRes.data.files.length > 0) {
             const existingFileId = existingFileRes.data.files[0].id!;
             await drive.files.update({
                 fileId: existingFileId,
@@ -203,7 +204,7 @@ export async function generateAndUploadCertificate(enrolmentId: string, pool: Po
             fileUrl = `https://drive.google.com/file/d/${existingFileId}/view`;
         } else {
             const driveResponse = await drive.files.create({
-                requestBody: { name: fileName, parents: [courseFolderId] },
+                requestBody: { name: fileName, parents: [courseFolderId], appProperties: { enrollmentId: enrolmentId } },
                 media: { mimeType: 'application/pdf', body: Readable.from(pdfBuffer) },
                 fields: 'id, webViewLink',
             });

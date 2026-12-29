@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
+import { REQUEST_BODY, REQUEST_SUBJECT } from '@lib/email/certificateRequestTemplate';
 
 const DEFAULT_SUBJECT = 'Certificate for Completing {COURSE_NAME}';
 
@@ -34,6 +35,8 @@ const DEFAULT_CC = '';
 
 const CertificateEmailTemplateView: React.FC = () => {
   const { trainingProviderProfile } = useLms();
+  const [requestTemplate, setRequestTemplate] = useState<{requestSubject: string; requestBody: string} | null>(null);
+  const [requestMessage, setRequestMessage] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [cc, setCc] = useState('');
@@ -59,6 +62,7 @@ const CertificateEmailTemplateView: React.FC = () => {
       const response = await fetch(getApiUrl('/api/training-provider/certificate-email-template'));
       const data = await response.json();
       if (data.success && data.data) {
+        setRequestTemplate({ requestSubject: data.data.requestSubject || REQUEST_SUBJECT, requestBody: data.data.requestBody || REQUEST_BODY });
         const s = data.data.certificateEmailSubject || '';
         const b = data.data.certificateEmailBody || '';
         const c = data.data.certificateEmailCc || '';
@@ -358,6 +362,39 @@ const CertificateEmailTemplateView: React.FC = () => {
           </div>
         </div>
       </Card>
+      {requestTemplate && <Card>
+        <div className="p-6 space-y-3">
+          <h4 className="font-semibold text-on-surface">Certificate Request</h4>
+          <p className="text-sm text-muted">Sent only to the registered learner after a storefront request. Use {'{LEARNER_NAME}'} and {'{CERTIFICATE_LINKS}'} in the plain-text message. Links are clickable in the email.</p>
+          <label className="block text-sm">Subject
+            <input className="block mt-1 p-2 w-full rounded border border-default bg-surface" value={requestTemplate.requestSubject}
+              onChange={e => { setRequestMessage(''); setRequestTemplate({ ...requestTemplate, requestSubject: e.target.value }); }} />
+          </label>
+          <label className="block text-sm">Message
+            <textarea rows={18} className="block mt-1 p-2 w-full rounded border border-default bg-surface" value={requestTemplate.requestBody}
+              onChange={e => { setRequestMessage(''); setRequestTemplate({ ...requestTemplate, requestBody: e.target.value }); }} />
+          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={isSaving} onClick={async () => {
+              setIsSaving(true);
+              try {
+                const response = await fetch(getApiUrl('/api/training-provider/certificate-email-template'), {
+                  method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ template: 'certificate_request', ...requestTemplate }),
+                });
+                const result = await response.json();
+                setRequestMessage(result.success ? 'Certificate Request saved.' : result.error || 'Could not save the template.');
+              } catch { setRequestMessage('Could not save the template.'); }
+              finally { setIsSaving(false); }
+            }}>Save Certificate Request</Button>
+            <Button variant="secondary" disabled={isSaving} onClick={() => {
+              setRequestTemplate({ requestSubject: REQUEST_SUBJECT, requestBody: REQUEST_BODY });
+              setRequestMessage('Default restored. Save to apply.');
+            }}>Restore default</Button>
+            <span role="status" className="text-sm">{requestMessage}</span>
+          </div>
+        </div>
+      </Card>}
     </div>
   );
 };
