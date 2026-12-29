@@ -5,6 +5,7 @@ import { getSSGCredentialsService } from '../ssg/services/credentials-service';
 import { createSSGCourseAPI } from '../ssg/api/course-api';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
 import { pickByEndDate } from './sameStartClassRule';
+import { waitingForRenewalReason } from './orderIntakeRule';
 
 /**
  * The class of a storefront order (lib/orderIntake/orderIntakeRule.ts, step 1):
@@ -116,6 +117,18 @@ export async function findSsgRunId(order: OrderClassInput): Promise<{ ok: true; 
   return { ok: true, runIds: ids };
 }
 
+/**
+ * SSG answers "Not Found" for a course whose funding period is over, so the order waits for the
+ * renewal. In words staff can act on, or null when the funding period covers the class.
+ */
+async function lapsedFundingReason(order: OrderClassInput): Promise<string | null> {
+  const courseId = await resolveCourseIdByCode(order.courseCode);
+  const row = (await pool.query<{ ended: string; renewal: string | null }>(
+    `SELECT to_char(ssg_wsq_support_to, 'YYYY-MM-DD') AS ended, renewed_status AS renewal
+       FROM course WHERE id = $1 AND ssg_wsq_support_to::date < $2::date`, [courseId, order.startDate])).rows[0];
+  return row ? waitingForRenewalReason(order.courseCode, order.startDate!, row.ended, row.renewal) : null;
+}
+
 export async function resolveOrderClass(
   order: OrderClassInput, options: { dryRun: boolean; autoCreateRun: boolean; newRegistration?: boolean; pendingRequest?: { jobId?: number | null; requestedAt?: string } | null },
 ): Promise<ClassResolution> {
@@ -124,7 +137,7 @@ export async function resolveOrderClass(
   if (local.status === 'review') return local;
 
   const ssg = await findSsgRunId(order);
-  if (!ssg.ok) return { status: 'waiting', detail: ssg.error };
+  if (!ssg.ok) return { status: 'waiting', detail: (await lapsedFundingReason(order)) ?? ssg.error };
   const wanted = order.externalRunId && ssg.runIds.includes(order.externalRunId) ? [order.externalRunId] : ssg.runIds;
   if (wanted.length > 1) {
     return { status: 'review', reason: `TPGateway has ${wanted.length} runs of ${order.courseCode} starting ${order.startDate} (${wanted.join(', ')}). Import the right one (Upcoming Classes → Import Course Run), then retry the order.` };

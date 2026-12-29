@@ -452,7 +452,14 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
       { dryRun, newRegistration, autoCreateRun: !calendarOnly && settings.autoCreateRun, pendingRequest: row.run_request },
     );
     if (resolved.status === 'review') { if (calendarOnly) await syncOrderCalendar(row, report, dryRun); return stop('review', resolved.reason); }
-    if (resolved.status === 'waiting') { if (calendarOnly) await syncOrderCalendar(row, report, dryRun); report.steps.push(resolved.detail); return stop('class_pending', null); }
+    if (resolved.status === 'waiting') {
+      if (calendarOnly) await syncOrderCalendar(row, report, dryRun);
+      report.steps.push(resolved.detail);
+      // The reason stays on the order (Training Provider → Order Enrolment Emails); it is not an error of this run.
+      report.state = 'class_pending';
+      if (!dryRun) await setState(row.id, 'class_pending', resolved.detail);
+      return report;
+    }
     if (resolved.status === 'would_import') { report.steps.push(`Would import course run ${resolved.ssgRunId} from TPGateway`); return report; }
     if (resolved.status === 'would_request_run') { report.steps.push(`Would create the course run on TPGateway (${resolved.detail})`); return report; }
     if (resolved.status === 'run_requested') {

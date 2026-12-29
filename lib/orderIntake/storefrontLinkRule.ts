@@ -77,8 +77,10 @@ export function orderFormDestination(order: {
   if (!order) return { kind: 'wait', reason: 'not_received' };
   if (order.cancelled || order.state === 'cancelled') return { kind: 'closed', reason: 'cancelled' };
   if (order.state === 'skipped') return { kind: 'closed', reason: 'not_funded' };
+  // Both forms need the class: opened before it, the company form refused the order's own link as
+  // "not valid" (order 100043091, 2026-12-29).
+  if (!order.courseRunUuid) return { kind: 'wait', reason: 'class_pending' };
   const company = order.formKind ? order.formKind === 'company' : order.sponsorship === 'company';
   if (company) return { kind: 'form', url: `${formRoute('company', !!order.ibf)}/${order.token}` };
-  if (!order.courseRunUuid) return { kind: 'wait', reason: 'class_pending' };
   return { kind: 'form', url: `${formRoute('personal', !!order.ibf)}/${order.courseRunUuid}?order=${encodeURIComponent(order.token)}` };
 }

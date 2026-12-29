@@ -137,7 +137,7 @@ async function intakeClass(row: IntakeRow, settings: OrderIntakeSettings): Promi
     await setState(row.id, 'class_pending', null, { jobId: resolved.jobId, requestedAt: new Date().toISOString() });
     return { ok: false, state: 'class_pending', detail: `The course run is being created on TPGateway (${resolved.detail}).` };
   }
-  if (resolved.status === 'waiting') { await setState(row.id, 'class_pending', null); return { ok: false, state: 'class_pending', detail: resolved.detail }; }
+  if (resolved.status === 'waiting') { await setState(row.id, 'class_pending', resolved.detail); return { ok: false, state: 'class_pending', detail: resolved.detail }; }
   return { ok: false, state: 'class_pending', detail: 'The class is not in the LMS yet.' };
 }
 

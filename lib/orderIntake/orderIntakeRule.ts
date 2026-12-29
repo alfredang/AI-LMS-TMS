@@ -67,6 +67,20 @@ export const ORDER_INTAKE_STATES = [
 ] as const;
 export type OrderIntakeState = typeof ORDER_INTAKE_STATES[number];
 
+/** Why an order waits when its course's SSG funding period ends before the class (shown to staff only). */
+export function waitingForRenewalReason(courseCode: string, startDate: string, ended: string, renewal: string | null): string {
+  return `Waiting for the SSG renewal of ${courseCode}: its funding period ended on ${ended}, so TPGateway has no class for ${startDate}. `
+    + `Renewal status: ${renewal?.trim() || 'not set'}. The order moves on when the class is there.`;
+}
+
+/**
+ * What a learner or company reads while the class of their order is not ready. The wait can be days
+ * (a course whose SSG renewal is processing has no class yet), so it promises the form email, which
+ * the order flow sends as soon as the class is found.
+ */
+export const CLASS_PENDING_TEXT = 'We have received your registration and are getting your class ready. '
+  + 'You do not need to do anything now: we will email you this form as soon as the class is ready.';
+
 /** States the sweep still works on. */
 export const OPEN_ORDER_STATES: OrderIntakeState[] = ['received', 'class_pending', 'form_sent', 'form_submitted'];
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
+import { CLASS_PENDING_TEXT } from '../../lib/orderIntake/orderIntakeRule';
 
 // PUBLIC page behind the form link and QR code of the storefront's course registration email
 // (user rule, 2026-12-17). The storefront writes that email the moment the order is placed, so
@@ -18,7 +19,7 @@ const RETRY_MS = 20_000;
 
 const WAIT_TEXT: Record<'not_received' | 'class_pending', string> = {
   not_received: 'We are still receiving your registration. This page opens your enrolment form by itself in a moment.',
-  class_pending: 'We are getting your class ready. This page opens your enrolment form by itself as soon as it is ready.',
+  class_pending: CLASS_PENDING_TEXT,
 };
 
 const CLOSED_TEXT: Record<'cancelled' | 'not_funded', string> = {

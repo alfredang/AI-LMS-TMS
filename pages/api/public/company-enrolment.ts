@@ -9,7 +9,7 @@ import { validateIbfCompany } from '../../../lib/forms/ibfFormRule';
 import { loadIntake } from '../../../lib/orderIntake/orderIntake';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from '../../../lib/orderIntake/companySubmission';
 import {
-  COMPANY_FORM_MAX_LEARNERS, CONTACT_DESIGNATIONS, QUALIFICATIONS, SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES,
+  CLASS_PENDING_TEXT, COMPANY_FORM_MAX_LEARNERS, CONTACT_DESIGNATIONS, QUALIFICATIONS, SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES,
   TRAINEE_IDENTITY_TYPES, TRAINEE_ID_TYPES, supportingDocAllowed, validateCompanySubmission,
 } from '../../../lib/orderIntake/orderIntakeRule';
 
@@ -42,7 +42,9 @@ const INVALID = 'This form link is not valid. Please use the link in our email, 
 async function orderFor(token: string) {
   if (!TOKEN_RE.test(token)) return null;
   const intake = await loadIntake({ token });
-  if (!intake || intake.state === 'cancelled' || intake.state === 'skipped' || !intake.course_run_uuid) return null;
+  if (!intake || intake.state === 'cancelled' || intake.state === 'skipped') return null;
+  // The order is real but its class is not in the TMS yet: say so, the link itself is fine.
+  if (!intake.course_run_uuid) return 'class_pending' as const;
   const run = await getEnrolmentRunContext(intake.course_run_uuid);
   return run ? { intake, run } : null;
 }
@@ -53,6 +55,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (req.method === 'GET') {
       const found = await orderFor(String(req.query.token || '').trim());
       if (!found) return res.status(404).json({ success: false, error: INVALID });
+      if (found === 'class_pending') return res.status(409).json({ success: false, error: CLASS_PENDING_TEXT });
       const { intake, run } = found;
       const previous = (await pool.query<{ n: number }>(
         `SELECT COUNT(*)::int AS n FROM order_intake_company_submission WHERE order_intake_id = $1`, [intake.id])).rows[0].n;
@@ -119,6 +122,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     const found = await orderFor(one(parsed.fields.token).trim());
     if (!found) return res.status(404).json({ success: false, error: INVALID });
+    if (found === 'class_pending') return res.status(409).json({ success: false, error: CLASS_PENDING_TEXT });
 
     let body: any;
     try { body = JSON.parse(one(parsed.fields.payload) || '{}'); } catch { body = {}; }
