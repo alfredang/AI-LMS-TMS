@@ -228,18 +228,18 @@ const WORKFLOWS: Workflow[] = [
     title: 'Class Evaluation Subflow',
     icon: '📝',
     color: 'border-info bg-info-bg',
-    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 7:30 PM, the learners\' Course Feedback of each Confirmed class that ended that day goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
+    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 7:30 PM, the learners\' Course Feedback of each class that ended that day, and any late feedback, goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
     flowChart: 'class-evaluation-subflow',
     updated: '18 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CLASS_EVALUATION_SUBFLOW_PHASES, which is the source of truth.
     steps: [
-      { title: 'Every day at 7:30 PM: Confirmed classes that ended today with Course Feedback', detail: '', type: 'logic' },
+      { title: 'Every day at 7:30 PM: classes that ended today with Course Feedback, and late feedback of the last 14 days', detail: '', type: 'logic' },
       { title: 'Compile the ratings and comments, learners anonymised as Learner 1, Learner 2 …', detail: '', type: 'action' },
       { title: 'Email To the class trainer(s), Cc the job\'s CC Recipients in Scheduler', detail: '', type: 'email' },
       { title: 'Post each response as a course review on the storefront website', detail: '', type: 'success' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 7:30 PM job (x-api-key): emails classes that ended today, then posts the reviews' },
+      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 7:30 PM job (x-api-key): emails classes that ended today and late feedback, then posts the reviews' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Class Evaluation email, one per class' },
       { method: 'POST', url: 'lms_feedback_review_api.php', service: 'Storefront website', description: 'Posts one response as a review on the course page (STOREFRONT_REVIEW_API_URL / _KEY); the response id keeps it to one review' },
     ],

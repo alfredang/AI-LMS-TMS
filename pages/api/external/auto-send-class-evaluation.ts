@@ -3,6 +3,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { sendViaGmailOAuth } from '../../../lib/gmailOauthSend';
 import { postFeedbackReview } from '../../../lib/feedback/postReview';
+import { evaluationClassRanSql, evaluationEmailClassSql, evaluationSubject } from '../../../lib/feedback/classEvaluationRule';
 import type { FeedbackFormSection, FeedbackFormField } from '../../../types';
 import { runStopRequested } from '../../../lib/sop/workflowStop';
 
@@ -28,7 +29,7 @@ if (g.__classEvaluationEmailRunning === undefined) g.__classEvaluationEmailRunni
  *
  * PURPOSE:
  *   Compiles the learner feedback (Course Feedback form responses) for every
- *   CONFIRMED course run that ENDED TODAY (SGT), and emails the compiled evaluation to
+ *   course run that ended today (SGT), Confirmed or Pending, never Cancelled, and emails the compiled evaluation to
  *   the run's trainer(s) — one email per course run, learners anonymised as
  *   "Learner 1", "Learner 2", …:
  *
@@ -46,9 +47,10 @@ if (g.__classEvaluationEmailRunning === undefined) g.__classEvaluationEmailRunni
  *
  *   Each response is emailed once: after a successful send its
  *   trainer_emailed_at is stamped, so tomorrow's run only picks up new
- *   responses. Only classes that ended today are emailed (user rule
- *   2026-11-28): a class that ended on an earlier day is never emailed,
- *   including feedback that arrives after its 7:30 PM run.
+ *   responses. Feedback that arrives after the class's 7:30 PM run goes with
+ *   the next run, marked "late feedback", up to 14 days after the class ended
+ *   (user request 2026-12-29, replacing the ended-today rule of 2026-11-28).
+ *   The rule is lib/feedback/classEvaluationRule.ts.
  *
  * RECIPIENTS (user rule 2026-11-27): To = the class trainer(s); Cc = this
  *   task's CC list (scheduler_config.alert_recipients, edited in Scheduler),
@@ -117,7 +119,7 @@ async function ensureReviewColumns(): Promise<void> {
   }
 }
 
-/** Posts each not-yet-posted response of an ended, confirmed class to the storefront as a review. */
+/** Posts each not-yet-posted response of an ended class that ran to the storefront as a review. */
 async function postPendingReviews(): Promise<{ posted: number; held: number; skipped: number; failed: number }> {
   const stats = { posted: 0, held: 0, skipped: 0, failed: 0 };
   // One review per learner per class: the latest submission wins, and a learner
@@ -133,7 +135,7 @@ async function postPendingReviews(): Promise<{ posted: number; held: number; ski
     FROM feedback_form_response fr
     JOIN course_run cr ON cr.id = fr.course_run_id
     WHERE (fr.storefront_review_status IS NULL OR fr.storefront_review_status = 'error')
-      AND cr.class_status = 'Confirmed'
+      AND ${evaluationClassRanSql('cr')}
       AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
     ORDER BY fr.submitted_at ASC
   `);
@@ -182,6 +184,7 @@ interface ResponseRow {
   run_code: string; // course_run.course_run_id (numeric SSG run id)
   course_title: string;
   course_code: string; // TGS code
+  late: boolean; // an evaluation email already went out for this class
 }
 
 interface TrainerRecipient {
@@ -199,17 +202,18 @@ export function buildEvaluationEmailText(params: {
   trainerNames: string[];
   courseTitle: string;
   courseCode: string;
+  late?: boolean;
   ratingFields: FeedbackFormField[];
   commentFields: FeedbackFormField[];
   responses: Array<{ answers: Record<string, any> }>;
   companyName: string;
 }): string {
-  const { trainerNames, courseTitle, courseCode, ratingFields, commentFields, responses, companyName } = params;
+  const { trainerNames, courseTitle, courseCode, late, ratingFields, commentFields, responses, companyName } = params;
 
   const lines: string[] = [];
   lines.push(`Hello ${trainerNames.join(', ')},`);
   lines.push('');
-  lines.push(`You have received evaluation feedback for the ${courseTitle} course (Code: ${courseCode}).`);
+  lines.push(`You have received ${late ? 'late evaluation feedback, submitted after the first evaluation email,' : 'evaluation feedback'} for the ${courseTitle} course (Code: ${courseCode}).`);
 
   ratingFields.forEach((field, idx) => {
     lines.push('');
@@ -290,18 +294,18 @@ async function _runAutomationInner() {
       return { success: true, stats: { runsEmailed: 0, responsesEmailed: 0, runsSkipped: 0, errors: 0 } };
     }
 
-    // Un-emailed responses for CONFIRMED runs whose class ended TODAY (SGT).
-    // Classes that ended on an earlier day are never emailed (user rule 2026-11-28).
+    // Un-emailed responses of classes that ran and ended today, or in the last days (late feedback).
     const responsesResult = await pool.query(`
       SELECT fr.id, fr.answers, fr.submitted_at,
              cr.id AS run_uuid, cr.course_run_id AS run_code,
-             c.title AS course_title, c.course_code
+             c.title AS course_title, c.course_code,
+             EXISTS (SELECT 1 FROM feedback_form_response o
+                      WHERE o.course_run_id = cr.id AND o.trainer_emailed_at IS NOT NULL) AS late
       FROM feedback_form_response fr
       JOIN course_run cr ON cr.id = fr.course_run_id
       JOIN course c ON c.id = cr.course_id
       WHERE fr.trainer_emailed_at IS NULL
-        AND cr.class_status = 'Confirmed'
-        AND cr.end_date = (NOW() AT TIME ZONE 'Asia/Singapore')::date
+        AND ${evaluationEmailClassSql('cr')}
       ORDER BY cr.id, fr.submitted_at ASC
     `);
 
@@ -312,7 +316,7 @@ async function _runAutomationInner() {
       byRun.set(row.run_uuid, list);
     }
 
-    console.log(`[auto-send-class-evaluation] ${responsesResult.rows.length} pending response(s) across ${byRun.size} run(s) that ended today`);
+    console.log(`[auto-send-class-evaluation] ${responsesResult.rows.length} pending response(s) across ${byRun.size} run(s)`);
 
     let runsEmailed = 0;
     let responsesEmailed = 0;
@@ -321,7 +325,7 @@ async function _runAutomationInner() {
 
     for (const [runUuid, responses] of byRun) {
       if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
-      const { course_title, course_code, run_code } = responses[0];
+      const { course_title, course_code, run_code, late } = responses[0];
       try {
         // Trainer recipients: canonical junction first, legacy scalars as fallback.
         const trainersResult = await pool.query(
@@ -355,6 +359,7 @@ async function _runAutomationInner() {
           trainerNames: recipients.noTrainer ? ['Team'] : trainers.map(t => t.name),
           courseTitle: course_title,
           courseCode: course_code,
+          late,
           ratingFields,
           commentFields,
           responses,
@@ -368,7 +373,7 @@ async function _runAutomationInner() {
         const result = await sendViaGmailOAuth({
           to: recipients.to.join(', '),
           cc: recipients.cc.length > 0 ? recipients.cc : undefined,
-          subject: `[${subjectTag}] Class Evaluation - ${course_title} (${run_code})${recipients.noTrainer ? ' - no trainer on record' : ''}`,
+          subject: evaluationSubject({ tag: subjectTag, courseTitle: course_title, runCode: run_code, late, noTrainer: recipients.noTrainer }),
           text,
         });
 

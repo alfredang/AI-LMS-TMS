@@ -171,7 +171,7 @@ const PHASES: FlowPhase[] = [
     { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
     // The Class Evaluation is its own subflow (user request, 2026-12-18: "Replace this section with the class evaluation sub flow").
     { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Call the Class Evaluation Subflow', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
-      '7:30 PM: the Course Feedback of each Confirmed class that ended today, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
+      '7:30 PM: the Course Feedback of each class that ended today, and any late feedback, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
       'Each response is also posted as a course review on the storefront website',
       'If the email or a review fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
     ] },
@@ -246,15 +246,15 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
     { id: 'v-start', kind: 'start', who: 'TMS', title: 'Called by Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
       'Job Auto Send Class Evaluation to Trainers, every day at 7:30 PM (Scheduler), so feedback given after the class ends is included; staff can also run it by hand',
     ] },
-    { id: 'v-class', kind: 'decision', who: 'TMS', title: 'Confirmed class that ended today?', lines: [], no: {
+    { id: 'v-class', kind: 'decision', who: 'TMS', title: 'Class ended today, or in the last 14 days with new feedback?', lines: [], no: {
       title: 'No Class Evaluation', lines: [
-        'A Pending or Cancelled class gets none',
-        'A class that ended on an earlier day is never emailed',
+        'A Cancelled class gets none; a Pending class with feedback gets one',
+        'Feedback more than 14 days after the class ended is not emailed',
       ] } },
     { id: 'v-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
       title: 'No email for the class', lines: [
         'Nothing is sent when the class has no Course Feedback by 7:30 PM',
-        'Feedback that arrives after the 7:30 PM run is not emailed, but is still posted to the website as a review at the next run',
+        'Feedback that arrives after the 7:30 PM run is emailed at the next run, marked "late feedback", and posted to the website as a review',
       ] } },
   ] },
   { id: 'email', title: 'Email to the trainer', hint: 'One email per class', nodes: [
@@ -279,7 +279,7 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
       'On the course\'s page of the storefront website, matched by the current course code',
       'The star ratings (course, trainer, training environment) and the learner\'s comment',
       'One review per learner per class: the latest response counts, another is skipped',
-      'Every ended Confirmed class with a response not yet posted, so a late response goes up at the next run',
+      'Every ended class (not Cancelled) with a response not yet posted, so a late response goes up at the next run',
     ] },
     { id: 'v-posted', kind: 'decision', who: 'TMS', title: 'Review posted?', lines: [], no: { escalate: true, title: 'Review not posted: the workflow shows Stopped', lines: [
       'The response is marked as failed and tried again at the next 7:30 PM run',
