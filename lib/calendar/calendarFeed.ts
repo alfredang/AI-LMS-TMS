@@ -9,6 +9,8 @@ import {
   CALENDAR_FEED_DAYS_AHEAD, CALENDAR_FEED_DAYS_BACK, CALENDAR_FEED_ROLES, feedPath,
   type CalendarFeedMode, type FeedClassDay,
 } from './calendarFeedRule';
+import { STOREFRONT_MODE_LABEL, classHasEnded } from '../storefrontClass/storefrontClassRule';
+import { listStorefrontClasses } from '../storefrontClass/storefrontClassStore';
 
 // The Admin Calendar's subscription feed (rule: lib/calendar/calendarFeedRule.ts).
 
@@ -138,6 +140,22 @@ export async function adminCalendarFeedDays(): Promise<FeedClassDay[]> {
       date: booking.startDate, endDate: booking.endDate, provisionalBooking: true,
       startTime: '', endTime: '', dayNumber: 1, totalDays: 1, status: 'Pending',
       mode: '', venue: '', trainer: '', meetLink: '',
+    });
+  }
+  // The storefront's non-WSQ classes, as on the Admin Calendar (lib/storefrontClass/storefrontClassRule.ts).
+  for (const c of await listStorefrontClasses(from, until)) {
+    const trainer = c.confirmed && c.trainer ? c.trainer.name : '';
+    const status = adminCalendarStatus({
+      classStatus: c.cancelled ? 'Cancelled' : '', hasLearners: c.learners.length > 0, hasTrainer: trainer !== '', ended: classHasEnded(c),
+    });
+    if (!status) continue;
+    c.days.forEach((date, i) => {
+      if (date < from || date >= until) return;
+      days.push({
+        runUuid: `storefront-${c.site}-${c.runId}`, runId: c.classId, title: c.courseTitle, courseCode: c.courseCode,
+        date, startTime: c.startTime, endTime: c.endTime, dayNumber: i + 1, totalDays: c.days.length, status,
+        mode: STOREFRONT_MODE_LABEL[c.mode], venue: c.mode === 2 ? 'Online' : c.venue, trainer, meetLink: c.meetLink,
+      });
     });
   }
   return days;

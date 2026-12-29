@@ -28,6 +28,7 @@ import { AdminPage } from '@app-types/index';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import MoveClassModal from './MoveClassModal';
+import StorefrontClassDialog, { storefrontDayRows, type StorefrontClassRow } from './StorefrontClassDialog';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
 import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
@@ -57,6 +58,7 @@ interface ClassDayEvent {
   provisionalBookingContacts?: { name: string; email: string }[];
   tentativeBookings?: import('@/lib/class/tentativeClassBooking').TentativeClassBooking[];
   cancelledBookingRun?: { uuid: string; id: string };
+  storefront?: StorefrontClassRow; // a non-WSQ (C-code) class of the storefront (lib/storefrontClass/storefrontClassRule.ts)
 }
 interface MissingCalendarRun { courseRunUuid: string; dates: string[] }
 const SYNC_MISSING_LABEL = 'Sync Missing to G Calendar';
@@ -161,6 +163,9 @@ const COHOST_WORDS: Record<string, string> = {
   error: 'Not a co-host: Google Meet returned an error',
 };
 
+/** The address keeps its parameters while the user moves around, so the linked class opens once per page load. */
+let storefrontLinkOpened = false;
+
 const InAppCalendar: React.FC = () => {
   const calRef = useRef<FullCalendar>(null);
   const { currentUser, setEditingCourseRun, setSelectedCourseRunId, setClassListReturnTo, setAdminPage } = useLms();
@@ -246,6 +251,16 @@ const InAppCalendar: React.FC = () => {
   // add-to-calendar buttons; null = not available (no server secret) → buttons hidden.
   const [feedUrl, setFeedUrl] = useState<string | null>(null);
   const [feedCopied, setFeedCopied] = useState(false);
+  // A storefront (non-WSQ) class has its own dialog; `moveDay` is the day being moved after a drag.
+  const [storefrontOpen, setStorefrontOpen] = useState<{ row: StorefrontClassRow; moveDay?: { from: string; to: string } } | null>(null);
+  const [storefrontMissing, setStorefrontMissing] = useState(false);
+  // Opened from the storefront's class page (?date=YYYY-MM-DD&storefrontClass=C######): that class's dialog, once.
+  const [linkedDate] = useState(() => (typeof window === 'undefined' ? '' : /^\d{4}-\d{2}-\d{2}$/.exec(new URLSearchParams(window.location.search).get('date') || '')?.[0] || ''));
+  useEffect(() => {
+    const classId = storefrontLinkOpened ? '' : new URLSearchParams(window.location.search).get('storefrontClass');
+    const row = classId ? rawEvents.find((e) => e.storefront?.classId === classId)?.storefront : null;
+    if (row) { storefrontLinkOpened = true; setStorefrontOpen({ row }); }
+  }, [rawEvents]);
   const [moveTarget, setMoveTarget] = useState<{ id: string; courseRunId: string; courseTitle: string; courseCode: string } | null>(null);
   // A translucent "where it's trying to go" preview shown while a reschedule is pending
   // (through the confirmation modals). The original event stays put until applied.
@@ -309,9 +324,15 @@ const InAppCalendar: React.FC = () => {
     let hasFreshRows = false;
     try {
       const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso, includeProvisional: '1' });
-      const res = await fetch(getApiUrl(`/api/admin/classes-by-date?${params}`));
+      // The storefront's non-WSQ classes are their own list: when it cannot be read, the funded classes still show.
+      const [res, storefront] = await Promise.all([
+        fetch(getApiUrl(`/api/admin/classes-by-date?${params}`)),
+        fetch(getApiUrl(`/api/admin/storefront-classes?start=${startIso}&end=${endIso}`)).then((r) => r.json()).catch(() => null),
+      ]);
       const data = await res.json();
-      const fresh: ClassDayEvent[] | null = data?.success ? (data.data?.events || []) : null;
+      if (req === eventsReqSeq.current) setStorefrontMissing(!storefront?.success);
+      const fresh: ClassDayEvent[] | null = data?.success
+        ? [...(data.data?.events || []), ...storefrontDayRows(storefront?.classes || [], startIso, endIso)] : null;
       hasFreshRows = fresh !== null;
       if (fresh) setAdminRange(key, fresh);
       if (req === eventsReqSeq.current) setRawEvents(fresh || lastCopy || []);
@@ -728,7 +749,8 @@ const InAppCalendar: React.FC = () => {
   // Quick "assign a TPG-only trainer into the LMS" from the modal's Trainers list (confirm-gated).
   const handleEventClick = useCallback((arg: EventClickArg) => {
     const props: any = arg.event.extendedProps;
-    if (props?.kind === 'runDay') void openEventModal(props as ClassDayEvent);
+    if (props?.storefront) setStorefrontOpen({ row: props.storefront });
+    else if (props?.kind === 'runDay') void openEventModal(props as ClassDayEvent);
   }, [openEventModal]);
 
   // ── Grid drag: a run-day block → reschedule the whole day ───────────────────
@@ -739,6 +761,8 @@ const InAppCalendar: React.FC = () => {
     const newDate = ymd(arg.event.start);
     arg.revert?.();
     if (oldDate === newDate) return;
+    // A storefront (non-WSQ) class is never on SSG: its own dialog opens with the new date filled in.
+    if (p.storefront) { setStorefrontOpen({ row: p.storefront, moveDay: { from: oldDate, to: newDate } }); return; }
     try {
       const res = await fetch(getApiUrl(`/api/admin/class-sessions?courseRunId=${encodeURIComponent(p.courseRunId)}`));
       const data = await res.json();
@@ -1064,6 +1088,7 @@ const InAppCalendar: React.FC = () => {
             {!filtersAreDefault && (
               <button type="button" onClick={resetFilters} className="text-xs text-primary hover:underline">Reset filters</button>
             )}
+            {storefrontMissing && !loading && <span className="text-xs text-danger">Non-WSQ classes could not be loaded. Reload the page to see them.</span>}
             {(loading || busy) && <span className="text-xs text-primary flex items-center gap-1"><span className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary" /> {busy ? 'Working…' : 'Loading…'}</span>}
           </div>
           <div className="flex items-center gap-3 flex-wrap">
@@ -1146,6 +1171,7 @@ const InAppCalendar: React.FC = () => {
           {...CALENDAR_DEFAULTS}
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
           initialView="dayGridMonth"
+          {...(linkedDate ? { initialDate: linkedDate } : {})}
           views={calendarViews}
           navLinks
           navLinkDayClick={date => calRef.current?.getApi().changeView('schedule', date)}
@@ -1174,10 +1200,16 @@ const InAppCalendar: React.FC = () => {
         </p>
         <p className="calendar-help text-xs leading-relaxed">
           Select a date on the calendar to open a seven-day schedule. Use <strong>Previous</strong> or <strong>Next</strong> to move by seven days.
-          {' '}Open a class to see its details. Class changes flow from TMS to Google Calendar without emailing guests.
+          {' '}Open a class to see its details. A non-WSQ class (yellow left edge) is changed or deleted here too, and the storefront follows. Class changes flow from TMS to Google Calendar without emailing guests.
           {' '}Calendar subscription links are personal. Keep yours private.
         </p>
       </>}
+
+      {storefrontOpen && (
+        <StorefrontClassDialog key={`${storefrontOpen.row.site}-${storefrontOpen.row.runId}`} row={storefrontOpen.row} moveDay={storefrontOpen.moveDay}
+          onClose={() => setStorefrontOpen(null)}
+          onChanged={() => { const shown = currentRange.current; if (shown) void fetchRange(shown.start, shown.end); }} />
+      )}
 
       {/* Drag hint */}
       {dragging && (

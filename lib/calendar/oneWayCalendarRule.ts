@@ -18,9 +18,9 @@
  * fails if a pull or a scheduled calendar job comes back.
  *
  *   - lmsHandlesStorefrontOrder(code): only TGS- course codes get a calendar event from a
- *     storefront order here. A non-WSQ (C-code) order is the storefront's to put on its
- *     own calendar (it creates those events itself since 2026-12-14), so the TMS skips it
- *     by default; MMS_CALENDAR_HANDLE_NON_WSQ=true hands such orders back to the TMS.
+ *     storefront order here. A non-WSQ (C-code) order is formed into a class by the
+ *     storefront, which sends that class to the Admin Calendar (lib/storefrontClass,
+ *     2026-12-28), so the TMS skips the order by default; MMS_CALENDAR_HANDLE_NON_WSQ=true hands such orders back to the TMS.
  *
  * Pure module (no DB import).
  */

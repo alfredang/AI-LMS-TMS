@@ -116,8 +116,9 @@ export function classAttendanceTakenSql(alias = 'cr'): string {
  * A calendar filter only: Non-WSQ courses stay everywhere else.
  *
  * Never a non-WSQ storefront class (user rule, 2026-12-15): a course whose current code is
- * a C-code (C + digit, e.g. C209) is scheduled and managed on the ai-mms admin calendar
- * only, so it never shows here, whatever its course type says. isStorefrontCourseCode is
+ * a C-code (C + digit, e.g. C209) is formed by the storefront, so a course_run of it never
+ * shows, whatever its course type says; the Admin Calendar gets those classes from
+ * storefront_class (lib/storefrontClass, 2026-12-28). isStorefrontCourseCode is
  * the same test in code.
  */
 export function calendarWsqCourseSql(alias = 'cr'): string {

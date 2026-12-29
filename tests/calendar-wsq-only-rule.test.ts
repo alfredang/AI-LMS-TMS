@@ -6,7 +6,8 @@ import {
 } from '../lib/calendar/myCalendarRule';
 
 // User rule, 2026-12-15: ai-lms-tms schedules and manages funded TGS classes (WSQ, CASL, IBF);
-// non-WSQ C-code classes are scheduled and managed on the ai-mms admin calendar only.
+// a non-WSQ C-code class never comes from course_run. Since 2026-12-28 the storefront's C-code classes are on
+// the Admin Calendar from their own table (lib/storefrontClass, tests/storefront-class-rule.test.ts).
 
 test('a C-code course is a storefront course; TGS and other codes are not', () => {
   for (const code of ['C209', 'c1063', ' C004 ']) assert.equal(isStorefrontCourseCode(code), true, code);
