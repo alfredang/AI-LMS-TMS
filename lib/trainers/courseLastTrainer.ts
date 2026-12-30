@@ -42,9 +42,15 @@ export function ensureCourseLastTrainerSchema(): Promise<void> {
 
 export interface CourseTrainerRef { id: string; name: string; email: string }
 
-/** SQL (course alias `c`): the id of the default last trainer, the course's own else the tenant's. */
+/**
+ * SQL (course alias `c`): the id of the default last trainer, the course's own else the tenant's.
+ * A course whose own last trainer is its default trainer has no last stage (user rule, 2026-12-30, the
+ * video courses: a default and starred trainers only): the default trainer is not asked twice, and the
+ * tenant's default last trainer is not asked at all; staff are alerted after the starred trainers.
+ */
 export const effectiveLastTrainerIdSql = (c = 'c') =>
-  `COALESCE(${c}.last_trainer_id, (SELECT tp_last.default_last_trainer_id FROM training_provider tp_last ORDER BY tp_last.id LIMIT 1))`;
+  `CASE WHEN ${c}.last_trainer_id IS NOT NULL AND ${c}.last_trainer_id::text = (to_jsonb(${c}) ->> 'default_trainer_id') THEN NULL
+        ELSE COALESCE(${c}.last_trainer_id, (SELECT tp_last.default_last_trainer_id FROM training_provider tp_last ORDER BY tp_last.id LIMIT 1)) END`;
 
 /** The tenant's default last trainer for all courses, or null. */
 export async function tenantLastTrainer(): Promise<CourseTrainerRef | null> {
