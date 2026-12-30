@@ -3,7 +3,7 @@
  * review (www.tertiarycourses.com.sg).
  *
  * The storefront endpoint (`lms_feedback_review_api.php`) decides moderation:
- * an average above 2 stars is published immediately, 2 or below is held as
+ * an average of 3 stars or more is published immediately, a lower one is held as
  * Pending for an admin to read. Nothing here needs to know that rule — we send
  * the ratings and record what the storefront decided.
  *

@@ -285,9 +285,10 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
       'The response is marked as failed and tried again at the next 7:30 PM run',
       STOPPED_ALERT,
     ] } },
-    { id: 'v-rating', kind: 'decision', who: 'Website', title: 'Average above 2 stars?', lines: [], no: {
+    { id: 'v-rating', kind: 'decision', who: 'Website', title: 'Average 3 stars or more?', lines: [], no: {
       title: 'Held as Pending on the website', lines: [
         'The website keeps the review for its admin to read before it is published',
+        'The trainer still gets the feedback in the Class Evaluation email',
       ] } },
     { id: 'v-end', kind: 'end', who: 'Website', title: 'Review on the course page', lines: [
       'Published at once on the website',
