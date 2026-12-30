@@ -109,6 +109,12 @@ function ymdOfDbDate(v: unknown): string | null {
   return s ? s.slice(0, 10) : null;
 }
 
+/** A TPGateway run date as YYYY-MM-DD. 20270102 -> 2027-01-02; anything else is returned as it was (the due-date rule then refuses it). */
+export function ssgRunDateToYmd(v: string | null): string | null {
+  if (!v) return v;
+  return /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : v;
+}
+
 function formatDate(d: string | Date | null | undefined): string {
   return formatDateOnlyEnSg(d, '-');
 }
@@ -205,18 +211,21 @@ async function loadInvoiceContext(
     String(enr?.course_run_id || '').trim() ||
     '—';
 
-  const startDate =
+  // TPGateway writes run dates as YYYYMMDD (e.g. 20270102); the due-date rule takes YYYY-MM-DD only.
+  const startDate = ssgRunDateToYmd(
     (typeof run?.startDate === 'string' && run.startDate.trim())
       ? run.startDate.trim()
       : (typeof enr?.start_date === 'string' && enr.start_date.trim())
         ? enr.start_date.trim()
-        : null;
-  const endDate =
+        : null
+  );
+  const endDate = ssgRunDateToYmd(
     (typeof run?.endDate === 'string' && run.endDate.trim())
       ? run.endDate.trim()
       : (typeof enr?.end_date === 'string' && enr.end_date.trim())
         ? enr.end_date.trim()
-        : null;
+        : null
+  );
 
   const traineeName =
     String(se?.trainee_name || '').trim() ||
@@ -568,8 +577,10 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
           key: 'date',
           label: 'Course Date',
           value: (() => {
-            const start = formatDate(hasDa ? da.course_start_date : ctx.startDate);
-            const end = formatDate(hasDa ? da.course_end_date : ctx.endDate);
+            // The class's own dates first: a Direct Application record can carry a wrong start
+            // date (CHONG YOU LAN, run 1423728: record 1 Jan 2027, class 31 Dec 2026).
+            const start = formatDate(ctx.startDate ?? (hasDa ? da.course_start_date : null));
+            const end = formatDate(ctx.endDate ?? (hasDa ? da.course_end_date : null));
             return start === end || end === '—' ? start : `${start} - ${end}`;
           })(),
         },
@@ -681,7 +692,8 @@ async function processInvoiceJobUnlocked(jobId: string, opts: { repair?: boolean
   const defaultEmailFields = await qboGetDefaultInvoiceEmailFields(undefined);
   // Main tax invoice (user rule, 2026-12-26): the day before class start, with or without SkillsFuture
   // Credit. Throws when the start date is missing, so no guessed due date.
-  const mainDueDate = daMainDueDate(hasDa ? ymdOfDbDate(da.course_start_date) : ctx.startDate);
+  // The class's start date first (same reason as the course line above).
+  const mainDueDate = daMainDueDate(ctx.startDate ?? (hasDa ? ymdOfDbDate(da.course_start_date) : null));
   const invoiceBody: Record<string, unknown> = {
     CustomerRef: { value: customerId },
     Line: lines,
