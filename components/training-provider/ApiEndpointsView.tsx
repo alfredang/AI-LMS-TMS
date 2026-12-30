@@ -19,6 +19,25 @@ interface EndpointSection {
   endpoints: EndpointDoc[];
 }
 
+// SWDA approved both operations for TMSV2 TIA (App 2) on 16 December 2026.
+// The shared catalogue describes the API without assuming other tenants have access.
+const tpTrainerHeaders = [
+  { name: 'x-api-version', value: 'v2.0', description: 'SWDA TP Trainers API version' },
+  { name: 'Content-Type', value: 'application/json', description: 'Encrypt the JSON body with the subscribed application’s key and send the Base64 ciphertext.' },
+];
+
+// Illustrative JSON before encryption. No credentials or real trainer identities.
+const tpTrainerExample = {
+  salutationId: 5,
+  name: 'Example Trainer',
+  email: 'trainer@example.com',
+  idType: { code: 'SP', description: 'Singapore Pink Identification Card' },
+  idNumber: '<TRAINER_ID_NUMBER>',
+  roles: [{ role: { id: 1, description: 'Trainer' } }],
+  domainAreaOfPractice: 'Data analytics',
+  qualifications: [{ level: { code: '21' }, description: '<QUALIFICATION>' }],
+};
+
 const sections: EndpointSection[] = [
   // ─── EXTERNAL / AUTOMATION ───
   {
@@ -2033,8 +2052,43 @@ const sections: EndpointSection[] = [
   // ─── SSG INTEGRATION ───
   {
     title: 'SSG Integration',
-    description: 'SkillsFuture Singapore (SSG) API integration endpoints for courses, course runs, and grants.',
+    description: 'SkillsFuture Singapore (SSG) integration for courses, course runs, grants and TP trainers.',
     endpoints: [
+      {
+        method: 'POST',
+        path: 'https://api.ssg-wsg.sg/trainingProviders/{uen}/trainers',
+        title: 'Add TP Trainers v2.0',
+        description: 'Direct SWDA production API. Replace {uen} with the training provider’s UEN. The example shows JSON before encryption. On HTTP 200 and API status 200 with no errors, retain data.trainer.id for future updates and deletions.',
+        headers: tpTrainerHeaders,
+        bodyFields: [
+          { name: 'trainer.salutationId', type: 'integer', required: true, description: '1 Mr, 2 Ms, 3 Mdm, 4 Mrs, 5 Dr, 6 Prof' },
+          { name: 'trainer.name', type: 'string', required: true, description: 'Full name, up to 66 characters' },
+          { name: 'trainer.email', type: 'string', required: true, description: 'Email address, up to 320 characters' },
+          { name: 'trainer.idType.code', type: 'string', required: true, description: 'SP (pink NRIC), SB (blue NRIC), SO (FIN/work permit), FP (foreign passport) or OT (other)' },
+          { name: 'trainer.idNumber', type: 'string', required: true, description: 'Identity document number matching the selected type' },
+          { name: 'trainer.roles', type: 'array', required: true, description: 'Each role.id is 1 for Trainer or 2 for Assessor.' },
+          { name: 'trainer.domainAreaOfPractice', type: 'string', required: true, description: 'Key domains or sectors, up to 1,000 characters' },
+          { name: 'trainer.qualifications', type: 'array', required: true, description: 'At least one qualification with its SSEC-EQA level.code and description' },
+          { name: 'trainer.experience', type: 'string', required: false, description: 'Up to 1,000 characters' },
+          { name: 'trainer.linkedInURL', type: 'string', required: false, description: 'LinkedIn profile URL, up to 255 characters' },
+          { name: 'trainer.photo', type: 'object', required: false, description: 'File name and Base64 content for a PNG, JPG or GIF up to 150 KB' },
+        ],
+        exampleRequest: JSON.stringify({ trainer: tpTrainerExample }, null, 2),
+        exampleResponse: JSON.stringify({ status: 200, data: { trainer: { id: '<SWDA_TRAINER_UUID>' } }, error: {}, meta: {} }, null, 2),
+      },
+      {
+        method: 'POST',
+        path: 'https://api.ssg-wsg.sg/trainingProviders/{uen}/trainers/{trainerId}',
+        title: 'Update/Delete TP Trainers v2.0',
+        description: 'Direct SWDA production API. Use the provider UEN and the SWDA trainer UUID returned by Add TP Trainers. Both operations use POST. For update, include all required Add fields. For delete, send only {"trainer":{"action":"delete"}}. The update example shows JSON before encryption. Check HTTP 200, API status 200 and no errors.',
+        headers: tpTrainerHeaders,
+        bodyFields: [
+          { name: 'trainer', type: 'object', required: true, description: 'For update, include salutationId, name, email, idType, idNumber, roles, domainAreaOfPractice and qualifications alongside action. For delete, omit these fields.' },
+          { name: 'trainer.action', type: 'string', required: true, description: 'Use "update" or "delete".' },
+        ],
+        exampleRequest: JSON.stringify({ trainer: { action: 'update', ...tpTrainerExample } }, null, 2),
+        exampleResponse: JSON.stringify({ status: 200, data: {}, error: {}, meta: {} }, null, 2),
+      },
       {
         method: 'GET',
         path: '/api/ssg/courses',
@@ -2517,11 +2571,14 @@ const ApiEndpointsView: React.FC = () => {
           <div>
             <h3 className="font-semibold text-info">Authentication</h3>
             <p className="text-sm text-primary mt-1">
-              <strong>External APIs</strong> require an <code className="px-1.5 py-0.5 rounded bg-info-bg text-xs font-mono">x-api-key</code> header.
+              <strong>External TMS APIs</strong> require an <code className="px-1.5 py-0.5 rounded bg-info-bg text-xs font-mono">x-api-key</code> header.
               Contact your system administrator to obtain the API key.
             </p>
             <p className="text-sm text-primary mt-1">
               <strong>Internal APIs</strong> use session-based authentication via JWT tokens from the login endpoint.
+            </p>
+            <p className="text-sm text-primary mt-1">
+              <strong>SWDA TP Trainers</strong> uses the approved application’s client certificate for mutual TLS and its encryption key for request bodies. Both entries list the full SWDA production URL.
             </p>
             <p className="text-sm text-primary mt-1">
               Base URL: <code className="px-1.5 py-0.5 rounded bg-info-bg text-xs font-mono">__BASE_URL__</code>
