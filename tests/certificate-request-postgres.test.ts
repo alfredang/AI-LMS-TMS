@@ -9,9 +9,15 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
   const pool = new Pool({host:'127.0.0.1',port:Number(port),user:'cert_fixture',database:'postgres',max:1});
   const stub=(path:string,exports:object)=>{const id=require.resolve(path);require.cache[id]={id,filename:id,loaded:true,exports} as any};
   stub('../lib/db',pool);
+  // Keep every table on this connection. A real SQL error drops the connection and all temp tables.
+  let historyAvailable = true;
+  stub('../lib/sop/workflowExecutionLog',{ensureWorkflowExecutionTable:async()=>{
+    if (!historyAvailable) throw new Error('Test monitor offline');
+  }});
   stub('../lib/learner/enrolmentDetailRequest',{ensureEnrolmentDetailRequestTable:async()=>{}});
   const messages:any[]=[], created:any[]=[];
-  stub('../lib/gmailOauthSend',{sendViaGmailOAuth:async (msg:any)=>{messages.push(msg);return {ok:true}}});
+  let mailOk = true;
+  stub('../lib/gmailOauthSend',{sendViaGmailOAuth:async (msg:any)=>{messages.push(msg);return {ok:mailOk}}});
   const drive={files:{
     get:async ({fileId}:any)=>{
       if(fileId==='deleted')throw {code:404};
@@ -25,6 +31,12 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
   stub('../lib/google-auth/googleAuth',{getGoogleDriveClient:async()=>drive,getGoogleSlidesClient:async()=>({presentations:{batchUpdate:async()=>{}}})});
   process.env.EXTERNAL_API_KEY_FOR_CLAWDBOT='service-test';
   const handler=require('../pages/api/external/certificates/request').default;
+  const { loadWorkflowExecutions } = require('../lib/sop/workflowExecutions');
+  const history = async () => {
+    const { executions, unread } = await loadWorkflowExecutions('cert-request');
+    assert.equal(unread, 0);
+    return executions as import('../lib/sop/workflowExecutionRule').WorkflowExecution[];
+  };
   const rules=require('../lib/services/certificateRequestRules');
   const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
   const post=async (identity:string,courseCode='',key='service-test',extra:object={},expected?:string)=>{
@@ -36,7 +48,10 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     return status;
   };
   try {
-    await pool.query(`CREATE TEMP TABLE certificate_request_limit (bucket text PRIMARY KEY, expires_at timestamptz, hits integer);
+    await pool.query(`CREATE TEMP TABLE workflow_execution (
+        id uuid PRIMARY KEY, job_id text, job_name text, trigger text, status text,
+        started_at timestamptz, finished_at timestamptz, steps jsonb);
+      CREATE TEMP TABLE certificate_request_limit (bucket text PRIMARY KEY, expires_at timestamptz, hits integer);
       CREATE TEMP TABLE app_user (id uuid,email text,secondary_email text,additional_emails text[],full_name text,account_status text);
       CREATE TEMP TABLE learner_profile(user_id uuid,nric text);
       CREATE TEMP TABLE course(id int,course_code text,new_course_code text,title text);
@@ -59,6 +74,7 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
         CASE WHEN i IN (3,4,10) THEN null ELSE 'https://drive.google.com/file/d/'||(CASE WHEN i=2 THEN 'deleted' WHEN i=5 THEN 'trash' WHEN i=11 THEN 'quota' ELSE 'old'||i END)||'/view' END,
         'enr'||i,null,'S1234567A', CASE WHEN i=6 THEN 'Not Yet Competent' WHEN i=2 THEN 'Passed' ELSE 'Competent' END, CASE WHEN i=7 THEN 'Withdrawn' ELSE 'Confirmed' END,now() FROM generate_series(1,21) i;`);
     assert.equal(await post('Full Name','','wrong'),401);
+    assert.equal((await history()).length,0);
     assert.equal(await post('Same Name','TGS-1'),202);
     assert.equal(await post('unknown'),202);
     assert.equal(messages.length,0);
@@ -72,6 +88,13 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     assert.ok(created.every(c=>c.name.includes(c.appProperties.enrollmentId)));
     assert.equal(messages[0].text.match(/drive.google.com/g).length,15);
     assert.match(messages[0].text,/recovered/);
+    const first = await history();
+    assert.equal(first.length,3);
+    assert.equal(first[0].status,'failed','partial PDF failure remains visible even after a successful email');
+    assert.match(first[0].steps.find(s=>s.name==='Prepare funded PDFs')!.detail!,/recovered 1, created 3, ineligible \d+, failed 1/);
+    assert.match(first[0].subtitle!,/Gmail accepted 15/);
+    assert.equal(first[1].steps.at(-1)?.status,'skipped');
+    assert.match(first[2].subtitle!,/Ambiguous/);
     assert.doesNotMatch(messages[0].text,/deleted|trash|quota|old[6789]\//);
     const edit = require('../pages/api/training-provider/certificate-email-template').default;
     const save = async (requestBody: string) => {
@@ -101,9 +124,11 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     const email='owner@example.test';
     const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
     const mms={funded:false,mmsStatus:'links',mmsRecipient:digest(email)};
+    const beforeLegacy=(await history()).length;
     // An old storefront may still request an MMS delivery decision. No TMS lookup or issuance.
     await post(email,'',undefined,mms,'links');
     await post(email,'',undefined,mms);
+    assert.equal((await history()).length,beforeLegacy);
     assert.equal(messages.length,0);
     await post(email,'',undefined,{nonFunded:false});
     assert.doesNotMatch(messages[0].text,/old12\//);
@@ -112,6 +137,7 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     assert.equal(messages.length,1,'MMS result suppresses TMS no-record email');
     await reset();
     await post(email,'',undefined,{...mms,funded:true},'links');
+    assert.ok((await history())[0].steps.some(s=>s.name==='Authorise MMS reply'));
     assert.equal(messages.length,1);
     assert.doesNotMatch(messages[0].text,/old12\//);
     assert.equal(created.length,3);
@@ -119,10 +145,12 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     await post(email,'TGS-6',undefined,{nonFunded:false});
     assert.equal(messages[0].to,email);
     assert.match(messages[0].text,/No competent record found yet\./);
+    assert.match((await history())[0].subtitle!,/no-record email/);
     await post(email,'C999',undefined,{...mms,mmsStatus:'empty'},'no_record');
     assert.equal(messages.length,1);
     await post(email,'C998',undefined,{mmsStatus:'unavailable'});
     await post(email,'TGS-11'); // Drive failure with a valid Competent record
+    assert.equal((await history())[0].status,'failed');
     assert.equal(messages.length,1);
     await reset();
     await post('local@example.test','C104',undefined,{...mms,mmsRecipient:digest('local@example.test')},'links');
@@ -131,5 +159,23 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     await post('Same Name','',undefined,{...mms,funded:true});
     await post(email,'',undefined,{mmsStatus:'ambiguous'});
     assert.equal(messages.length,0);
+    await reset();
+    mailOk=false;
+    assert.equal(await post(email,'TGS-2',undefined,{nonFunded:false}),202);
+    const failed=(await history())[0];
+    assert.equal(failed.status,'failed');
+    assert.equal(failed.steps.at(-1)?.name,'Send funded certificate links');
+    assert.ok(failed.finishedAt && failed.durationMs!==null);
+    assert.doesNotMatch(JSON.stringify(await history()),/@|Full Name|Same Name|https?:|[a-f0-9]{64}|owner@example|resourcekey/i);
+    await pool.query("UPDATE workflow_execution SET status='processing',finished_at=null,steps=$1 WHERE id=$2",
+      [JSON.stringify([{name:'Prepare funded PDFs',status:'processing'}]),failed.id]);
+    assert.equal((await history())[0].status,'processing');
+    await pool.query("UPDATE workflow_execution SET started_at=now()-interval '2 hours' WHERE id=$1",[failed.id]);
+    assert.equal((await history()).find(r=>r.id===failed.id)?.status,'failed');
+    await reset();
+    mailOk=true;
+    historyAvailable=false;
+    assert.equal(await post(email,'TGS-2',undefined,{nonFunded:false}),202);
+    assert.equal(messages.length,1,'unavailable monitoring cannot prevent delivery');
   } finally { await pool.end(); }
 });

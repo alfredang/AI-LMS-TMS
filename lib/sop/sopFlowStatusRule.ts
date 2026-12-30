@@ -42,6 +42,7 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Class Evaluation Subflow, called by Delivery and Assessment (user request, 2026-12-18).
   'class-evaluation': ['auto_send_class_evaluation'],
   certificate: ['auto_create_certificates'],
+  'cert-request': [], // MMS submits the form directly. No scheduled job.
   // Proforma Invoice Subflow: the SkillsFuture Credit step of the Personal form is its only trigger, so it is
   // Active with no job (user rule, 2026-12-18: "make it active").
   'proforma-invoice': [],

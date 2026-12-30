@@ -163,6 +163,27 @@ repair of the original booking preceded these tests.
 
 ### Singapore Certificate Request
 
+#### Learner Support → Cert request
+
+**Source.** MMS records each storefront request in its own execution history.
+For WSQ and combined requests, the TMS service endpoint records the funded
+work in `workflow_execution` through `lib/sop/certificateRequestExecution.ts`.
+The trigger is the form submission. No scheduler, n8n workflow or daily
+certificate job starts this process. The two systems report their own work.
+MMS sees acceptance before TMS finishes preparing PDFs and sending email.
+The TMS Execution tab shows eligible record counts, reuse, recovery, creation,
+skips, failures and Gmail acceptance. It retains no learner details or links.
+History is read-only, with the latest 200 runs from the last 90 days.
+
+**Observed 30 December 2026, Singapore time.** MMS commit `eeb7d3b0`
+completed its production rollout at 18:38. The storefront responded with 200,
+both protected workflow URLs showed the admin login, and the execution table
+was present. The TMS daily certificate job last succeeded at 18:30. The new
+TMS monitor was tested locally with isolated Postgres and simulated mail and
+Drive responses. No live learner requests were submitted during verification.
+
+#### Storefront routing
+
 **30 December 2026 change, prepared locally.** The Singapore storefront
 (`MMD_Courses_CertificateController`) routes a TGS code to TMS and a C code
 to MMS. The form accepts C123 or C-123. With no code, each selected system

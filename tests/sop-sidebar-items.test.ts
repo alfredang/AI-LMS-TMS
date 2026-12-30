@@ -49,7 +49,8 @@ test('all three sidebars loop over the shared categories and list, never their o
 // Finance for Support Ticketing and SSG Process Steps, and Payroll under Finance.
 test('the categories, their names, their order and their flows', () => {
   // User request, 2026-12-22: a Security category, last, with the Data Sanitisation Agentic Flow.
-  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'Marketing', 'General', 'Security']);
+  assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Learner Support', 'Finance', 'Marketing', 'General', 'Security']);
+  assert.deepEqual(SOP_SIDEBAR_ITEMS['learner-support'].map(i => i.label), ['Cert request']);
   // User request, 2026-12-21: Finance opens with the website's SWDA Personal and Company Form flows.
   // User request, 2026-12-25: Enrollment & Grant ends with the Enrollment Cancellation Agentic Flow.
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);

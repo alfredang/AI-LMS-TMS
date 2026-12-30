@@ -244,6 +244,12 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'trainer-ranking-subflow': [],
   'class-evaluation': [CLASS_EVALUATION],
   certificate: [CERTIFICATE],
+  'cert-request': [
+    { name: 'WSQ funded certificate links', kind: 'email', when: 'The requested PDFs pass the final enrolment and address checks',
+      to: { text: 'Registered learner email' }, configure: 'Training Provider → Templates → Congratulations and Certificate Email → Certificate Request' },
+    { name: 'Update on your certificate request', kind: 'email', when: 'A learner matches but neither system has an eligible record and TMS owns the reply',
+      to: { text: 'Registered learner email' }, configure: 'TMS certificate request status message' },
+  ],
   'proforma-invoice': [
     { name: 'Proforma invoice for the SkillsFuture Credit claim (website order)', kind: 'email', when: 'When a self-sponsored website order skips the Personal Form with SkillsFuture Credit = Yes and the amount to claim: once per learner, before the enrolment, which never waits for it',
       to: { text: 'The learner on the order, with the proforma invoice (PDF) and the steps to claim on MySkillsFuture' }, cc: { template: 'order_sfc_proforma', field: 'cc' },

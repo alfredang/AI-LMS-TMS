@@ -8,6 +8,7 @@ import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
+import { CERT_REQUEST_PHASES } from './certificateRequestPhases';
 import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
 import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
@@ -27,6 +28,7 @@ export type SopCategoryId = SopSidebarCategory;
 const SOP_CATEGORY_LOOK: Record<SopCategoryId, { icon: string; accent: string; description: string }> = {
   admin: { icon: '🗂️', accent: 'border-t-primary', description: 'Direct Applications, website registrations (personal and company) and the Enhanced SFEC: enrolment on TPGateway and the SSG grant.' },
   training: { icon: '🎓', accent: 'border-t-info', description: 'From a trainer for the class to the certificate: trainer assignment and ranking, pre-class emails, delivery and assessment, certificates.' },
+  'learner-support': { icon: '🎧', accent: 'border-t-primary', description: 'Trace requests for funded certificates from the storefront to the registered email address.' },
   finance: { icon: '💰', accent: 'border-t-success', description: 'The website\'s SWDA Personal Form and SWDA Company Form (enrolment, class and invoice from one form), proforma, personal and company invoices, receipts, billing history and trainer payroll.' },
   marketing: { icon: '📣', accent: 'border-t-primary', description: 'The newsletter list on Hostinger Reach: every enrolment, website order and enquiry added as a subscriber.' },
   general: { icon: '🧭', accent: 'border-t-warning', description: 'Support tickets and the SSG process steps.' },
@@ -63,6 +65,7 @@ const SOP_CARD_ORDER = [
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
+  'cert-request',
   // Finance
   'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
   // Marketing
@@ -252,6 +255,24 @@ const WORKFLOWS: Workflow[] = [
       { name: 'course_run_trainer', description: 'The class trainer(s) the email goes to (else the run\'s TPGateway trainer)' },
       { name: 'scheduler_config', description: 'The job\'s schedule and its CC Recipients (alert_recipients)' },
     ],
+  },
+  {
+    id: 'cert-request',
+    category: 'learner-support',
+    title: 'Certificate Request Agentic Flow',
+    icon: '📩',
+    color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
+    description: 'Follow a WSQ certificate request from MMS through the learner match, PDF checks and email result. Combined requests can also authorise a separate MMS reply.',
+    flowChart: 'phases',
+    phases: CERT_REQUEST_PHASES,
+    chartNote: 'Open Execution for the result after TMS accepts a request. Check MMS for non-funded emails. The daily Certificate Subflow runs separately.',
+    updated: '30 Dec 2026',
+    steps: [
+      { title: 'Match one registered learner', detail: 'Check the request and resolve the registered address.', type: 'logic' },
+      { title: 'Prepare funded PDFs', detail: 'Reuse or recover existing certificates and check eligibility before creating any missing PDFs.', type: 'action' },
+      { title: 'Email the learner', detail: 'Recheck the records and send the available links.', type: 'action' },
+    ],
+    endpoints: [{ method: 'POST', url: '/api/external/certificates/request', description: 'Authenticated request from the storefront.' }],
   },
   {
     id: 'certificate',
