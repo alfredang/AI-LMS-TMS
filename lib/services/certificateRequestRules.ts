@@ -73,6 +73,7 @@ export interface RequestedCertificate {
 }
 
 export async function competentCertificates(db: Pool, userId: string, code: string, selection: CourseSelection): Promise<RequestedCertificate[]> {
+  if (!selection.funded || /^C-?\d/i.test(code)) return [];
   const { rows } = await db.query<RequestedCertificate>(`
     SELECT e.id, e.certificate, trim(u.email) AS email,
       COALESCE(NULLIF(trim(s.learner_name),''), NULLIF(trim(ssg.trainee_name),''), NULLIF(trim(f.trainee_name),''), u.full_name) AS name
@@ -88,15 +89,15 @@ export async function competentCertificates(db: Pool, userId: string, code: stri
       AND lower(trim(e.assessment_status::text)) IN ('competent','passed')
       AND lower(trim(coalesce(e.enrolment_status,''))) NOT IN ('cancelled','withdrawn','admin removed')
       AND r.is_deleted IS NOT TRUE AND lower(trim(coalesce(r.class_status::text,''))) <> 'cancelled'
-      -- The historical enrolment reference can predate a course code change.
-      AND CASE
-        WHEN trim(e.course_reference) ~* '^C[0-9]' THEN $4::boolean
-        WHEN trim(e.course_reference) ILIKE 'TGS-%' THEN $3::boolean
-        WHEN trim(c.course_code) ILIKE 'TGS-%' OR trim(c.new_course_code) ILIKE 'TGS-%' THEN $3::boolean
-        ELSE $4::boolean END
+      -- A historical C enrolment stays with MMS even if the catalogue now lists a TGS code.
+      AND coalesce(trim(e.course_reference),'') !~* '^C-?[0-9]'
+      AND coalesce(trim(c.course_code),'') !~* '^C-?[0-9]'
+      AND coalesce(trim(c.new_course_code),'') !~* '^C-?[0-9]'
+      AND (trim(e.course_reference) ILIKE 'TGS-%' OR trim(c.course_code) ILIKE 'TGS-%'
+        OR trim(c.new_course_code) ILIKE 'TGS-%')
       AND ($2='' OR lower(trim(c.course_code))=lower($2) OR lower(trim(c.new_course_code))=lower($2)
         OR lower(trim(e.course_reference))=lower($2))
-    ORDER BY r.end_date DESC NULLS LAST, e.id`, [userId, code, selection.funded, selection.nonFunded]);
+    ORDER BY r.end_date DESC NULLS LAST, e.id`, [userId, code]);
   return rows;
 }
 

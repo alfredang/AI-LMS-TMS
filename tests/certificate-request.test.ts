@@ -43,5 +43,16 @@ test('certificate email has one clickable link per PDF and escapes learner names
   assert.match(message.text, /75%/);
   assert.match(message.text, /4–5 weeks/);
   assert.match(message.text, /wa.me\/6588666375/);
-  assert.equal(renderCertificateRequest('NAME', links, 'New', '{LEARNER_NAME}\n{CERTIFICATE_LINKS}').text, 'NAME\n'+links.join('\n'));
+  assert.equal(message.subject, 'Certificate Link (WSQ Funded; TGS-xxxxxxxxxx)');
+  const old = renderCertificateRequest('NAME', links, 'Your requested certificate links',
+    '{LEARNER_NAME}\n{CERTIFICATE_LINKS}\nYou may also view and download your certificates anytime from your Profile in the LMS portal.');
+  const custom = renderCertificateRequest('NAME', links, 'New', '{LEARNER_NAME}\n{CERTIFICATE_LINKS}');
+  assert.equal(old.subject, message.subject);
+  assert.equal(custom.subject, 'New');
+  assert.ok(custom.text.startsWith('NAME\n'+links.join('\n')));
+  for (const mail of [message,old,custom]) {
+    assert.equal(mail.html.split('href="https://lms-tms.tertiaryinfotech.com/"').length,2);
+    assert.match(mail.text,/Certificate History in your learner dashboard/);
+    assert.doesNotMatch(mail.text,/your Profile|learnerlogin/);
+  }
 });

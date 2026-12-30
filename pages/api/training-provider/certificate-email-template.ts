@@ -3,7 +3,7 @@ import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
 import { parseAddressList } from '../../../lib/email/fundedClassEmailRule';
 import { NextApiRequest, NextApiResponse } from 'next';
-import { REQUEST_BODY, REQUEST_SUBJECT } from '../../../lib/email/certificateRequestTemplate';
+import { requestTemplate } from '../../../lib/email/certificateRequestTemplate';
 
 /**
  * Certificate (Congratulations and Certificate) email template. Each learner's email goes To the
@@ -30,8 +30,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           certificateEmailSubject: row.certificate_email_subject ?? null,
           certificateEmailBody: row.certificate_email_body ?? null,
           certificateEmailCc: row.certificate_email_cc ?? null,
-          requestSubject: row.certificate_email_request_subject || REQUEST_SUBJECT,
-          requestBody: row.certificate_email_request_body || REQUEST_BODY,
+          ...requestTemplate(row.certificate_email_request_subject, row.certificate_email_request_body),
         },
       });
     } catch (error) {

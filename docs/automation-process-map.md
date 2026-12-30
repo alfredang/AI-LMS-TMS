@@ -163,6 +163,31 @@ repair of the original booking preceded these tests.
 
 ### Singapore Certificate Request
 
+**30 December 2026 change, prepared locally.** The Singapore storefront
+(`MMD_Courses_CertificateController`) routes a TGS code to TMS and a C code
+to MMS. The form accepts C123 or C-123. With no code, each selected system
+handles its own course type. A non-funded-only request runs without TMS.
+For both types, TMS coordinates the single no-record reply and the existing
+ambiguity checks. Each sender uses its own registered address and login URL.
+
+TMS `certificateRequestRules.ts` excludes historical C enrolments even for
+dual requests. Only funded certificates use TMS recovery, generation and Drive.
+MMS `MMD_Certificate_Helper_Request` reuses C-course tokens and checks ended
+classes with positive attendance through `getEligibleLearners` before creating
+a missing PDF. It stores the PDF in MMS and sends one link email without a
+second attachment email. Bookings alone do not qualify. SG migration 2053
+upgrades the transactional template and adds local request limits. Deploy TMS
+first for compatibility with the previous form. The daily jobs are unchanged.
+
+**Observed on 30 December 2026 before release.** The live SG page showed
+the earlier button and TMS returned the previous request subject. The TMS
+certificate scheduler last succeeded on 29 December at 18:41 SGT. The
+29 December release record identifies TMS `9dcb473e` and MMS `3b612e13`.
+Local tests used isolated PostgreSQL 17 and MySQL 5.7 with sample data,
+simulated Google and mail services, and a mocked browser submission.
+
+#### Previous release
+
 Source reviewed 29 December 2026. TMS `af02585e` and MMS `06bf1d84` with
 local changes, prepared for release on TMS `1446a9e9` and MMS `3694c090`. Deploy TMS
 first. MMS migration `2050-sg-certificate-request.sql` adds the Singapore

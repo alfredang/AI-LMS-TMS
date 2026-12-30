@@ -74,6 +74,15 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 
 // Coordinate before either system sends. Each sender resolves its own recipient locally.
 export async function prepareCertificateReply(request: CertificateRequest): Promise<ReplyPlan> {
+  // Older storefront clients still ask for authorisation for MMS-only requests.
+  // Do not resolve a TMS identity, search enrolments or touch Drive for them.
+  if (!request.funded || /^C-?\d/i.test(request.courseCode)) {
+    const { nonFunded, mmsRecipient, mmsStatus } = request;
+    if (!nonFunded || !mmsRecipient || (mmsStatus !== 'links' && mmsStatus !== 'empty')) return {};
+    const key = digest([mmsRecipient, request.courseCode.toUpperCase(), mmsStatus].join(':'));
+    if (!await withinLimit(pool, 'selection:' + key, 1) || !await withinLimit(pool, 'learner:' + mmsRecipient, 3)) return {};
+    return { mmsDelivery: mmsStatus === 'links' ? 'links' : 'no_record' };
+  }
   await ensureEnrolmentDetailRequestTable();
   const userId = await matchLearner(pool, request.identity);
   if (userId === 'ambiguous' || request.mmsStatus === 'ambiguous') return {};

@@ -97,35 +97,38 @@ test('storefront service resolves a single learner, repairs PDFs and sends one m
     };
     await reset();
     await pool.query("UPDATE course SET course_code='C104',new_course_code=null WHERE id=12");
+    await pool.query("UPDATE enrollment SET course_reference='C-111', certificate=null WHERE course_id=13");
     const email='owner@example.test';
     const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
     const mms={funded:false,mmsStatus:'links',mmsRecipient:digest(email)};
-    // Non-funded only must still return TMS historical certificates and a separate MMS instruction.
+    // An old storefront may still request an MMS delivery decision. No TMS lookup or issuance.
     await post(email,'',undefined,mms,'links');
-    assert.equal(messages.length,1);
-    assert.equal(messages[0].text.match(/drive.google.com/g).length,1);
-    assert.match(messages[0].text,/old12\//);
     await post(email,'',undefined,mms);
-    assert.equal(messages.length,1);
+    assert.equal(messages.length,0);
     await post(email,'',undefined,{nonFunded:false});
-    assert.doesNotMatch(messages[1].text,/old12\//);
+    assert.doesNotMatch(messages[0].text,/old12\//);
+    assert.equal(created.length,3);
     await post(email,'C999',undefined,mms,'links');
-    assert.equal(messages.length,2,'MMS result suppresses TMS no-record email');
+    assert.equal(messages.length,1,'MMS result suppresses TMS no-record email');
+    await reset();
+    await post(email,'',undefined,{...mms,funded:true},'links');
+    assert.equal(messages.length,1);
+    assert.doesNotMatch(messages[0].text,/old12\//);
+    assert.equal(created.length,3);
     await reset();
     await post(email,'TGS-6',undefined,{nonFunded:false});
     assert.equal(messages[0].to,email);
     assert.match(messages[0].text,/No competent record found yet\./);
-    await post(email,'C999',undefined,{...mms,mmsStatus:'empty'});
-    assert.equal(messages.length,2);
-    assert.match(messages[1].text,/No competent record found yet\./);
+    await post(email,'C999',undefined,{...mms,mmsStatus:'empty'},'no_record');
+    assert.equal(messages.length,1);
     await post(email,'C998',undefined,{mmsStatus:'unavailable'});
     await post(email,'TGS-11'); // Drive failure with a valid Competent record
-    assert.equal(messages.length,2);
+    assert.equal(messages.length,1);
     await reset();
     await post('local@example.test','C104',undefined,{...mms,mmsRecipient:digest('local@example.test')},'links');
     await post('local@example.test','C999',undefined,{...mms,mmsRecipient:digest('local@example.test'),mmsStatus:'empty'},'no_record');
-    await post('Full Name','',undefined,{...mms,mmsRecipient:digest('different@example.test')});
-    await post('Same Name','',undefined,mms);
+    await post('Full Name','',undefined,{...mms,funded:true,mmsRecipient:digest('different@example.test')});
+    await post('Same Name','',undefined,{...mms,funded:true});
     await post(email,'',undefined,{mmsStatus:'ambiguous'});
     assert.equal(messages.length,0);
   } finally { await pool.end(); }
