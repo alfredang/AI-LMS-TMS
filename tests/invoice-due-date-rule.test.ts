@@ -40,6 +40,15 @@ test('a timestamp is read by its date part, and nothing is guessed', () => {
   assert.throws(() => dueAfterCourseEnd('25/12/2026', 60), /Invalid date/);
 });
 
+test('a class date stored as YYYYMMDD (TPGateway, da_application text) or DD-MM-YYYY is read, not refused', () => {
+  // 2026-12-30 invoice refusal: course start "20261230" stored as text on the Direct Application row.
+  assert.equal(daMainDueDate('20261230'), '2026-12-29');
+  assert.equal(daMainDueDate('30-12-2026'), '2026-12-29');
+  assert.equal(addDaysYmd('20261231', 30), '2027-01-30');
+  assert.equal(dueAfterCourseEnd('31-12-2026', DA_SFC_DUE_DAYS_AFTER_COURSE_END), '2027-01-30');
+  assert.equal(daMainDueDate('20270101'), '2026-12-31');
+});
+
 test('no company or direct application invoice hardcodes a due date or the old terms', () => {
   const files = [
     'lib/quickbooks/createCompanyApplicationInvoice.ts',
@@ -64,7 +73,8 @@ test('no company or direct application invoice hardcodes a due date or the old t
 test('an individual pays by the day before the class starts, SkillsFuture Credit or not (user rule, 2026-12-26)', () => {
   // The class end + 30 days for an invoice with a SkillsFuture Credit line (2026-12-24) is gone: the credit has its own invoice.
   assert.match(readFileSync('lib/quickbooks/createDirectApplicationInvoice.ts', 'utf8'), /const dueDate = daMainDueDate\(app\.course_start_date\);/);
-  assert.match(readFileSync('lib/services/invoiceJobProcessor.ts', 'utf8'), /const mainDueDate = daMainDueDate\(hasDa \? ymdOfDbDate\(da\.course_start_date\) : ctx\.startDate\);/);
+  // The class's start date first; the application's date only when the class has none (run 1423728, 2026-12-28).
+  assert.match(readFileSync('lib/services/invoiceJobProcessor.ts', 'utf8'), /const mainDueDate = daMainDueDate\(ctx\.startDate \?\? \(hasDa \? ymdOfDbDate\(da\.course_start_date\) : null\)\);/);
   for (const f of ['lib/quickbooks/invoiceDueDateRule.ts', 'lib/quickbooks/createDirectApplicationInvoice.ts', 'lib/services/invoiceJobProcessor.ts']) {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /nonDaMainDueDate/, f);
   }

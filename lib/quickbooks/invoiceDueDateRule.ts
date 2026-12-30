@@ -31,16 +31,36 @@ export const SFEC_DUE_DAYS_AFTER_COURSE_END = 30;
 export const DA_SFC_DUE_DAYS_AFTER_COURSE_END = 30;
 
 const YMD_PREFIX = /^(\d{4})-(\d{2})-(\d{2})/;
+/** TPGateway run dates and some stored class dates: YYYYMMDD (e.g. 20261230). */
+const COMPACT_YMD = /^(\d{4})(\d{2})(\d{2})$/;
+/** Class dates the app stores as text (da_application, company applications): DD-MM-YYYY. */
+const DMY_DASHED = /^(\d{2})-(\d{2})-(\d{4})$/;
 
 /**
- * Adds days to a calendar date written YYYY-MM-DD (a longer ISO timestamp is read by its date part).
- * Calendar arithmetic in UTC, so no daylight saving or server time zone can move it.
+ * The calendar parts of a course date. Accepts the three forms the app holds it in: YYYY-MM-DD (a longer
+ * ISO timestamp is read by its date part), YYYYMMDD (TPGateway) and DD-MM-YYYY (stored text). Anything else
+ * (a slash form, an empty value) is refused, because it could be read two ways.
+ */
+function calendarParts(date: string | null | undefined): [number, number, number] | null {
+  const s = String(date ?? '').trim();
+  const iso = YMD_PREFIX.exec(s);
+  if (iso) return [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  const compact = COMPACT_YMD.exec(s);
+  if (compact) return [Number(compact[1]), Number(compact[2]), Number(compact[3])];
+  const dmy = DMY_DASHED.exec(s);
+  if (dmy) return [Number(dmy[3]), Number(dmy[2]), Number(dmy[1])];
+  return null;
+}
+
+/**
+ * Adds days to a course date (see calendarParts for the forms read). Calendar arithmetic in UTC, so no
+ * daylight saving or server time zone can move it. Returns YYYY-MM-DD.
  * Throws when the date is missing or not a date: a due date is never guessed.
  */
 export function addDaysYmd(date: string | null | undefined, days: number): string {
-  const m = YMD_PREFIX.exec(String(date ?? '').trim());
-  if (!m) throw new Error(`Invalid date "${String(date ?? '')}" (expected YYYY-MM-DD)`);
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const parts = calendarParts(date);
+  if (!parts) throw new Error(`Invalid date "${String(date ?? '')}" (expected YYYY-MM-DD)`);
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
