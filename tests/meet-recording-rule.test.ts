@@ -2,15 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoRecordingOk, classifyMeetApiError, isAutoRecordingOn, roomsNeedingAutoRecording } from '../lib/calendar/meetRecordingRule';
 
-// Rule 2026-11-21: every Virtual or Hybrid class session on Google Meet records
+// Rule 2026-11-21, every class since 2026-12-30: a class session on Google Meet records
 // automatically (the room's auto-recording is ON).
 
-test('only Virtual and Hybrid classes on Google Meet need auto-recording', () => {
+test('Physical, Virtual and Hybrid classes on Google Meet all need auto-recording', () => {
   const meet = 'https://meet.google.com/ckx-tyih-akn';
   assert.deepEqual(roomsNeedingAutoRecording('Hybrid', [meet]), [meet]);
   assert.deepEqual(roomsNeedingAutoRecording('virtual', [meet]), [meet]);
-  assert.deepEqual(roomsNeedingAutoRecording('Physical', [meet]), []);
-  assert.deepEqual(roomsNeedingAutoRecording(null, [meet]), []);
+  assert.deepEqual(roomsNeedingAutoRecording('Physical', [meet]), [meet]);
+  assert.deepEqual(roomsNeedingAutoRecording(null, [meet]), [meet]);
   assert.deepEqual(roomsNeedingAutoRecording('Virtual', ['https://zoom.us/j/123', '', null]), []);
 });
 

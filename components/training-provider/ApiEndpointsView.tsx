@@ -824,7 +824,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/external/sync-google-calendar',
         title: 'Check: Google Meet auto-recording and calendar differences',
-        description: 'Manual check only: no scheduled job calls it (removed 2026-12-21). Reads the class calendar for the date range, turns Meet auto-recording ON for upcoming Virtual/Hybrid classes (TMS to Google) and REPORTS where an event differs from its class (calendar_differs_not_applied, meet_link_not_on_calendar). It never writes a class: no class type, Meet link or learner comes from Google Calendar. Correct the class on the Admin Calendar.',
+        description: 'Manual check only: no scheduled job calls it (removed 2026-12-21). Reads the class calendar for the date range, turns Meet auto-recording ON for upcoming classes (TMS to Google) and REPORTS where an event differs from its class (calendar_differs_not_applied, meet_link_not_on_calendar). It never writes a class: no class type, Meet link or learner comes from Google Calendar. Correct the class on the Admin Calendar.',
         headers: [
           { name: 'Content-Type', value: 'application/json' },
         ],
@@ -835,6 +835,24 @@ const sections: EndpointSection[] = [
         exampleRequest: `curl -X POST "__BASE_URL__/api/external/sync-google-calendar" \\
   -H "Content-Type: application/json" -d '{}'`,
         exampleResponse: `{ "success": true, "summary": { "totalEvents": 40, "virtualEvents": 6, "updated": 0, "skipped": 6, "calendarId": "..." }, "results": [...] }`,
+      },
+      {
+        method: 'POST',
+        path: '/api/external/save-class-recordings',
+        title: 'Job: Record classes and save the recordings',
+        description: 'Scheduler job (hourly at :50). Turns Google Meet auto-recording ON for every class that is on now or starts within 2 weeks, then moves each finished recording to <course> / Assessment Records / <class> / Class Recordings on Google Drive. Moves only, never copies or deletes. dryRun defaults to true.',
+        headers: [
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
+          { name: 'Content-Type', value: 'application/json' },
+        ],
+        bodyFields: [
+          { name: 'dryRun', type: 'boolean', required: false, description: 'Default true: report only' },
+          { name: 'days', type: 'number', required: false, description: 'How far back to look for recordings, default 7, up to 60' },
+          { name: 'courseRunId', type: 'string', required: false, description: 'One class only' },
+        ],
+        exampleRequest: `curl -X POST "__BASE_URL__/api/external/save-class-recordings" \\
+  -H "x-api-key: YOUR_API_KEY" -H "Content-Type: application/json" -d '{"dryRun":true}'`,
+        exampleResponse: `{ "success": true, "dryRun": true, "roomsChecked": 40, "turnedOn": 3, "found": 5, "saved": 0, "recordings": [...] }`,
       },
       {
         method: 'POST',

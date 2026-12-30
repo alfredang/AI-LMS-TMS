@@ -81,6 +81,7 @@ test('every job of a workflow that works through a list can be stopped between t
     auto_create_trainer_folders: 'pages/api/external/auto-create-assessment-records.ts',
     sync_ssg_attendance_live: 'pages/api/external/auto-sync-attendance.ts', auto_sync_attendance: 'pages/api/external/auto-sync-attendance.ts',
     attendance_tally_followup: 'lib/attendance/attendanceTallyFollowup.ts', sync_attendance_sheets: 'pages/api/external/sync-attendance-sheets.ts',
+    save_class_recordings: 'lib/google-drive/classRecordings.ts',
     auto_send_class_evaluation: 'pages/api/external/auto-send-class-evaluation.ts', auto_send_asr_to_assessor: 'pages/api/external/auto-send-asr-to-assessor.ts',
     auto_create_certificates: 'pages/api/external/auto-create-certificates.ts', auto_send_trainer_invitations: 'pages/api/external/auto-send-trainer-invitations.ts',
     auto_remind_trainer_invitations: 'pages/api/external/auto-remind-trainer-invitations.ts', expire_trainer_invitations: 'lib/trainers/expireTrainerInvitations.ts',

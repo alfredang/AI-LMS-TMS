@@ -191,6 +191,15 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-attendance-sheets',
         },
         {
+            id: 'save_class_recordings',
+            name: 'Record Classes and Save to Drive',
+            description: 'Hourly: turns Google Meet auto-recording ON for every class that is on now or starts within 2 weeks (Physical, Virtual and Hybrid), then moves each finished Meet recording from Meet Recordings to its class folder on Google Drive (<course> / Assessment Records / <class> / Class Recordings). Google makes the file minutes to hours after the recording ends. A recording whose class cannot be told, or whose class folder is open to anyone with the link, stays where it is and is listed on the Execution tab. Off by default; enable per tenant.',
+            cron_expression: '50 * * * *', // hourly at :50
+            api_endpoint: '/api/external/save-class-recordings',
+            // Tenant opt-in: it records classes (user request for Tertiary, 2026-12-30).
+            default_enabled: false,
+        },
+        {
             id: 'auto_cancel_empty_classes',
             name: 'Cancel Classes With No Learners',
             description: 'Hourly, 7 AM to 9 PM SGT: a class that starts today with nobody in it (no enrolment, self-registration, attendance or SSG enrolment) is set to Cancelled, so it leaves the trainer\'s dashboard, and its Google Calendar events are removed without emails. If a learner joins a class this job cancelled (a walk-in registers or is marked present), the class goes back to its previous status the next hour. A status set by hand is never changed back. Off by default; enable per tenant.',
@@ -644,6 +653,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('sync_ssg_attendance_live', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-sync-attendance');
             return runAutomation('live');
+        });
+        directHandlers.set('save_class_recordings', async () => {
+            const { runAutomation } = await import('../../pages/api/external/save-class-recordings');
+            return runAutomation();
         });
         directHandlers.set('sync_attendance_sheets', async () => {
             const { runAutomation } = await import('../../pages/api/external/sync-attendance-sheets');

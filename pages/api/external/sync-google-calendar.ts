@@ -18,7 +18,7 @@ import { emailService } from '../../../lib/services/emailService';
  * it never writes a class: no class_type, no Meet link, nothing from an event is stored.
  *
  * It reads the class calendar (configurable days ahead, default 21) and
- *   - turns auto-recording ON for the Meet room of every upcoming Virtual/Hybrid class and
+ *   - turns auto-recording ON for the Meet room of every upcoming class and
  *     every [VIRTUAL]/[HYBRID] event (TMS to Google; lib/calendar/meetRecordingRule.ts);
  *   - REPORTS where an event differs from its class (`calendar_differs_not_applied`,
  *     `meet_link_not_on_calendar`) so staff can correct the class on the Admin Calendar.
@@ -175,7 +175,7 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
   let skipped = 0;
   const results: any[] = [];
 
-  // Rule (lib/calendar/meetRecordingRule.ts): every Virtual/Hybrid class on Google
+  // Rule (lib/calendar/meetRecordingRule.ts): every class on Google
   // Meet records automatically. Each room is checked once per sync; once Google says
   // the token or the API is not set up, the remaining rooms are not asked again.
   const recording = { roomsChecked: 0, alreadyOn: 0, turnedOn: 0, wouldTurnOn: 0, notOn: 0, blocked: null as string | null };
@@ -321,8 +321,8 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
       const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const lines = notRecording.map(r => `${r.courseRunId ? `Run ${r.courseRunId} ${r.courseTitle || ''}` : `${r.event || ''} (${String(r.date || '').slice(0, 10)})`} | ${r.meetLink} | ${r.message || r.reason}`);
       const intro = recording.blocked
-        ? `Auto-recording could not be checked or turned on for the upcoming Virtual/Hybrid classes: ${recording.blocked}`
-        : `${notRecording.length} upcoming Virtual/Hybrid class Meet room(s) are not set to record automatically.`;
+        ? `Auto-recording could not be checked or turned on for the upcoming classes: ${recording.blocked}`
+        : `${notRecording.length} upcoming class Meet room(s) are not set to record automatically.`;
       const sent = await emailService.sendEmail({
         to: recipients.join(', '),
         subject: '[LMS] Google Meet auto-recording is not on for upcoming classes',

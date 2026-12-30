@@ -204,7 +204,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'ssg-process-steps': [],
   'lesson-delivery': [
     { name: 'Google Meet auto-recording is not on', kind: 'alert',
-      when: 'When a Virtual or Hybrid class\'s Meet room cannot be set to record automatically; sent only by the manual Meet recording check on Upcoming Classes (POST /api/external/sync-google-calendar); no scheduled job sends it',
+      when: 'When a class\'s Meet room cannot be set to record automatically; sent only by the manual Meet recording check on Upcoming Classes (POST /api/external/sync-google-calendar); no scheduled job sends it',
       to: { env: ['MEET_RECORDING_RECIPIENTS', 'FUNDING_REMINDER_RECIPIENTS'] }, configure: 'Server setting MEET_RECORDING_RECIPIENTS' },
     { name: 'Attendance does not tally (trainer follow-up)', kind: 'alert',
       when: 'Daily at 11 AM, for a funded class whose sessions started today: SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day',

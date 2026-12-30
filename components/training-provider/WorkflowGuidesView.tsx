@@ -503,9 +503,9 @@ const WORKFLOWS: Workflow[] = [
     title: 'Delivery and Assessment Agentic Flow',
     icon: '📚',
     color: 'border-purple-500 bg-purple-50 dark:bg-purple-900/10',
-    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the signed ASR and attendance sheet (7 PM) go to the trainer, the Class Evaluation Subflow sends the Class Evaluation (7:30 PM) and posts the course reviews, and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
+    description: 'The trainer\'s class routine: both attendances every session, a quiz per topic, Course Feedback and TRAQOM, the assessment, the signed ASR and the roster ticks before grading Competent; on the last day the signed ASR and attendance sheet (7 PM) go to the trainer, the Class Evaluation Subflow sends the Class Evaluation (7:30 PM) and posts the course reviews on the website, every class\'s Google Meet recording is saved in its class folder on Google Drive (hourly), and the Certificate Subflow sends the Certificate of Achievement (6:30 PM).',
     flowChart: 'training-delivery',
-    updated: '18 Dec 2026',
+    updated: '30 Dec 2026',
     steps: [
       { title: '1. Trainer Receives Class Assignment', detail: 'After accepting the trainer invitation (or being manually assigned), the trainer can see the class under "My Classes" in the TMS portal. The class card shows course title, dates, class type (Physical/Virtual/Hybrid), and Google Meet link if virtual.', type: 'action' },
       { title: '2. Access Courseware & Resources', detail: 'Trainer clicks "View Class" to access the Course Detail page. This includes: Courseware Link, Lesson Plan, Learner Guide, Facilitator Guide, Trainer Slides, and Assessment materials. All resources are linked from Google Drive.', type: 'action' },

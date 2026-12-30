@@ -2430,7 +2430,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                 <button onClick={() => !calSyncing && setShowCalendarModal(false)} className="text-muted hover:text-gray-600 dark:hover:text-gray-200 text-2xl leading-none">&times;</button>
                             </div>
                             <p className="text-sm text-muted mb-4">
-                                Turns Google Meet auto-recording on for the Virtual and Hybrid classes in the date range, and lists where a Google Calendar event differs from its class. Nothing on Google Calendar changes a class: correct the class on the Admin Calendar.
+                                Turns Google Meet auto-recording on for the classes in the date range, and lists where a Google Calendar event differs from its class. Nothing on Google Calendar changes a class: correct the class on the Admin Calendar.
                             </p>
 
                             <div className="grid grid-cols-2 gap-4 mb-4">

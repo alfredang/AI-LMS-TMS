@@ -22,6 +22,7 @@ import {
     buildStartDatePrefix,
 } from './drive-helpers';
 import { SUMMARY_RECORDS_FOLDER } from './classFolderRule';
+import { CLASS_RECORDINGS_FOLDER } from './classRecordingRule';
 
 export interface AssessmentRecordRun {
     courseCode: string | null;
@@ -184,4 +185,17 @@ export async function ensureClassSummaryRecordsFolder(
     const classFolderId = await ensureSessionAssessmentFolder(drive, rootFolderId, run);
     const summaryFolderId = await ensureSummaryRecordsFolder(drive, classFolderId);
     return { classFolderId, summaryFolderId };
+}
+
+/**
+ * Find or create the class's Class Recordings folder (its Google Meet recordings):
+ * <course> / Assessment Records / <class> / Class Recordings. Never shared by link.
+ */
+export async function ensureClassRecordingsFolder(
+    drive: drive_v3.Drive,
+    rootFolderId: string,
+    run: AssessmentRecordRun,
+): Promise<string> {
+    const classFolderId = await ensureSessionAssessmentFolder(drive, rootFolderId, run);
+    return getOrCreateFolder(drive, classFolderId, CLASS_RECORDINGS_FOLDER);
 }

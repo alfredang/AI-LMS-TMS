@@ -1,7 +1,11 @@
 /**
- * Rule (2026-11-21): every Virtual or Hybrid class session held on Google Meet is
- * recorded automatically. The Meet room on the class's calendar event must have
- * auto-recording ON, so the recording starts without anyone pressing Record.
+ * Rule (2026-11-21, every class since 2026-12-30): every class session held on Google
+ * Meet is recorded automatically, Physical classes too (each class has a Meet room, and a
+ * trainer who opens it wants the session kept). The room must have auto-recording ON, so
+ * the recording starts without anyone pressing Record. The hourly job save_class_recordings
+ * checks every room and files the recordings (lib/google-drive/classRecordings.ts).
+ * 2026-12-30: 68 of 90 rooms were OFF, all made before the app had the Meet permission
+ * (21 Dec), because no job checked them any more.
  *
  * Pure module (no DB, no Google import) so the decisions can be unit-tested; the
  * Meet API calls live in ./meetRecording (`ensureMeetAutoRecording`).
@@ -48,12 +52,12 @@ export interface AutoRecordingResult {
 export const autoRecordingOk = (s: AutoRecordingStatus): boolean => s === 'on' || s === 'turned_on';
 
 /**
- * The Meet rooms of a run that must record automatically: only a Virtual or Hybrid
- * class, only Google Meet links (Zoom and Teams are outside this rule), one entry
- * per room.
+ * The Meet rooms of a run that must record automatically: a Physical, Virtual or Hybrid
+ * class (a run with no class type is Physical), only Google Meet links (Zoom and Teams are
+ * outside this rule), one entry per room.
  */
 export function roomsNeedingAutoRecording(classType: string | null | undefined, links: Array<string | null | undefined>): string[] {
-  if (!/^(virtual|hybrid)$/i.test((classType || '').trim())) return [];
+  if (!/^(physical|virtual|hybrid)?$/i.test((classType || '').trim())) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const l of links) {

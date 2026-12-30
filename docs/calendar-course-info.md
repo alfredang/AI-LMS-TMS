@@ -373,3 +373,10 @@ none (`storeMeet`), so the class page shows the same link without waiting for
 the daily calendar sync, which remains the owner of that field.
 Tests: `tests/calendar-class-meet.test.ts`.
 
+## Class recordings (30 December 2026)
+
+Every class's Meet room has auto-recording on, and each finished recording is
+moved to the class folder on Google Drive by the hourly job
+`save_class_recordings` (`lib/google-drive/classRecordings.ts`). The job reads
+events only to find which class a recording is attached to; it never changes an
+event or a class.

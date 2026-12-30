@@ -66,6 +66,12 @@ const PHASES: FlowPhase[] = [
   ] },
   // Every session, the assessment session included (user request, 2026-12-17).
   { id: 'delivery', title: 'Lesson delivery: every session', hint: 'Morning and afternoon, every day', nodes: [
+    // User request, 2026-12-30: every class is recorded, Physical too, and the recording kept in the class folder.
+    { id: 'd-recording', kind: 'step', who: 'TMS', title: 'Google Meet records the class by itself', lines: [
+      'Every hour the TMS turns auto-recording on for the Meet room of each class that is on now or starts within 2 weeks: Physical, Virtual and Hybrid',
+      'The recording starts by itself when the trainer or a co-host joins the class\'s Google Meet with their co-host account; nobody presses Record. A class whose Meet they do not open has no recording',
+      'A meeting already running when auto-recording is turned on may not start by itself: the trainer presses Record once',
+    ] },
     { id: 'd-attendance', kind: 'step', who: 'Trainer', title: 'Ask learners to take both attendances', lines: [
       'SSG e-attendance: the trainer shows the SSG QR on E-Attendance and every learner signs in with Singpass',
       'Manual attendance: the trainer shows the Manual Attendance QR beside it',
@@ -170,11 +176,30 @@ const PHASES: FlowPhase[] = [
     ] },
     { id: 'e-asr-sent', kind: 'decision', who: 'TMS', title: 'ASR email sent?', lines: [], no: ASR_EMAIL_NOT_SENT },
     // The Class Evaluation is its own subflow (user request, 2026-12-18: "Replace this section with the class evaluation sub flow").
-    { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Call the Class Evaluation Subflow', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
+    { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Class Evaluation Subflow: Course Feedback to the trainer, reviews to the website', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
       '7:30 PM: the Course Feedback of each class that ended today, and any late feedback, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
       'Each response is also posted as a course review on the storefront website',
       'If the email or a review fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
     ] },
+  ] },
+  // User request, 2026-12-30: "Save the recording after the recording ended" (lib/google-drive/classRecordings.ts).
+  { id: 'recordings', title: 'Class recordings', hint: 'Every hour, every day of the class', nodes: [
+    { id: 'r-ended', kind: 'decision', who: 'Google Drive', title: 'Finished recording on Google Drive?', lines: [], no: {
+      title: 'Checked again every hour', lines: [
+        'Google makes the file minutes to hours after the recording ends, in Meet Recordings of the company\'s Google account',
+      ] } },
+    { id: 'r-class', kind: 'decision', who: 'TMS', title: 'Class known, and its folder private?', lines: [], no: {
+      title: 'Left in Meet Recordings, listed for staff', lines: [
+        'The class comes from the calendar event Google attached the recording to, and the day it was recorded',
+        'Not moved: no class or more than one fits, a non-WSQ class, or a class folder anyone with the link can open',
+        'Each one is named with its reason in the run on the Execution tab',
+      ] } },
+    { id: 'r-save', kind: 'store', who: 'Google Drive', title: 'Save the recording in the class folder', lines: [
+      '<course> / Assessment Records / <class> / Class Recordings, beside the signed ASR and attendance sheets',
+      'Moved, never copied or deleted: its link and the link on the calendar event stay the same',
+      'A recording a trainer takes out of the folder is put back within the hour',
+    ] },
+    { id: 'r-saved', kind: 'decision', who: 'TMS', title: 'Recording on and saved for every class?', lines: [], no: DELIVERY_JOB_FAILED },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [
