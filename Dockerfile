@@ -56,16 +56,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # built against the system libetonyek 0.1.10, which drops the text inside
 # Pages answer boxes entirely. heif-convert decodes HEIC screenshots pasted
 # into those documents. Only Writer is installed; unused bundled data is pruned.
-ARG LIBREOFFICE_VERSION=26.2.6.3
+# Stable mirrors use the short version. The archive uses the full build number.
+ARG LIBREOFFICE_VERSION=26.2.7.3
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl libheif-examples fonts-liberation fonts-dejavu-core \
       libxinerama1 libdbus-1-3 libcairo2 libcups2 libx11-xcb1 libxrandr2 libnss3 libglib2.0-0 \
     && case "$(dpkg --print-architecture)" in \
-         amd64) lo_dir=x86_64 lo_arch=x86-64 ;; \
-         arm64) lo_dir=aarch64 lo_arch=aarch64 ;; \
+         amd64) lo_dir=x86_64 lo_arch=x86-64 lo_sha=8cd04a88396a9230264ff784ec89cc090cbfd0960c192483ba2b80fa53939416 ;; \
+         arm64) lo_dir=aarch64 lo_arch=aarch64 lo_sha=d871da75fe387f9dab5acb7569d46d1098835c25b53695c89152f5194ad34411 ;; \
          *) echo "Unsupported architecture for LibreOffice" >&2; exit 1 ;; \
        esac \
-    && curl -fsSL "https://downloadarchive.documentfoundation.org/libreoffice/old/${LIBREOFFICE_VERSION}/deb/${lo_dir}/LibreOffice_${LIBREOFFICE_VERSION}_Linux_${lo_arch}_deb.tar.gz" -o /tmp/lo.tgz \
+    && lo_stable="${LIBREOFFICE_VERSION%.*}" \
+    && (curl --retry 2 -fsSL "https://download.documentfoundation.org/libreoffice/stable/${lo_stable}/deb/${lo_dir}/LibreOffice_${lo_stable}_Linux_${lo_arch}_deb.tar.gz" -o /tmp/lo.tgz \
+        || curl --retry 2 -fsSL "https://downloadarchive.documentfoundation.org/libreoffice/old/${LIBREOFFICE_VERSION}/deb/${lo_dir}/LibreOffice_${LIBREOFFICE_VERSION}_Linux_${lo_arch}_deb.tar.gz" -o /tmp/lo.tgz) \
+    && echo "$lo_sha  /tmp/lo.tgz" | sha256sum -c - \
     && mkdir /tmp/lo && tar -xzf /tmp/lo.tgz -C /tmp/lo --strip-components=1 \
     && cd /tmp/lo/DEBS \
     && dpkg -i libreoffice*-ure_*.deb libreoffice[0-9]*.[0-9]_*.deb \
