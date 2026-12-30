@@ -23,7 +23,7 @@ import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
-export type CalendarViewKey = 'day' | 'week' | 'month' | 'list' | 'schedule' | 'table';
+export type CalendarViewKey = 'day' | 'week' | 'month' | 'list' | 'schedule';
 
 export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
   day: { fc: 'timeGridDay', label: 'Day' },
@@ -31,7 +31,6 @@ export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string
   month: { fc: 'dayGridMonth', label: 'Month' },
   list: { fc: 'listMonth', label: 'List' },
   schedule: { fc: 'schedule', label: 'Schedule' },
-  table: { fc: 'table', label: 'Table' },
 };
 
 export const viewKeyOf = (fcView: string): CalendarViewKey =>
@@ -279,19 +278,20 @@ interface CalendarToolbarProps {
   onTitleClick?: () => void;
   periodControl?: React.ReactNode;
   views?: CalendarViewKey[];
+  viewLabels?: Partial<Record<CalendarViewKey, string>>;
   /** Between the period and the view buttons (Admin: the add-to-calendar buttons). */
   center?: React.ReactNode;
   /** Controls that should wrap together with the view selector. */
   beforeViews?: React.ReactNode;
 }
 
-export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, periodControl, views = ['day', 'week', 'month', 'list'], center, beforeViews }) => {
+export const CalendarToolbar: React.FC<CalendarToolbarProps> = ({ calRef, title, view, onTitleClick, periodControl, views = ['day', 'week', 'month', 'list'], viewLabels, center, beforeViews }) => {
   const api = () => calRef.current?.getApi();
   const viewOptions = (
     <div className="calendar-view-options flex items-center gap-2" role="group" aria-label="Calendar view">
       {views.map((k) => (
         <button key={k} type="button" aria-pressed={view === k} onClick={() => api()?.changeView(CALENDAR_VIEWS[k].fc)}
-          className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{CALENDAR_VIEWS[k].label}</button>
+          className={`btn btn-sm ${view === k ? 'btn-primary' : 'btn-secondary'}`}>{viewLabels?.[k] ?? CALENDAR_VIEWS[k].label}</button>
       ))}
     </div>
   );
