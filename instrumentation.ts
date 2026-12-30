@@ -31,6 +31,14 @@ export async function register() {
             } catch (err) {
                 console.error('[payroll] Failed to start the class-completed trigger:', err);
             }
+            // A class with a new confirmed learner always gets its trainer invitation, whatever path
+            // made the class or added the learner (user rule, 2026-12-30).
+            try {
+                const { startNewClassInviteWatcher } = await import('./lib/trainers/newClassInviteWatcher');
+                startNewClassInviteWatcher();
+            } catch (err) {
+                console.error('[trainers] Failed to start the new-class invitation watcher:', err);
+            }
         } else {
             console.log('[Scheduler] Startup scheduler disabled for this process');
         }
