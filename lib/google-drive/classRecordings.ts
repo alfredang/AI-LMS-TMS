@@ -18,11 +18,12 @@ import { getCalendarReadClient } from '../calendar/calendarClient';
 import { extractEventRunId } from '../calendar/eventMatch';
 import { ensureMeetAutoRecording, meetAccessToken } from '../calendar/meetRecording';
 import { autoRecordingOk, roomsNeedingAutoRecording } from '../calendar/meetRecordingRule';
-import { runStopRequested } from '../sop/workflowStop';
+import { isStopped, runStopRequested } from '../sop/workflowStop';
 import { maskPersonalIds, type ExecutionStep } from '../sop/workflowExecutionRule';
 import { getClassRunDetails } from '../assessment/summaryRecordBundle';
 import { getDriveClient } from './drive-helpers';
 import { ensureClassRecordingsFolder } from './assessmentRecordFolder';
+import { logFiledRecordings, logRecording, logRoomCheck } from './classRecordingLog';
 import { assessmentHomeProperties, homeFromProperties } from './assessmentFileHomeRule';
 import { currentCourseCodeSql } from './classFolderRule';
 import {
@@ -31,6 +32,8 @@ import {
 } from './classRecordingRule';
 
 const DAY_MS = 86_400_000;
+/** Stop on the Execution tab, kept per class (../sop/workflowExecutions.ts). */
+export const recordingStopKey = (courseRunUuid: string) => `recording:${courseRunUuid}`;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const sgDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
 
@@ -53,7 +56,7 @@ export interface ClassRecordingSummary {
 async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string): Promise<void> {
   const step = 'Turn on auto-recording for every class';
   const { rows } = await pool.query(
-    `SELECT cr.course_run_id, cr.class_type, cr.virtual_meeting_link
+    `SELECT cr.id::text AS id, cr.course_run_id, cr.class_type, cr.virtual_meeting_link
        FROM course_run cr
       WHERE cr.is_deleted IS NOT TRUE AND cr.class_status::text IS DISTINCT FROM 'Cancelled'
         AND COALESCE(cr.end_date, cr.start_date) >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
@@ -63,16 +66,21 @@ async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string)
       ORDER BY cr.start_date`,
     [RECORDING_ROOM_DAYS_AHEAD, courseRunId || null],
   );
-  const rooms = new Map<string, string>();
-  for (const r of rows) for (const room of roomsNeedingAutoRecording(r.class_type, [r.virtual_meeting_link])) if (!rooms.has(room)) rooms.set(room, r.course_run_id);
+  const rooms = new Map<string, { run: string; ids: string[] }>();
+  for (const r of rows) for (const room of roomsNeedingAutoRecording(r.class_type, [r.virtual_meeting_link])) {
+    const known = rooms.get(room);
+    if (known) known.ids.push(r.id); else rooms.set(room, { run: r.course_run_id, ids: [r.id] });
+  }
 
   const token = rooms.size ? await meetAccessToken() : null;
   const problems: string[] = [];
   const turned: string[] = [];
-  for (const [room, run] of rooms) {
+  for (const [room, { run, ids }] of rooms) {
     if (await runStopRequested()) { out.stopped = true; break; }
+    if (await isStopped(...ids.map(recordingStopKey))) continue;
     const r = await ensureMeetAutoRecording(room, { dryRun: out.dryRun, token: token || undefined });
     out.roomsChecked++;
+    if (!out.dryRun) for (const id of ids) await logRoomCheck(id, autoRecordingOk(r.status), r.message || r.status);
     if (r.status === 'turned_on' || r.status === 'would_turn_on') { out.turnedOn++; turned.push(run); }
     else if (!autoRecordingOk(r.status)) {
       problems.push(`Run ${run}: ${r.message || r.status}`);
@@ -87,11 +95,13 @@ async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string)
   });
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 interface FinishedRecording { id: string; fileName: string; parents: string[]; name: RecordingName }
 
 /** Recordings the app's account owns that are not in a class folder yet. */
-async function finishedRecordings(drive: drive_v3.Drive, since: Date): Promise<FinishedRecording[]> {
+async function finishedRecordings(drive: drive_v3.Drive, since: Date, dryRun: boolean): Promise<FinishedRecording[]> {
   const out: FinishedRecording[] = [];
+  const filed: Parameters<typeof logFiledRecordings>[0] = [];
   let pageToken: string | undefined;
   do {
     const { data } = await drive.files.list({
@@ -100,11 +110,17 @@ async function finishedRecordings(drive: drive_v3.Drive, since: Date): Promise<F
     });
     for (const f of data.files || []) {
       const name = parseRecordingName(f.name);
-      if (!f.id || !name || !Number(f.size) || homeFromProperties(f.properties)) continue;
+      if (!f.id || !name || !Number(f.size)) continue;
+      const home = homeFromProperties(f.properties);
+      if (home) {
+        if (home.courseRunId && UUID.test(home.courseRunId)) filed.push({ fileId: f.id, courseRunId: home.courseRunId, fileName: f.name!, day: name.date });
+        continue;
+      }
       out.push({ id: f.id, fileName: f.name!, parents: f.parents || [], name });
     }
     pageToken = data.nextPageToken || undefined;
   } while (pageToken);
+  if (!dryRun) await logFiledRecordings(filed);
   return out;
 }
 
@@ -146,6 +162,26 @@ async function classesHeld(from: string, to: string): Promise<RecordingRun[]> {
 /** A recording that must not go in the class folder: left where it is and listed, the job itself has not failed. */
 class LeaveRecording extends Error {}
 
+/**
+ * A course folder shared by link shares everything in it, so Class Recordings there is limited to named people:
+ * the staff groups the course folder is shared with and the class's trainers, who only had what they keep here.
+ * Nothing above it changes, so the courseware links go on working. False when Drive would not limit it.
+ */
+async function limitToClass(drive: drive_v3.Drive, folderId: string, courseRunId: string, groups: string[]): Promise<boolean> {
+  await drive.files.update({ fileId: folderId, requestBody: { inheritedPermissionsDisabled: true }, supportsAllDrives: true, fields: 'id' });
+  const { rows } = await pool.query(
+    `SELECT DISTINCT LOWER(u.email) AS email FROM course_run cr
+       LEFT JOIN course_run_trainer t ON t.course_run_id = cr.id
+       JOIN app_user u ON u.id = t.trainer_id OR u.id = cr.assigned_trainer_id
+      WHERE cr.id = $1::uuid AND u.email LIKE '%@%'`, [courseRunId]);
+  for (const [type, emailAddress] of [...groups.map((g) => ['group', g]), ...rows.map((r) => ['user', r.email as string])]) {
+    await drive.permissions.create({ fileId: folderId, sendNotificationEmail: false, supportsAllDrives: true, requestBody: { type, role: 'reader', emailAddress } })
+      .catch((e) => console.warn('[class-recordings] folder not shared with one person:', errorText(e)));
+  }
+  const { data } = await drive.files.get({ fileId: folderId, fields: 'permissions(type, view)', supportsAllDrives: true });
+  return !isOpenToAnyone(data.permissions);
+}
+
 /** The class's Class Recordings folder; throws LeaveRecording when anyone with a link could open it. */
 async function recordingsFolder(drive: drive_v3.Drive, rootFolderId: string, run: RecordingRun): Promise<string> {
   const d = await getClassRunDetails(run.id);
@@ -154,8 +190,9 @@ async function recordingsFolder(drive: drive_v3.Drive, rootFolderId: string, run
     courseCode: d.folderCourseCode, courseTitle: d.courseTitle, startDate: d.startDate, endDate: d.endDate,
     trainerName: d.trainerName || 'Unknown Trainer', trainerCommonName: d.trainerCommonName,
   });
-  const { data } = await drive.files.get({ fileId: folderId, fields: 'permissions(type)', supportsAllDrives: true });
-  if (isOpenToAnyone(data.permissions)) {
+  const { data } = await drive.files.get({ fileId: folderId, fields: 'permissions(type, view, emailAddress)', supportsAllDrives: true });
+  if (isOpenToAnyone(data.permissions)
+    && !(await limitToClass(drive, folderId, run.id, (data.permissions || []).filter((p) => p.type === 'group' && p.emailAddress).map((p) => p.emailAddress!)))) {
     throw new LeaveRecording('its class folder can be opened by anyone with the link. Take "Anyone with the link" off the course folder on Google Drive; the next run then saves it');
   }
   return folderId;
@@ -165,7 +202,7 @@ async function saveRecordings(out: ClassRecordingSummary, options: ClassRecordin
   const find = 'Find finished recordings on Google Drive';
   const days = Math.max(1, Math.min(options.days || RECORDING_LOOKBACK_DAYS, RECORDING_LOOKBACK_MAX_DAYS));
   const drive = await getDriveClient();
-  const files = await finishedRecordings(drive, new Date(Date.now() - days * DAY_MS));
+  const files = await finishedRecordings(drive, new Date(Date.now() - days * DAY_MS), out.dryRun);
   out.found = files.length;
   out.executionSteps.push({ name: find, status: 'completed', detail: `${files.length} not in a class folder yet, last ${days} day(s)` });
   if (!files.length) return;
@@ -195,6 +232,11 @@ async function saveRecordings(out: ClassRecordingSummary, options: ClassRecordin
   }
 
   for (const { run, files: own } of byRun.values()) {
+    if (await isStopped(recordingStopKey(run.id))) {
+      left.push(...own.map((f) => `${f.fileName}: run ${run.runCode}, stopped by staff on the Execution tab`));
+      out.recordings.push(...own.map((f) => ({ file: f.fileName, run: run.runCode, result: 'left' as const, reason: 'stopped by staff on the Execution tab' })));
+      continue;
+    }
     const saved: string[] = [];
     const problems: string[] = [];
     let folderId = '';
@@ -207,6 +249,7 @@ async function saveRecordings(out: ClassRecordingSummary, options: ClassRecordin
           fileId: f.id, addParents: folderId, removeParents: f.parents.filter((p) => p !== folderId).join(',') || undefined,
           requestBody: { properties: assessmentHomeProperties({ folderId, courseRunId: run.id }) }, supportsAllDrives: true, fields: 'id',
         });
+        await logRecording({ fileId: f.id, courseRunId: run.id, fileName: f.fileName, day: f.name.date });
         out.saved++;
         saved.push(f.fileName);
         out.recordings.push({ file: f.fileName, run: run.runCode, result: 'saved' });
@@ -219,6 +262,8 @@ async function saveRecordings(out: ClassRecordingSummary, options: ClassRecordin
           break;
         }
         problems.push(`${f.fileName}: ${errorText(e)}`);
+        // With no folder, none of the class's recordings could be saved.
+        for (const x of folderId ? [f] : own) await logRecording({ fileId: x.id, courseRunId: run.id, fileName: x.fileName, day: x.name.date, error: errorText(e) });
         out.failures.push({ id: `Run ${run.runCode}`, error: errorText(e) });
         out.recordings.push({ file: f.fileName, run: run.runCode, result: 'failed', reason: errorText(e) });
         if (!folderId) break;   // the folder is the problem, so it is the same for the class's other parts

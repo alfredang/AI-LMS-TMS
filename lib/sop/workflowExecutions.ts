@@ -16,6 +16,9 @@ import {
 } from './workflowExecutionRule';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
 import { trainerEmailLog, trainerEmailSummary, type InvitationEmail, type ReminderEmail } from '../trainers/trainerEmailLogRule';
+import { currentCourseCodeSql } from '../google-drive/classFolderRule';
+import { recordingSteps } from '../google-drive/classRecordingTrackRule';
+import { runHasLearnersSql } from '../class/confirmedClassRule';
 import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
 import { lateSignedAsrSql } from '../assessment/summaryRecordTemplateRule';
@@ -439,6 +442,35 @@ async function trainerRankings(): Promise<WorkflowExecution[]> {
   ], r.started_at));
 }
 
+/* ---------- Class recordings ---------- */
+
+/**
+ * One execution per class since the TMS keeps track (user request, 2026-12-30: "keep track of the step, flag the
+ * error in the execution if the step fails"): its Meet room, auto-recording and one step per class day
+ * (../google-drive/classRecordingTrackRule.ts). A class still to come is listed only when its room has a problem.
+ */
+async function classRecordings(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    WITH since AS (SELECT (MIN(first_checked) AT TIME ZONE 'Asia/Singapore')::date AS day FROM class_recording_room),
+         files AS (SELECT course_run_id, jsonb_agg(jsonb_build_object('day', to_char(recorded_on, 'YYYY-MM-DD'), 'status', status, 'at', saved_at, 'error', error)) AS list
+                     FROM class_recording_file GROUP BY 1)
+    SELECT cr.id::text, 'recording:' || cr.id::text AS stop_key, cr.course_run_id AS run, c.title, NULLIF(TRIM(cr.virtual_meeting_link), '') AS meet,
+           cr.start_date::timestamp AT TIME ZONE 'Asia/Singapore' AS started_at, to_char(since.day, 'YYYY-MM-DD') AS since,
+           to_char(NOW() AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS today, r.ok, r.message, r.on_since, files.list,
+           COALESCE((SELECT array_agg(DISTINCT s.day ORDER BY s.day) FROM (SELECT to_char(to_date(regexp_replace(cs.start_date::text, '\\D', '', 'g'), 'YYYYMMDD'), 'YYYY-MM-DD') AS day
+                       FROM course_session cs WHERE cs.course_run_id = cr.id AND cs.deleted IS NOT TRUE AND cs.start_date IS NOT NULL) s), ARRAY[to_char(cr.start_date, 'YYYY-MM-DD')]) AS days
+      FROM course_run cr CROSS JOIN since JOIN course c ON c.id = cr.course_id
+      LEFT JOIN class_recording_room r ON r.course_run_id = cr.id LEFT JOIN files ON files.course_run_id = cr.id
+     WHERE cr.is_deleted IS NOT TRUE AND cr.class_status::text NOT IN ('Cancelled', 'Pending') AND ${currentCourseCodeSql('c')} ILIKE 'TGS-%'
+       AND (files.list IS NOT NULL OR (COALESCE(cr.end_date, cr.start_date) >= since.day AND ${runHasLearnersSql('cr')}
+            AND (cr.start_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date OR r.ok IS FALSE)))
+     ORDER BY cr.start_date DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => item(r, 'Class day', `Class recording: run ${r.run}`, text(r.title), recordingSteps({
+    meetLink: r.meet, room: r.ok === null ? null : { ok: r.ok, message: r.message, onSince: r.on_since }, days: r.days, files: r.list || [], trackedFrom: r.since, today: r.today,
+  })));
+}
+const recordingTables = async () => (await import('../google-drive/classRecordingLog')).ensureClassRecordingTables();
+
 /* ---------- After the class ---------- */
 
 async function certificates(): Promise<WorkflowExecution[]> {
@@ -641,7 +673,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
-  'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords], 'asr-signing': [summaryRecords], certificate: [certificates],
+  'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords, after(recordingTables, classRecordings)], 'asr-signing': [summaryRecords], certificate: [certificates],
   'cert-request': [certificateRequestExecutions],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],

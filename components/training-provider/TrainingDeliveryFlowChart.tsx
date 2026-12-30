@@ -209,18 +209,26 @@ const PHASES: FlowPhase[] = [
       title: 'Checked again every hour', lines: [
         'Google makes the file minutes to hours after the recording ends, in Meet Recordings of the company\'s Google account',
       ] } },
-    { id: 'r-class', kind: 'decision', who: 'TMS', title: 'Class known, and its folder private?', lines: [], no: {
+    { id: 'r-class', kind: 'decision', who: 'TMS', title: 'Class known?', lines: [], no: {
       title: 'Left in Meet Recordings, listed for staff', lines: [
         'The class comes from the calendar event Google attached the recording to, and the day it was recorded',
-        'Not moved: no class or more than one fits, a non-WSQ class, or a class folder anyone with the link can open',
+        'Not moved: no class or more than one fits, or a non-WSQ class',
         'Each one is named with its reason in the run on the Execution tab',
       ] } },
     { id: 'r-save', kind: 'store', who: 'Google Drive', title: 'Save the recording in the class folder', lines: [
       '<course> / Assessment Records / <class> / Class Recordings, beside the signed ASR and attendance sheets',
       'Moved, never copied or deleted: its link and the link on the calendar event stay the same',
+      'Course folder open to anyone with the link: the Class Recordings folder is limited to the class\'s trainers and the staff groups first',
       'A recording a trainer takes out of the folder is put back within the hour',
     ] },
-    { id: 'r-saved', kind: 'decision', who: 'TMS', title: 'Recording on and saved for every class?', lines: [], no: DELIVERY_JOB_FAILED },
+    { id: 'r-saved', kind: 'decision', who: 'TMS', title: 'Job finished without an error?', lines: [], no: DELIVERY_JOB_FAILED },
+    // User request, 2026-12-30: "keep track of the step, flag the error in the execution if the step fails".
+    { id: 'r-tracked', kind: 'decision', who: 'TMS', title: 'A recording saved for every class day?', lines: [
+      'The Execution tab lists each class as "Class recording: run ..." with its steps: Google Meet, auto-recording on, then each class day saved',
+    ], no: { title: 'The class shows Failed on the Execution tab', lines: [
+      'The step in red says why: no Google Meet, auto-recording could not be turned on, the recording could not be saved, or no recording by the end of the next day',
+      'It turns green by itself when the recording is saved later',
+    ] } },
   ] },
   // The main flow calls the Certificate Subflow (user request, 2026-12-17).
   { id: 'certificate', title: 'Certificate', hint: 'Every day at 6:30 PM', nodes: [

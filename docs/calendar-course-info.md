@@ -379,4 +379,5 @@ Every class's Meet room has auto-recording on, and each finished recording is
 moved to the class folder on Google Drive by the hourly job
 `save_class_recordings` (`lib/google-drive/classRecordings.ts`). The job reads
 events only to find which class a recording is attached to; it never changes an
-event or a class.
+event or a class. Each class's steps are kept in `class_recording_room` and
+`class_recording_file` for the Execution tab (`classRecordingTrackRule.ts`).

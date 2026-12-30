@@ -124,7 +124,7 @@ export function formatDuration(ms: number | null): string {
 /* ---------- Stop and Resume ---------- */
 
 /** The records a Stop is kept on: `<kind>:<id>`. */
-export type StopKind = 'run' | 'da' | 'order' | 'form' | 'ca' | 'trainer' | 'change' | 'rec';
+export type StopKind = 'run' | 'da' | 'order' | 'form' | 'ca' | 'trainer' | 'change' | 'recording' | 'rec';
 export const stopKindOf = (key: string | undefined): StopKind => {
   const kind = String(key ?? '').split(':')[0];
   return kind in STOP_NOTES ? kind as StopKind : 'rec';
@@ -140,6 +140,8 @@ export const STOP_NOTES: Record<StopKind, { stop: string; resume: string }> = {
   ca: { stop: `The TMS stops working on this company application in every workflow: no enrolment, invoice or email. ${KEEPS}`, resume: 'It carries on now.' },
   trainer: { stop: 'No other trainer is invited or reminded for this class. An invitation already sent can still be accepted.', resume: 'The next stage is invited, unless an invitation is still waiting for an answer.' },
   change: { stop: 'The TMS stops trying to carry out this request. Nothing already changed is undone.', resume: 'It carries on the next time the website sends the request (every hour while it is open).' },
+  recording: { stop: `The TMS stops turning on auto-recording for this class and saving its recordings. ${KEEPS} Google Meet may still record: auto-recording that is on stays on.`,
+    resume: 'It carries on with the next hourly run.' },
   rec: { stop: 'Nothing runs by itself for this one: it waits for a person. Stopping it only marks it Stopped.', resume: 'It is shown as Processing again.' },
 };
 

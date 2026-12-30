@@ -17,7 +17,7 @@
 export const CLASS_RECORDINGS_FOLDER = 'Class Recordings';
 /** How far back a run looks for finished recordings, and how far ahead it checks the rooms. */
 export const RECORDING_LOOKBACK_DAYS = 7;
-export const RECORDING_LOOKBACK_MAX_DAYS = 60;
+export const RECORDING_LOOKBACK_MAX_DAYS = 500;   // the backlog goes back to October 2025
 export const RECORDING_ROOM_DAYS_AHEAD = 14;
 
 export interface RecordingName { title: string; date: string }
@@ -75,6 +75,9 @@ export function classOfRecording(fileId: string, name: RecordingName, events: Re
   return { run: held[0] };
 }
 
-/** A class video is never put where anyone holding a link can open it. */
-export const isOpenToAnyone = (permissions: Array<{ type?: string | null }> | null | undefined): boolean =>
-  (permissions || []).some((p) => p.type === 'anyone');
+/**
+ * A class video is never put where anyone holding a link can open it. In a folder limited to named people Drive
+ * still lists the course folder's link access, with view "metadata": it no longer opens the folder.
+ */
+export const isOpenToAnyone = (permissions: Array<{ type?: string | null; view?: string | null }> | null | undefined): boolean =>
+  (permissions || []).some((p) => p.type === 'anyone' && p.view !== 'metadata');

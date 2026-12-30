@@ -10,7 +10,7 @@ import { saveClassRecordings, type ClassRecordingSummary } from '../../../lib/go
  *
  * POST /api/external/save-class-recordings
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
- * Body (optional): { dryRun?: boolean (default true), days?: number (default 7, up to 60), courseRunId?: course run ID }
+ * Body (optional): { dryRun?: boolean (default true), days?: number (default 7, up to 500), courseRunId?: course run ID }
  */
 export async function runAutomation(): Promise<ClassRecordingSummary> {
   return saveClassRecordings();
