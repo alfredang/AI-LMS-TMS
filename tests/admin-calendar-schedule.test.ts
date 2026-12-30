@@ -15,14 +15,17 @@ test('Schedule starts on the selected date even across a year boundary', () => {
 });
 
 test('the admin toolbar groups the status selector before Day without changing the personal toolbar', () => {
+  assert.equal(viewKeyOf('table'), 'table');
   const props = { calRef: { current: null }, title: 'December', view: 'month' as const };
   const admin = renderToStaticMarkup(createElement(CalendarToolbar, {
-    ...props, center: createElement('button', null, 'Copy ICS link'),
+    ...props, views: ['day', 'week', 'month', 'schedule', 'table'], view: 'schedule',
+    center: createElement('button', null, 'Copy ICS link'),
     beforeViews: createElement('div', { 'aria-label': 'Class status' }, 'Confirmed'),
   }));
   assert.match(admin, /Copy ICS link.*calendar-selectors.*Class status.*Confirmed.*Calendar view.*>Day</);
+  assert.match(admin, /aria-pressed="true"[^>]*>Schedule<\/button><button[^>]*>Table</);
   const personal = renderToStaticMarkup(createElement(CalendarToolbar, props));
-  assert.doesNotMatch(personal, /calendar-selectors|Class status/);
+  assert.doesNotMatch(personal, /calendar-selectors|Class status|>Table<|>Schedule</);
   assert.match(personal, /Calendar view.*>Day<.*>List</);
 });
 
@@ -35,12 +38,13 @@ test('all calendar chips emphasise only the Virtual marker and keep the trainer 
   assert.doesNotMatch(render('Hybrid'), /Virtual|<strong>/);
 });
 
-test('Schedule groups by date then status then time, includes empty days and shows a provisional span once', () => {
+test('Schedule and Table share the class order, empty days and single provisional span', () => {
   const range = { start: new Date('2026-12-30'), end: new Date('2027-01-06') };
   const defs: Record<string, unknown> = {};
   const instances: Record<string, unknown> = {};
   function add(id: string, status: typeof ADMIN_CALENDAR_STATUSES[number], date: string, hour: string, end?: string) {
     const props = { kind: 'runDay', statusOrder: ADMIN_CALENDAR_STATUSES.indexOf(status), classStatus: status,
+      trainerNames: ['Danny Choy'], calendarLearners: 2, numLearners: 3, classType: 'Virtual',
       startTime: hour, endTime: '18:00', dayLabel: end ? '' : 'Day 3/4', subtitle: classEventSubtitle(['Danny Choy'], 2, 'Virtual'),
       clashNote: id === 'Morning class' ? classClashNote(['12345', '12346']) : '' };
     defs[id] = { defId: id, publicId: id, title: id, allDay: !!end, extendedProps: props,
@@ -71,4 +75,12 @@ test('Schedule groups by date then status then time, includes empty days and sho
   assert.doesNotMatch(rows[2], /Day 3\/4/);
   assert.match(rows[3], /schedule-row tms-ev tms-ev-cancelled/);
   assert.doesNotMatch(html, /Outside range/);
+
+  const table = renderToStaticMarkup(createElement(AdminCalendarSchedule, { layout: 'table', view, onOpen() {} }));
+  assert.equal(table.match(/<tbody>/g)?.length, 7);
+  assert.equal(table.match(/No classes/g)?.length, 5);
+  assert.deepEqual(Array.from(table.matchAll(/<button[^>]*>([^<]+)</g), match => match[1]), titles);
+  assert.match(table, /9:15am.*Morning class.*<strong>\[Virtual\]<\/strong>.*Day 3\/4.*Same trainer.*Danny Choy.*>2<\/td>.*>Confirmed</);
+  assert.match(table, /All day.*Provisional booking.*>Pending</);
+  assert.match(table, /New Year/);
 });

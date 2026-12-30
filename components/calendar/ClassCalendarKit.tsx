@@ -23,7 +23,7 @@ import { Icon, IconName } from '@components/ui/Icon';
 
 // ── Views ────────────────────────────────────────────────────────────────────
 
-export type CalendarViewKey = 'day' | 'week' | 'month' | 'list' | 'schedule';
+export type CalendarViewKey = 'day' | 'week' | 'month' | 'list' | 'schedule' | 'table';
 
 export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string }> = {
   day: { fc: 'timeGridDay', label: 'Day' },
@@ -31,6 +31,7 @@ export const CALENDAR_VIEWS: Record<CalendarViewKey, { fc: string; label: string
   month: { fc: 'dayGridMonth', label: 'Month' },
   list: { fc: 'listMonth', label: 'List' },
   schedule: { fc: 'schedule', label: 'Schedule' },
+  table: { fc: 'table', label: 'Table' },
 };
 
 export const viewKeyOf = (fcView: string): CalendarViewKey =>

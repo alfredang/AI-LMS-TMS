@@ -35,7 +35,7 @@ import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myC
 import { adminRangeKey, getAdminRange, setAdminRange } from '@/lib/calendar/adminRangeCache';
 import {
   CALENDAR_DEFAULTS, CalendarCard, CalendarTheme, CalendarToolbar, renderClassEventContent, withPublicHolidays, type CalendarViewKey,
-  classClashNote, classDayLabel, classEventClassNames, classEventSubtitle, classEventTitle, classStatusClass, to24h, viewKeyOf,
+  classClashNote, classDayLabel, classEventClassNames, classEventSubtitle, classEventTitle, classStatusClass, to24h, uniqueTrainerNames, viewKeyOf,
   type SessionAttendance, SessionAttendancePanel,
 } from '@components/calendar/ClassCalendarKit';
 import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
@@ -165,6 +165,7 @@ const COHOST_WORDS: Record<string, string> = {
 
 /** The address keeps its parameters while the user moves around, so the linked class opens once per page load. */
 let storefrontLinkOpened = false;
+const INITIAL_VIEW = 'schedule';
 
 const InAppCalendar: React.FC = () => {
   const calRef = useRef<FullCalendar>(null);
@@ -192,8 +193,9 @@ const InAppCalendar: React.FC = () => {
   // Click-the-title month/year quick-jump.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [calTitle, setCalTitle] = useState('');
-  const [calView, setCalView] = useState<CalendarViewKey>('month');
-  const scheduleActive = calView === 'schedule';
+  const [calView, setCalView] = useState<CalendarViewKey>(INITIAL_VIEW);
+  const scheduleLayout = calView === 'schedule' || calView === 'table' ? calView : null;
+  const scheduleActive = scheduleLayout !== null;
   const scheduleStart = scheduleActive ? range?.start : null;
   const toolbarRef = useRef<HTMLDivElement>(null);
 
@@ -213,7 +215,7 @@ const InAppCalendar: React.FC = () => {
   useEffect(() => {
     const card = toolbarRef.current?.parentElement;
     if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
-  }, [scheduleStart]);
+  }, [scheduleStart, scheduleLayout]);
 
   const [viewYM, setViewYM] = useState<{ y: number; m: number }>(() => { const n = new Date(); return { y: n.getFullYear(), m: n.getMonth() }; });
   const jumpTo = (y: number, m: number) => { calRef.current?.getApi().gotoDate(new Date(y, m, 1)); setPickerOpen(false); };
@@ -441,11 +443,14 @@ const InAppCalendar: React.FC = () => {
         const te = to24h(r.endTime);
         const t = r.tentativeBookings?.length && !te ? '' : to24h(r.startTime);
         const teachingTime = t && te ? `${t}–${te}` : t;
-        const subtitle = r.tentativeBookings?.length && !r.hasLearners
-          ? [teachingTime, 'Tentative corporate booking']
+        const trainerNames = uniqueTrainerNames(assignedTrainersOf(r.taggedTrainers).map((x) => x.name));
+        const bookingLabel = r.tentativeBookings?.length && !r.hasLearners
+          ? 'Tentative corporate booking'
           : r.provisionalBookingCount
-          ? [teachingTime, `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`]
-          : classEventSubtitle(assignedTrainersOf(r.taggedTrainers).map((x) => x.name), r.calendarLearners ?? r.numLearners, r.classType || 'Physical');
+          ? `${r.provisionalBookingCount} storefront ${r.provisionalBookingCount === 1 ? 'booking' : 'bookings'}` : '';
+        const subtitle = bookingLabel ? [teachingTime, bookingLabel]
+          : classEventSubtitle(trainerNames, r.calendarLearners ?? r.numLearners, r.classType || 'Physical');
+        const extendedProps = { kind: 'runDay', ...r, subtitle, trainerNames, bookingLabel };
         if (r.noSessions) {
           const isCancelledBooking = Boolean(r.cancelledBookingRun);
           const end = !isCancelledBooking && r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
@@ -455,10 +460,8 @@ const InAppCalendar: React.FC = () => {
             title: classEventTitle(r.courseRunId, r.courseTitle, suffix),
             start: r.sessionDate, end, allDay: true,
             editable: false, startEditable: false, durationEditable: false,
-            classNames: r.provisionalBookingCount || r.tentativeBookings?.length
-              ? classEventClassNames(r.classStatus, isCancelledBooking ? '' : 'fc-nosession')
-              : ['tms-ev', 'fc-nosession'],
-            extendedProps: { kind: 'runDay', ...r, subtitle },
+            classNames: classEventClassNames(r.classStatus, isCancelledBooking ? '' : 'fc-nosession'),
+            extendedProps,
           } as EventInput;
         }
         const unmatched = isGcalUnmatched(r);
@@ -470,7 +473,7 @@ const InAppCalendar: React.FC = () => {
           allDay: !t,
           ...(r.provisionalBookingCount ? { editable: false } : {}),
           classNames: classEventClassNames(r.classStatus, unmatched ? 'fc-gcal-unmatched' : '', isNonWsq(r.courseCode) ? 'tms-ev-nonwsq' : '', clashWith ? 'tms-ev-clash' : ''),
-          extendedProps: { kind: 'runDay', ...r, subtitle, clashNote, dayLabel: classDayLabel(r.dayNumber, r.allSessionDates?.length) },
+          extendedProps: { ...extendedProps, clashNote, dayLabel: classDayLabel(r.dayNumber, r.allSessionDates?.length) },
         } as EventInput;
       });
     // Pending-move preview: translucent dashed block at the target while the
@@ -524,6 +527,10 @@ const InAppCalendar: React.FC = () => {
 
   // ── Open the event details + sessions modal ─────────────────────────────────
   const openEventModal = useCallback(async (ev: ClassDayEvent) => {
+    if (ev.storefront) {
+      setStorefrontOpen({ row: ev.storefront });
+      return;
+    }
     const cancelledBookingRun = ev.cancelledBookingRun;
     const courseRunId = cancelledBookingRun?.id ?? ev.courseRunId;
     const courseRunUuid = cancelledBookingRun?.uuid ?? ev.courseRunUuid;
@@ -593,16 +600,17 @@ const InAppCalendar: React.FC = () => {
     if (ev.noSessions && shown) void fetchRange(shown.start, shown.end);
   }, [fetchRange]);
 
-  const calendarViews = useMemo(() => ({
-    schedule: {
+  const calendarViews = useMemo(() => {
+    const sevenDays = (layout: 'schedule' | 'table') => ({
       duration: { days: SCHEDULE_DAYS },
       dateAlignment: 'day',
       dateIncrement: { days: SCHEDULE_DAYS },
       content: (view: SpecificViewContentArg) => (
-        <AdminCalendarSchedule view={view} onOpen={props => void openEventModal(props as ClassDayEvent)} />
+        <AdminCalendarSchedule layout={layout} view={view} onOpen={props => void openEventModal(props as ClassDayEvent)} />
       ),
-    },
-  }), [openEventModal]);
+    });
+    return { schedule: sevenDays('schedule'), table: sevenDays('table') };
+  }, [openEventModal]);
 
   const refetchModalSessions = useCallback(async () => {
     const m = eventModalRef.current;
@@ -749,8 +757,7 @@ const InAppCalendar: React.FC = () => {
   // Quick "assign a TPG-only trainer into the LMS" from the modal's Trainers list (confirm-gated).
   const handleEventClick = useCallback((arg: EventClickArg) => {
     const props: any = arg.event.extendedProps;
-    if (props?.storefront) setStorefrontOpen({ row: props.storefront });
-    else if (props?.kind === 'runDay') void openEventModal(props as ClassDayEvent);
+    if (props?.kind === 'runDay') void openEventModal(props as ClassDayEvent);
   }, [openEventModal]);
 
   // ── Grid drag: a run-day block → reschedule the whole day ───────────────────
@@ -939,7 +946,7 @@ const InAppCalendar: React.FC = () => {
         [data-theme="dark"] .admin-calendar-page .calendar-help { color: rgb(var(--c-text)); }
         .fc-tms .fc-day-other .fc-daygrid-day-top, .fc-tms .tms-ev-sub { opacity: 1; }
         .fc-tms .btn-primary, .fc-tms .fc-day-today .fc-daygrid-day-number,
-        .fc-tms .schedule-day time[aria-current] b {
+        .fc-tms .admin-schedule time[aria-current] b {
           background: rgb(var(--c-primary) / .14); box-shadow: inset 0 0 0 1px rgb(var(--c-primary) / .55);
         }
         .fc-tms .btn-primary:hover { background: rgb(var(--c-primary) / .22); }
@@ -961,10 +968,8 @@ const InAppCalendar: React.FC = () => {
         .fc-tms .fc-gcal-unmatched { outline: 2px dashed rgb(var(--c-danger)); outline-offset: 1px; }
         .fc-tms .fc-gcal-unmatched .fc-event-title { font-weight: 600; }
 
-        /* All-day entries use a dashed border. Pending bookings keep the shared status colour. */
+        /* All-day entries use a dashed border and keep their class status colour. */
         .fc-tms .tms-ev.fc-nosession { border-style: dashed !important; }
-        .fc-tms .tms-ev.fc-nosession:not(.tms-ev-pending) { border-color: rgb(var(--c-muted)) !important; color: rgb(var(--c-muted)) !important;
-          background: repeating-linear-gradient(45deg, rgb(var(--c-muted) / 0.10), rgb(var(--c-muted) / 0.10) 5px, transparent 5px, transparent 10px) !important; }
         .fc-tms .fc-nosession .fc-event-title { font-style: italic; }
 
         /* Schedule uses the page scroller so the filters and application header can scroll away. */
@@ -981,7 +986,32 @@ const InAppCalendar: React.FC = () => {
         .fc-tms.is-schedule .calendar-toolbar { margin-bottom: 0; }
         .fc-tms .calendar-selectors { margin-left: auto; }
         .fc-tms .calendar-status, .fc-tms .calendar-view-options { flex-wrap: wrap; }
+        .fc-tms .calendar-view-options [aria-pressed="true"] { font-weight: 700; background: rgb(var(--c-primary) / .2); }
         .fc-tms .admin-schedule { container-type: inline-size; }
+        .fc-tms .schedule-table table { min-width: 48rem; border-collapse: separate; border-spacing: 0; }
+        .fc-tms .schedule-table th, .fc-tms .schedule-table td {
+          padding: .5rem .625rem; vertical-align: top; border-bottom: 1px solid rgb(var(--c-border));
+        }
+        .fc-tms .schedule-table th {
+          background: rgb(var(--c-surface-elevated)); text-align: left; font-size: .75rem; font-weight: 600;
+        }
+        .fc-tms .schedule-table thead th { position: sticky; top: var(--schedule-toolbar-height, 3rem); z-index: 1; }
+        .fc-tms .schedule-table tbody th { width: 8rem; }
+        .fc-tms .schedule-table time { white-space: nowrap; }
+        .fc-tms .schedule-table time b { padding: .125rem .25rem; border-radius: .25rem; }
+        .fc-tms .schedule-table .schedule-holiday { margin-top: .375rem; padding: .25rem; font-size: .75rem; }
+        .fc-tms .schedule-table tbody tr:hover td { background: rgb(var(--c-surface-hover)); }
+        .fc-tms .schedule-table td { overflow-wrap: anywhere; }
+        .fc-tms .schedule-table button { scroll-margin-top: calc(var(--schedule-toolbar-height, 3rem) + 3rem); }
+        @container (max-width: 48rem) {
+          .fc-tms .schedule-table { overflow-x: auto; }
+          .fc-tms .schedule-table thead th { position: static; }
+          .fc-tms .schedule-table th, .fc-tms .schedule-table td { padding: .5rem .375rem; }
+          .fc-tms .schedule-table tbody th { width: 5.25rem; }
+          .fc-tms .schedule-table time { white-space: normal; }
+          .fc-tms .schedule-table table { min-width: 40rem; }
+          .fc-tms .schedule-table td.whitespace-nowrap { white-space: normal; width: 4.5rem; }
+        }
         .fc-tms .schedule-day {
           display: grid; grid-template-columns: 8rem minmax(0, 1fr);
           padding-block: .25rem; border-bottom: 1px solid rgb(var(--c-border));
@@ -1119,7 +1149,7 @@ const InAppCalendar: React.FC = () => {
 
       <CalendarCard className={`fc-tms ${scheduleActive ? 'is-schedule' : ''} ${dragging ? 'is-dragging' : ''}`} data-theme="light">
         <div ref={toolbarRef} className="admin-calendar-toolbar">
-          <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month', 'schedule']}
+          <CalendarToolbar calRef={calRef} title={calTitle} view={calView} onTitleClick={() => setPickerOpen((o) => !o)} views={['day', 'week', 'month', 'schedule', 'table']}
             beforeViews={(
               <div className="calendar-status flex items-center gap-1" role="group" aria-label="Class status">
                 {STATUS_TABS.map((s) => (
@@ -1170,7 +1200,7 @@ const InAppCalendar: React.FC = () => {
           ref={calRef}
           {...CALENDAR_DEFAULTS}
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-          initialView="dayGridMonth"
+          initialView={INITIAL_VIEW}
           {...(linkedDate ? { initialDate: linkedDate } : {})}
           views={calendarViews}
           navLinks
