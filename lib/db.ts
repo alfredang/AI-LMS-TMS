@@ -198,6 +198,7 @@ pool
       CONSTRAINT assessment_summary_record_run_learner_key UNIQUE (course_run_id, learner_user_id)
     );
     CREATE INDEX IF NOT EXISTS idx_assessment_summary_record_run ON assessment_summary_record (course_run_id);
+    ALTER TABLE assessment_summary_record ADD COLUMN IF NOT EXISTS generation_error text;
   `)
   .catch((err) => {
     console.warn('Auto-migration warning:', err.message);

@@ -77,6 +77,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   // The 7 PM email of the combined signed ASR and the signed attendance sheet to the trainer is copied to
   // the Finance and the Operations teams (user rule, 2026-12-17).
   asr_assessor: ['finance', 'operations'],
+  // The alert that a course's ASR template cannot make a record, or a class's records are waiting (user request, 2026-12-30).
+  asr_template_alert: ['operations'],
   // An enrolment cancelled by staff goes To Finance, Cc the Operations team, one email per learner (user rule, 2026-12-25).
   enrolment_cancelled_finance: ['operations'],
   // The payment receipt emailed to a learner is copied to Finance, who recorded or check the payment (user request, 2026-12-29).

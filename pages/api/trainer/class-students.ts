@@ -6,6 +6,7 @@ import { assessmentDocumentSql } from '@lib/assessment/assessmentDocumentRule';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 import { feedbackSubmittedKeys } from '@lib/feedback/feedbackMatch';
 import { classDuplicateGroups } from '@lib/account/autoMergeDuplicateLearners';
+import { summaryTemplateUrl } from '@lib/assessment/summaryRecordTemplateRule';
 import { oralGradedKeys } from '@lib/assessment/oralQuestioning';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { Pool } from 'pg';
@@ -301,7 +302,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 duplicate_groups: duplicateGroups,
                 assessment_methods: assessmentMethods,
                 // E-signing the Assessment Summary Record needs the course's template.
-                asr_enabled: !!courseRow?.assessment_summary_record_url,
+                asr_enabled: !!summaryTemplateUrl(courseRow?.assessment_summary_record_url),
             });
         }
         return res.status(200).json(finalStudents);

@@ -2824,7 +2824,8 @@ CREATE TABLE public.assessment_summary_record (
     file_name character varying(255),
     generated_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    generation_error text
 );
 
 

@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { summaryTemplateUrl } from '../../../lib/assessment/summaryRecordTemplateRule';
 
 /**
  * GET /api/admin/course-run-assessment-links?courseRunId=<uuid>
@@ -53,7 +54,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseCode: row.course_code,
         assessmentFolderUrl: row.assessment_plan_url,
         assessmentRecordFolderUrl: row.assessment_record_link,
-        assessmentSummaryRecordUrl: row.assessment_summary_record_url,
+        assessmentSummaryRecordUrl: summaryTemplateUrl(row.assessment_summary_record_url),
       },
     });
   } catch (err) {

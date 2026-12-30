@@ -11,6 +11,7 @@ import { sanitizeGoogleLink } from '../../../lib/utils/sanitizeGoogleLink';
 import { resolveCourseIdByCode } from '../../../lib/courseCode';
 import { resolveTscFields } from '../../../lib/courseCaslSkills';
 import { ensureCaslSkillsColumn } from '../../../lib/course-casl-skills-ensure-column';
+import { templateUrlToSave } from '../../../lib/assessment/summaryRecordTemplateRule';
 import { storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 /** Drive folder, under TMS Uploads / Course Materials, for each kind of course file. */
@@ -268,7 +269,7 @@ function handler(req: NextApiRequest & { files?: any }, res: NextApiResponse) {
           filesByFieldname?.practicalPerformanceAssessment ? storedFileUrl(filesByFieldname.practicalPerformanceAssessment[0], 'assessments') : sanitizeGoogleLink(courseData.practicalPerformanceAssessmentLink) || null,
           courseData.courseLink || null,
           courseData.assessmentRecordLink || null,
-          courseData.assessmentSummaryRecordUrl || null,
+          templateUrlToSave(courseData.assessmentSummaryRecordUrl),
           courseData.resourceLinks ? JSON.stringify(courseData.resourceLinks) : null,
           filesByFieldname?.activities ? storedFileUrl(filesByFieldname.activities[0], 'plans') : courseData.activitiesUrl || null,
           courseData.labSimulatorUrl?.trim() || null,

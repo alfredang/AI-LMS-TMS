@@ -16,6 +16,7 @@ import {
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
 import { INVITATION_STAGE_LABEL, type InvitationStage } from '../trainers/invitationStageRule';
 import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
+import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { certificateRequestExecutions } from './certificateRequestExecution';
 import { companyStopKeySql, loadStops } from './workflowStop';
@@ -23,6 +24,8 @@ import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalen
 import { COMPANY_TPG_VERIFICATION_PENDING } from '../orderIntake/orderEnrolmentResultRule';
 
 const LIMIT = 200;
+/** The least runs kept on the list for each Scheduler job of a workflow with many jobs. */
+const RUNS_PER_JOB = 40;
 type Row = Record<string, any>;
 const text = (v: unknown) => String(v ?? '').trim();
 const join = (...parts: unknown[]) => parts.map(text).filter(Boolean).join(' · ');
@@ -50,7 +53,9 @@ async function jobRuns(workflowId: string): Promise<WorkflowExecution[]> {
   if (!jobs.length) return [];
   await ensureWorkflowExecutionTable();
   const [{ rows }, { rows: config }] = await Promise.all([
-    pool.query(`SELECT * FROM workflow_execution WHERE job_id = ANY($1) ORDER BY started_at DESC LIMIT ${LIMIT}`, [jobs]),
+    // The newest runs of each job, so an hourly job does not push a daily one off the list.
+    pool.query(`SELECT * FROM (SELECT w.*, ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY started_at DESC) AS nth FROM workflow_execution w WHERE job_id = ANY($1)) w
+                 WHERE nth <= $2 ORDER BY started_at DESC`, [jobs, Math.max(RUNS_PER_JOB, Math.floor(LIMIT / jobs.length))]),
     pool.query(`SELECT id, name, last_started_at, last_run_at, last_status FROM scheduler_config WHERE id = ANY($1)`, [jobs]),
   ]);
   const out: WorkflowExecution[] = rows.map((r: Row) => {
@@ -446,6 +451,30 @@ async function certificates(): Promise<WorkflowExecution[]> {
   ], r.finished_at));
 }
 
+/** One execution per class with a signed Assessment Summary Record: signed, PDFs made, emailed (rule: asrExecutionRule.ts; user request, 2026-12-30). */
+async function summaryRecords(): Promise<WorkflowExecution[]> {
+  await (await import('../assessment/summaryRecordBundle')).ensureSummaryBundleTable();
+  const today = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
+  const stale = '(a.file_id IS NULL OR a.generated_at IS NULL OR a.generated_at < GREATEST(a.learner_signed_at, a.trainer_signed_at))';
+  const { rows } = await pool.query(`
+    SELECT 'asr:' || cr.id::text AS id, cr.course_run_id AS run, c.title, c.assessment_summary_record_url AS template,
+           a.*, cr.end_date < ${today} AS ended,
+           (cr.end_date < ${today} OR (cr.end_date = ${today} AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'Asia/Singapore') >= 20)) AS email_due_passed,
+           b.emailed_at, b.email_error
+      FROM (SELECT a.course_run_id, COUNT(*)::int AS records, COUNT(a.learner_signed_at)::int AS learner_signed, COUNT(a.trainer_signed_at)::int AS trainer_signed,
+                   MIN(LEAST(a.learner_signed_at, a.trainer_signed_at)) AS started_at, MAX(GREATEST(a.learner_signed_at, a.trainer_signed_at)) AS last_signed_at,
+                   COUNT(*) FILTER (WHERE ${stale})::int AS missing, string_agg(COALESCE(u.full_name, a.learner_name), ', ') FILTER (WHERE ${stale}) AS missing_names,
+                   string_agg(DISTINCT to_jsonb(a)->>'generation_error', '; ') FILTER (WHERE ${stale}) AS errors, MAX(a.generated_at) AS last_made_at
+              FROM assessment_summary_record a LEFT JOIN app_user u ON u.id = a.learner_user_id
+             WHERE a.learner_signed_at IS NOT NULL OR a.trainer_signed_at IS NOT NULL
+             GROUP BY a.course_run_id ORDER BY 5 DESC LIMIT ${LIMIT}) a
+      JOIN course_run cr ON cr.id = a.course_run_id JOIN course c ON c.id = cr.course_id
+      LEFT JOIN assessment_summary_record_bundle b ON b.course_run_id = cr.id
+     WHERE COALESCE(cr.is_deleted, false) = false`);
+  return rows.map((r: Row) => item(r, 'First signature on a record', `Assessment Summary Records: run ${r.run}`, text(r.title),
+    asrClassFacts(r as AsrClassRow), latest(r.last_made_at, r.emailed_at)));
+}
+
 /* ---------- Finance ---------- */
 
 async function proformas(): Promise<WorkflowExecution[]> {
@@ -575,7 +604,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
-  'class-processes': [classEmailRuns], certificate: [certificates],
+  'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords], certificate: [certificates],
   'cert-request': [certificateRequestExecutions],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],
@@ -605,7 +634,8 @@ export async function loadExecutionsWithKeys(workflowId: string): Promise<{ exec
     console.error(`[workflow-executions] ${workflowId}:`, e instanceof Error ? e.message : e);
     return [] as WorkflowExecution[];
   })));
-  const executions = lists.flat().sort(newestFirst).slice(0, LIMIT);
+  // Each source keeps its own newest, so the many runs of an hourly job never hide the classes and applications.
+  const executions = lists.flat().sort(newestFirst);
   // A storefront HTTP request runs once. There is no queued task to stop or resume.
   if (workflowId === 'cert-request') return { executions, unread };
   return { executions: await withStops(workflowId, executions).catch((e) => {

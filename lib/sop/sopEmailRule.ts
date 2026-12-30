@@ -217,6 +217,11 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       cc: { scheduler: 'auto_send_asr_to_assessor', part: 'all', orColumn: 'email_user' },
       note: 'Two PDFs: every learner\'s signed record combined, and the signed attendance sheet; both are also saved in the class\'s Assessment Summary Records folder on Google Drive. The Finance and Operations teams (Company Setting → Teams) are always added to the Cc',
       configure: 'Scheduler → Email Assessment Summary Records to Assessor → CC Recipients (blank = the company mailbox)' },
+    { name: 'Assessment Summary Record cannot be made (staff alert)', kind: 'alert',
+      when: 'Daily at 7 PM, when the template of a course with a class in the next 14 days cannot make a signed record, or a finished class\'s records are still waiting; each item at most once a day',
+      to: { scheduler: 'auto_send_asr_to_assessor', part: 'all', orColumn: 'email_user' },
+      note: 'The Operations team (Company Setting → Teams) is always added to the Cc',
+      configure: 'Scheduler → Email Assessment Summary Records to Assessor → CC Recipients (blank = the company mailbox)' },
     CERTIFICATE,
   ],
   'trainer-invitation': [

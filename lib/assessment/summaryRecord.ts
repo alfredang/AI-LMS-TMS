@@ -27,6 +27,7 @@ import { assessmentHomeProperties } from '../google-drive/assessmentFileHomeRule
 import { getGoogleDriveFolderId } from '../googleDriveFolder';
 import { formatSignDate, signatureDataUrlToPng } from './assessorStamp';
 import { ensureAnyoneCanView } from './summaryRecordSharing';
+import { summaryTemplateUrl } from './summaryRecordTemplateRule';
 import { stampSummaryRecord, type FieldKey, type Party, type PartyDetails, type SummaryOutcome } from './summaryRecordStamp';
 
 /**
@@ -261,7 +262,7 @@ export async function getSummaryRunInfo(courseRunId: string): Promise<SummaryRun
     endDate: row.end_date,
     trainerName: row.trainer_common_name || row.assigned_trainer_name || null,
     trainerCommonName: row.trainer_common_name,
-    templateUrl: row.assessment_summary_record_url,
+    templateUrl: summaryTemplateUrl(row.assessment_summary_record_url),
   };
 }
 
@@ -275,8 +276,9 @@ const WORD_MIMES = new Set([
 /**
  * The ASR template as PDF bytes. A PDF is downloaded as-is; a Google Doc is
  * exported; a Word file is converted through a temporary Google Doc copy.
+ * Also used by the check before the class (summaryRecordTemplateCheck.ts).
  */
-async function fetchTemplatePdf(
+export async function fetchTemplatePdf(
   drive: drive_v3.Drive,
   templateUrl: string,
   courseCode: string | null,
@@ -459,11 +461,20 @@ export interface Signer {
  * the sign (the PDF can be rebuilt later with regenerateStaleSummaryRecordPdfs).
  */
 async function tryRegenerate(courseRunId: string, learnerUserId: string): Promise<{ generation: GenerationResult | null; generationError?: string }> {
+  // The reason is kept on the record for the Execution tab (asrExecutionRule.ts); keeping it never fails the signing.
+  const keep = (error: string | null) => pool.query(
+    `UPDATE assessment_summary_record SET generation_error = $1
+      WHERE course_run_id::text = $2 AND learner_user_id = $3 AND generation_error IS DISTINCT FROM $1`,
+    [error, courseRunId, learnerUserId],
+  ).catch(err => console.warn('ASR: generation result not kept:', (err as Error).message));
   try {
-    return { generation: await regenerateSummaryRecordPdf(courseRunId, learnerUserId) };
+    const generation = await regenerateSummaryRecordPdf(courseRunId, learnerUserId);
+    await keep(null);
+    return { generation };
   } catch (e) {
     const message = (e as Error).message || 'PDF generation failed';
     console.warn(`ASR: signature saved but PDF not generated (run ${courseRunId}, learner ${learnerUserId}):`, message);
+    await keep(message.slice(0, 1000));
     return { generation: null, generationError: message };
   }
 }
@@ -493,6 +504,38 @@ export async function regenerateStaleSummaryRecordPdfs(courseRunId: string, opts
     else if (generationError) errors.add(generationError);
   }
   return { regenerated, errors: [...errors] };
+}
+
+/**
+ * Make the signed PDFs that are missing or out of date in every class of the last
+ * `days` days whose course has a usable template: a template added or corrected
+ * after the class, or a Drive failure when somebody signed. Run by the 7 PM job.
+ */
+export async function rebuildMissingSummaryRecords(
+  opts: { days?: number; shouldStop?: () => Promise<boolean> } = {},
+): Promise<{ classes: number; regenerated: number; errors: string[] }> {
+  const r = await pool.query(
+    `SELECT cr.id, cr.course_run_id AS run_code, c.assessment_summary_record_url AS template
+       FROM course_run cr JOIN course c ON c.id = cr.course_id
+      WHERE COALESCE(cr.is_deleted, false) = false
+        AND cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date - $1::int
+        AND EXISTS (SELECT 1 FROM assessment_summary_record a
+                     WHERE a.course_run_id = cr.id AND (${STALE_PDF_CONDITION}))
+      ORDER BY cr.end_date DESC`,
+    [opts.days ?? 90],
+  );
+  let classes = 0;
+  let regenerated = 0;
+  const errors: string[] = [];
+  for (const row of r.rows as { id: string; run_code: string | null; template: string | null }[]) {
+    if (!summaryTemplateUrl(row.template)) continue;
+    if (opts.shouldStop && (await opts.shouldStop())) break;
+    const out = await regenerateStaleSummaryRecordPdfs(row.id);
+    classes++;
+    regenerated += out.regenerated;
+    errors.push(...out.errors.map(e => `Run ${row.run_code || row.id}: ${e}`));
+  }
+  return { classes, regenerated, errors };
 }
 
 /**

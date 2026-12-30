@@ -17,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { putDefaultTrainerFirst } from '@/lib/trainers/courseDefaultTrainer';
 import { capStarred } from '@/lib/trainers/approvedTrainerRankRule';
+import { templateUrlToSave } from '../../../lib/assessment/summaryRecordTemplateRule';
 import { storeDocumentOnDrive } from '../../../lib/uploads/documentDrive';
 
 // Configure formidable
@@ -619,7 +620,7 @@ async function handler(
         courseData.brochureLink ?? null,
         courseData.skillsfutureLink ?? null,
         courseData.assessmentRecordLink ?? null,
-        courseData.assessmentSummaryRecordUrl || null,
+        templateUrlToSave(courseData.assessmentSummaryRecordUrl),
         courseData.fundingValidity || null,
         courseData.numOfTrainers ?? 0,
         courseData.trainersList || null,

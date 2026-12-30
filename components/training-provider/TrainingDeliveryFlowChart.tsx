@@ -34,16 +34,29 @@ export const DELIVERY_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fai
 ] };
 
 const STOPPED_ALERT = 'While the workflow status check (sop_flow_status_check) is on: Workflow Stopped Alert to the admin, Cc the Operations team, once a day';
-/** Delivery and Assessment, last day: the class evaluation and ASR emails. The jobs pick up only classes whose last day is today, so a failed class is not emailed again. */
+/** Delivery and Assessment, last day: the class evaluation email goes only for classes that ended today; an ASR whose record could not be made is tried again (summaryRecordTemplateRule.ts). */
 const EVALUATION_NOT_SENT: FlowBranch = { escalate: true, title: 'Class Evaluation not sent: the workflow shows Stopped', lines: [
   'The job\'s run fails with the class and the error in its log (Scheduler)',
   'Only classes that ended today are emailed, so it is not sent again on a later day',
   STOPPED_ALERT,
 ] };
 const ASR_EMAIL_NOT_SENT: FlowBranch = { escalate: true, title: 'ASR email not sent: the workflow shows Stopped', lines: [
-  'The error is saved on the class\'s Assessment Summary Records and the job\'s run fails',
-  'Only classes whose last day is today are emailed, so it is not sent again on a later day; the combined ASR PDF can still be downloaded from the TMS',
+  'The Execution tab shows the class as Failed, on the step that has the issue, with the reason',
+  'A class whose records could not be made is tried again every evening for 14 days and emailed once they are made; staff are emailed the list each day until then',
+  'When only the email failed, the records are already on Google Drive and in the TMS; the email is not sent again by itself',
   STOPPED_ALERT,
+] };
+
+/** User request, 2026-12-30: "make sure all the ASR are generated in the future"; "flag any error in the execution". */
+const ASR_TEMPLATE_NOT_USABLE: FlowBranch = { escalate: true, title: 'Staff are emailed the courses to fix', lines: [
+  'Checked every evening at 7 PM for each class running or starting in the next 14 days',
+  'Not usable: no template link, a link that does not open, or a document with no Candidate / Assessor sign-off table',
+  'To the CC Recipients of the ASR job in Scheduler (none set = the company mailbox), Cc the Operations team, each course at most once a day until it is fixed',
+  'The job\'s run on the Execution tab shows the template check as Failed, with each course and its classes',
+] };
+const ASR_NOT_MADE: FlowBranch = { escalate: true, title: 'The class is flagged Failed on the Execution tab', lines: [
+  'With the learners whose record is missing and the reason; the signatures are kept',
+  'The 7 PM job makes every missing record of the last 90 days again; staff can also press Generate PDFs on the class page',
 ] };
 
 const PHASES: FlowPhase[] = [
@@ -63,6 +76,7 @@ const PHASES: FlowPhase[] = [
     { id: 'a-setup', kind: 'step', who: 'Admin', title: 'Assessments set up and published for the class', lines: [
       'The course developer sets up each assessment; Admin or the developer publishes them for the course run, so the trainer sees them',
     ] },
+    { id: 'a-asr-template', kind: 'decision', who: 'TMS', title: 'Course\'s ASR template works?', lines: [], no: ASR_TEMPLATE_NOT_USABLE },
   ] },
   // Every session, the assessment session included (user request, 2026-12-17).
   { id: 'delivery', title: 'Lesson delivery: every session', hint: 'Morning and afternoon, every day', nodes: [
@@ -136,6 +150,11 @@ const PHASES: FlowPhase[] = [
       'After submitting, the trainer asks each learner to sign the ASR',
       'The trainer countersigns as assessor',
     ] },
+    { id: 'a-asr-make', kind: 'step', who: 'TMS', title: 'Make the signed Assessment Summary Record', lines: [
+      'After each signature the TMS puts the signatures on the course\'s template, ticks COMPETENT and saves the PDF in the class\'s Assessment Summary Records folder on Google Drive',
+      'The Execution tab keeps one execution per class: learners signed, trainer signed, PDFs made, emailed to the trainer',
+    ] },
+    { id: 'a-asr-made', kind: 'decision', who: 'TMS', title: 'Every signed record made?', lines: [], no: ASR_NOT_MADE },
   ] },
   { id: 'grading', title: 'Assessment grading', hint: 'Trainer, on Assessment Grading', nodes: [
     { id: 'a-ticks', kind: 'decision', who: 'Trainer', title: 'Every box ticked? WA, PP, CF, TQ, AS, ASR', lines: [], no: {

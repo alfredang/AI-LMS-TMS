@@ -18,6 +18,10 @@ import {
   resolveAssessorRecipients,
   splitEmails,
 } from '../../../lib/assessment/summaryRecordEmailRule';
+import { asrEmailClassSql, heldAsrReason, HELD_ASR_PREFIX } from '../../../lib/assessment/summaryRecordTemplateRule';
+import { rebuildMissingSummaryRecords, regenerateStaleSummaryRecordPdfs } from '../../../lib/assessment/summaryRecord';
+import { checkSummaryRecordTemplates, type TemplateCheckResult } from '../../../lib/assessment/summaryRecordTemplateCheck';
+import { asrJobSteps } from '../../../lib/assessment/asrExecutionRule';
 import { UUID_RE } from '../../../lib/assessment/signOnPhoneRule';
 import { buildSignedSheetPdf, loadSheetData, pdfFileName } from '../../../lib/attendance/attendanceSheet';
 import { saveAttendanceSheetsToDrive } from '../../../lib/attendance/attendanceSheetDrive';
@@ -63,6 +67,14 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  *      course title, course code, course run ID and assessment date and lists
  *      every learner's signing state.
  * Each class is emailed once (assessment_summary_record_bundle.emailed_at).
+ *
+ * A class whose signed records could not be made (no usable template link on the
+ * course, or Drive failed) is an error with its reason, so the run shows as Failed,
+ * and is held: tried again every evening for 14 days, and emailed once the records
+ * exist (summaryRecordTemplateRule.ts, 2026-12-30). After the emails, the job also
+ * makes any record still missing in the classes of the last 90 days, then tests the
+ * template of every course with a class in the next 14 days and emails staff the ones
+ * that cannot make a record (summaryRecordTemplateCheck.ts; dryRun lists them, no email).
  *
  * POST body: { authKey } from the scheduler, or an x-api-key service call with
  * optional { courseRunId, force, dryRun }: one class regardless of its date,
@@ -142,7 +154,7 @@ async function runInner(options: RunOptions) {
          FROM course_run cr
         WHERE COALESCE(cr.is_deleted, false) = false
           AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
-          AND ${one ? 'cr.id = $1' : `cr.end_date = (NOW() AT TIME ZONE 'Asia/Singapore')::date`}
+          AND ${one ? 'cr.id = $1' : asrEmailClassSql('cr')}
           AND EXISTS (SELECT 1 FROM assessment_summary_record a
                        WHERE a.course_run_id = cr.id
                          AND (a.learner_signed_at IS NOT NULL OR a.trainer_signed_at IS NOT NULL))
@@ -157,6 +169,10 @@ async function runInner(options: RunOptions) {
     let emailed = 0;
     let skipped = 0;
     let errors = 0;
+    // The run's steps on the Execution tab (asrExecutionRule.ts).
+    let madeRecords = 0;
+    const notMade: string[] = [];
+    const emailErrors: string[] = [];
 
     for (const { id: courseRunId } of runs.rows as { id: string }[]) {
       if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
@@ -180,11 +196,27 @@ async function runInner(options: RunOptions) {
 
         const pdf = await buildCombinedSummaryPdf(courseRunId, { rebuildAll: true });
         if (!pdf) {
-          skipped++;
-          results.push({ courseRunId, status: 'skipped', reason: 'no signed PDF could be built' });
-          console.warn(`[auto-send-asr-to-assessor] ${label}: signed records but no PDF could be built — skipping`);
+          // Signed, but no PDF: never pass over it quietly. Held, and tried again each evening.
+          const { errors: why } = await regenerateStaleSummaryRecordPdfs(courseRunId);
+          const reason = heldAsrReason(why);
+          const before = await pool.query(`SELECT email_error FROM assessment_summary_record_bundle WHERE course_run_id = $1`, [courseRunId]);
+          const alreadyHeld = String(before.rows[0]?.email_error || '').startsWith(HELD_ASR_PREFIX);
+          await pool.query(
+            `INSERT INTO assessment_summary_record_bundle (course_run_id, email_error, updated_at) VALUES ($1::uuid, $2, now())
+             ON CONFLICT (course_run_id) DO UPDATE SET email_error = EXCLUDED.email_error, updated_at = now()`,
+            [courseRunId, reason],
+          );
+          // Reported as an error on the first evening; the retries after it only count as skipped.
+          if (alreadyHeld) skipped++; else errors++;
+          notMade.push(`${label}: ${reason}`);
+          results.push({ courseRunId, runCode: details?.runCode, status: alreadyHeld ? 'held' : 'error', error: `${label}: ${reason}` });
+          console.error(`[auto-send-asr-to-assessor] ${label}: ${reason}`);
           continue;
         }
+
+        madeRecords += pdf.included.length;
+        // Some made, some not: the email still goes, and the ones not made are named on the run.
+        if (pdf.errors.length) notMade.push(`${label}: ${pdf.errors.join('; ')}`);
 
         let saved: { fileUrl: string; folderId: string; classFolderId: string } | null = null;
         try {
@@ -261,6 +293,7 @@ async function runInner(options: RunOptions) {
             [courseRunId, send.error || 'send failed'],
           );
           console.error(`[auto-send-asr-to-assessor] ${label}: send failed — ${send.error}`);
+          emailErrors.push(`${label}: ${send.error || 'send failed'}`);
           results.push({ courseRunId, status: 'error', error: send.error });
           continue;
         }
@@ -280,14 +313,48 @@ async function runInner(options: RunOptions) {
         console.log(`[auto-send-asr-to-assessor] ${label}: emailed ${pdf.included.length} record(s) to ${recipients.to.join(', ')}${recipients.cc.length ? ` cc ${recipients.cc.join(', ')}` : ''}`);
       } catch (err) {
         errors++;
+        emailErrors.push(`${label}: ${(err as Error).message}`);
         results.push({ courseRunId, status: 'error', error: (err as Error).message });
         console.error(`[auto-send-asr-to-assessor] ${label}: error —`, err);
       }
     }
 
-    const stats = { classes: runs.rows.length, emailed, skipped, errors };
+    // Records still missing in recent classes, e.g. a template put right after the class.
+    let rebuilt: Awaited<ReturnType<typeof rebuildMissingSummaryRecords>> | null = null;
+    if (!one && !options.dryRun && !(await runStopRequested())) {
+      rebuilt = await rebuildMissingSummaryRecords({ shouldStop: runStopRequested }).catch(e => ({
+        classes: 0, regenerated: 0, errors: [(e as Error).message],
+      }));
+      if (rebuilt.errors.length) console.warn('[auto-send-asr-to-assessor] records not rebuilt:', rebuilt.errors.join(' | '));
+    }
+
+    // Before the class: can each course's template make a record? Staff hear about the ones that cannot.
+    let templates: Partial<TemplateCheckResult> | null = null;
+    if (!one && !(await runStopRequested())) {
+      templates = await checkSummaryRecordTemplates({
+        dryRun: options.dryRun, subjectTag, shouldStop: runStopRequested,
+        staff: taskCc.length ? taskCc : splitEmails(tp.email_user),
+      }).catch(e => ({ error: `Template check failed: ${(e as Error).message}` }));
+      if (templates.unchecked?.length) console.warn('[auto-send-asr-to-assessor] templates not checked:', templates.unchecked.join(' | '));
+      if (templates.error) {
+        errors++;
+        results.push({ status: 'error', error: templates.error });
+        console.error(`[auto-send-asr-to-assessor] ${templates.error}`);
+      }
+    }
+
+    const executionSteps = asrJobSteps({ classes: runs.rows.length, notMade, madeRecords, emailed, emailErrors, rebuilt, templates });
+
+    const stats = {
+      classes: runs.rows.length, emailed, skipped, errors, recordsRebuilt: rebuilt?.regenerated ?? 0,
+      templatesToFix: templates?.problems?.length ?? 0,
+    };
     console.log('[auto-send-asr-to-assessor] Done', stats);
-    return { success: errors === 0, stats, results };
+    return {
+      success: errors === 0,
+      ...(errors > 0 ? { error: results.filter(r => r.status === 'error').map(r => String(r.error || '')).join(' | ').slice(0, 1000) } : {}),
+      executionSteps, stats, results, ...(rebuilt ? { rebuilt } : {}), ...(templates ? { templates } : {}),
+    };
   } catch (error) {
     console.error('[auto-send-asr-to-assessor] Fatal error:', error);
     return { success: false, error: error instanceof Error ? error.message : 'Internal error' };

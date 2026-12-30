@@ -5,6 +5,7 @@ import { UserRole } from '@app-types';
 import { useLms } from '@contexts/LmsContext';
 import { AssessorSignatureDialog, LearnerSignatureDialog, AssessorRecord } from './AssessorSignatureForm';
 import { QrOverlay, SignOnPhonePanel } from './SignOnPhone';
+import { summaryTemplateUrl } from '@lib/assessment/summaryRecordTemplateRule';
 
 /**
  * Assessment Summary Record (ASR) card on the course page.
@@ -496,8 +497,8 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
         }
     };
 
-    const templateUrl = course.assessmentSummaryRecordUrl || run?.templateUrl || '';
-    const noTemplate = run !== null && !run.hasTemplate && !course.assessmentSummaryRecordUrl;
+    const templateUrl = summaryTemplateUrl(course.assessmentSummaryRecordUrl) || run?.templateUrl || '';
+    const noTemplate = run !== null && !templateUrl;
 
     const unsignedLearners = learners.filter(l => !l.record?.trainer).map(l => l.learnerUserId);
     const bothSignedCount = learners.filter(l => l.record?.learner && l.record?.trainer).length;
@@ -525,7 +526,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
 
                 {noTemplate && (
                     <p className="text-xs text-warning bg-warning-bg border border-amber-200 dark:border-amber-800 rounded-md p-3">
-                        This course has no Assessment Summary Record template link yet, so e-signing is unavailable. Set it under the course details, or upload a manually signed copy below.
+                        This course has no Assessment Summary Record template yet. Signing still works and every signature is saved, but the signed PDF is made only once staff set the template on the course. You can also upload a manually signed copy below.
                     </p>
                 )}
 
@@ -584,25 +585,23 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <button
                                     type="button"
                                     onClick={() => signAsLearner(true)}
-                                    disabled={signing.has('self') || noTemplate || loading}
+                                    disabled={signing.has('self') || loading}
                                     className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg bg-primary text-white hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
                                     {signing.has('self') ? <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" /> : <Icon name={IconName.Edit} className="w-3.5 h-3.5" />}
                                     {signing.has('self') ? 'Signing…' : 'Sign Assessment Summary Record'}
                                 </button>
                             )}
-                            {!noTemplate && (
-                                <button
-                                    type="button"
-                                    onClick={() => setShowMyPhoneQr(v => !v)}
-                                    title="Show a QR code: scan it with your phone and sign there with your finger"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-strong text-on-surface-secondary hover:bg-surface-hover transition-colors"
-                                    aria-expanded={showMyPhoneQr}
-                                >
-                                    <Icon name={IconName.QrCode} className="w-3.5 h-3.5" />
-                                    {showMyPhoneQr ? 'Hide QR code' : 'Sign on my phone'}
-                                </button>
-                            )}
+                            <button
+                                type="button"
+                                onClick={() => setShowMyPhoneQr(v => !v)}
+                                title="Show a QR code: scan it with your phone and sign there with your finger"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-strong text-on-surface-secondary hover:bg-surface-hover transition-colors"
+                                aria-expanded={showMyPhoneQr}
+                            >
+                                <Icon name={IconName.QrCode} className="w-3.5 h-3.5" />
+                                {showMyPhoneQr ? 'Hide QR code' : 'Sign on my phone'}
+                            </button>
                         </div>
                         {showMyPhoneQr && (
                             <div className="rounded-lg border border-default bg-surface p-4">
@@ -678,7 +677,6 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <button
                                     type="button"
                                     onClick={() => setShowClassQr(true)}
-                                    disabled={noTemplate}
                                     title="Show the class QR code: learners scan it, sign in with their email code and sign their record on their phone"
                                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-strong bg-surface text-on-surface-secondary hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
@@ -688,7 +686,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <button
                                     type="button"
                                     onClick={() => setShowAssessorPhoneQr(true)}
-                                    disabled={noTemplate || unsignedLearners.length === 0}
+                                    disabled={unsignedLearners.length === 0}
                                     title="Show your own QR code: sign every unsigned Assessor block on your phone"
                                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-strong bg-surface text-on-surface-secondary hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
@@ -732,7 +730,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                 <button
                                     type="button"
                                     onClick={() => signAsTrainer(unsignedLearners, true)}
-                                    disabled={unsignedLearners.length === 0 || signing.size > 0 || noTemplate}
+                                    disabled={unsignedLearners.length === 0 || signing.size > 0}
                                     className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-lg bg-green-700 text-white hover:bg-green-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                                 >
                                     {signing.size > 0 ? <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" /> : <Icon name={IconName.CheckCircle} className="w-3.5 h-3.5" />}
@@ -808,7 +806,7 @@ export const AssessmentSummarySection: React.FC<AssessmentSummarySectionProps> =
                                                             <button
                                                                 type="button"
                                                                 onClick={() => signAsTrainer([l.learnerUserId], true)}
-                                                                disabled={busy || noTemplate}
+                                                                disabled={busy}
                                                                 className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded bg-primary text-white hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed"
                                                             >
                                                                 {busy ? <Icon name={IconName.Spinner} className="w-3.5 h-3.5 animate-spin" /> : <Icon name={IconName.Edit} className="w-3.5 h-3.5" />}
