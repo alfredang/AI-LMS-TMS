@@ -38,10 +38,30 @@ export function heldAsrReason(errors: string[]): string {
   return `${HELD_ASR_PREFIX}${reason || 'no signed PDF could be built'}`;
 }
 
+/** A signature given after the class's email is emailed at the next 7 PM run, for this many days after it was given. */
+export const LATE_ASR_EMAIL_DAYS = 14;
+
+/**
+ * Signed late (user request, 2026-12-30: "email late signed ASRs automatically"): somebody
+ * signed a record after the class's email went out, or, when none did, after the 7 PM run
+ * of its last day. 2026-12-29: run 1572631 was signed the day after the class, so its
+ * trainer never got the records. The next email carries every record of the class, so one
+ * email an evening covers all of that day's signatures.
+ */
+export function lateSignedAsrSql(cr = 'cr'): string {
+  const signedAt = 'GREATEST(late.learner_signed_at, late.trainer_signed_at)';
+  return `(${cr}.end_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
+     AND EXISTS (SELECT 1 FROM assessment_summary_record late
+                   LEFT JOIN assessment_summary_record_bundle sent ON sent.course_run_id = late.course_run_id
+                  WHERE late.course_run_id = ${cr}.id
+                    AND ${signedAt} > NOW() - INTERVAL '${LATE_ASR_EMAIL_DAYS} days'
+                    AND ${signedAt} > COALESCE(sent.emailed_at, (${cr}.end_date::date + TIME '19:00') AT TIME ZONE 'Asia/Singapore')))`;
+}
+
 /**
  * The classes the 7 PM job takes: last day today, or held on an earlier evening
  * because no record could be made (so the trainer still gets the email once the
- * template is put right). `cr` is course_run; the date is Singapore's.
+ * template is put right), or signed late. `cr` is course_run; the date is Singapore's.
  */
 export function asrEmailClassSql(cr = 'cr'): string {
   const today = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
@@ -49,7 +69,8 @@ export function asrEmailClassSql(cr = 'cr'): string {
      OR (${cr}.end_date < ${today} AND ${cr}.end_date >= ${today} - ${HELD_ASR_RETRY_DAYS}
          AND EXISTS (SELECT 1 FROM assessment_summary_record_bundle held
                       WHERE held.course_run_id = ${cr}.id AND held.emailed_at IS NULL
-                        AND held.email_error LIKE '${HELD_ASR_PREFIX}%')))`;
+                        AND held.email_error LIKE '${HELD_ASR_PREFIX}%'))
+     OR ${lateSignedAsrSql(cr)})`;
 }
 
 /** The 7 PM job tests the template of every course with a class running or starting within this many days. */

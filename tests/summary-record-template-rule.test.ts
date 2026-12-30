@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  HELD_ASR_PREFIX, NO_TEMPLATE_REASON, asrEmailClassSql, heldAsrReason, summaryTemplateUrl, templateAlertEmail, templateUrlToSave,
+  HELD_ASR_PREFIX, NO_TEMPLATE_REASON, asrEmailClassSql, heldAsrReason, lateSignedAsrSql, summaryTemplateUrl, templateAlertEmail, templateUrlToSave,
 } from '../lib/assessment/summaryRecordTemplateRule';
+import { assessorEmailSubject } from '../lib/assessment/summaryRecordEmailRule';
 import { asrClassFacts, asrJobSteps, type AsrClassRow } from '../lib/assessment/asrExecutionRule';
 import { executionStatus, settleSteps } from '../lib/sop/workflowExecutionRule';
 import { EMAIL_TEAM_CC } from '../lib/staffTeams/staffTeamRule';
@@ -32,6 +33,20 @@ test('a class whose records could not be made is held and tried again, never pas
   for (const file of ['lib/assessment/summaryRecord.ts', 'pages/api/trainer/class-students.ts', 'components/trainer/AssessmentSummarySection.tsx']) {
     assert.ok(src(file).includes('summaryTemplateUrl('), file);
   }
+});
+
+test('a record signed after the class email is emailed at the next 7 PM run (2026-12-30: run 1572631)', () => {
+  assert.ok(asrEmailClassSql('cr').includes(lateSignedAsrSql('cr')));
+  assert.match(lateSignedAsrSql('cr'), /INTERVAL '14 days'/);
+  assert.match(lateSignedAsrSql('cr'), /COALESCE\(sent\.emailed_at, \(cr\.end_date::date \+ TIME '19:00'\) AT TIME ZONE 'Asia\/Singapore'\)/);
+  assert.ok(src('pages/api/external/auto-send-asr-to-assessor.ts').includes("OR ${lateSignedAsrSql('cr')}"), 'an emailed class signed later is sent again');
+  const waiting = run({ ended: true, email_due_passed: true, late_email_due: true });
+  assert.equal(waiting.s[3].status, 'processing');
+  assert.match(waiting.s[3].detail!, /sent at the next 7 PM run/);
+  assert.equal(run({ emailed_at: '2026-12-30T11:00:00Z', late_email_due: true }).s[3].status, 'processing');
+  const input = { courseTitle: 'Course', runCode: '1', noTrainer: false };
+  assert.match(assessorEmailSubject('TIA', { ...input, updated: true }), /^\[TIA\] Updated: Assessment Summary Records/);
+  assert.doesNotMatch(assessorEmailSubject('TIA', input), /Updated/);
 });
 
 const row = (o: Partial<AsrClassRow>): AsrClassRow => ({

@@ -30,6 +30,8 @@ export interface AsrClassRow {
   /** The class's last day is over (SGT), and the 7 PM run of its last day is behind it. */
   ended: boolean;
   email_due_passed: boolean;
+  /** Signed after the class's email, or after 7 PM on its last day: goes out at the next 7 PM run (lateSignedAsrSql). */
+  late_email_due?: boolean;
   emailed_at: unknown;
   email_error: string | null;
 }
@@ -52,11 +54,12 @@ export function asrClassFacts(r: AsrClassRow, now = new Date()): StepFact[] {
       detail: signed(r.records - r.missing),
     },
     {
-      name: 'Emailed to the trainer (7 PM on the last day)', done: r.emailed_at,
+      name: 'Emailed to the trainer (7 PM on the last day, or the next evening when signed later)', done: r.late_email_due ? false : r.emailed_at,
       // A held class is the failure of the step before; the email itself failed only when the send did.
       failed: !r.emailed_at && r.email_error && !held ? `Not sent: ${r.email_error}` : '',
-      skipped: !r.emailed_at && !held && r.email_due_passed && r.missing === 0 ? 'No email on record for this class: the records are in its Assessment Summary Records folder' : '',
-      detail: held ? 'Sent at the next 7 PM run once the records are made' : '',
+      skipped: !r.emailed_at && !held && !r.late_email_due && r.email_due_passed && r.missing === 0 ? 'No email on record for this class: the records are in its Assessment Summary Records folder' : '',
+      detail: held ? 'Sent at the next 7 PM run once the records are made'
+        : r.late_email_due ? `Signed after ${r.emailed_at ? 'the email went out: an updated one is' : 'the last day\'s 7 PM run:'} sent at the next 7 PM run` : '',
     },
   ];
 }

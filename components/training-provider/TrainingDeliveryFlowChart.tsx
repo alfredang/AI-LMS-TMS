@@ -190,6 +190,7 @@ const PHASES: FlowPhase[] = [
       title: 'No ASR email for the class', lines: ['Only classes with at least one signed record are emailed'] } },
     { id: 'e-asr-mail', kind: 'step', who: 'Trainer', title: 'Send the signed ASR and the signed attendance sheet', lines: [
       '7 PM, classes whose last day is today: two PDFs, every learner\'s signed ASR combined (COMPETENT ticked) and the whole-class signed attendance sheet',
+      'Signed after that? The class is emailed at the next 7 PM run, for up to 14 days after the signature; a second email starts with "Updated:"',
       'The attendance sheets in the class\'s Assessment Summary Records folder on Google Drive are refreshed first',
       'To the assessor (the class trainers and whoever signed the Assessor block), Cc the Finance team and the Operations team (Company Setting → Teams) and the CC Recipients of the job in Scheduler (none set = the company mailbox)',
     ] },

@@ -18,7 +18,7 @@ import {
   resolveAssessorRecipients,
   splitEmails,
 } from '../../../lib/assessment/summaryRecordEmailRule';
-import { asrEmailClassSql, heldAsrReason, HELD_ASR_PREFIX } from '../../../lib/assessment/summaryRecordTemplateRule';
+import { asrEmailClassSql, heldAsrReason, HELD_ASR_PREFIX, lateSignedAsrSql } from '../../../lib/assessment/summaryRecordTemplateRule';
 import { rebuildMissingSummaryRecords, regenerateStaleSummaryRecordPdfs } from '../../../lib/assessment/summaryRecord';
 import { checkSummaryRecordTemplates, type TemplateCheckResult } from '../../../lib/assessment/summaryRecordTemplateCheck';
 import { asrJobSteps } from '../../../lib/assessment/asrExecutionRule';
@@ -66,7 +66,10 @@ const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
  *      ASR PDF, and the class's attendance sheets on Drive are refreshed first. The email names the
  *      course title, course code, course run ID and assessment date and lists
  *      every learner's signing state.
- * Each class is emailed once (assessment_summary_record_bundle.emailed_at).
+ * Each class is emailed once (assessment_summary_record_bundle.emailed_at), and again
+ * only when somebody signs after that: a signature given after the class's email, or
+ * after 7 PM on its last day, is emailed at the next 7 PM run, for 14 days after it was
+ * given (lateSignedAsrSql, user request 2026-12-30; a second email says "Updated:").
  *
  * A class whose signed records could not be made (no usable template link on the
  * course, or Drive failed) is an error with its reason, so the run shows as Failed,
@@ -150,7 +153,8 @@ async function runInner(options: RunOptions) {
 
     const one = options.courseRunId && UUID_RE.test(options.courseRunId) ? options.courseRunId : null;
     const runs = await pool.query(
-      `SELECT cr.id
+      `SELECT cr.id, EXISTS (SELECT 1 FROM assessment_summary_record_bundle b
+                               WHERE b.course_run_id = cr.id AND b.emailed_at IS NOT NULL) AS emailed_before
          FROM course_run cr
         WHERE COALESCE(cr.is_deleted, false) = false
           AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
@@ -158,8 +162,9 @@ async function runInner(options: RunOptions) {
           AND EXISTS (SELECT 1 FROM assessment_summary_record a
                        WHERE a.course_run_id = cr.id
                          AND (a.learner_signed_at IS NOT NULL OR a.trainer_signed_at IS NOT NULL))
-          ${options.force ? '' : `AND NOT EXISTS (SELECT 1 FROM assessment_summary_record_bundle b
-                                                   WHERE b.course_run_id = cr.id AND b.emailed_at IS NOT NULL)`}
+          ${options.force ? '' : `AND (NOT EXISTS (SELECT 1 FROM assessment_summary_record_bundle b
+                                                    WHERE b.course_run_id = cr.id AND b.emailed_at IS NOT NULL)
+                                        OR ${lateSignedAsrSql('cr')})`}
         ORDER BY cr.start_date`,
       one ? [one] : [],
     );
@@ -174,7 +179,7 @@ async function runInner(options: RunOptions) {
     const notMade: string[] = [];
     const emailErrors: string[] = [];
 
-    for (const { id: courseRunId } of runs.rows as { id: string }[]) {
+    for (const { id: courseRunId, emailed_before: updated } of runs.rows as { id: string; emailed_before: boolean }[]) {
       if (await runStopRequested()) break;   // stopped on the Execution tab (lib/sop/workflowStop.ts)
       const details = await getClassRunDetails(courseRunId);
       const label = `${details?.runCode || courseRunId} (${details?.courseTitle || 'class'})`;
@@ -190,7 +195,7 @@ async function runInner(options: RunOptions) {
         }
 
         if (options.dryRun) {
-          results.push({ courseRunId, runCode: details?.runCode, status: 'dry_run', to: recipients.to, cc: recipients.cc });
+          results.push({ courseRunId, runCode: details?.runCode, status: 'dry_run', updated, to: recipients.to, cc: recipients.cc });
           continue;
         }
 
@@ -267,6 +272,7 @@ async function runInner(options: RunOptions) {
           combinedFileUrl: saved?.fileUrl || null,
           companyName,
           noTrainer: recipients.noTrainer,
+          updated,
         };
         const attach = pdf.buffer.length <= MAX_ATTACHMENT_BYTES;
         const attachSheet = !!sheet && (attach ? pdf.buffer.length : 0) + sheet.buffer.length <= MAX_ATTACHMENT_BYTES;

@@ -94,10 +94,12 @@ export interface AssessorEmailInput {
   noTrainer: boolean;
   /** The class's signed attendance sheet is attached too (user rule, 2026-12-17). */
   attendanceSheetAttached?: boolean;
+  /** The class was emailed before and somebody signed after that email (lateSignedAsrSql). */
+  updated?: boolean;
 }
 
-export function assessorEmailSubject(tag: string, input: Pick<AssessorEmailInput, 'courseTitle' | 'runCode' | 'noTrainer'>): string {
-  return `[${tag}] Assessment Summary Records - ${input.courseTitle} (${input.runCode})${input.noTrainer ? ' - no trainer on record' : ''}`;
+export function assessorEmailSubject(tag: string, input: Pick<AssessorEmailInput, 'courseTitle' | 'runCode' | 'noTrainer' | 'updated'>): string {
+  return `[${tag}] ${input.updated ? 'Updated: ' : ''}Assessment Summary Records - ${input.courseTitle} (${input.runCode})${input.noTrainer ? ' - no trainer on record' : ''}`;
 }
 
 function counts(learners: EmailLearnerLine[]) {
@@ -121,7 +123,9 @@ function greeting(input: AssessorEmailInput): string {
 
 const INTRO = 'Thank you for conducting and assessing this class. The signed Assessment Summary Records (ASR) of your learners are attached as one PDF.';
 const SHEET_LINE = 'The signed attendance sheet of the class is attached too. Every ASR and attendance sheet is also saved in the class\'s Assessment Summary Records folder on Google Drive.';
-const intro = (input: AssessorEmailInput) => (input.attendanceSheetAttached ? `${INTRO} ${SHEET_LINE}` : INTRO);
+const UPDATED_LINE = 'This replaces the email sent earlier: a record was signed after it.';
+const intro = (input: AssessorEmailInput) =>
+  [INTRO, input.updated ? UPDATED_LINE : '', input.attendanceSheetAttached ? SHEET_LINE : ''].filter(Boolean).join(' ');
 
 export function assessorEmailText(input: AssessorEmailInput): string {
   const c = counts(input.learners);

@@ -17,6 +17,7 @@ import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerR
 import { INVITATION_STAGE_LABEL, type InvitationStage } from '../trainers/invitationStageRule';
 import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
+import { lateSignedAsrSql } from '../assessment/summaryRecordTemplateRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { certificateRequestExecutions } from './certificateRequestExecution';
 import { companyStopKeySql, loadStops } from './workflowStop';
@@ -460,6 +461,7 @@ async function summaryRecords(): Promise<WorkflowExecution[]> {
     SELECT 'asr:' || cr.id::text AS id, cr.course_run_id AS run, c.title, c.assessment_summary_record_url AS template,
            a.*, cr.end_date < ${today} AS ended,
            (cr.end_date < ${today} OR (cr.end_date = ${today} AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'Asia/Singapore') >= 20)) AS email_due_passed,
+           ${lateSignedAsrSql('cr')} AS late_email_due,
            b.emailed_at, b.email_error
       FROM (SELECT a.course_run_id, COUNT(*)::int AS records, COUNT(a.learner_signed_at)::int AS learner_signed, COUNT(a.trainer_signed_at)::int AS trainer_signed,
                    MIN(LEAST(a.learner_signed_at, a.trainer_signed_at)) AS started_at, MAX(GREATEST(a.learner_signed_at, a.trainer_signed_at)) AS last_signed_at,
