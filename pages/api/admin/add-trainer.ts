@@ -152,7 +152,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                 }
             } else {
                 // Brand-new user: a random password nobody knows. The trainer signs in with an
-                // OTP, or sets a password through Forgot Password.
+                // OTP (lib/auth/signInPolicyRule.ts).
                 const hashedPassword = await bcrypt.hash(randomBytes(32).toString('hex'), 10);
 
                 const userResult = await client.query(

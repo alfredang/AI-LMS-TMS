@@ -19,11 +19,18 @@ export function fakeReq(over: any = {}): any {
 
 export interface FakeUser { id: string; roles: string[] }
 
+/** training_provider as the sign-in policy reads it (lib/auth/signInPolicy.ts). */
+export const PASSWORDS_ON = { password_login_enabled: true, social_login_domains: null as string | null };
+export const OTP_ONLY = { password_login_enabled: false, social_login_domains: 'company.example' as string | null };
+
 /**
- * A stand-in for pool.query: answers the session lookup for `users` (token `lms_<id>`) and the
- * attempt counters, and passes every other statement to `rest`.
+ * A stand-in for pool.query: answers the session lookup for `users` (token `lms_<id>`), the attempt
+ * counters and the sign-in policy, and passes every other statement to `rest`. The policy is held for
+ * 30 seconds: call forgetSignInPolicy() when a test changes it.
  */
-export function fakeDb(users: FakeUser[], rest: (sql: string, values: any[]) => any[] | undefined = () => undefined) {
+export function fakeDb(
+  users: FakeUser[], rest: (sql: string, values: any[]) => any[] | undefined = () => undefined, policy = PASSWORDS_ON
+) {
   const counts = new Map<string, number>();
   const log: { sql: string; values: any[] }[] = [];
   const query = async (sqlOrConfig: any, values: any[] = []) => {
@@ -44,6 +51,10 @@ export function fakeDb(users: FakeUser[], rest: (sql: string, values: any[]) => 
     if (/SELECT attempts FROM android_otp_limit/.test(sql)) {
       return rows(counts.has(values[0]) ? [{ attempts: counts.get(values[0]) }] : []);
     }
+    if (/information_schema\.columns/.test(sql) && Array.isArray(values[0]) && values[0].includes('password_login_enabled')) {
+      return rows(values[0].map((column_name: string) => ({ column_name })));
+    }
+    if (/SELECT password_login_enabled/.test(sql)) return rows([policy]);
     return rows(rest(sql, values) || []);
   };
   return { query, log, counts };

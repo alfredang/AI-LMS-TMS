@@ -3,6 +3,7 @@ import {mobileAccount,normalizedEmail,limited} from '../../../lib/android/auth';
 import {createSession} from '../../../lib/auth/session';
 import {redeemSignInCode} from '../../../lib/auth/otpSignIn';
 import {clientAddress} from '../../../lib/auth/attemptLimitRule';
+import {getSignInPolicy} from '../../../lib/auth/signInPolicy';
 import pool from '../../../lib/db';
 // Atomic OTP consumption prevents replay across devices; no account creation or password path.
 export default async function handler(req:NextApiRequest,res:NextApiResponse){
@@ -14,7 +15,7 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
  if(await limited('verify:'+email,8,15))return res.status(429).json({error:'Too many attempts. Please wait 15 minutes before trying again.'});
  const user=await mobileAccount(email);if(!user)return res.status(401).json({error:'Invalid or expired sign-in code.'});
  const settings=await pool.query('SELECT enable_otp_login FROM training_provider LIMIT 1');
- if(settings.rows[0]?.enable_otp_login===false)return res.status(403).json({error:'Email sign-in is disabled. Please contact your training provider.'});
+ if(settings.rows[0]?.enable_otp_login===false&&(await getSignInPolicy()).passwordLogin)return res.status(403).json({error:'Email sign-in is disabled. Please contact your training provider.'});
  const checked=await redeemSignInCode(email,otp,clientAddress(req.headers,req.socket?.remoteAddress));
  if(checked==='too_many')return res.status(429).json({error:'Too many attempts. Please wait 15 minutes before trying again.'});
  if(checked!=='ok')return res.status(401).json({error:checked==='void'?'Too many wrong tries. Please request a new sign-in code.':'Invalid or expired sign-in code.'});

@@ -2,9 +2,11 @@ import bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import pool from '../db';
 import { REOPENABLE_RUN_SQL, reopenForRegistration } from '../class/reopenForRegistration';
+import { classEndedSql, selfRegistrationWindowSql } from '../class/selfRegistrationRule';
 import { STOREFRONT_ORDER_SOURCE } from '../orderIntake/orderIntakeRule';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
+import { getSignInPolicy } from '../auth/signInPolicy';
 import { emailService } from '../services/emailService';
 import {
   DEFAULT_WELCOME_SIGNIN_SUBJECT, DEFAULT_WELCOME_SIGNIN_BODY, fillWelcomeSigninTemplate, passwordSectionHtml,
@@ -27,27 +29,34 @@ export interface EnrolRun {
 export type FindRunResult =
   | { status: 'found'; run: EnrolRun }
   | { status: 'not_found' }
-  | { status: 'ambiguous' };
+  | { status: 'ambiguous' }
+  /** Public form only: the class is over, so nobody registers on it (lib/class/selfRegistrationRule.ts). */
+  | { status: 'ended'; run: EnrolRun };
 
-// enforceWindow: the public form only accepts live runs (14 days before start to
-// 30 days after end); staff resolving a request can enrol into any non-deleted run.
+// enforceWindow: the public form only accepts live runs (14 days before start until the class
+// ends); staff resolving a request can enrol into any non-deleted run.
 export async function findCourseRun(courseRunId: string, { enforceWindow }: { enforceWindow: boolean }): Promise<FindRunResult> {
   const runs = await pool.query(
-    `SELECT cr.id, cr.course_id, cr.course_run_id, cr.start_date, cr.end_date, c.title
+    `SELECT cr.id, cr.course_id, cr.course_run_id, cr.start_date, cr.end_date, c.title,
+            ($2::boolean AND ${classEndedSql()}) AS ended
      FROM course_run cr
      JOIN course c ON c.id = cr.course_id
      WHERE LOWER(cr.course_run_id) = LOWER($1)
        AND COALESCE(cr.is_deleted, false) = false
-       AND (cr.class_status IS DISTINCT FROM 'Cancelled' OR (${REOPENABLE_RUN_SQL}))
-       AND ($2::boolean = false OR (
-             (cr.start_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date >= cr.start_date - 14)
-         AND (cr.end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= cr.end_date + 30)))
+       AND (($2::boolean AND ${classEndedSql()})
+         OR ((cr.class_status IS DISTINCT FROM 'Cancelled' OR (${REOPENABLE_RUN_SQL}))
+           AND ($2::boolean = false OR ${selfRegistrationWindowSql()})))
+     ORDER BY ended, cr.end_date DESC NULLS LAST
      LIMIT 2`,
     [courseRunId, enforceWindow]
   );
-  if (runs.rows.length === 0) return { status: 'not_found' };
-  if (runs.rows.length > 1) return { status: 'ambiguous' };
-  return { status: 'found', run: runs.rows[0] };
+  const [first, second] = runs.rows;
+  if (!first) return { status: 'not_found' };
+  const { ended, ...run } = first;
+  if (ended) return { status: 'ended', run };
+  // An ended class with the same ID never makes a live one ambiguous.
+  if (second && !second.ended) return { status: 'ambiguous' };
+  return { status: 'found', run };
 }
 
 export type EnrolOutcome = 'enrolled' | 'already_enrolled' | 'account_inactive' | 'enrolment_withdrawn';
@@ -67,9 +76,10 @@ export function generateStrongPassword(length = 14): string {
 }
 
 // Never reactivates a disabled account or restores an admin-removed enrolment —
-// those were staff decisions. OTP is the preferred way in; new accounts also get a
-// strong random password (returned so the welcome email can carry it) flagged
-// must_change_password, so a password login forces the learner to set their own.
+// those were staff decisions. Learners sign in with an OTP. Only a tenant that still
+// accepts passwords (lib/auth/signInPolicyRule.ts) gives a new account a strong random
+// one (returned so the welcome email can carry it), flagged must_change_password, so a
+// password login forces the learner to set their own.
 // Existing accounts keep their password — a public form must never reset one.
 export async function enrolLearner(
   { fullName, email, run, source, deferClassSettle = false }: {
@@ -79,6 +89,7 @@ export async function enrolLearner(
   }
 ): Promise<{ outcome: EnrolOutcome; accountAction: 'created' | 'existed'; userId: string | null; tempPassword?: string }> {
   await ensureSigninRequestTable();
+  const { passwordLogin } = await getSignInPolicy();
   const client = await pool.connect();
   let accountAction: 'created' | 'existed' = 'existed';
   let tempPassword: string | undefined;
@@ -104,13 +115,13 @@ export async function enrolLearner(
         return { outcome: 'account_inactive', accountAction, userId };
       }
     } else {
-      tempPassword = generateStrongPassword();
-      const passwordHash = await bcrypt.hash(tempPassword, 10);
+      if (passwordLogin) tempPassword = generateStrongPassword();
+      const passwordHash = tempPassword ? await bcrypt.hash(tempPassword, 10) : null;
       const created = await client.query(
         `INSERT INTO app_user (id, email, full_name, password_hash, must_change_password, account_status, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, TRUE, 'active', NOW(), NOW())
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'active', NOW(), NOW())
          RETURNING id`,
-        [email, fullName, passwordHash]
+        [email, fullName, passwordHash, !!passwordHash]
       );
       userId = created.rows[0].id;
       accountAction = 'created';
@@ -261,6 +272,7 @@ export async function sendWelcomeSigninEmail(
     `SELECT company_name, company_shortname, welcome_signin_email_subject, welcome_signin_email_body FROM training_provider LIMIT 1`
   );
   const row = tp.rows[0] || {};
+  const { passwordLogin } = await getSignInPolicy();
   const companyName = row.company_name || 'Training Provider';
   const vars = (escape: boolean) => {
     const e = (v: string) => (escape ? escapeHtml(v) : v);
@@ -271,8 +283,8 @@ export async function sendWelcomeSigninEmail(
       '{COURSE_RUN_ID}': e(run.course_run_id),
       '{COURSE_START_DATE}': formatDate(run.start_date),
       '{LOGIN_URL}': loginUrl,
-      '{PASSWORD_SECTION}': escape ? passwordSectionHtml(tempPassword && escapeHtml(tempPassword)) : '',
-      '{TEMP_PASSWORD}': e(tempPassword || ''),
+      '{PASSWORD_SECTION}': escape && passwordLogin ? passwordSectionHtml(tempPassword && escapeHtml(tempPassword)) : '',
+      '{TEMP_PASSWORD}': passwordLogin ? e(tempPassword || '') : '',
       '{COMPANY_NAME}': e(companyName),
       '{COMPANY_SHORT_NAME}': e(row.company_shortname || companyName),
     };

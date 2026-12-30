@@ -31,8 +31,8 @@ export const WELCOME_SIGNIN_VARIABLES = [
   { name: '{COURSE_RUN_ID}', desc: 'Course Run ID' },
   { name: '{COURSE_START_DATE}', desc: 'Class start date' },
   { name: '{LOGIN_URL}', desc: 'Link to this TMS sign-in page' },
-  { name: '{PASSWORD_SECTION}', desc: 'New accounts: backup password (must be changed after login). Existing accounts: how to use / reset their password' },
-  { name: '{TEMP_PASSWORD}', desc: 'The backup password on its own (blank for existing accounts)' },
+  { name: '{PASSWORD_SECTION}', desc: 'Only where password sign-in is on: a backup password for new accounts, or how existing accounts use theirs. Blank where everyone signs in with an OTP' },
+  { name: '{TEMP_PASSWORD}', desc: 'The backup password on its own (blank for existing accounts, and where everyone signs in with an OTP)' },
   { name: '{COMPANY_NAME}', desc: 'Your company name from Company Settings' },
   { name: '{COMPANY_SHORT_NAME}', desc: 'Your company short name' },
 ];
@@ -41,7 +41,8 @@ export function fillWelcomeSigninTemplate(text: string, vars: Record<string, str
   return Object.entries(vars).reduce((out, [key, value]) => out.split(key).join(value), text);
 }
 
-// Pre-rendered {PASSWORD_SECTION}: OTP is preferred; the password is a fallback.
+// Pre-rendered {PASSWORD_SECTION}, only for a tenant that still accepts passwords
+// (lib/auth/signInPolicyRule.ts); with passwords off the email never mentions one.
 export function passwordSectionHtml(tempPassword: string | undefined): string {
   if (!tempPassword) {
     return `<p><strong>Only if the OTP is not working:</strong> click <strong>Login with password instead</strong> and use your existing password, or <strong>Forgot Password</strong> to get a new one.</p>`;

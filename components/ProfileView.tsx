@@ -16,6 +16,7 @@ import { generateAvatarImage } from '@lib/services/geminiService';
 import { SKILLS_FUTURE_INDUSTRIES } from '@app-types/profile';
 import { getApiUrl, getUploadUrl, getDeleteFileUrl, getProfileImageImportUrl, stripBaseUrl } from '@/lib/urlHelpers';
 import ThemePreferencePicker from './common/ThemePreferencePicker';
+import { OtpLoginDetails, usePasswordLogin } from './common/SignInMethod';
 import { maskNric, formatDate, formatDateForInput } from '../utils';
 
 
@@ -717,6 +718,7 @@ const DocumentSection: React.FC<{
 
 const LoginDetailsCard: React.FC<{ loginId: string; password: string; userId?: string; onPasswordUpdate?: (newPassword: string) => void; }> = ({ loginId, password, userId, onPasswordUpdate }) => {
     const { currentUser } = useLms();
+    const passwordLogin = usePasswordLogin();
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -778,6 +780,8 @@ const LoginDetailsCard: React.FC<{ loginId: string; password: string; userId?: s
             setIsUpdating(false);
         }
     };
+
+    if (!passwordLogin) return <OtpLoginDetails loginId={loginId} />;
 
     return (
         <Card className="p-8 mt-8">
@@ -2028,25 +2032,7 @@ const LearnerProfileView: React.FC = () => {
                 )}
             </Card>
 
-            {/* Login Details Card */}
-            <Card className="p-8 mt-8">
-                <h2 className="text-xl font-bold mb-4">Login Details</h2>
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 flex-grow">
-                        <div>
-                            <p className="text-sm text-subtle">Login ID</p>
-                            <p className="font-semibold text-on-surface break-words">{formData.loginId}</p>
-                        </div>
-                        <div>
-                            <p className="text-sm text-subtle">Password</p>
-                            <p className="font-semibold text-on-surface tracking-wider">••••••••••••••••</p>
-                        </div>
-                    </div>
-                    <Button variant="ghost" className="border border-strong mt-4 sm:mt-0 flex-shrink-0">
-                        Reset Password
-                    </Button>
-                </div>
-            </Card>
+            <LoginDetailsCard loginId={formData.loginId} password="" />
         </div>
     );
 };

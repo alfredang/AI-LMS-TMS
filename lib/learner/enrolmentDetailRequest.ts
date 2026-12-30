@@ -1,5 +1,6 @@
 import pool from '../db';
 import { REOPENABLE_RUN_SQL } from '../class/reopenForRegistration';
+import { classEndedSql, selfRegistrationWindowSql } from '../class/selfRegistrationRule';
 import { enrolLearner } from './selfEnrolment';
 import { isIbfCourseType } from '../forms/ibfFormRule';
 import { maskedValueSql } from '../security/piiMaskRule';
@@ -85,8 +86,10 @@ export interface EnrolmentRunContext {
   ssgEnrolable: boolean;
   /** An IBF course: the form is the IBF Personal / Company Form (lib/forms/ibfFormRule.ts). */
   ibf: boolean;
-  /** The normal QR window applies. A cancelled run can reopen only through its last day. */
+  /** The class can be registered on: 14 days before it starts until it ends. A cancelled run can reopen only through its last day. */
   open: boolean;
+  /** The class is over: its QR code registers nobody (lib/class/selfRegistrationRule.ts). */
+  ended: boolean;
 }
 
 /** The class behind an enrolment QR link (course_run.id). */
@@ -96,8 +99,8 @@ export async function getEnrolmentRunContext(courseRunUuid: string): Promise<Enr
             c.title, c.course_code, c.course_type::text AS course_type,
             (COALESCE(cr.is_deleted, false) = false
               AND (cr.class_status IS DISTINCT FROM 'Cancelled' OR (${REOPENABLE_RUN_SQL}))
-              AND (cr.start_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date >= cr.start_date - 14)
-              AND (cr.end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= cr.end_date + 30)) AS open
+              AND ${selfRegistrationWindowSql()}) AS open,
+            ${classEndedSql()} AS ended
        FROM course_run cr JOIN course c ON c.id = cr.course_id
       WHERE cr.id = $1`,
     [courseRunUuid]
@@ -109,6 +112,7 @@ export async function getEnrolmentRunContext(courseRunUuid: string): Promise<Enr
     ssgEnrolable: String(row.course_type || '').toLowerCase() !== 'non-wsq',
     ibf: isIbfCourseType(row.course_type),
     open: !!row.open,
+    ended: !!row.ended,
   };
 }
 

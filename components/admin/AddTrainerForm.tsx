@@ -386,7 +386,7 @@ const AddTrainerForm: React.FC<AddTrainerFormProps> = ({ onCancel, onSuccess }) 
             {/* How the trainer signs in */}
             <div>
               <p className="block text-sm font-medium text-on-surface-secondary mb-2">Sign-in</p>
-              <p className="text-sm text-muted">The trainer signs in with a one-time code (OTP) sent to this email. To use a password, they choose Forgot Password on the sign-in page.</p>
+              <p className="text-sm text-muted">The trainer signs in with a one-time code (OTP) sent to this email.</p>
             </div>
 
             {/* Telephone */}

@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { withAuth, AuthedApiRequest } from '../../../lib/auth/withAuth';
 import pool from '../../../lib/db';
 import { hashSessionToken } from '../../../lib/auth/session';
+import { refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { limited } from '../../../lib/android/auth';
 
 // Change the signed-in user's own password. The current password is always required.
@@ -10,6 +11,7 @@ export default withAuth(async (req: AuthedApiRequest, res: NextApiResponse) => {
   if (req.method !== 'POST') return res.status(405).end();
   const user = req.authUser!;
   if (user.isService) return res.status(403).end();
+  if (await refusePasswordsWhenOff(res)) return;
   const { currentPassword, newPassword } = req.body || {};
   if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') return res.status(400).json({ error: 'Enter your current and new password.' });
   if (newPassword.length < 8 || newPassword.length > 200) return res.status(400).json({ error: 'Your new password must be at least 8 characters.' });

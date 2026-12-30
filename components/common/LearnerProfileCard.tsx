@@ -8,6 +8,7 @@ import { UserRole } from '@app-types';
 import { ensureAbsoluteImageUrl } from '@utils/imageUtils';
 import { getApiUrl, getUploadUrl, getDeleteFileUrl, getProfileImageImportUrl, stripBaseUrl } from '@/lib/urlHelpers';
 import ThemePreferencePicker from './ThemePreferencePicker';
+import { OtpLoginDetails, usePasswordLogin } from './SignInMethod';
 
 // CSS classes for inputs
 const inputClasses = "block w-full px-3 py-2 text-on-surface bg-surface border border-default rounded-md shadow-sm placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent";
@@ -50,6 +51,7 @@ const LoginDetailsCard: React.FC<{
     onPasswordUpdate?: (newPassword: string) => void;
 }> = ({ loginId, password, userId, onPasswordUpdate }) => {
     const { currentUser, role } = useLms();
+    const passwordLogin = usePasswordLogin();
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -112,6 +114,8 @@ const LoginDetailsCard: React.FC<{
             setIsUpdating(false);
         }
     };
+
+    if (!passwordLogin) return <OtpLoginDetails loginId={loginId} />;
 
     return (
         <Card className="p-8 mt-8 dark:bg-gray-800 dark:border-gray-700">

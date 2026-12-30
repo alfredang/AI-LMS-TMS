@@ -25,6 +25,7 @@ export default function PracticeExamSelfRegisterPage() {
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [examTitle, setExamTitle] = useState('');
   const [available, setAvailable] = useState(true);
+  const [closedReason, setClosedReason] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -42,6 +43,7 @@ export default function PracticeExamSelfRegisterPage() {
         setCourse(j.course);
         setExamTitle(j.examTitle || '');
         setAvailable(!!j.available);
+        setClosedReason(j.closedReason || '');
       })
       .catch(() => setLoadError('Could not load this page. Please check your connection and try again.'));
   }, [runId]);
@@ -73,7 +75,7 @@ export default function PracticeExamSelfRegisterPage() {
   } else if (!course) {
     body = <p className="text-sm text-muted">Loading…</p>;
   } else if (!available) {
-    body = <p className="text-sm text-on-surface-secondary">This class is not open for practice exam registration. Please ask your trainer.</p>;
+    body = <p className="text-sm text-on-surface-secondary">{closedReason || 'This class is not open for practice exam registration.'} Please ask your trainer.</p>;
   } else if (done) {
     body = (
       <div className="rounded-lg bg-success-bg border border-green-200 dark:border-green-800 p-4 space-y-2">

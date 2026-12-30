@@ -3,6 +3,7 @@ import { useLms } from '@contexts/LmsContext';
 import { useAppVersion } from '@hooks/useAppVersion';
 import { View, AdminPage } from '@app-types';
 import { Icon, IconName } from '../ui/Icon';
+import { usePasswordLogin } from '../common/SignInMethod';
 import { showSopHome, sopCategoryTarget, type SopCategoryId } from './WorkflowGuidesView';
 import { SOP_SIDEBAR_CATEGORIES, SOP_SIDEBAR_ITEMS, SOP_SIDEBAR_LINK_CLASS } from '@lib/sop/sopSidebarItems';
 
@@ -66,11 +67,12 @@ const TrainingProviderSidebar: React.FC<TrainingProviderSidebarProps> = ({ onNav
         { page: AdminPage.CourseConfirmationEmailLogs, label: 'Course Confirmation Email' },
     ];
 
+    const passwordLogin = usePasswordLogin();
     const templateItems = [
         { view: View.OtpEmailTemplate, label: 'OTP Email', icon: IconName.Mail },
         { view: View.CertificateEmailTemplate, label: 'Congratulations and Certificate Email', icon: IconName.Award },
         { view: View.FeedbackEmailTemplate, label: 'Feedback Email', icon: IconName.Chat },
-        { view: View.PasswordResetEmailTemplate, label: 'Password Reset Email', icon: IconName.Shield },
+        ...(passwordLogin ? [{ view: View.PasswordResetEmailTemplate, label: 'Password Reset Email', icon: IconName.Shield }] : []),
         { view: View.WelcomeSigninEmailTemplate, label: 'Learner Welcome Email', icon: IconName.Shield },
         { view: View.BriefingOnAssessmentTemplate, label: 'Briefing on Assessment', icon: IconName.ClipboardCheck },
         { view: View.TrainerInvitationEmailTemplate, label: 'Trainer Invitation Email', icon: IconName.Send },

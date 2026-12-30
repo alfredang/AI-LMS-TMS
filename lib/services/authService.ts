@@ -76,6 +76,21 @@ class AuthService {
     }
   }
 
+  /** Staff back from Google (/?google=ready): trade this browser's finished sign-in for the session. */
+  async completeGoogleSignIn(): Promise<AuthResponse> {
+    try {
+      const response = await fetch('/api/auth/google-exchange', { method: 'POST' });
+      const result: AuthResponse = await response.json();
+      if (response.ok && result.success && result.data) {
+        this.setAuthData(result.data.user, result.data.token);
+        applyAccountThemePreference(result.data.user.themePreference);
+      }
+      return result;
+    } catch {
+      return { success: false, error: 'Google sign-in did not complete. Please try again, or use the one-time code (OTP).' };
+    }
+  }
+
   async logout(): Promise<{ success: boolean; error?: string }> {
     try {
       console.log('🚪 AuthService: Logging out...');

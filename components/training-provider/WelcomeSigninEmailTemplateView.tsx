@@ -4,6 +4,7 @@ import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
+import { usePasswordLogin } from '../common/SignInMethod';
 import {
   DEFAULT_WELCOME_SIGNIN_SUBJECT as DEFAULT_SUBJECT,
   DEFAULT_WELCOME_SIGNIN_BODY as DEFAULT_BODY,
@@ -106,6 +107,7 @@ const WelcomeSigninEmailTemplateView: React.FC = () => {
   const companyName = trainingProviderProfile?.companyName || 'Training Provider';
   const companyShortName = trainingProviderProfile?.companyShortname || companyName;
 
+  const passwordLogin = usePasswordLogin();
   const replaceVars = (text: string) =>
     text
       .replace(/\{LEARNER_NAME\}/g, 'John Doe')
@@ -114,8 +116,8 @@ const WelcomeSigninEmailTemplateView: React.FC = () => {
       .replace(/\{COURSE_RUN_ID\}/g, '1131876')
       .replace(/\{COURSE_START_DATE\}/g, '14 Apr 2026')
       .replace(/\{LOGIN_URL\}/g, typeof window !== 'undefined' ? window.location.origin : '')
-      .replace(/\{PASSWORD_SECTION\}/g, passwordSectionHtml('Xk7#mP2q-Rt9vW'))
-      .replace(/\{TEMP_PASSWORD\}/g, 'Xk7#mP2q-Rt9vW')
+      .replace(/\{PASSWORD_SECTION\}/g, passwordLogin ? passwordSectionHtml('Xk7#mP2q-Rt9vW') : '')
+      .replace(/\{TEMP_PASSWORD\}/g, passwordLogin ? 'Xk7#mP2q-Rt9vW' : '')
       .replace(/\{COMPANY_NAME\}/g, companyName)
       .replace(/\{COMPANY_SHORT_NAME\}/g, companyShortName);
 

@@ -5,6 +5,7 @@ import pool from '@lib/db';
 import { getTrainingPartnerIdentifiers } from '@lib/trainingPartnerIdentifiers';
 import { renderInvitationHtmlEmail, renderInvitationTemplate, parseCcList } from '@lib/trainerInvitations';
 import { passwordSectionHtml } from '@lib/learner/welcomeSigninEmailTemplate';
+import { getSignInPolicy } from '@lib/auth/signInPolicy';
 import { loginUrlFrom } from '@lib/learner/selfEnrolment';
 import { confirmationSample, isConditionalConfirmationTemplate, renderConfirmationEmail, ConfirmationTemplateError } from '@lib/email/confirmationEmailTemplate';
 import { withTrainerClassRoutine } from '@lib/email/trainerClassRoutine';
@@ -176,6 +177,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     // Build replacement map: template-specific samples + common company vars
     const replacements: Record<string, string> = {
       ...(SAMPLE_DATA[templateType] || SAMPLE_DATA.certificate),
+      // As in the real email: no password where everyone signs in with an OTP.
+      ...((await getSignInPolicy()).passwordLogin ? {} : { '{PASSWORD_SECTION}': '', '{TEMP_PASSWORD}': '' }),
       '{COMPANY_NAME}': companyName,
       '{COMPANY_SHORT_NAME}': companyShortName,
       '{COMPANY_WEBSITE}': companyWebsite,

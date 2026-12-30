@@ -1,5 +1,6 @@
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { passwordProblem, requireAccountAccess, setAccountPassword } from '@lib/auth/accountAccess';
+import { refusePasswordsWhenOff } from '@lib/auth/signInPolicy';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
@@ -74,6 +75,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ApiResponse>) {
     // A developer edits only their own profile; Admin, Training Provider and machine keys may edit any.
     if (!requireAccountAccess((req as AuthedApiRequest).authUser!, res, userId)) return;
 
+    if (profileData.password && (await refusePasswordsWhenOff(res))) return;
     if (profileData.password && passwordProblem(profileData.password)) {
       return res.status(400).json({ success: false, message: passwordProblem(profileData.password)! });
     }

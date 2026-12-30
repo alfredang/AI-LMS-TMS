@@ -23,6 +23,8 @@ export const SIGN_IN_LIMITS = {
   passwordWrongPerEmail: { max: 10, minutes: 15 },
   /** Wrong codes and passwords together from one address. */
   wrongPerIp: { max: 300, minutes: 15 },
+  /** Google sign-ins started from one address. */
+  googleStartPerIp: { max: 100, minutes: 15 },
   passwordResetPerEmail: { max: 3, minutes: 60 },
   passwordResetPerIp: { max: 100, minutes: 60 },
   /** Login-page feedback form. */

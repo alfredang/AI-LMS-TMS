@@ -121,6 +121,7 @@ export default function EnrolmentRequestPage() {
   const linkQuery = `${orderToken ? `&order=${encodeURIComponent(orderToken)}` : ''}${daToken ? `&da=${encodeURIComponent(daToken)}` : ''}`;
   const [course, setCourse] = useState<CourseInfo | null>(null);
   const [available, setAvailable] = useState(true);
+  const [closedReason, setClosedReason] = useState('');
   // An IBF class: the IBF Personal Form.
   // The address says IBF before the class has loaded, so the first paint (title, heading) is already right.
   const [ibf, setIbf] = useState(() => router.pathname.startsWith('/ibf-enrol'));
@@ -148,6 +149,7 @@ export default function EnrolmentRequestPage() {
         if (!j.success) { setLoadError(j.error || 'This enrolment link is not valid.'); return; }
         setCourse(j.course);
         setAvailable(!!j.available);
+        setClosedReason(j.closedReason || '');
         setIbf(!!j.ibf);
         // Each form has its own address: an IBF class's form lives at /ibf-enrol, a WSQ class's at /enrol.
         const moveTo = formRouteRedirect(window.location.pathname, 'personal', !!j.ibf);
@@ -351,7 +353,7 @@ export default function EnrolmentRequestPage() {
   } else if (!course) {
     body = <p className={`${mutedCls} text-sm`}>Loading…</p>;
   } else if (!available) {
-    body = <p className="text-gray-700 text-sm">This class is not open for {ibf ? 'IBF' : 'SWDA'} enrolment. Please speak to your trainer.</p>;
+    body = <p className="text-gray-700 text-sm">{closedReason || `This class is not open for ${ibf ? 'IBF' : 'SWDA'} enrolment.`} Please speak to your trainer.</p>;
   } else if (result) {
     body = (
       <div className="space-y-4">

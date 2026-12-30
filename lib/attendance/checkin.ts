@@ -1,4 +1,5 @@
 import pool from '../db';
+import { classEndedMessage, classHasEnded } from '../class/selfRegistrationRule';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { captureLearnerDetails } from '../learner/captureLearnerDetails';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
@@ -386,6 +387,11 @@ export async function publicCheckIn(
   let nric: string | null = person?.nric || null;
   let name = person?.name || input.name.trim();
 
+  if (!person && classHasEnded(ctx.runEnd, ctx.runStart)) {
+    // A session's QR code still works the day after the class for the learners who are on it, but it
+    // registers nobody new (lib/class/selfRegistrationRule.ts).
+    return { ok: false, message: `${classEndedMessage(ctx.runEnd || ctx.runStart)} If you were on this class, please use the email you registered with, or speak to your trainer.` };
+  }
   if (!person) {
     sureMatch = true; // the account is the one with this email
     const result = await enrolLearner({

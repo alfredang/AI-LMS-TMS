@@ -254,7 +254,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   - **Integrations** — Virtual class meeting provider selection (Google Meet, Zoom, Microsoft Teams), course-run meeting links override the company default, Google (Calendar, OAuth, Certificate Folder), Zoom OAuth meeting generation, Microsoft Teams meeting generation, n8n, Magento, MailerLite, AI Agent (external WhatsApp/Telegram chat links — separate ops and trainer groups), Reference Links
   - **SSG Authentication** — SSG certificate, private key, and encryption key (with support for App1, App3, App4 credentials)
   - **LLM Credentials** — Anthropic, OpenAI, Gemini, MiniMax, Kimi, DeepSeek with default and fallback provider selection
-  - **Security Settings** — OTP login, sign-in limits, one-time temporary passwords (no shared first password), sensitive data masking
+  - **Security Settings** — sign-in by one-time code (OTP) only, staff Google sign-in for company addresses, sign-in limits, sensitive data masking
   - **Stored keys stay on the server** — Company Settings shows integration keys and passwords as dots; leave the dots to keep a key, type over them to replace it. Failed web requests are logged without their tokens
   - **Admin Settings** — Auto-send pro-forma invoices, confirmation emails, invoices on grant success, receipts, certificates, thank-you emails
   - **Funding Settings** — Normal/enhanced funding rates, GST configuration
@@ -268,7 +268,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 - **Useful Links** — SSG API Portal, SSG Developer quick access
 
 ### Learner Support Features
-- **Self-service sign-in fix** — On the login page, a learner who can't get their OTP or can't see their class enters Name, Email and Course Run ID. Before submitting, the form (and the API) checks the email format and that the Course Run ID is exactly 7 digits, and flags the common mistake of entering the course code (`TGS-…`) instead (`lib/learner/registrationValidation.ts`). The system creates their account if needed, enrols them, emails a welcome (OTP-first, with a must-change backup password for new accounts) and sends the OTP straight away. Cases it can't fix (unknown/expired run, inactive account, withdrawn enrolment) go to **Admin → Support Tickets → Sign-in Requests** with one-click *Enrol & notify*. Self-enrolled learners often have no NRIC on file, so their attendance placeholders are keyed to their account; the SSG attendance sync (nightly `auto-sync-attendance` and the trainer's *Sync from SSG*) links each SSG record to the learner enrolled in that run with the same email, backfills their NRIC and replaces the placeholder (`lib/ssg/utils/upsertSsgAttendance.ts`), so the 6:30pm certificate job counts their attendance
+- **Self-service sign-in fix** — On the login page, a learner who can't get their OTP or can't see their class enters Name, Email and Course Run ID. Before submitting, the form (and the API) checks the email format and that the Course Run ID is exactly 7 digits, and flags the common mistake of entering the course code (`TGS-…`) instead (`lib/learner/registrationValidation.ts`). The system creates their account if needed, enrols them, emails a welcome (OTP sign-in, no password) and sends the OTP straight away. A class that has ended takes no self-registration (`lib/class/selfRegistrationRule.ts`). Cases it can't fix (unknown run, inactive account, withdrawn enrolment) go to **Admin → Support Tickets → Sign-in Requests** with one-click *Enrol & notify*. Self-enrolled learners often have no NRIC on file, so their attendance placeholders are keyed to their account; the SSG attendance sync (nightly `auto-sync-attendance` and the trainer's *Sync from SSG*) links each SSG record to the learner enrolled in that run with the same email, backfills their NRIC and replaces the placeholder (`lib/ssg/utils/upsertSsgAttendance.ts`), so the 6:30pm certificate job counts their attendance
 - **Help & Support** — Built-in support ticket system where learners can raise new tickets for course, connectivity, session, or payment issues
 - **Contact Information** — Direct access to company address, hotline (+65 6100 0613), support email (enquiry@tertiaryinfotech.com), and opening hours
 
@@ -351,7 +351,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
 | **Framework** | Next.js 16 (Pages Router, TypeScript) |
 | **Frontend** | React 18, Tailwind CSS |
 | **Database** | PostgreSQL 17 |
-| **Authentication** | bcryptjs password hashing + OTP flow; server-side session tokens (hashed at rest in `user_session`) with role-based authorization on every API route |
+| **Authentication** | One-time code (OTP) sign-in, Google sign-in for staff on a company domain, passwords only where a tenant allows them (bcryptjs); server-side session tokens (hashed at rest in `user_session`) with role-based authorization on every API route |
 | **AI Integration** | Claude Agent SDK, Anthropic SDK, Google Generative AI (Gemini), OpenAI, MiniMax, Kimi, DeepSeek |
 | **Finance Integration** | QuickBooks Online (OAuth2), Bizfile API |
 | **File Uploads** | Multer, Google Drive API |
@@ -401,12 +401,13 @@ Orion/OpenClaw certificate tool registration and operating procedure:
 ### Authentication
 
 ```
-POST /api/auth/login              # Login (password or OTP) → returns a session token
+POST /api/auth/login              # Login (OTP; password only where the tenant allows it) → returns a session token
+GET  /api/auth/google-start       # Staff sign-in with Google (company email domain only)
 POST /api/auth/send-otp           # Send OTP to email
 POST /api/auth/self-register      # Public: learner self-enrols with Name, Email + 7-digit Course Run ID (+ optional mobile)
 GET  /api/auth/verify             # Validate the current session token
 POST /api/auth/logout             # Revoke the current session token
-PUT  /api/auth/update-password    # Update password (own account, or admin for any)
+PUT  /api/auth/update-password    # Update password (only where the tenant allows passwords)
 ```
 
 ### API Authentication

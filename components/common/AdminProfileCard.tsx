@@ -4,6 +4,7 @@ import { AdminProfile } from '../../types/profile';
 import { useLms } from '@contexts/LmsContext';
 import { getApiUrl, getUploadUrl, getDeleteFileUrl, stripBaseUrl } from '@/lib/urlHelpers';
 import ThemePreferencePicker from './ThemePreferencePicker';
+import { OtpLoginDetails, usePasswordLogin } from './SignInMethod';
 import { ensureAbsoluteImageUrl } from '@utils/imageUtils';
 
 // CSS classes for inputs
@@ -22,6 +23,7 @@ const LoginDetailsCard: React.FC<{
     userId: string;
     onPasswordUpdate?: (newPassword: string) => void;
 }> = ({ loginId, password, userId, onPasswordUpdate }) => {
+    const passwordLogin = usePasswordLogin();
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -79,6 +81,8 @@ const LoginDetailsCard: React.FC<{
             setIsUpdating(false);
         }
     };
+
+    if (!passwordLogin) return <OtpLoginDetails loginId={loginId} />;
 
     return (
         <Card className="p-8 mt-8 dark:bg-gray-800 dark:border-gray-700">

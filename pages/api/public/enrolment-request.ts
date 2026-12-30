@@ -5,6 +5,7 @@ import {
   ensureEnrolmentDetailRequestTable, getEnrolmentRunContext, findEnrolmentRefByNric, validateEnrolmentDetails, NRIC_PATTERN,
   isEnrolledByName, resolveLocalEnrolment, REQUEST_COLUMNS,
 } from '../../../lib/learner/enrolmentDetailRequest';
+import { classEndedMessage } from '../../../lib/class/selfRegistrationRule';
 import { maskEmail } from '../../../lib/attendance/checkin';
 import { validateIbfPersonal } from '../../../lib/forms/ibfFormRule';
 import { onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, openOrderForLearnerEmail, orderForSwdaForm } from '../../../lib/orderIntake/orderIntake';
@@ -78,6 +79,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         available: open && run.ssgEnrolable,
+        ...(!open && run.ended ? { closedReason: classEndedMessage(run.end_date || run.start_date) } : {}),
         // An IBF class: the page is the IBF Personal Form, with the IBF-STS section.
         ibf: run.ibf,
         ...(order ? { prefill: order.prefill } : da ? { prefill: da.prefill } : {}),
@@ -86,7 +88,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
     if (!open || !run.ssgEnrolable) {
-      return res.status(409).json({ success: false, error: 'This class is not open for enrolment requests.' });
+      return res.status(409).json({ success: false, error: run.ended && !open ? classEndedMessage(run.end_date || run.start_date) : 'This class is not open for enrolment requests.' });
     }
 
     const action = String(req.body?.action || '');

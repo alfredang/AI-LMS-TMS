@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { withAuth } from '../../../lib/auth/withAuth';
+import { refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { TEMP_PASSWORD_HOURS, newTemporaryPassword, saveTemporaryPassword } from '../../../lib/auth/temporaryPassword';
 
 /**
@@ -11,6 +12,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
+
+  if (await refusePasswordsWhenOff(res)) return;
 
   const { userId } = req.body || {};
   if (!userId || typeof userId !== 'string') {

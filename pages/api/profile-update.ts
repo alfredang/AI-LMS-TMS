@@ -1,4 +1,5 @@
 import { mayAccessAccount } from '@lib/auth/accountAccess';
+import { refusePasswordsWhenOff } from '@lib/auth/signInPolicy';
 import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import bcrypt from 'bcryptjs';
@@ -65,6 +66,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(403).json({ success: false, error: 'Only an admin can change the sign-in details of another account' });
     }
 
+    if (profileData.password !== undefined && (await refusePasswordsWhenOff(res))) return;
     if (profileData.password !== undefined && (typeof profileData.password !== 'string' || profileData.password.length < 6)) {
       return res.status(400).json({ success: false, error: 'Password must be at least 6 characters long' });
     }

@@ -1221,7 +1221,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/auth/login',
         title: 'User Login',
-        description: 'Authenticates a user via password or OTP. Returns user profile, roles, and session token.',
+        description: 'Authenticates a user via OTP, or by password where the tenant still allows it (otherwise 403 with passwordLoginOff: true). Returns user profile, roles, and session token.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],
@@ -1269,7 +1269,7 @@ const sections: EndpointSection[] = [
         method: 'PUT',
         path: '/api/auth/update-password',
         title: 'Update Password',
-        description: 'Updates a user\'s password. Minimum 6 characters required.',
+        description: 'Updates a user\'s password. Minimum 6 characters required. Refused with 403 (passwordLoginOff: true) while the tenant has password sign-in switched off.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],
@@ -1431,7 +1431,7 @@ const sections: EndpointSection[] = [
         method: 'POST',
         path: '/api/admin/assign-all-roles',
         title: 'Assign Roles to User',
-        description: 'Creates a user (if not existing) and assigns specified roles. A new user signs in with an OTP or sets a password through Forgot Password. Admin or Training Provider only.',
+        description: 'Creates a user (if not existing) and assigns specified roles. A new user signs in with an OTP. Admin or Training Provider only.',
         headers: [
           { name: 'Content-Type', value: 'application/json', description: 'Request body format' },
         ],

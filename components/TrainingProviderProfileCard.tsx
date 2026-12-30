@@ -7,6 +7,7 @@ import { TrainingProviderProfile } from '@app-types/profile';
 import { useLms } from '@contexts/LmsContext';
 import { applyPrimaryColor, useColorScheme } from '@utils/colorUtils';
 import ThemePreferencePicker from './common/ThemePreferencePicker';
+import { useSignInPolicy } from './common/SignInMethod';
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import PayrollSettingsView from './payroll/PayrollSettingsView';
 import { SECRET_MASK } from '@lib/security/companySecrets';
@@ -242,6 +243,7 @@ interface TrainingProviderProfileCardProps {
 }
 
 export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardProps> = ({ profile, onUpdate }) => {
+    const { passwordLogin, googleSignIn } = useSignInPolicy();
     const [isEditing, setIsEditing] = useState(false);
 
     // Transform initial profile data to ensure colorScheme is a string
@@ -3455,6 +3457,17 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                     </div>
 
 
+                    {!passwordLogin && (
+                        <div className="p-3 bg-surface-elevated rounded-md border border-default">
+                            <p className="font-semibold text-sm text-on-surface">Sign-in</p>
+                            <p className="mt-1 text-sm text-on-surface-secondary">
+                                Everyone signs in with a one-time code (OTP) sent to their email. Password sign-in is switched off.
+                                {googleSignIn && ' Staff may also sign in with their company Google account.'}
+                            </p>
+                        </div>
+                    )}
+
+                    {passwordLogin && (<>
                     {/* Enable OTP Login */}
                     <div className="flex justify-between items-center p-3 bg-surface-elevated rounded-md border border-default">
                         <p className="font-semibold text-sm text-on-surface">Enable OTP Login</p>
@@ -3563,6 +3576,7 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                             </span>
                         )}
                     </div>
+                    </>)}
                 </div>}
 
 

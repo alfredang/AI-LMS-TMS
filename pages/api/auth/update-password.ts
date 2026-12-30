@@ -2,12 +2,15 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import bcrypt from 'bcryptjs';
 import { withAuth, AuthedApiRequest } from '../../../lib/auth/withAuth';
+import { refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { hashSessionToken, SESSION_TOKEN_PREFIX } from '../../../lib/auth/session';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method !== 'PUT') {
         return res.status(405).json({ success: false, message: 'Method not allowed' });
     }
+
+    if (await refusePasswordsWhenOff(res)) return;
 
     try {
         const { userId, newPassword } = req.body;

@@ -5,6 +5,11 @@ export interface TrainingProviderData {
   companyName: string;
   companyShortname: string;
   enableOtpLogin: boolean;
+  /** Passwords are accepted (lib/auth/signInPolicyRule.ts). */
+  passwordLogin?: boolean;
+  /** The login page offers staff Google sign-in, for these email domains. */
+  googleSignIn?: boolean;
+  googleSignInDomains?: string[];
   colorScheme: string | null;
   forceFirstPasswordChange: boolean;
   privacyPolicy: string | null;

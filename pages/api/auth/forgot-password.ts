@@ -5,6 +5,7 @@ import { google } from 'googleapis';
 import { countAttempt } from '../../../lib/auth/attemptLimit';
 import { SIGN_IN_LIMITS, cleanEmail, clientAddress, headerText } from '../../../lib/auth/attemptLimitRule';
 import { TEMP_PASSWORD_HOURS, newTemporaryPassword, saveTemporaryPassword } from '../../../lib/auth/temporaryPassword';
+import { refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { escapeHtml } from '../../../lib/orderIntake/orderIntakeRule';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -13,6 +14,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
+
+  if (await refusePasswordsWhenOff(res)) return;
 
   const requestedEmail = cleanEmail(req.body?.email);
   if (!requestedEmail) {

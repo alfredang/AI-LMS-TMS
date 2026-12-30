@@ -12,6 +12,9 @@ either sign-in works on every route below.
 
 ## Sign-in
 
+Password sign-in is switched off for Tertiary since 2026-12-30: `/api/mobile/login` and `/api/mobile/password` answer 403
+with `passwordLoginOff: true` and a message to show. Use the email code (`/api/mobile/auth`).
+
 `POST /api/mobile/login` (public) `{ email, password }` →
 `{ data: { user: { id, email, fullName, role, roles }, token, forcePasswordChange } }`.
 Existing active learner/trainer accounts only. 8 attempts per email per 15 minutes (`429`).

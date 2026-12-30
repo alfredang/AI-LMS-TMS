@@ -25,18 +25,11 @@ Production:  https://ai-lms-tms.vercel.app/api
 
 **POST** `/auth/login`
 
-Authenticate user with email and password or OTP.
+Authenticate a user with the one-time code (OTP) sent by `POST /api/auth/send-otp`. `loginType: "password"` works only
+for a tenant that still allows passwords; elsewhere it answers 403 with `passwordLoginOff: true`. Staff sign in with
+Google through `GET /api/auth/google-start` (a browser page load, not an API call).
 
 **Request Body:**
-```json
-{
-  "email": "user@example.com",
-  "password": "<your-password>",
-  "loginType": "password"
-}
-```
-
-Or with OTP:
 ```json
 {
   "email": "user@example.com",
@@ -44,6 +37,7 @@ Or with OTP:
   "loginType": "otp"
 }
 ```
+
 
 **Response:**
 ```json

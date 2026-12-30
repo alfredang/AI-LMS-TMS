@@ -6,6 +6,7 @@ import { Button } from './ui/Button';
 import { authService, LoginCredentials, User } from '@lib/services/authService';
 import { useLms } from '@contexts/LmsContext';
 import { validateRegistrationEmail, validateCourseRunId } from '@lib/learner/registrationValidation';
+import { googleProblemMessage } from '@lib/auth/signInPolicyRule';
 import { trainingProviderService, TrainingProviderData } from '@lib/services/trainingProviderService';
 
 // Helper to get display name for a role
@@ -115,8 +116,11 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   console.log('🔍 LoginScreen: trainingProviderData?.companyLogoUrl:', trainingProviderData?.companyLogoUrl);
 
   // Training provider security settings from database (no fallbacks)
+  // Passwords are offered only once the server says they are on (lib/auth/signInPolicyRule.ts).
+  const passwordLogin = trainingProviderData?.passwordLogin === true;
   const securitySettings = {
-    enableOtpLogin: trainingProviderData?.enableOtpLogin ?? true
+    // The one-time code is the only way in where passwords are off, so it always shows there.
+    enableOtpLogin: !passwordLogin || (trainingProviderData?.enableOtpLogin ?? true)
   };
 
   const signinHandoffDone = useRef(false);
@@ -130,6 +134,41 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     Router.replace(window.location.pathname, undefined, { shallow: true }).catch(() => {});
     setEmail(handoff);
     requestOtp(handoff);
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const googleReturnDone = useRef(false);
+  // Staff back from Google (/?google=ready, or a word for what went wrong).
+  useEffect(() => {
+    const returned = new URLSearchParams(window.location.search).get('google');
+    if (!returned || googleReturnDone.current) return;
+    googleReturnDone.current = true;
+    Router.replace(window.location.pathname, undefined, { shallow: true }).catch(() => {});
+    if (returned !== 'ready') {
+      setError(googleProblemMessage(returned));
+      return;
+    }
+    (async () => {
+      setIsLoading(true);
+      try {
+        const result = await authService.completeGoogleSignIn();
+        if (!result.success || !result.data) {
+          setError(result.error || googleProblemMessage('failed'));
+          return;
+        }
+        const roles = result.data.roles || [result.data.role];
+        if (roles.length > 1) {
+          setPendingUser(result.data.user);
+          setAvailableRoles(roles);
+          setStep('roleSelect');
+        } else {
+          completeLogin(result.data.user, result.data.role);
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    })();
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -525,15 +564,41 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           {isLoading ? 'Sending...' : 'Send OTP'}
         </Button>
       </div>
-      <div className="text-center">
-        <button
-          type="button"
-          onClick={handleSwitchToPassword}
-          className="text-sm text-blue-600 hover:text-blue-800 underline dark:text-blue-400 dark:hover:text-blue-300"
-        >
-          Login with password instead
-        </button>
-      </div>
+      {passwordLogin && (
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={handleSwitchToPassword}
+            className="text-sm text-blue-600 hover:text-blue-800 underline dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Login with password instead
+          </button>
+        </div>
+      )}
+      {trainingProviderData?.googleSignIn && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-3 text-xs text-blue-100/70">
+            <span className="h-px flex-1 bg-blue-100/20" />
+            Staff only
+            <span className="h-px flex-1 bg-blue-100/20" />
+          </div>
+          {/* A full page load: the server sends the browser on to Google. */}
+          <a href="/api/auth/google-start" className="flex w-full items-center justify-center gap-3 rounded-lg border border-blue-100/30 px-4 py-3 text-base font-semibold text-blue-50 hover:bg-blue-100/10 focus:outline-none focus:ring-2 focus:ring-sky-400">
+            <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 48 48">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+            </svg>
+            Sign in with Google
+          </a>
+          {!!trainingProviderData.googleSignInDomains?.length && (
+            <p className="text-center text-xs text-blue-100/70">
+              Needs a {trainingProviderData.googleSignInDomains.map((d) => `@${d}`).join(' or ')} account.
+            </p>
+          )}
+        </div>
+      )}
 
     </form>
   );
@@ -580,10 +645,10 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         </button>
         <span className="mx-2 text-gray-500 dark:text-gray-400">|</span>
         <button
-          onClick={handleSwitchToPassword}
+          onClick={passwordLogin ? handleSwitchToPassword : handleSwitchToOtp}
           className="font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
         >
-          Use Password
+          {passwordLogin ? 'Use Password' : 'Use another email'}
         </button>
       </div>
     </div>
@@ -714,7 +779,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       <div className="text-center mt-6">
         <button
           onClick={() => {
-            setStep('password');
+            setStep(passwordLogin ? 'password' : 'email');
             setPendingUser(null);
             setAvailableRoles([]);
           }}
@@ -888,7 +953,9 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   );
 
   const renderCurrentStep = () => {
-    if (step === 'forgotPassword') {
+    if (!passwordLogin && ['password', 'forgotPassword', 'changePassword'].includes(step)) {
+      return renderEmailStep();
+    } else if (step === 'forgotPassword') {
       return renderForgotPasswordStep();
     } else if (step === 'changePassword') {
       return renderChangePasswordStep();

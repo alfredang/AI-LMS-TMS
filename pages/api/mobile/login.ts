@@ -4,6 +4,7 @@ import pool from '../../../lib/db';
 import { createSession } from '../../../lib/auth/session';
 import { limited } from '../../../lib/android/auth';
 import { redeemTemporaryPassword } from '../../../lib/auth/temporaryPassword';
+import { refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { loadAppRoles } from '../../../lib/mobile/roles';
 
 // PUBLIC: password sign-in for the learner/trainer apps (iOS and Android). Existing active
@@ -14,6 +15,7 @@ const FAIL = 'Incorrect email or password.';
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).end();
   res.setHeader('Cache-Control', 'no-store');
+  if (await refusePasswordsWhenOff(res)) return;
   const { email: raw, password } = req.body || {};
   if (typeof raw !== 'string' || raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim())
     || typeof password !== 'string' || password.length < 1 || password.length > 200) {

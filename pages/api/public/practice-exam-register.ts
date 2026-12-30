@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { classEndedMessage, classEndedSql, selfRegistrationWindowSql } from '../../../lib/class/selfRegistrationRule';
 import { limited } from '../../../lib/android/auth';
 import { ensurePracticeExamColumn, examsApiConfigured, listPracticeExams, registerLearner } from '../../../lib/practiceExam/examsApi';
 
@@ -18,7 +19,7 @@ const INVALID = 'This practice exam link is not valid.';
  * The exams site creates the account if the email is new, assigns the practice exam, records the
  * course run ID with the remark "Self-registered from TMS", and emails the exam link; the learner
  * proves the inbox is theirs by signing in with an email code. Open from 14 days before the class
- * starts until 30 days after it ends. Rate limited per IP (generous: a class shares the venue
+ * starts until it ends (lib/class/selfRegistrationRule.ts). Rate limited per IP (generous: a class shares the venue
  * Wi-Fi) and per email. Returns nothing about anyone else on the class.
  */
 function clientIp(req: NextApiRequest): string {
@@ -33,8 +34,8 @@ async function getRun(runUuid: string) {
             c.title, c.practice_exam_code,
             (COALESCE(cr.is_deleted, false) = false
               AND cr.class_status IS DISTINCT FROM 'Cancelled'
-              AND (cr.start_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date >= cr.start_date - 14)
-              AND (cr.end_date IS NULL OR (NOW() AT TIME ZONE 'Asia/Singapore')::date <= cr.end_date + 30)) AS open
+              AND ${selfRegistrationWindowSql()}) AS open,
+            ${classEndedSql()} AS ended
        FROM course_run cr JOIN course c ON c.id = cr.course_id
       WHERE cr.id = $1`,
     [runUuid]
@@ -48,6 +49,7 @@ async function getRun(runUuid: string) {
     endDate: row.end_date as string | null,
     examCode: row.practice_exam_code ? String(row.practice_exam_code).trim() || null : null,
     open: !!row.open,
+    ended: !!row.ended,
   };
 }
 
@@ -71,12 +73,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(200).json({
         success: true,
         available,
+        ...(run.ended ? { closedReason: classEndedMessage(run.endDate || run.startDate) } : {}),
         examTitle,
         course: { title: run.title, courseRunId: run.courseRunId, startDate: run.startDate, endDate: run.endDate },
       });
     }
     if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
-    if (!available) return res.status(409).json({ success: false, error: 'This class is not open for practice exam registration.' });
+    if (!available) return res.status(409).json({ success: false, error: run.ended ? classEndedMessage(run.endDate || run.startDate) : 'This class is not open for practice exam registration.' });
 
     const name = String(req.body?.name || '').replace(/\s+/g, ' ').trim();
     const email = String(req.body?.email || '').trim().toLowerCase();

@@ -36,6 +36,8 @@ const PUBLIC = new Set([
   'android/send-otp.ts',
   'android/login.ts',
   'auth/forgot-password.ts',
+  'auth/google-start.ts', // staff Google sign-in: stores a single-use state tied to this browser's cookie, rate limited, redirects to Google
+  'auth/google-exchange.ts', // single-use, 2 minutes, only the browser that signed in with Google (HttpOnly cookie); active staff accounts only
   'auth/self-register.ts', // login-screen learner self-enrolment: rate limited, live runs only, OTP-only new accounts
   'auth/verify.ts', // validates the presented token itself
   'auth/logout.ts', // revokes the presented token itself

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { useLms } from '@contexts/LmsContext';
 import { View, AdminPage } from '@app-types';
+import { usePasswordLogin } from '../common/SignInMethod';
 import SearchPalette, { SearchPaletteItem } from '../SearchPalette';
 
 type TpItem = SearchPaletteItem & {
@@ -71,7 +72,11 @@ interface TrainingProviderSearchPaletteProps {
 
 const TrainingProviderSearchPalette: React.FC<TrainingProviderSearchPaletteProps> = ({ isOpen, onClose }) => {
   const { handleNavigation, setAdminPage } = useLms();
-  const items = useMemo(() => TP_ITEMS, []);
+  const passwordLogin = usePasswordLogin();
+  const items = useMemo(
+    () => TP_ITEMS.filter((item) => passwordLogin || item.id !== 'email-password-reset'),
+    [passwordLogin]
+  );
 
   return (
     <SearchPalette

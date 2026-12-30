@@ -3,6 +3,8 @@ import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getBaseUrl } from '../../../lib/config';
+import { getSignInPolicy } from '../../../lib/auth/signInPolicy';
+import { webGoogleSignInOffered } from '../../../lib/auth/webGoogleSignIn';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   await refreshMobileAppLinks();
@@ -14,6 +16,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const { userId } = req.query;
+
+    // How people sign in here: the login page and the profile screens show only what is on.
+    const policy = await getSignInPolicy();
+    const signIn = {
+      passwordLogin: policy.passwordLogin,
+      googleSignIn: await webGoogleSignInOffered(),
+      googleSignInDomains: policy.googleDomains,
+    };
 
     // Helper function to ensure absolute URL for images
     const getAbsoluteImageUrl = (url: string | null) => {
@@ -168,6 +178,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           companyLogoUrl: getAbsoluteImageUrl(trainingProvider.profile_picture_url),
           companyName: trainingProvider.company_name || 'Training Provider',
           companyShortname: trainingProvider.company_shortname || 'TP',
+          ...signIn,
           enableOtpLogin: trainingProvider.enable_otp_login || false,
           colorScheme: trainingProvider.color_scheme || null,
           forceFirstPasswordChange: trainingProvider.force_first_password_change || false,
@@ -264,6 +275,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           : '/images/default-company-logo.png',
         companyName: 'Training Provider',
         companyShortname: 'TP',
+        ...signIn,
         enableOtpLogin: true,
         colorScheme: null,
         forceFirstPasswordChange: false,
@@ -315,6 +327,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       companyLogoUrl: getAbsoluteImageUrl(trainingProvider.profile_picture_url),
       companyName: trainingProvider.company_name || 'Training Provider',
       companyShortname: trainingProvider.company_shortname || 'TP',
+      ...signIn,
       enableOtpLogin: trainingProvider.enable_otp_login || false,
       colorScheme: trainingProvider.color_scheme || null,
       forceFirstPasswordChange: trainingProvider.force_first_password_change || false,

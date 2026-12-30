@@ -13,6 +13,7 @@ import { UserRole } from '@app-types/index';
 import { ensureAbsoluteImageUrl } from '@utils/imageUtils';
 import { getApiUrl, getUploadUrl, getDeleteFileUrl, getProfileImageImportUrl, stripBaseUrl } from '@/lib/urlHelpers';
 import ThemePreferencePicker from './common/ThemePreferencePicker';
+import { OtpLoginDetails, usePasswordLogin } from './common/SignInMethod';
 import { maskNric, formatDate, formatDateForInput } from '../utils';
 
 const inputClasses = "block w-full px-3 py-2 text-on-surface bg-surface border border-default rounded-md shadow-sm placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent";
@@ -257,6 +258,7 @@ const DocumentSection: React.FC<{
 // Login Details Card
 const LoginDetailsCard: React.FC<{ loginId: string; password: string; userId?: string; onPasswordUpdate?: (p: string) => void }> = ({ loginId, password, userId, onPasswordUpdate }) => {
     const { currentUser } = useLms();
+    const passwordLogin = usePasswordLogin();
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -281,6 +283,8 @@ const LoginDetailsCard: React.FC<{ loginId: string; password: string; userId?: s
             alert(`Failed to reset password: ${error instanceof Error ? error.message : 'Please try again.'}`);
         } finally { setIsUpdating(false); }
     };
+
+    if (!passwordLogin) return <OtpLoginDetails loginId={loginId} />;
 
     return (
         <Card className="p-8 mt-8">

@@ -4,13 +4,13 @@ import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import pool from '../../../lib/db';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
-import { isPayrollEnabled } from '../../../lib/payroll/featureFlag';
-import { createSession, pruneExpiredSessions } from '../../../lib/auth/session';
+import { completeSignIn } from '../../../lib/auth/completeSignIn';
+import { getSignInPolicy, refusePasswordsWhenOff } from '../../../lib/auth/signInPolicy';
 import { attemptsUsedUp, countAttempt } from '../../../lib/auth/attemptLimit';
 import { SIGN_IN_LIMITS, cleanEmail, clientAddress } from '../../../lib/auth/attemptLimitRule';
 import { OTP_MESSAGES, redeemSignInCode } from '../../../lib/auth/otpSignIn';
 import { redeemTemporaryPassword } from '../../../lib/auth/temporaryPassword';
-import { readAccountThemePreference, AccountThemePreference } from '../../../lib/auth/accountThemePreference';
+import type { AccountThemePreference } from '../../../lib/auth/accountThemePreference';
 
 
 interface LoginRequest {
@@ -71,6 +71,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
   if (loginType !== 'password' && loginType !== 'otp') {
     return res.status(400).json({ success: false, error: 'Unknown sign-in method' });
   }
+
+  // Passwords are switched off for this tenant (lib/auth/signInPolicyRule.ts): refused before
+  // anything is looked up, so the answer says nothing about the account.
+  if (loginType === 'password' && (await refusePasswordsWhenOff(res))) return;
 
   if (loginType === 'password' && (!password || typeof password !== 'string')) {
     return res.status(400).json({
@@ -160,7 +164,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       `;
       const settingsResult = await pool.query(settingsQuery);
 
-      if (settingsResult.rows.length > 0 && !settingsResult.rows[0].enable_otp_login) {
+      // With passwords off the code is the only way in, so this switch cannot close it.
+      if (
+        settingsResult.rows.length > 0 && !settingsResult.rows[0].enable_otp_login &&
+        (await getSignInPolicy()).passwordLogin
+      ) {
         console.log(`❌ OTP login is disabled for training provider`);
         return res.status(401).json({
           success: false,
@@ -231,46 +239,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       }
     }
 
-    // Get ALL user roles from user_role_map table
-    const rolesQuery = `
-      SELECT role FROM public.user_role_map
-      WHERE user_id = $1
-      ORDER BY
-        CASE role
-          WHEN 'Learner' THEN 1
-          WHEN 'Trainer' THEN 2
-          WHEN 'Developer' THEN 3
-          WHEN 'Admin' THEN 4
-          WHEN 'Finance' THEN 5
-          WHEN 'Training Provider' THEN 6
-          ELSE 7
-        END
-    `;
-
-    const rolesResult = await pool.query(rolesQuery, [user.id]);
-
-    // Filter out tenant-disabled roles (Payroll is opt-in per training_provider)
-    const payrollEnabled = await isPayrollEnabled();
-    const dbRoleStrings = rolesResult.rows
-      .map((row: { role: string }) => row.role)
-      .filter((r) => payrollEnabled || r !== 'Payroll');
-
-    // Convert database roles to lowercase for consistency
-    const userRoles: string[] = dbRoleStrings.map((dbRole: string) => {
-      if (dbRole === 'Training Provider') return 'trainingProvider';
-      return dbRole.toLowerCase();
-    });
-
-    // If no roles found in user_role_map, default to learner
-    if (userRoles.length === 0) {
-      userRoles.push('learner');
-    }
-
-    // Primary role is the first one (highest priority based on ORDER BY)
-    const primaryRole = userRoles[0];
-
-    console.log(`✅ User roles determined: ${userRoles.join(', ')}, primary: ${primaryRole}`);
-
     // Check if forced password change is needed:
     // 1. Per-user flag (admin reset or forgot password)
     // 2. Global setting (force first password change when using default password)
@@ -308,37 +276,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse<LoginResponse>)
       }
     }
 
-    // The account's Light / Dark / System choice (shared with the mobile app);
-    // the browser applies it at sign-in. NULL = no choice, the browser keeps its own.
-    const themePreference = await readAccountThemePreference(user.id);
+    const answer = await completeSignIn(user, { forcePasswordChange, requiresProfileSetup });
 
-    // Issue a real server-side session token (opaque, hashed at rest).
-    const sessionToken = await createSession(user.id);
-    pruneExpiredSessions();
-
-    // Successful login response
-    const loginResponse = {
-      success: true,
-      data: {
-        user: {
-          id: user.id,
-          email: user.email,
-          fullName: user.full_name || 'Unknown User',
-          profilePictureUrl: user.profile_picture_url,
-          role: primaryRole,
-          roles: userRoles,
-          themePreference
-        },
-        role: primaryRole,
-        roles: userRoles,
-        token: sessionToken,
-        forcePasswordChange,
-        requiresProfileSetup
-      }
-    };
-
-    console.log(`✅ Login successful for user: ${email}, roles: ${userRoles.join(', ')}`);
-    return res.status(200).json(loginResponse);
+    console.log(`✅ Login successful for user: ${email}, roles: ${answer.data.roles.join(', ')}`);
+    return res.status(200).json(answer);
 
   } catch (error: any) {
     console.error('❌ Login error:', error);

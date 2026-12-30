@@ -4,6 +4,7 @@ import { redeemOauthState } from '@lib/auth/oauthState';
 import { invalidateGmailSenderCache } from '../../../../lib/gmailOauthSend';
 import { invalidateGoogleAuthCache } from '../../../../lib/google-auth/googleAuth';
 import { getGoogleOauthRedirectUri } from '../../../../lib/googleOauthRenew';
+import { finishWebGoogleSignIn, WEB_STATE_PREFIX } from '../../../../lib/auth/webGoogleSignIn';
 import { finishMobileGoogleSignIn, MOBILE_STATE_PREFIX } from '../../../../lib/mobileGoogleSignIn';
 
 // GET /api/integrations/google/oauth-callback — Google OAuth redirect target
@@ -23,6 +24,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // touches the stored refresh token (lib/mobileGoogleSignIn.ts).
   if (typeof state === 'string' && state.startsWith(MOBILE_STATE_PREFIX)) {
     return finishMobileGoogleSignIn(req, res);
+  }
+  // So does staff sign-in on the website's login page (lib/auth/webGoogleSignIn.ts).
+  if (typeof state === 'string' && state.startsWith(WEB_STATE_PREFIX)) {
+    return finishWebGoogleSignIn(req, res);
   }
 
   if (oauthError) {

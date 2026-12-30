@@ -3075,6 +3075,8 @@ CREATE TABLE public.training_provider (
     trainer_accept_email_cc text,
     trainer_decline_email_cc text,
     sanitise_after_months integer DEFAULT 6 NOT NULL,
+    password_login_enabled boolean DEFAULT true NOT NULL,
+    social_login_domains text,
     proforma_invoice_email_subject text,
     proforma_invoice_email_body text,
     proforma_invoice_email_cc text,

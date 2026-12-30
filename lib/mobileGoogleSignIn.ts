@@ -18,6 +18,8 @@ import crypto from 'node:crypto';
 import pool from './db';
 import { createSession } from './auth/session';
 import { loadAppRoles } from './mobile/roles';
+import { getSignInPolicy } from './auth/signInPolicy';
+import { emailInDomains } from './auth/signInPolicyRule';
 import { getGoogleOauthRedirectUri } from './googleOauthRenew';
 
 export const MOBILE_STATE_PREFIX = 'm_';
@@ -37,6 +39,13 @@ export const MOBILE_ADMIN_GOOGLE_EMAILS = [
 export function mobileAdminEmails(): string[] {
   const extra = (process.env.MOBILE_ADMIN_GOOGLE_EMAILS || '').split(',');
   return [...new Set([...MOBILE_ADMIN_GOOGLE_EMAILS, ...extra].map(s => s.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** On the list and, where the tenant limits Google sign-in to its own domains, on one of those. */
+async function mayUseAdminSignIn(email: string): Promise<boolean> {
+  if (!mobileAdminEmails().includes(email)) return false;
+  const { googleDomains } = await getSignInPolicy();
+  return googleDomains.length === 0 || emailInDomains(email, googleDomains);
 }
 
 let schema: Promise<unknown> | undefined;
@@ -130,7 +139,7 @@ export async function finishMobileGoogleSignIn(req: NextApiRequest, res: NextApi
       await pool.query('DELETE FROM mobile_google_signin WHERE state = $1', [state]);
       return back(res, { error: 'Google sign-in did not complete. Please try again.' });
     }
-    if (!mobileAdminEmails().includes(email)) {
+    if (!(await mayUseAdminSignIn(email))) {
       await pool.query('DELETE FROM mobile_google_signin WHERE state = $1', [state]);
       return back(res, { error: `Admin sign-in is not available for ${email}. Sign in with your email code instead.` });
     }
@@ -172,7 +181,7 @@ export async function exchangeMobileGoogleCode(req: NextApiRequest, res: NextApi
     }
     const u = (await pool.query(
       `SELECT id, email, full_name AS "fullName" FROM app_user WHERE id = $1 AND lower(coalesce(account_status,'active')) = 'active'`, [row.user_id])).rows[0];
-    if (!u || !mobileAdminEmails().includes(String(u.email).toLowerCase())) {
+    if (!u || !(await mayUseAdminSignIn(String(u.email).toLowerCase()))) {
       return res.status(403).json({ error: 'Admin sign-in is not available for this account.' });
     }
     const roles = await loadAppRoles(u.id);

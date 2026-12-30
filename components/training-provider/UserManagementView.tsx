@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Icon, IconName } from '../ui/Icon';
 import { authService } from '@lib/services/authService';
+import { usePasswordLogin } from '../common/SignInMethod';
 
 const inputClasses = "block w-full px-3 py-2 text-on-surface bg-surface border border-default rounded-md shadow-sm placeholder-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent";
 
@@ -365,6 +366,7 @@ const UserManagementView: React.FC = () => {
     };
 
     // Handle Reset Password (admin resets user to default password)
+    const passwordLogin = usePasswordLogin();
     const [isResettingPassword, setIsResettingPassword] = useState(false);
     const [resetPasswordMessage, setResetPasswordMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -1016,6 +1018,7 @@ const UserManagementView: React.FC = () => {
                             )}
 
                             {/* Reset Password */}
+                            {passwordLogin && (
                             <div className="mt-6 pt-4 border-t border-default">
                                 <p className="text-sm font-medium text-on-surface-secondary mb-3">Password</p>
                                 {resetPasswordMessage && (
@@ -1044,6 +1047,7 @@ const UserManagementView: React.FC = () => {
                                     Resets password to the default and forces a change on next login.
                                 </p>
                             </div>
+                            )}
 
                             {/* Account Status Toggle */}
                             <div className="mt-6 pt-4 border-t border-default">

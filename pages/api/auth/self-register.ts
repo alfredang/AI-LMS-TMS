@@ -8,6 +8,7 @@ import {
   findCourseRun, enrolLearner, logEnrolmentAttempt, ensureSigninRequestTable, SIGNIN_REQUEST_REASONS,
   sendWelcomeSigninEmail, loginUrlFrom,
 } from '@lib/learner/selfEnrolment';
+import { classEndedMessage } from '@lib/class/selfRegistrationRule';
 import { validateRegistrationEmail, validateCourseRunId } from '@lib/learner/registrationValidation';
 
 // POST { fullName, email, courseRunId, phone? }
@@ -19,9 +20,11 @@ import { validateRegistrationEmail, validateCourseRunId } from '@lib/learner/reg
 // enrolment) becomes an 'open' sign-in request for staff: stored in
 // signin_help_request, emailed to the support inbox, listed on Admin → Sign-in Requests.
 //
+// A class that has ended registers nobody (lib/class/selfRegistrationRule.ts): 409, nothing is stored
+// for staff.
+//
 // Safeguards: per-IP (generous: a whole class may share the venue Wi-Fi) and per-email
-// rate limits; live runs only; new accounts get an emailed strong password they must
-// change at first password login (OTP preferred); no reactivation of
+// rate limits; live runs only; no reactivation of
 // disabled accounts or admin-removed enrolments; no calendar / SSG push.
 
 const SOURCE = 'self-registration';
@@ -120,6 +123,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   };
 
   const found = await findCourseRun(courseRunId, { enforceWindow: true });
+  if (found.status === 'ended') {
+    // The class is over (user rule, 2026-12-30): no account, no enrolment, no email and no request to
+    // staff, because an old Course Run ID must not put anyone on a finished class.
+    await logEnrolmentAttempt({
+      email, fullName, courseRunId, action: 'skipped', accountAction: 'unknown', source: SOURCE,
+      error: 'The class has ended: registration is closed.',
+    });
+    return res.status(409).json({
+      success: false,
+      classEnded: true,
+      error: `${classEndedMessage(found.run.end_date || found.run.start_date)} If you were on this class, sign in with your registered email. If you are joining a new class, please enter its own Course Run ID.`,
+    });
+  }
   if (found.status === 'not_found') {
     return escalate('not_found', null, `We couldn't find an open class with Course Run ID ${courseRunId}.`);
   }

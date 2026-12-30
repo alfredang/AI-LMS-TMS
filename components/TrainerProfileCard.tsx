@@ -9,6 +9,7 @@ import { AssessorSignatureForm } from './trainer/AssessorSignatureForm';
 import { ensureAbsoluteImageUrl } from '@utils/imageUtils';
 import { getApiUrl, getUploadUrl, getDeleteFileUrl, getProfileImageImportUrl, stripBaseUrl } from '@/lib/urlHelpers';
 import ThemePreferencePicker from './common/ThemePreferencePicker';
+import { OtpLoginDetails, usePasswordLogin } from './common/SignInMethod';
 import { maskNric, formatDate, formatDateForInput } from '../utils';
 import TrainerPayoutHistory from './payroll/TrainerPayoutHistory';
 
@@ -31,6 +32,7 @@ const LoginDetailsCard: React.FC<{
     onPasswordUpdate?: (newPassword: string) => void;
 }> = ({ loginId, password, userId, onPasswordUpdate }) => {
     const { currentUser } = useLms();
+    const passwordLogin = usePasswordLogin();
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
     const [newPassword, setNewPassword] = useState('');
@@ -92,6 +94,8 @@ const LoginDetailsCard: React.FC<{
             setIsUpdating(false);
         }
     };
+
+    if (!passwordLogin) return <OtpLoginDetails loginId={loginId} />;
 
     return (
         <Card className="p-8 mt-8 dark:bg-gray-800 dark:border-gray-700">

@@ -131,6 +131,7 @@ test('template API preserves one raw body, validates markers, and scopes the upd
 test('test-email endpoint uses the same renderer for all scenarios and rejects invalid templates before send', async () => {
   const sent: string[] = [];
   const handler = loadModule('pages/api/training-provider/send-test-email.ts', {
+    '@lib/auth/signInPolicy': { getSignInPolicy: async () => ({ passwordLogin: false, googleDomains: [] }) },
     '@lib/auth/withAuth': { withAuth: (h: unknown) => h },
     'googleapis': { google: { auth: { OAuth2: class { setCredentials() {} } }, gmail: () => ({ users: { messages: { send: async (x: any) => { sent.push(Buffer.from(x.requestBody.raw, 'base64url').toString('utf8')); } } } }) } },
     '@lib/db': { query: async () => ({ rows: [{ email_user: 'sender@example.test', google_client_id: 'synthetic-id', google_client_secret: 'synthetic-secret', google_refresh_token: 'synthetic-token', company_name: 'Example Academy' }] }) },
