@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { getApiUrl } from '@/lib/urlHelpers';
-import type { ClassStatus, ManualStatusChange } from '@/lib/class/classStatusRules';
+import type { BookingStatusChange, ClassStatus, ManualStatusChange } from '@/lib/class/classStatusRules';
 
 export function useClassStatus() {
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ status?: ClassStatus; messages: string[] }>();
-  async function save(change: ManualStatusChange) {
+  async function save(change: ManualStatusChange | BookingStatusChange) {
     if (saving.current) return;
     saving.current = true;
     setBusy(true);

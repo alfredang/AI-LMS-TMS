@@ -4,6 +4,7 @@ import { upcomingColumnResults, type UpcomingColumnFilters } from './upcomingCla
 export interface DisplayFields {
   displayOnly?: 'booking' | 'storefront';
   displayKey?: string;
+  booking?: import('./classStatusRules').BookingTarget;
   pendingReason?: string;
   storedStatus?: string;
 }
@@ -14,6 +15,7 @@ export function readOnlyClass(day: ClassDayEvent) {
   // Allowlist fields. No contacts, attendance, order data, or synthetic course_run UUID.
   return {
     id: '', displayKey: day.courseRunUuid, displayOnly: day.displayOnly,
+    booking: day.booking,
     courseRunId: day.courseRunId, courseCode: day.courseCode, courseTitle: day.courseTitle,
     courseType: day.storefront ? 'Non-WSQ' : day.courseType,
     classStatus: day.classStatus, classType: day.classType, pendingReason: day.pendingReason,
@@ -64,8 +66,7 @@ export function upcomingDisplay<T extends DisplayRow>(
   const selected = rows.filter(row => {
     const status = columns.classStatus ? undefined : q.classStatus;
     if (status === 'ActiveOnly' && row.classStatus === 'Cancelled') return false;
-    if (status === 'Provisional' && !(row.displayOnly === 'booking' && row.classStatus === 'Pending')) return false;
-    if (['Cancelled', 'Pending', 'Confirmed'].includes(String(status)) && row.classStatus !== status) return false;
+    if (['Cancelled', 'Pending', 'Confirmed', 'Unconfirmed'].includes(String(status)) && row.classStatus !== status) return false;
     const hasSeats = row.enrolledLearners + row.provisionalLearners > 0;
     if (!columns.learners && q.learnerFilter === 'withLearners' && !hasSeats) return false;
     if (!columns.learners && q.learnerFilter === 'noLearners' && hasSeats) return false;

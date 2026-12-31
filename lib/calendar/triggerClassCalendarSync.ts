@@ -1,3 +1,4 @@
+import { manualCalendarAction } from './manualStatusCalendar';
 import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { calendarWsqCourseSql } from './myCalendarRule';
@@ -48,7 +49,7 @@ export async function syncClassCalendarWithReport(courseRunId: string): Promise<
     // left ALONE — we never delete its calendar events as a side effect of
     // losing learners or a trainer. Reschedules remove empty days separately
     // via reconcileRunCalendar (also UI-triggered).
-    if (row.class_status === 'Cancelled') {
+    if (manualCalendarAction(null, row.class_status || 'Pending') === 'remove') {
       const removed = await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
       return removed.errors || removed.status !== 'ok'
         ? { status: 'review', reason: removed.reason || 'Check remaining Google events.' }

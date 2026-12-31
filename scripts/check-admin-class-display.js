@@ -20,10 +20,16 @@ const contracts = {
     /includeProvisional: '1'/, /const calendarRows = rawEvents;/,
   ],
   'components/UpcomingClassesTable.tsx': [
-    /if \(classItem\.displayOnly\) return <ReadOnlyClassRow/,
+    /if \(classItem\.displayOnly\) return <BookingClassRow/,
     /UPCOMING_LIST_DEFAULTS\.classStatus/, /UPCOMING_LIST_DEFAULTS\.learnerFilter/,
   ],
-  'components/admin/ReadOnlyClassRow.tsx': [/run\.pendingReason/, /Provisional booking/],
+  'components/admin/BookingClassRow.tsx': [/run\.pendingReason/, /<ClassStatusControl/, /run\.booking/],
+  'lib/class/upcomingClassColumns.ts': [/classStatus: \[\.\.\.ADMIN_CALENDAR_STATUSES\]/],
+  'components/admin/ClassStatusControl.tsx': [/disabled=\{value === 'Confirmed' && !canConfirm\}/],
+  'lib/class/classStatusService.ts': [/validBookingChange\(input\)/, /requireCourseRun: status === 'Confirmed'/, /syncBookingStatusCalendar\(input\)/],
+  'lib/calendar/bookingStatusCalendar.ts': [/manualCalendarAction\(change.expected, change.status\)/, /matchesUnnumberedBooking\(/, /patchCalendarStatus\(/, /ensureClassCalendarEvent\(/],
+  'lib/class/updateAdminClassRun.ts': [/manualCalendarAction\(row.previous_class_status, row.class_status\)/],
+  'lib/calendar/basicCalendarRuntime.ts': [/bookingStatuses\(\[input.key\], db\)/],
   'lib/class/classListDefaults.ts': [/UPCOMING_LIST_DEFAULTS = \{\s*classStatus: 'all',\s*learnerFilter: 'all'/],
   'layouts/AdminLayout.tsx': [/count\('\/api\/admin\/upcoming-classes', UPCOMING_LIST_DEFAULTS/],
 };
@@ -33,8 +39,8 @@ function violations(file, source) {
   if (file.startsWith('components/') && /\b(?:adminCalendarClassShownSql|loadStorefrontCalendarBookings|provisionalStorefrontBookings|storefrontDayRows)\s*\(/.test(source)) {
     missing.push('separate selection of displayed classes');
   }
-  if (file === 'components/admin/ReadOnlyClassRow.tsx' && /<(?:button|select|input|ClassStatusControl)\b|\bonClick=/.test(source)) {
-    missing.push('booking rows must stay read-only');
+  if (file === 'components/admin/BookingClassRow.tsx' && /<(?:button|select|input)\b|\bonClick=/.test(source)) {
+    missing.push('booking rows allow only shared status changes');
   }
   return missing;
 }

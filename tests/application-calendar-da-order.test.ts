@@ -10,7 +10,7 @@ import { DA_ESCALATION_ORDER } from '../lib/directApplicationEscalationRule';
 // CLAUDE.md "Direct Applications" (user rules, 2026-12-21): a confirmed applicant is ALWAYS on the
 // Admin Calendar and on the class's Google event, whatever the enrolment, grant or invoice did. The
 // flow order is enrol -> grant -> Admin Calendar -> Google Calendar -> Finance and Operations -> invoice.
-const src = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8');
+const src = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 
 test('only three things keep a confirmed applicant off the Google event; an enrolment ID is not one', () => {
   assert.equal(daCalendarWait({}), 'class_not_in_tms');

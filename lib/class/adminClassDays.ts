@@ -1,3 +1,4 @@
+import { bookingStatuses } from './bookingClassStatus';
 import { adminClassDisplay, provisionalReason, storefrontDayRows } from './adminClassDisplay';
 import { listStorefrontClasses } from '../storefrontClass/storefrontClassStore';
 import { google } from 'googleapis';
@@ -174,7 +175,7 @@ async function fetchCalendarTitles(monthStart: string, monthEnd: string): Promis
 }
 
 /** Legacy date view also uses the schedule query, without the Admin Calendar visibility rules. */
-export async function loadClassSchedule(monthStart: string, monthEnd: string, view: 'dates' | 'calendar' | 'upcoming') {
+export async function loadClassSchedule(monthStart: string, monthEnd: string, view: 'dates' | 'calendar' | 'upcoming', bookingGuestsOnly = false) {
     const includeProvisional = view !== 'dates';
     await ensureClassMembershipTables(); // calendarLearnerCountSql reads classMemberSql's tables
     await ensureRunColumns(); // invitation_paused, invitation_replies_blocked
@@ -635,7 +636,7 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
       tentative.has(row.course_run_uuid) && !row.class_ended && Number(row.total_sessions) === 0);
     const bookings = includeProvisional
       ? provisionalStorefrontBookings(
-        await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true), [],
+        await loadStorefrontCalendarBookings(pool, monthStart, monthEnd, true, bookingGuestsOnly), [],
       )
       : [];
     const scheduled = bookings.length ? rows.filter(row => !row.is_deleted && row.class_status !== 'Cancelled' &&
@@ -701,16 +702,18 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
         ORDER BY codes.code, (upper(trim(c.course_code)) = codes.code) DESC, c.id`, [codes]);
       for (const row of result.rows) courses.set(row.code, row);
     }
+    const statuses = await bookingStatuses(provisional.map(booking => booking.key));
     const provisionalEvents = provisional.map(booking => {
       const [linkedRun] = booking.linkedRuns;
       const cancelledBookingRun = booking.linkedRuns.size === 1 && linkedRun?.[1]
         ? { uuid: linkedRun[0], id: linkedRun[1] } : undefined;
       return {
+        booking: cancelledBookingRun ? undefined : { bookingKey: booking.key, startDate: booking.startDate },
         displayOnly: 'booking' as const, courseType: courses.get(booking.courseCode)?.courseType,
         pendingReason: provisionalReason({ ...courses.get(booking.courseCode), ambiguous: booking.ambiguous,
           linked: booking.linkedRuns.size > 0, startDate: booking.startDate }),
         courseRunUuid: booking.key, courseRunId: '', courseTitle: booking.title, courseCode: booking.courseCode,
-        classStatus: cancelledBookingRun ? 'Cancelled' : 'Pending',
+        classStatus: cancelledBookingRun ? 'Cancelled' : statuses.get(booking.key) || 'Pending',
         sessionDate: booking.startDate, endDate: booking.endDate, startTime: '', endTime: '',
         dayNumber: 1, allSessionDates: [], numLearners: 0, hasLearners: true, noSessions: true,
         provisionalBookingCount: booking.count, provisionalBookingContacts: [...booking.contacts.values()],

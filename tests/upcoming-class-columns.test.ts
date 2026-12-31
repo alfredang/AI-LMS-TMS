@@ -33,3 +33,21 @@ test('invitation filters only accept Accepted and Pending, and omit exhausted an
   assert.deepEqual(upcomingColumnResults([exhausted, open, accepted, pending], { invitation: 'accepted' }).matching, [accepted]);
   assert.deepEqual(upcomingColumnResults([exhausted, open, accepted, pending], {}).matching, [exhausted, open, accepted, pending]);
 });
+
+test('status and type accept multiple values, combine across columns, and have no Provisional status', () => {
+  const filters = parseUpcomingColumnFilters(JSON.stringify({
+    classStatus: ['Confirmed', 'Pending', 'Confirmed', 'Provisional'],
+    classType: ['Virtual', 'Hybrid', 'Unknown'], courseCode: ['bad'],
+  }));
+  assert.deepEqual(filters, { classStatus: ['Confirmed', 'Pending'], classType: ['Virtual', 'Hybrid'] });
+  const virtual = { ...accepted, classType: 'Virtual' };
+  const cancelled = { ...pending, classStatus: 'Cancelled' };
+  const physical = { ...accepted, classType: 'Physical' };
+  const rows = [pending, virtual, cancelled, physical];
+  const { matching, columns } = upcomingColumnResults(rows, filters!);
+  assert.deepEqual(matching, [pending, virtual]);
+  assert.deepEqual(columns.classStatus, ['Confirmed', 'Pending', 'Cancelled', 'Unconfirmed']);
+  assert.deepEqual(upcomingColumnResults(rows, { classStatus: [], classType: [] }).matching, rows);
+  assert.deepEqual(parseUpcomingColumnFilters('{"classStatus":"Pending","classType":"Virtual"}'),
+    { classStatus: 'Pending', classType: 'Virtual' });
+});

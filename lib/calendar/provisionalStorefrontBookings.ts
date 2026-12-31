@@ -97,7 +97,7 @@ export function provisionalStorefrontBookings(rows: StorefrontBookingRow[], sche
 
 /** Read storefront orders already received by TMS, including those linked to a run. */
 export async function loadStorefrontCalendarBookings(
-  db: Pick<Pool, 'query'>, from: string, until: string, includeContacts = false,
+  db: Pick<Pool, 'query'>, from: string, until: string, includeContacts = false, guestsOnly = false,
 ): Promise<StorefrontBookingRow[]> {
   const { rows: [tables] } = await db.query<BookingTables>(`SELECT ${BOOKING_TABLES_SQL}`);
   if (!tables.orderIntake && !tables.seatMoves) return [];
@@ -115,7 +115,7 @@ export async function loadStorefrontCalendarBookings(
            start_date::text AS "startDate",
            GREATEST(start_date, end_date)::text AS "endDate",
            ${includeContacts ? 'buyer_name' : 'NULL::text'} AS "buyerName",
-           ${includeContacts ? 'buyer_email' : 'NULL::text'} AS "buyerEmail",
+           ${guestsOnly ? "CASE WHEN booking.form_kind IS DISTINCT FROM 'company' THEN buyer_email END" : includeContacts ? 'buyer_email' : 'NULL::text'} AS "buyerEmail",
            ${includeContacts ? `(SELECT cr.course_run_id
                                   FROM course_run cr JOIN course c ON c.id = cr.course_id
                                  WHERE cr.id = booking.course_run_uuid AND cr.start_date = booking.start_date

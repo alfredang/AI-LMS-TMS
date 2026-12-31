@@ -1,3 +1,5 @@
+import { ADMIN_CALENDAR_STATUSES } from '../calendar/myCalendarRule';
+
 export const UPCOMING_COLUMNS = {
   courseRunId: 'Course Run ID',
   courseTitle: 'Course Title',
@@ -16,13 +18,13 @@ export const UPCOMING_COLUMNS = {
 } as const;
 
 export type UpcomingColumn = keyof typeof UPCOMING_COLUMNS;
-export type UpcomingColumnFilters = Partial<Record<UpcomingColumn, string>>;
+export type UpcomingColumnFilters = Partial<Record<UpcomingColumn, string | string[]>>;
 export type UpcomingColumnOptions = Partial<Record<UpcomingColumn, string[]>>;
 
 const columnKeys = Object.keys(UPCOMING_COLUMNS) as UpcomingColumn[];
 export const CLASS_TYPES = ['Physical', 'Virtual', 'Hybrid', 'External'];
 const fixedOptions: UpcomingColumnOptions = {
-  classStatus: ['Confirmed', 'Pending', 'Cancelled', 'Provisional'],
+  classStatus: [...ADMIN_CALENDAR_STATUSES],
   classType: CLASS_TYPES,
   enrolment: ['enrolled', 'provisional'],
   calendar: ['matched', 'unmatched', 'unchecked'],
@@ -56,7 +58,10 @@ export function parseUpcomingColumnFilters(raw: unknown): UpcomingColumnFilters 
     for (const key of columnKeys) {
       const value = (values as Record<string, unknown>)[key];
       const choices = fixedOptions[key];
-      if (typeof value === 'string' && value.length > 0 && value.length <= 500
+      if ((key === 'classStatus' || key === 'classType') && Array.isArray(value)) {
+        const selected = choices?.filter(option => value.includes(option));
+        if (selected?.length) filters[key] = selected;
+      } else if (typeof value === 'string' && value.length > 0 && value.length <= 500
         && (!choices || choices.includes(value))) {
         filters[key] = value;
       }
@@ -85,7 +90,7 @@ export function upcomingColumnOptionLabel(key: UpcomingColumn, value: string): s
 
 /** Use the same row data as the table, including its calculated next trainer and invitation state. */
 export function upcomingColumnResults<T extends ColumnValuesOfClass>(classes: T[], filters: UpcomingColumnFilters) {
-  const filterKeys = columnKeys.filter(key => filters[key]);
+  const filterKeys = columnKeys.filter(key => filters[key]?.length);
   const options = new Map<UpcomingColumn, Set<string>>();
   for (const key of columnKeys) options.set(key, new Set(key === 'learners' ? ['0'] : []));
 
@@ -108,11 +113,11 @@ export function upcomingColumnResults<T extends ColumnValuesOfClass>(classes: T[
     for (const key of columnKeys) {
       if (key !== 'enrolment' && !fixedOptions[key] && values[key]) options.get(key)?.add(values[key]);
     }
-    return filterKeys.every(key => key === 'classStatus' && filters.classStatus === 'Provisional'
-      ? run.displayOnly === 'booking' && run.classStatus === 'Pending'
-      : key === 'enrolment'
-      ? (filters.enrolment === 'enrolled' ? run.enrolledLearners > 0 : run.provisionalLearners > 0)
-      : values[key] === filters[key]);
+    return filterKeys.every(key => {
+      if (key === 'enrolment') return filters.enrolment === 'enrolled' ? run.enrolledLearners > 0 : run.provisionalLearners > 0;
+      const selected = filters[key];
+      return Array.isArray(selected) ? selected.includes(values[key]) : selected === values[key];
+    });
   });
 
   const compare = new Intl.Collator('en', { numeric: true }).compare;

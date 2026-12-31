@@ -47,6 +47,12 @@ test('manual status writes respect the real PostgreSQL confirmation and trainer 
   const { changeManualClassStatus } = req('../lib/class/classStatusService');
   const save = (expected: string, status: string) => changeManualClassStatus({ id, expected, status, confirmed: true }, 'tester');
   const read = async () => (await db.query('SELECT class_status FROM course_run WHERE id = $1', [id])).rows[0].class_status;
+  for (const ref of [null, '  ', 'STAGED-123']) {
+    await db.query('UPDATE course_run SET course_run_id = $1 WHERE id = $2', [ref, id]);
+    assert.equal((await save('Pending', 'Confirmed')).code, 409);
+    assert.equal(await read(), 'Pending');
+  }
+  await db.query("UPDATE course_run SET course_run_id = '456' WHERE id = $1", [id]);
   assert.equal((await save('Pending', 'Confirmed')).status, 'Pending');
   await db.query('INSERT INTO enrollment VALUES ($1)', [id]);
   assert.equal(await read(), 'Pending');

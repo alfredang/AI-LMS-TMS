@@ -30,6 +30,7 @@ export interface ClassDayEvent {
   taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
   noSessions?: boolean; // run has no scheduled sessions (all-day block on its start date)
   endDate?: string;
+  booking?: import('./classStatusRules').BookingTarget;
   displayOnly?: 'booking' | 'storefront';
   pendingReason?: string;
   courseType?: string;
@@ -48,7 +49,7 @@ export const assignedTrainersOf = (ts: TaggedTrainer[] | undefined): TaggedTrain
   return tms.length ? tms : list.filter((t) => t.tags.includes('tpg'));
 };
 
-/** A booking is a Pending display subtype, never a persisted course_run status. */
+/** Show why an unmatched booking defaults to Pending. */
 export function provisionalReason(booking: {
   ambiguous?: boolean; linked: boolean; startDate: string;
   supportTo?: string; renewalStatus?: string;
@@ -69,13 +70,15 @@ export function adminClassDisplay(days: ClassDayEvent[], start: string, end: str
   return days.flatMap(r => {
     if (r.sessionDate >= end || (r.endDate || r.sessionDate) < start) return [];
     const tentative = Boolean(r.tentativeBookings?.length) && !r.hasLearners && !r.classEnded;
-    const status = adminCalendarStatus({
+    const visibleStatus = adminCalendarStatus({
       classStatus: r.classStatus,
       hasLearners: tentative || Boolean(r.provisionalBookingCount) || (r.hasLearners ?? r.numLearners > 0),
       hasTrainer: !tentative && !r.provisionalBookingCount && assignedTrainersOf(r.taggedTrainers).length > 0,
       ended: r.classEnded === true,
     });
-    if (!status) return [];
+    if (!visibleStatus) return [];
+    // Keep an explicit staff selection visible in both filters. Ended classes retain their attendance rule.
+    const status = !r.classEnded && r.classStatus === 'Unconfirmed' ? 'Unconfirmed' : visibleStatus;
     return [{
       ...r, storedStatus: r.storedStatus ?? r.classStatus, classStatus: status,
       statusOrder: ADMIN_CALENDAR_STATUSES.indexOf(status),

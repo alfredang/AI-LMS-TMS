@@ -46,9 +46,18 @@ Its default view and count include all shared statuses. Apply search, counts
 and pagination to the combined results. Keep the dashboard and rescheduling
 picker on their existing real-run-only path.
 
-A provisional booking is Pending with a distinct badge and an evidence-based
-reason. Do not infer an SSG rejection. Show one booking span until matched.
-Keep synthetic keys out of run IDs, edits, invitations and enrolment actions.
+An unmatched booking defaults to Pending. Show the schedule reason without
+a separate Provisional status. The Class Status and Class Type filters each
+allow multiple selections. Use the same selections in the header and advanced
+filters. Allow Pending, Cancelled and Unconfirmed through the shared status
+control for unmatched bookings. Block Confirmed in the UI and on the server
+without a course run. After the status is saved in TMS, both bookings and
+numbered classes follow `manualCalendarAction`. Cancel the verified Google
+event, restore its original status on reopening, and sync other active
+changes. Keep guest notifications off. An intake retry must respect a
+cancelled booking until a run matches. Use `bookingStatusCalendar.ts` for
+booking keys. Keep those keys out of run, SSG, order and email writers.
+Keep storefront-managed classes read-only.
 Never persist a display status. Update `tests/admin-class-display.test.ts`
 and run `npm run check:class-status` and `npm run test:class-status` with
 the disposable PostgreSQL fixture when changing the shared rule.

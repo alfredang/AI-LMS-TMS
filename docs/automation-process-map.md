@@ -278,3 +278,28 @@ Both handlers showed one provisional booking before a matching run existed.
 After matching, the calendar showed two teaching days and Upcoming showed one
 run. The fixture used disposable PostgreSQL for booking and course data and
 simulated schedule and roster query results. No live records were changed.
+
+### Manual status for unmatched bookings
+
+Both screens use the shared class-status endpoint. A booking without a matched
+run defaults to Pending. Staff can mark it Cancelled or Unconfirmed and return
+it to Pending. The service checks the match again and records the choice in
+`public.admin_booking_status` on the first edit, keyed by course code, normalized
+title and start date. A matched class always uses its own run status.
+
+After the TMS commit, `lib/calendar/manualStatusCalendar.ts` selects the same
+Google Calendar action for both paths. `bookingStatusCalendar.ts` checks the
+existing funded booking and its event binding. Cancellation retains the
+event ID and previous Google status. Reopening tries a status-only patch
+first. Expired events and active guest updates use the normal booking writer.
+Intake retries respect a manual cancellation. Sync failures are visible to
+staff without reversing the TMS save. No SSG, order, scheduler, email or
+storefront ownership change is involved.
+
+### Verification on 31 December 2026
+
+At 13:26 SGT Coolify reported revision `48f14e97` live. The scheduler returned
+55 tasks, including enabled empty-class, trainer setup and enrolment cancellation
+jobs. The order intake code still routes funded TGS bookings through the TMS
+basic Calendar writer. The status change was tested with local PostgreSQL and
+simulated Google events. No production booking or Google event was edited.

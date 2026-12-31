@@ -1,3 +1,4 @@
+import { manualCalendarAction } from '../calendar/manualStatusCalendar';
 import pool from '../db';
 import { restoreClassCalendarEvents, syncClassCalendarTitle } from '../calendar/ensureClassCalendarEvent';
 import { syncClassCalendarWithReport } from '../calendar/triggerClassCalendarSync';
@@ -20,7 +21,7 @@ export async function onAdminClassTypeSaved(row: {
 
 export async function onAdminClassStatusSaved(row: StoredClassStatus, syncOtherStatuses = false) {
   await forgetAutoCancel(row.id);
-  if (row.previous_class_status === 'Cancelled' && row.class_status !== 'Cancelled') {
+  if (manualCalendarAction(row.previous_class_status, row.class_status) === 'restore') {
     return restoreClassCalendarEvents(row.id);
   }
   if (syncOtherStatuses) return syncClassCalendarWithReport(row.id);
@@ -32,11 +33,12 @@ export async function updateAdminClassRun(
   id: string,
   assignments: string[],
   values: unknown[],
-  options: { statusChanged: boolean; syncOtherStatuses?: boolean; expectedStatus?: string }
+  options: { statusChanged: boolean; syncOtherStatuses?: boolean; expectedStatus?: string; requireCourseRun?: boolean }
 ) {
   const updated = (await pool.query(
     `WITH previous AS (
        SELECT id, class_status, class_type FROM course_run WHERE id = $${values.length + 1}
+       ${options.requireCourseRun ? "AND NULLIF(BTRIM(course_run_id), '') IS NOT NULL AND BTRIM(course_run_id) NOT ILIKE 'STAGED-%'" : ''}
        ${options.expectedStatus ? `AND is_deleted IS NOT TRUE AND COALESCE(class_status::text, 'Pending') = $${values.length + 2}` : ''} FOR UPDATE
      )
      UPDATE course_run cr SET ${assignments.join(', ')}

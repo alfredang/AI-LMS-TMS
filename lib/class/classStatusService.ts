@@ -1,10 +1,11 @@
+import { calendarStatusMessage } from '../calendar/manualStatusCalendar';
 import pool from '../db';
 import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner';
 import { sendScheduleChangeNotification } from '../notifications/scheduleChangeEmail';
 import { updateAdminClassRun } from './updateAdminClassRun';
 import { unconfirmClass } from './unconfirmClass';
 import { forgetAutoCancel } from './autoCancelEmptyClasses';
-import { validManualChange } from './classStatusRules';
+import { validBookingChange, validManualChange } from './classStatusRules';
 
 // A registration or another admin can reopen the run while Calendar or SSG is responding.
 // Stop pending destructive work if the original cancellation is no longer current.
@@ -39,6 +40,19 @@ const stale = { code: 409, error: 'Class unavailable or changed. Refresh the cla
 
 // Only manual transitions enter here. Database rules decide the actual saved status.
 export async function changeManualClassStatus(input: unknown, actor: string) {
+  if (input && typeof input === 'object' && 'bookingKey' in input) {
+    if (!validBookingChange(input)) return { code: 400, error: 'A booking without a course run can only be Pending, Cancelled or Unconfirmed.' } as const;
+    const { saveBookingStatus } = await import('./bookingClassStatus');
+    if (!await saveBookingStatus(input, actor)) return stale;
+    const calendar = await import('../calendar/bookingStatusCalendar')
+      .then(({ syncBookingStatusCalendar }) => syncBookingStatusCalendar(input))
+      .catch(() => ({ status: 'review' }));
+    console.info('[manual-booking-status]', { actor, key: input.bookingKey, from: input.expected, stored: input.status, calendar: calendar.status });
+    return { code: 200, status: input.status, calendar, messages: [
+      'Saved in TMS. The storefront order and SSG enrolments are unchanged.',
+      calendarStatusMessage(calendar) || 'Check Google Calendar.',
+    ] };
+  }
   if (!validManualChange(input)) return { code: 400, error: 'Invalid class status change or missing confirmation.' } as const;
   const { id, expected, status, cancelEnrolmentsOnTpg, notify, releaseTrainer } = input;
   const audit = { actor, id, from: expected, requested: status, releaseTrainer: !!releaseTrainer,
@@ -55,21 +69,14 @@ export async function changeManualClassStatus(input: unknown, actor: string) {
     return { code: 200, status, messages } as const;
   }
   const result = await updateAdminClassRun(id, ['class_status = $1', 'updated_at = NOW()'], [status],
-    { statusChanged: true, syncOtherStatuses: true, expectedStatus: expected });
+    { statusChanged: true, syncOtherStatuses: true, expectedStatus: expected, requireCourseRun: status === 'Confirmed' });
   if (!result) return stale;
 
   const { data, calendar } = result;
   const stored = data.class_status;
   if (stored !== status) messages.push('Confirmation requires at least one learner and one assigned trainer.');
-  if (calendar?.status === 'review' || calendar?.status === 'skipped') {
-    messages.push('Check Google Calendar. ' + (calendar.reason || 'The update could not be verified.'));
-  } else if (calendar?.status === 'restored') {
-    messages.push('Google Calendar restored. ' + (calendar.reason || ''));
-  } else if (calendar?.status === 'removed') {
-    messages.push('Google Calendar cancellation processed.');
-  } else if (calendar?.status === 'unchanged') {
-    messages.push('Google Calendar unchanged.');
-  }
+  const message = calendarStatusMessage(calendar);
+  if (message) messages.push(message);
 
   // No downstream failure should imply the committed status needs to be submitted again.
   if (stored === 'Cancelled' && cancelEnrolmentsOnTpg) {

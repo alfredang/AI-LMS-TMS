@@ -1,3 +1,4 @@
+import { patchCalendarStatus } from './manualStatusCalendar';
 import type { BasicCalendarClass, BasicCalendarWriteOptions } from './basicClassCalendar';
 import { loadBasicLmsClass, writeBasicCalendar } from './basicCalendarRuntime';
 import { classMemberSql } from '../enrolment/classMembership';
@@ -65,7 +66,7 @@ async function sessionDates(db: PoolClient, runUuid: string, fallbackStart: stri
 }
 
 /** Run `fn` while holding a per-course-run advisory lock (cross-request safe). */
-async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Promise<T>): Promise<T> {
+export async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query(`SELECT pg_advisory_lock(hashtext($1))`, [`class-cal:${runUuid}`]);
@@ -401,11 +402,7 @@ export async function restoreClassCalendarEvents(courseRunId: string): Promise<C
           if (labels.some(label => label !== run.course_run_id)) throw new Error('Calendar event now identifies a different run');
           if (!recorded.length && !labels.includes(run.course_run_id)) continue;
           if (event.status === 'cancelled') {
-            if (!event.etag) throw new Error('Calendar event is missing a version');
-            await calendar.events.patch({ calendarId, eventId: id, sendUpdates: 'none',
-              requestBody: { status: candidate.previous_status } }, { headers: { 'If-Match': event.etag } });
-            const verified = await get(id);
-            if (verified?.status !== candidate.previous_status) throw new Error('Google Calendar restore readback failed');
+            await patchCalendarStatus(client, id, event.etag, candidate.previous_status);
           }
           restored++;
         } catch (error) {

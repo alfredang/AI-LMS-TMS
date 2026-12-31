@@ -31,6 +31,8 @@ export interface BasicCalendarWriteOptions {
   notify?: boolean;
   dryRun?: boolean;
   restoring?: boolean;
+  /** For manual booking changes, never adopt an event belonging to a numbered class. */
+  bookingStatusSync?: boolean;
   missingDates?: ReadonlySet<string>;
 }
 export const emptyBasicResult = (): BasicCalendarResult => ({ status: 'ok', created: 0, adopted: 0, kept: 0, updated: 0,
@@ -117,6 +119,16 @@ function registrationEvent(event:calendar_v3.Schema$Event,input:BasicCalendarCla
   const first=event.extendedProperties?.private?.lmsClassStartDate
     || (event.recurringEventId?seriesStarts.get(event.recurringEventId):eventDate(event));
   return first===(input.classStartDate || input.sessions[0].date);
+}
+/** Booking cancellation must not follow a repurposed event or cancel a numbered run. */
+export function matchesUnnumberedBooking(event: calendar_v3.Schema$Event, input: BasicCalendarClass) {
+  const fields = readCalendarCourseInfo((event.description || '') + '\n' + (event.location || ''));
+  const properties = event.extendedProperties?.private;
+  return !event.recurringEventId && !event.recurrence?.length && !fields.courseRunId.length && !fields.mmsClassId.length &&
+    !fields.courseCode.some(code => code.toUpperCase() !== input.courseCode) &&
+    (!properties?.lmsBookingClassKey || properties.lmsBookingClassKey === input.key) &&
+    (!properties?.lmsClassStartDate || properties.lmsClassStartDate === input.classStartDate) &&
+    registrationEvent({ ...event, status: 'confirmed' }, input, input.sessions[0], new Map());
 }
 function ssgClassEvent(event: calendar_v3.Schema$Event, input: BasicCalendarClass, session: BasicSession,
   seriesStarts: Map<string,string>, mapped = false): boolean {
@@ -413,6 +425,10 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           }
           continue;
         }
+        if (options.bookingStatusSync && event && !(event.status === 'cancelled' && (!event.start || !event.end)) &&
+            (!matchesUnnumberedBooking(event, input) || event.status === 'cancelled')) {
+          out.reviews++; out.reasons.push('booking_event_requires_review'); continue;
+        }
         if(input.registrationFirst && event && !registrationEvent(event,input,session,seriesStarts,true)) {
           out.warnings.push('mapped_identity_for_human_review');displacedEventId=event.id || undefined;event=undefined;binding=null;
         } else {
@@ -432,6 +448,9 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         const replaces = displacedEventId && (!input.registrationFirst || options.restoring) ? { replacesEventId: displacedEventId } : {};
         const matches = inventory.filter(item => candidate(item, input, session, seriesStarts))
           .sort((a,b)=>(a.created || '').localeCompare(b.created || '') || (a.id || '').localeCompare(b.id || ''));
+        if (options.bookingStatusSync && (matches.length > 1 || matches.some(match => !matchesUnnumberedBooking(match, input)))) {
+          out.reviews++; out.reasons.push('booking_event_requires_review'); continue;
+        }
         if (matches.length > 1) {
           if(!input.registrationFirst){out.reviews++; out.reasons.push('multiple_calendar_matches'); continue;}
           out.warnings.push('duplicate_events_for_human_review');

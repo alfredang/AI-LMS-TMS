@@ -1,4 +1,6 @@
-import { ReadOnlyClassRow, LearnerCountCells } from './admin/ReadOnlyClassRow';
+import UpcomingMultiFilter from './admin/UpcomingMultiFilter';
+import { ADMIN_CALENDAR_STATUSES } from '@/lib/calendar/myCalendarRule';
+import { BookingClassRow, LearnerCountCells } from './admin/BookingClassRow';
 import type { DisplayFields } from '@/lib/class/upcomingDisplay';
 import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import React, { useState, useEffect, useRef } from 'react';
@@ -300,20 +302,23 @@ const upcomingColumnEntries = Object.entries(UPCOMING_COLUMNS) as [UpcomingColum
 function UpcomingColumnHeader({ column, label, value, options, onChange }: {
     column: UpcomingColumn;
     label: string;
-    value: string;
+    value: string | string[];
     options: readonly string[];
-    onChange?: (value: string) => void;
+    onChange?: (value: string | string[]) => void;
 }) {
-    const values = value && !options.includes(value) ? [value, ...options] : options;
+    const scalar = typeof value === 'string' ? value : '';
+    const values = scalar && !options.includes(scalar) ? [scalar, ...options] : options;
     const title = column === 'calendar' ? 'On the TMS Admin Calendar with a trainer'
         : column === 'enrolment' ? 'Enrolled learners / provisional learners' : undefined;
     return <th scope="col" className={`px-3 py-2 text-xs font-medium text-muted whitespace-nowrap ${column === 'courseTitle' ? 'text-center' : 'text-left'}`}>
         <span className="block uppercase tracking-wider" title={title}>{label}</span>
-        {onChange && <select aria-label={`Filter ${label}`} value={value} onChange={e => onChange(e.target.value)}
+        {onChange && (column === 'classStatus' || column === 'classType'
+          ? <UpcomingMultiFilter compact label={label} value={value} options={options} onChange={onChange} />
+          : <select aria-label={`Filter ${label}`} value={scalar} onChange={e => onChange(e.target.value)}
             className={`mt-1 w-full min-w-[4rem] max-w-[12rem] rounded border px-1.5 py-1 text-xs bg-surface ${value ? 'border-primary text-primary' : 'border-default text-on-surface-secondary'}`}>
             <option value="">All</option>
             {values.map(option => <option key={option} value={option}>{upcomingColumnOptionLabel(column, option)}</option>)}
-        </select>}
+        </select>)}
     </th>;
 }
 
@@ -395,7 +400,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const [storefrontMissing, setStorefrontMissing] = useState(false);
     const defaultStatus = includeOngoing ? 'ActiveOnly' : UPCOMING_LIST_DEFAULTS.classStatus;
     const defaultLearners = includeOngoing ? 'withLearners' : UPCOMING_LIST_DEFAULTS.learnerFilter;
-    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Provisional' | 'Cancelled'>(defaultStatus);
+    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(defaultStatus);
     const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
     const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
     const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(defaultLearners);
@@ -917,7 +922,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         }
     };
 
-    const hasColumnFilters = Object.values(columnFilters).some(Boolean);
+    const hasColumnFilters = Object.values(columnFilters).some(value => !!value?.length);
+    const changeColumn = (column: UpcomingColumn, value: string | string[]) => {
+        setColumnFilters(previous => ({ ...previous, [column]: value.length ? value : undefined }));
+        setCurrentPage(0);
+    };
     const classTypeCell = (run: UpcomingClass) => (
         <ClassTypeSelect run={run} onSaved={(classType, warning) => {
             setUpcomingClasses(prev => prev.map(row => row.id === run.id ? { ...row, classType } : row));
@@ -934,10 +943,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             {upcomingColumnEntries.map(([column, label]) => (
                 <UpcomingColumnHeader key={column} column={column} label={label}
                     value={columnFilters[column] ?? ''} options={columnOptions?.[column] ?? []}
-                    onChange={filterableHeaders ? (value) => {
-                        setColumnFilters(previous => ({ ...previous, [column]: value }));
-                        setCurrentPage(0);
-                    } : undefined}
+                    onChange={filterableHeaders ? value => changeColumn(column, value) : undefined}
                 />
             ))}
             <th scope="col" aria-label="Actions" />
@@ -1261,31 +1267,32 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
                                         <div>
                                             <label className="block text-sm font-medium text-on-surface-secondary mb-1">Class Status</label>
-                                            <select
+                                            {filterableHeaders ? <UpcomingMultiFilter label="Class Status" options={ADMIN_CALENDAR_STATUSES}
+                                                value={columnFilters.classStatus} onChange={values => changeColumn('classStatus', values)} /> : <select
                                                 value={selectedClassStatus}
-                                                onChange={(e) => setSelectedClassStatus(e.target.value as 'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Provisional' | 'Cancelled')}
+                                                onChange={(e) => setSelectedClassStatus(e.target.value as 'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled')}
                                                 className="w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:text-white"
                                             >
                                                 <option value="ActiveOnly">Active (Pending + Confirmed)</option>
                                                 <option value="all">All (incl. Cancelled)</option>
                                                 <option value="Confirmed">Confirmed only</option>
-                                                <option value="Pending">{includeOngoing ? 'Pending only' : 'Pending (incl. provisional)'}</option>
-                                                {!includeOngoing && <option value="Provisional">Provisional bookings only</option>}
+                                                <option value="Pending">Pending only</option>
                                                 <option value="Cancelled">Cancelled only</option>
-                                            </select>
+                                            </select>}
                                         </div>
 
                                         {/* Class Type */}
                                         <div>
                                             <label className="block text-sm font-medium text-on-surface-secondary mb-1">Class Type</label>
-                                            <select
+                                            {filterableHeaders ? <UpcomingMultiFilter label="Class Type" options={CLASS_TYPES}
+                                                value={columnFilters.classType} onChange={values => changeColumn('classType', values)} /> : <select
                                                 value={selectedClassType}
                                                 onChange={(e) => setSelectedClassType(e.target.value as 'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External')}
                                                 className="w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:text-white"
                                             >
                                                 <option value="all">All</option>
                                                 {CLASS_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
-                                            </select>
+                                            </select>}
                                         </div>
 
                                         {/* Course Type */}
@@ -1703,7 +1710,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         <td colSpan={15} className="px-4 py-8 text-center text-muted">No upcoming classes match these filters.</td>
                                     </tr>}
                                     {upcomingClasses.map((classItem) => {
-                                        if (classItem.displayOnly) return <ReadOnlyClassRow key={classItem.displayKey} run={classItem} />;
+                                        if (classItem.displayOnly) return <BookingClassRow key={classItem.displayKey} run={classItem} onSaved={() => void fetchUpcomingClasses()} />;
                                         return (
                                         <React.Fragment key={classItem.id}>
                                         <tr className="border-b dark:border-gray-700 hover:bg-surface-hover">

@@ -22,6 +22,14 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
   const warnings:string[]=[];
   try {
     await db.query('SELECT pg_advisory_lock(hashtext($1))', [lock]);
+    // A later intake retry must not recreate an event after a manual booking cancellation.
+    // Native runs retain their own lifecycle once matched.
+    if (input.registrationFirst && !input.lmsRunId && input.courseCode.startsWith('TGS-')) {
+      const { bookingStatuses } = await import('../class/bookingClassStatus');
+      if ((await bookingStatuses([input.key], db)).get(input.key) === 'Cancelled') {
+        return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(s => s.key) };
+      }
+    }
     const cancelled = await db.query(`SELECT 1 FROM calendar_class_event
       WHERE calendar_id=$1 AND class_key=$2 AND manual_cancelled_at IS NOT NULL LIMIT 1`, [client.calendarId, input.key]);
     if (cancelled.rowCount) return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(session => session.key) };

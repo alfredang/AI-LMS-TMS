@@ -8,13 +8,21 @@ const bundle = buildSync({
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import ClassStatusControl from './components/admin/ClassStatusControl';
-    import { ReadOnlyClassRow } from './components/admin/ReadOnlyClassRow';
+    import { BookingClassRow } from './components/admin/BookingClassRow';
+    import UpcomingMultiFilter from './components/admin/UpcomingMultiFilter';
     function Fixture() {
+      const [bookingStatus, setBookingStatus] = React.useState('Pending');
+      const [statuses, selectStatuses] = React.useState([]);
+      const [types, selectTypes] = React.useState([]);
       const [classStatus, setStatus] = React.useState('Confirmed');
-      return <><table><tbody><ReadOnlyClassRow run={{
+      return <>
+        <UpcomingMultiFilter label="Class Status" options={['Pending','Confirmed','Cancelled','Unconfirmed']} value={statuses} onChange={selectStatuses} />
+        <UpcomingMultiFilter label="Class Type" options={['Physical','Virtual','Hybrid','External']} value={types} onChange={selectTypes} />
+        <table><tbody><BookingClassRow onSaved={setBookingStatus} run={{
+        booking: { bookingKey: 'class:' + 'a'.repeat(64), startDate: '2027-01-01' },
         displayOnly: 'booking', courseRunId: '', courseTitle: 'Quantum Computing for Beginners', courseCode: 'TGS-2022017591',
         startDate: '2027-01-01', endDate: '2027-01-04', enrolledLearners: 0, provisionalLearners: 1,
-        pendingReason: 'No matching scheduled course run.', classStatus: 'Pending'
+        pendingReason: 'No matching scheduled course run.', classStatus: bookingStatus
       }} /></tbody></table><ClassStatusControl mode="both" allowTrainerReset onSaved={setStatus} run={{
         id: '12345678-1234-4234-8234-123456789abc', classStatus, courseRunId: '456', courseTitle: 'Training'
       }} /></>;
@@ -29,7 +37,7 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
     page.setDefaultTimeout(6000);
-    const errors = [], writes = [];
+    const errors = [], writes = [], bookingWrites = [];
     page.on('pageerror', error => { console.error(error.message); errors.push(error.message); });
     await page.route('**/*', async route => {
       const request = route.request();
@@ -43,6 +51,10 @@ async function main() {
       }
       if (url.pathname === '/api/admin/class-status' && request.method() === 'PUT') {
         const body = request.postDataJSON();
+        if (body.bookingKey) {
+          bookingWrites.push(body);
+          return route.fulfill({ json: { status: body.status, messages: ['Saved'] } });
+        }
         writes.push(body);
         if (writes.length === 4) return route.fulfill({ status: 409, json: { error: 'Refresh the class.' } });
         return route.fulfill({ json: { status: writes.length === 2 ? 'Pending' : body.status, messages: [] } });
@@ -53,13 +65,41 @@ async function main() {
     await page.goto('http://127.0.0.1:3111/');
     await page.addScriptTag({ content: bundle });
     const booking = page.getByRole('row');
-    await booking.getByText('Provisional booking').waitFor();
+    const bookingStatus = booking.getByRole('combobox');
+    assert.equal(await bookingStatus.inputValue(), 'Pending');
+    assert.equal(await bookingStatus.locator('option:disabled').allTextContents().then(x => x.join()), 'Confirmed');
     await booking.getByText('No matching scheduled course run.').waitFor();
-    assert.equal(await booking.locator('button, a, select, input').count(), 0);
+    assert.equal(await booking.locator('button, a, input').count(), 0);
     assert.equal(await booking.locator('td').first().textContent(), '—');
     assert.match(await booking.textContent(), /01\/01\/2027.*04\/01\/2027/);
     const button = name => page.getByRole('button', { name, exact: true });
-    const status = page.getByRole('combobox');
+    const status = page.getByRole('combobox', { name: 'Class status for 456' });
+    for (const [label, first, second] of [['Class Status', 'Pending', 'Cancelled'], ['Class Type', 'Virtual', 'Physical']]) {
+      await button('Filter ' + label + ', All').click();
+      await page.getByLabel(first, { exact: true }).check();
+      await page.getByLabel(second, { exact: true }).check();
+      await button('Done').click();
+      await button('Filter ' + label + ', 2 selected').click();
+      assert.ok(await page.getByLabel(first, { exact: true }).isChecked());
+      await page.getByLabel('All', { exact: true }).check();
+      await page.keyboard.press('Escape');
+      await button('Filter ' + label + ', All').waitFor();
+    }
+    for (const next of ['Cancelled', 'Unconfirmed', 'Pending']) {
+      const expected = await bookingStatus.inputValue();
+      await bookingStatus.selectOption(next);
+      const modal = page.getByRole('dialog', { name: 'Change booking status' });
+      await modal.waitFor();
+      const calendarText = next === 'Cancelled' ? /remove its event from Google Calendar/
+        : expected === 'Cancelled' ? /restore the original Google Calendar event/ : /check Google Calendar/;
+      assert.match(await modal.textContent(), calendarText);
+      assert.match(await modal.textContent(), /No guest notifications/);
+      assert.equal(await modal.getByRole('checkbox').count(), 0);
+      await button('Save status').click();
+      await button('Close').click();
+      assert.equal(await bookingStatus.inputValue(), next);
+      assert.deepEqual(bookingWrites.at(-1), { bookingKey: 'class:' + 'a'.repeat(64), startDate: '2027-01-01', expected, status: next, confirmed: true });
+    }
     const options = page.getByRole('checkbox');
     await button('Cancel Class').click();
     assert.equal(await options.count(), 2);

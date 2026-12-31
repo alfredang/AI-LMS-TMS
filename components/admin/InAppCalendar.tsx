@@ -100,7 +100,7 @@ const attendanceByKey = (info: any): Record<string, SessionAttendance> => {
   return out;
 };
 type PopupType = 'confirm' | 'success' | 'error';
-interface PopupState { open: boolean; type: PopupType; title: string; message: string; confirmText: string; cancelText: string; onConfirm?: () => void; onCancel?: () => void; }
+interface PopupState { bookingRun?: import('./ClassStatusConfirmModal').StatusRun; open: boolean; type: PopupType; title: string; message: string; confirmText: string; cancelText: string; onConfirm?: () => void; onCancel?: () => void; }
 
 // Non-WSQ courses (no TGS- prefix) never go through TPGateway/SSG, so their chip carries
 // a yellow left edge (.tms-ev-nonwsq) on top of the status colour, so staff can spot them.
@@ -409,7 +409,7 @@ const InAppCalendar: React.FC = () => {
         if (r.noSessions) {
           const isCancelledBooking = Boolean(r.cancelledBookingRun);
           const end = !isCancelledBooking && r.endDate ? new Date(Date.parse(r.endDate + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10) : undefined;
-          const suffix = isCancelledBooking ? ' (cancelled run)' : r.provisionalBookingCount ? ' (provisional booking)' : ' (no sessions)';
+          const suffix = isCancelledBooking ? ' (cancelled run)' : r.provisionalBookingCount ? ' (booking)' : ' (no sessions)';
           return {
             id: `${r.courseRunUuid}|nosession`,
             title: classEventTitle(r.courseRunId, r.courseTitle, suffix),
@@ -493,6 +493,7 @@ const InAppCalendar: React.FC = () => {
       const bookedDates = [ev.sessionDate, ev.endDate && ev.endDate !== ev.sessionDate ? ev.endDate : null]
         .filter((date): date is string => Boolean(date)).map(sgtDate).join(' – ');
       setPopup({ open: true, type: 'success', title: ev.courseTitle,
+        bookingRun: ev.booking && { id: '', courseRunId: '', courseTitle: ev.courseTitle, classStatus: ev.classStatus, booking: ev.booking },
         message: [
           `${ev.provisionalBookingCount} storefront ${ev.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`,
           `Course code ${ev.courseCode}`,
@@ -1514,6 +1515,14 @@ const InAppCalendar: React.FC = () => {
           <div className="bg-surface rounded-lg shadow-xl w-full max-w-lg border dark:border-gray-700 p-6 max-h-[90vh] overflow-auto">
             <h3 className={`text-lg font-semibold mb-2 ${popup.type === 'error' ? 'text-danger' : 'text-on-surface'}`}>{popup.title}</h3>
             <p className="text-sm text-on-surface-secondary mb-4 whitespace-pre-line">{popup.message}</p>
+            {popup.bookingRun && <div className="mb-4 flex items-center gap-3 text-sm">
+              Class status
+              <ClassStatusControl run={popup.bookingRun} onSaved={() => {
+                closePopup();
+                const shown = currentRange.current;
+                if (shown) void fetchRange(shown.start, shown.end);
+              }} />
+            </div>}
             <div className="flex justify-end gap-2">
               {popup.type === 'confirm' && popup.cancelText && (
                 <button type="button" onClick={() => { const fn = popup.onCancel; closePopup(); setPendingGhost(null); fn?.(); }} className="px-4 py-2 text-on-surface-secondary hover:bg-surface-hover rounded-md">{popup.cancelText}</button>

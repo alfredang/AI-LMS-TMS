@@ -40,7 +40,7 @@ import { classMemberSql } from '../enrolment/classMembership';
 export const SGT_TODAY_COMPACT_SQL = `to_char((NOW() AT TIME ZONE 'Asia/Singapore')::date, 'YYYYMMDD')`;
 
 /** The statuses the Admin Calendar shows (and selects by default). */
-export const ADMIN_CALENDAR_STATUSES = ['Confirmed', 'Pending', 'Cancelled'] as const;
+export const ADMIN_CALENDAR_STATUSES = ['Confirmed', 'Pending', 'Cancelled', 'Unconfirmed'] as const;
 
 export type AdminCalendarStatus = typeof ADMIN_CALENDAR_STATUSES[number];
 
@@ -62,7 +62,7 @@ export function adminCalendarStatus(input: {
   hasTrainer: boolean;
   /** The class has ended (SGT): Confirmed (trainer assigned) or Cancelled (stored, or no trainer), never Pending. */
   ended?: boolean;
-}): AdminCalendarStatus | null {
+}): Exclude<AdminCalendarStatus, 'Unconfirmed'> | null {
   if (!input.hasLearners) return null;
   if ((input.classStatus || '').trim() === 'Cancelled') return 'Cancelled';
   if (input.hasTrainer) return 'Confirmed';
