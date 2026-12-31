@@ -50,10 +50,8 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
   const [people, setPeople] = useState<MovePerson[]>([]);
   const [draft, setDraft] = useState<Record<string, DraftRow>>({});
   const [trainers, setTrainers] = useState<{ trainer_name: string; email?: string; has_nric?: boolean }[]>([]);
-  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
-  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
   void defaultSyncCalendar;
-  const syncCalendar = true;
+  const syncCalendar = false;
   const [syncTrainerTpg, setSyncTrainerTpg] = useState(true);
   const [syncEnrolmentTpg, setSyncEnrolmentTpg] = useState(false);  // opt-in, default OFF — hits real SSG
   const [notifyAttendees, setNotifyAttendees] = useState(!!defaultNotify);
@@ -231,7 +229,6 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
       onDone();
       onClose();
 
-      const orphanApplicable = !syncCalendar && !!s.sourceVacated;
 
       const sendNotify = async (): Promise<string> => {
         if (!notifyAttendees) return '';
@@ -249,29 +246,8 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
         } catch (err: any) { return '\n\nNotification failed: ' + (err?.message || 'unknown error'); }
       };
 
-      const offerOrphan = (preface: string) => {
-        showConfirmPopup(
-          `⚠️ This run (run ${run.courseRunId}) is now empty — all learners moved out — but its old Google Calendar events weren't removed (calendar sync was off). Remove them now?`,
-          async () => {
-            try {
-              const r = await fetch(getApiUrl('/api/admin/remove-run-calendar'), {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId: run.id }),
-              });
-              const j = await r.json();
-              if (j?.success) showSuccessPopup(`${preface}\n\nRemoved ${j.removed ?? 0} old calendar event(s) from the original run.`);
-              else showErrorPopup(`Could not remove old events: ${j?.error || 'unknown'}`);
-            } catch (e: any) {
-              showErrorPopup('Failed to remove old events: ' + (e?.message || 'unknown error'));
-            } finally { onDone(); }
-          },
-          'Remove orphaned calendar events?', 'Remove old events', 'Keep them',
-          () => showSuccessPopup(preface),
-        );
-      };
-
       const baseMsg = summaryMsg + await sendNotify();
-      if (orphanApplicable) setTimeout(() => offerOrphan(baseMsg), 0);
-      else showSuccessPopup(baseMsg);
+      showSuccessPopup(baseMsg);
     } catch (e: any) {
       showErrorPopup('Failed to move class: ' + (e?.message || 'unknown error'));
     } finally {
@@ -329,7 +305,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
 
               {/* Sync options — set these first; they enable the matching columns in the table below. */}
               <div className="space-y-2 rounded-md border border-default p-3">
-                <p className="text-sm text-on-surface-secondary">Google Calendar is updated with the move: attendees go to the new run&apos;s events, and this run&apos;s events are removed if it is left empty. Google emails nobody.</p>
+                <p className="text-sm text-on-surface-secondary">Google Calendar follows saved Admin Calendar changes.</p>
                 <label className="flex items-center gap-2 text-sm text-on-surface-secondary cursor-pointer select-none">
                   <input type="checkbox" checked={syncTrainerTpg} onChange={(e) => setSyncTrainerTpg(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
                   <span>Update the <strong>official</strong> trainer on TPGateway</span>
@@ -356,7 +332,7 @@ const MoveClassModal: React.FC<Props> = ({ run, defaultSyncCalendar, defaultNoti
                 <p className="text-[11px] text-muted mb-2">
                   Ticked people move to the new run (keeping their existing enrolment). <strong>Untick to drop someone</strong> —
                   they aren't moved and are removed from the original run, which is being vacated. <strong>TPG</strong> = the one
-                  official trainer on TPGateway. Google Calendar follows the move.
+                  official trainer on TPGateway. Google Calendar follows saved Admin Calendar changes.
                 </p>
                 <div className="rounded border border-default overflow-hidden">
                   <table className="min-w-full text-xs">

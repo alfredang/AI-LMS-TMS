@@ -725,7 +725,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             newDate: sessionDayEdit.newDate,
             sessionsOnDay: sessionsOnDay.map((s: any) => ({ id: s.id, startDate: convertSsgDateToHtml(s.startDate), endDate: convertSsgDateToHtml(s.endDate || s.startDate), startTime: s.startTime, endTime: s.endTime, modeOfTraining: s.modeOfTraining, venue: s.venue })),
             allSessions: existingSessions.map((s: any) => ({ id: s.id, startDate: convertSsgDateToHtml(s.startDate) })),
-            syncCalendar: true,
+            syncCalendar: false,
             onApplied: () => { setSessionDayEdit(null); cancelEditingSession(); fetchExistingSessions(); },
         });
     };
@@ -1141,7 +1141,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             overrides: editFormData as any,
             session: sessionToDelete,
             sessionLabel: `S${sessionIndex + 1}`,
-            syncCalendar: true,
+            syncCalendar: false,
             onApplied: () => { fetchExistingSessions(); },
         });
     };
@@ -1159,7 +1159,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             session: sessionToUpdate,
             originalSession: editingOriginalSession,
             allSessions: existingSessions,
-            syncCalendar: true,
+            syncCalendar: false,
             sessionLabel: `S${sessionIndex + 1}`,
             onApplied: () => { cancelEditingSession(); fetchExistingSessions(); },
         });
@@ -1476,7 +1476,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                     trainerName: reschedTrainerName,
                     removedLearnerEmails: Array.from(reschedFlagged),
                     force,
-                    syncCalendar: true,
+                    syncCalendar: false,
                 }),
             });
             const json = await res.json();
@@ -1488,15 +1488,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             }
             if (json.success) {
                 const s = json.summary;
-                let calMsg = '';
-                const cal = json.calendar;
-                if (cal?.error) calMsg = `\nGoogle Calendar not updated: ${cal.error}`;
-                else if (cal?.target || cal?.source) {
-                    const srcPart = cal.sourceEventsRemoved
-                        ? `this run's old events removed (${cal.source?.removed ?? 0})`
-                        : `this run −${cal.source?.removed ?? 0} attendee(s)`;
-                    calMsg = `\nAdmin Calendar updated. Google Calendar followed: target +${cal.target?.added ?? 0} attendee(s), ${srcPart}.`;
-                }
+                const calMsg = ' Google Calendar follows saved Admin Calendar changes.';
                 showInfoPopup(`Rescheduled: ${s.moved} learner(s) moved, ${s.removed} removed${s.skippedConflicts?.length ? `, ${s.skippedConflicts.length} already in target run (removed from this run)` : ''}. Trainer on target: ${s.trainerTarget || 'none'}.${calMsg}`);
                 await loadRescheduleData();
             } else {
@@ -1667,7 +1659,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
             });
             const data = await updateResponse.json();
             if (!updateResponse.ok) throw new Error(data.error || 'Failed to assign trainer');
-            showSuccessPopup(`Trainer "${trainerName}" has been added to this course run and the Admin Calendar. Google Calendar follows.`);
+            showSuccessPopup(`Trainer "${trainerName}" has been added to this course run and the Admin Calendar. Google Calendar follows saved Admin Calendar changes.`);
             // Refresh the trainers list from DB
             await fetchAssignedTrainers();
             setSelectedDbTrainerId('');
@@ -2649,7 +2641,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                                                                     if (!sessionCalChecked) return <span className="text-muted" title="Google Calendar could not be checked here.">—</span>;
                                                                                     const m = sessionCalByDate[convertSsgDateToHtml(session.startDate)];
                                                                                     if (m?.calendarMatched && m.calendarLink) return <a href={m.calendarLink} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline" title={m.calendarEventDate ? `Calendar event on ${m.calendarEventDate}` : 'Open calendar event'}>View event ↗</a>;
-                                                                                    return <span className="text-warning" title="Google Calendar has no event for this class day yet. It follows the Admin Calendar: open the class there and use Create missing calendar events.">Not found</span>;
+                                                                                    return <span className="text-warning" title="Google Calendar has no event for this class day yet. Google Calendar follows saved Admin Calendar changes.">Not found</span>;
                                                                                 })()}
                                                                             </td>
                                                                             <td className="py-3 px-3 text-right">
@@ -2903,7 +2895,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                                             </div>
 
                                                             <div className="flex items-center justify-between mt-4 gap-4">
-                                                                <p className="text-xs text-muted">Saved on the TMS Admin Calendar; Google Calendar then follows.</p>
+                                                                <p className="text-xs text-muted">Saved on the TMS Admin Calendar; Google Calendar follows saved Admin Calendar changes.</p>
                                                                 <div className="flex space-x-2 flex-shrink-0">
                                                                     <button
                                                                         type="button"
@@ -4130,7 +4122,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                         <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-300 dark:border-amber-700 bg-warning-bg p-3 text-sm text-warning">
                             <span aria-hidden className="mt-0.5">⚠️</span>
                             <span>
-                                <strong>This moves learners + trainer in the LMS only</strong> (the class and the Admin Calendar; Google Calendar follows). It does <strong>not</strong> update SSG/TPGateway. You must still <strong>move each learner's enrolment and the trainer assignment on TPGateway manually</strong> for the new run.
+                                <strong>This moves learners + trainer in the LMS only</strong> (the class and the Admin Calendar). It does <strong>not</strong> update SSG/TPGateway. You must still <strong>move each learner's enrolment and the trainer assignment on TPGateway manually</strong> for the new run.
                             </span>
                         </div>
                         {reschedLoading && (
@@ -4195,7 +4187,7 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                     {reschedSessionsLoading && <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-blue-500" />}
                                 </div>
                                 <p className="text-xs text-muted mb-3">
-                                    The move is made on the TMS Admin Calendar and Google Calendar follows: the target run's events get the moved learners and trainer (never duplicated). <strong className="text-on-surface-secondary">If this run is left empty, its old Google events are deleted.</strong>
+                                    The move updates Admin Calendar. Google Calendar follows saved Admin Calendar changes.
                                 </p>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                     {[
@@ -5238,7 +5230,7 @@ export const AssignStudentView: React.FC = () => {
                 : tpg.status === 'skipped_no_dob' ? ' ⚠️ Not sent to TPGateway — no date of birth on file.'
                 : tpg.status === 'skipped_no_phone' ? ' ⚠️ Not sent to TPGateway — no phone number on file.'
                 : ` ⚠️ TPGateway enrolment failed: ${tpg.message}`;
-            setMessage({ type: 'success', text: `"${displayName}" enrolled in ${run.courseTitle}. The Admin Calendar is updated and Google Calendar follows.${tpgNote}` });
+            setMessage({ type: 'success', text: `"${displayName}" enrolled in ${run.courseTitle}. The Admin Calendar is updated and Google Calendar follows saved Admin Calendar changes.${tpgNote}` });
             setLocalEnrollmentDeltas(prev => ({ ...prev, [run.id]: (prev[run.id] || 0) + 1 }));
             setSelectedLearnerId('');
             setManualLearnerName('');

@@ -40,13 +40,15 @@ test('people are changed on the class, never on the Google event alone', () => {
   assert.doesNotMatch(read('components/admin/MoveClassModal.tsx'), /onCalendar|calendarExclude/);
   const diffs = read('lib/calendar/attendeeDiffs.ts');
   assert.doesNotMatch(diffs, /calendar-attendees/);
-  // Google follows once, after every change on the TMS and TPGateway.
-  assert.ok(diffs.indexOf('reconcile-run-calendar\'') > diffs.lastIndexOf('enrol-learner-tpg\''));
+  // Only the shared watcher can trigger Google work.
+  assert.doesNotMatch(diffs, /reconcile-run-calendar|triggerClassCalendarSync|flushCalendarStatus/);
+  assert.match(diffs, /enrol-learner-tpg/);
   assert.equal(attendeeDiffCount({ learnerAdd: [], learnerRemove: [], trainerAdd: [], trainerRemove: [], tpgPush: null, tpgClear: false,
     learnerTpgEnrol: [], learnerTpgCancel: [], joins: ['a@x.sg'], leaves: ['b@x.sg'] }), 0);
 });
 
-test('adding and removing someone on the TMS is followed on Google Calendar', () => {
+test('legacy roster callbacks cannot directly change Google Calendar', () => {
+  assert.match(read('lib/calendar/triggerClassCalendarSync.ts'), /await flushCalendarStatus\(courseRunId\)/);
   assert.match(read('pages/api/admin/assign-student.ts'), /syncCalendar !== false\) triggerClassCalendarSync/);
   assert.match(read('pages/api/admin/move-class-to-run.ts'), /syncCalendar = true,/);
   for (const file of ['pages/api/admin/remove-enrollment.ts', 'pages/api/trainer/remove-learner-from-class.ts', 'pages/api/admin/remove-trainer.ts']) {

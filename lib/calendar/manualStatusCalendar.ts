@@ -23,7 +23,7 @@ export function calendarStatusMessage(calendar?: CalendarReport): string | undef
 export async function patchCalendarStatus({ calendar, calendarId }: CalendarClient, eventId: string,
   etag: string | null | undefined, status: string) {
   if (!etag) throw new Error('Calendar event is missing a version');
-  await calendar.events.patch({ calendarId, eventId, sendUpdates: 'none', requestBody: { status } },
+  await calendar.events.applyPatch({ calendarId, eventId, sendUpdates: 'none', requestBody: { status } },
     { headers: { 'If-Match': etag } });
   const verified = await calendar.events.get({ calendarId, eventId });
   if (verified.data.status !== status) throw new Error('Google Calendar status readback failed');

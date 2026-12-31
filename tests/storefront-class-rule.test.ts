@@ -65,6 +65,9 @@ test('an event that already matches is not written again, whatever its time stam
   const later = storefrontEventBody(c, '2027-03-02', 'https://meet.google.com/abc-defg-hij', new Date('2027-01-05T00:00:00Z'));
   const google = { ...want, start: { dateTime: '2027-03-02T01:30:00Z' }, end: { dateTime: '2027-03-02T17:30:00+08:00' }, guestsCanModify: undefined };
   assert.deepEqual(eventChanges(google, later), {});
+  const noted = { ...google, description: google.description + '\nStaff note' };
+  assert.deepEqual(eventChanges(noted, later), {});
+  assert.match(eventChanges(noted, { ...later, description: later.description!.replace('Course Title:', 'Course Title: New') }).description!, /Staff note/);
   assert.deepEqual(Object.keys(eventChanges({ ...google, location: 'Elsewhere' }, later)), ['location']);
 });
 
@@ -89,14 +92,14 @@ function fakeGoogle() {
       const [k, v] = privateExtendedProperty[0].split('=');
       return { data: { items: [...store.values()].filter((e) => e.extendedProperties?.private?.[k] === v) } };
     },
-    insert: async ({ requestBody, sendUpdates }: any) => {
+    createEvent: async ({ requestBody, sendUpdates }: any) => {
       assert.equal(sendUpdates, 'none');
       const id = `ev${++n}`;
       store.set(id, { ...structuredClone(requestBody), id, etag: `"${id}-1"`, status: 'confirmed' });
       log.push(`insert ${id}`);
       return { data: structuredClone(store.get(id)) };
     },
-    patch: async ({ eventId, requestBody, sendUpdates, conferenceDataVersion }: any, opts: any) => {
+    applyPatch: async ({ eventId, requestBody, sendUpdates, conferenceDataVersion }: any, opts: any) => {
       assert.equal(sendUpdates, 'none');
       const e = store.get(eventId);
       if (!e) throw gone();
@@ -110,7 +113,7 @@ function fakeGoogle() {
       log.push(`patch ${eventId} ${Object.keys(requestBody).join(',')}`);
       return { data: structuredClone(e) };
     },
-    delete: async ({ eventId, sendUpdates }: any) => {
+    removeEvent: async ({ eventId, sendUpdates }: any) => {
       assert.equal(sendUpdates, 'none');
       if (!store.delete(eventId)) throw gone();
       log.push(`delete ${eventId}`);
@@ -175,13 +178,13 @@ test('an event deleted on Google is made again, and a failure keeps what was wri
   const again = await writeStorefrontClassCalendar(cls({ confirmed: false }), one, g.client, fakeRoom().tools);
   assert.deepEqual([again.ok, g.store.size, again.eventIds['2027-03-01']], [true, 2, one.eventIds['2027-03-01']]);
   const h = fakeGoogle();
-  const insert = h.client.calendar.events.insert;
+  const insert = h.client.calendar.events.createEvent;
   let n = 0;
-  h.client.calendar.events.insert = async (a: any) => { if (++n === 2) throw new Error('quota'); return insert(a); };
+  h.client.calendar.events.createEvent = async (a: any) => { if (++n === 2) throw new Error('quota'); return insert(a); };
   const half = await writeStorefrontClassCalendar(cls({ confirmed: false }), blank, h.client, fakeRoom().tools);
   assert.deepEqual([half.ok, half.eventIds], [false, { '2027-03-01': 'ev1' }]);
   assert.match(half.notes.join(), /quota/);
-  h.client.calendar.events.insert = insert;
+  h.client.calendar.events.createEvent = insert;
   assert.equal((await writeStorefrontClassCalendar(cls({ confirmed: false }), half, h.client, fakeRoom().tools)).ok, true);
   assert.equal(h.store.size, 2);
 });

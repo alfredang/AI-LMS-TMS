@@ -6,7 +6,7 @@ import { DA_ESCALATION_POINTS, splitRecipients, type DaEscalationKind } from '@l
 /**
  * Animated flow chart of the Direct Application automation, as the code runs it (order of 2026-12-21):
  *   TPGateway Instant Confirm → Fetch & Enrol job (lib/directApplicationAutomation.ts) →
- *   SSG enrolment → grant → Admin Calendar → Google Calendar (always, enrolled or not) →
+ *   SSG enrolment → grant → Admin Calendar → Google Calendar (on a saved Admin Calendar change) →
  *   enrolment, grant and SkillsFuture Credit to Finance and Operations → trainer → Google Meet →
  *   SkillsFuture Credit → co-host → QuickBooks invoices → net fee invoice to the learner
  *   (lib/autoEnrolDirectApplications.ts), with the 14 alert points of
@@ -70,7 +70,7 @@ const FLOW: FlowNode[] = [
     lines: [
       'TMS and SSG enrolment records set to Cancelled',
       'Learner taken off the class\'s learner list on the Admin Calendar',
-      'Learner removed from the guest list of the class\'s Google Calendar events (no Google email)',
+      'Google Calendar guests follow the saved class roster',
       'Its invoices (learner, grant and SkillsFuture Credit) are deleted in QuickBooks; one with a payment applied is kept for Finance',
       '✉ The Finance team is emailed the invoices and the result of each (template Cancelled: Invoices to Finance)',
     ],
@@ -99,9 +99,9 @@ const FLOW: FlowNode[] = [
     'The enrolment ID (ENR-…) is saved; the SkillsFuture Credit claim ID and TPGateway\'s payment status are read again at every pull',
   ] },
   { kind: 'decision', system: 'SSG', title: 'SSG accepted?', escalate: 'enrolment_refused', auto: {
-    title: 'The learner still goes on both calendars',
+    title: 'The learner still goes on the Admin Calendar',
     lines: [
-      'Whatever the enrolment, the grant or the invoice does, a confirmed applicant is on the class on the Admin Calendar and a guest of its Google Calendar event',
+      'A confirmed application goes on the Admin Calendar even if enrolment, grant or invoice processing is incomplete',
       'The refusal is emailed To the Finance team, Cc the Operations team, and the enrolment is tried again at the next run',
     ],
     then: 'SSG refused the enrolment',
@@ -124,11 +124,10 @@ const FLOW: FlowNode[] = [
     ],
     then: 'The class could not be created (course not in the TMS, run cancelled on TPGateway), or it is cancelled in the TMS; the flow does not stop: the admin is alerted and the invoices are still made',
   } },
-  { kind: 'process', system: 'Google Calendar', title: 'Add to Google Calendar', lines: [
-    'The learner\'s email is added as a guest of the class\'s own Google Calendar event, every class day, with no Google email',
-    'One way: the Admin Calendar writes Google Calendar, nothing is read back. Needs Auto-add learner to calendar and Sync Google Calendar on',
-    'Every run compares every confirmed application of an upcoming class with the live guest list of its event, once per class, and adds anyone missing: the stored tick is never trusted',
-    'An event somebody cancelled on Google Calendar while the class is live in the TMS is made again',
+  { kind: 'process', system: 'Google Calendar', title: 'Check Google Calendar', lines: [
+    'A saved Admin Calendar change lets TMS update the class event and guests without sending Google email',
+    'The first visible registration creates or reuses the class event',
+    'TMS checks the live guest list for each class day',
   ] },
   { kind: 'decision', system: 'Google Calendar', title: 'Learner on the Google event?', escalate: 'not_on_calendar' },
   { kind: 'process', system: 'TMS', title: 'Email Finance and Operations', lines: [

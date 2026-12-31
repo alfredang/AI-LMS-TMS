@@ -14,7 +14,14 @@ export async function register() {
         const schedulerEnabled = process.env.ENABLE_APP_SCHEDULER === 'true'
             || (process.env.NODE_ENV === 'production' && process.env.ENABLE_APP_SCHEDULER !== 'false');
 
+        const writer = await import('./lib/calendar/googleCalendarWriter');
+        try {
+            await writer.ensureCalendarStatusQueue();
+        } catch (error) {
+            console.error('[calendar-status] Failed to install status triggers', error);
+        }
         if (schedulerEnabled) {
+            writer.startCalendarStatusWorker();
             const { startAndroidReminderScheduler } = await import("./lib/android/reminders");
             startAndroidReminderScheduler();
             try {

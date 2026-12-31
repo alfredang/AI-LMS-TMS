@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { withAuth } from '@lib/auth/withAuth';
 import { OFFICE_ROLES } from '@lib/auth/roleSets';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -57,7 +58,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       'https://developers.google.com/oauthplayground'
     );
     oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-    const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
+    const calendar = await calendarReader(oauth2Client);
 
     // Default: search 6 months back to 3 months ahead
     const now = new Date();

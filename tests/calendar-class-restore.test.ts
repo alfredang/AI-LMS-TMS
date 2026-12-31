@@ -51,7 +51,7 @@ test('a committed class restore reactivates the original Google event without to
       assert.equal(eventId, 'series');
       return { data: event };
     },
-    patch: async (args: calendar_v3.Params$Resource$Events$Patch, options?: { headers: Record<string, string> }) => {
+    applyPatch: async (args: calendar_v3.Params$Resource$Events$Patch, options?: { headers: Record<string, string> }) => {
       assert.equal(args.eventId, 'series');
       assert.equal(args.sendUpdates, 'none');
       const expected = status === 'Cancelled' ? 'cancelled' : 'tentative';
@@ -64,7 +64,7 @@ test('a committed class restore reactivates the original Google event without to
   };
   stub('../lib/db', { __esModule: true, default: { query, connect: async () => ({ query, release() {} }) } });
   stub('../lib/calendar/calendarClient', { getCalendarClient: async () => ({ calendarId: 'test', calendar: { events } }) });
-  stub('../lib/calendar/triggerClassCalendarSync', { triggerClassCalendarSync() {} });
+  stub('../lib/calendar/googleCalendarWriter', { flushCalendarStatus: (id: string) => requireFixture('../lib/calendar/ensureClassCalendarEvent').restoreClassCalendarEvents(id) });
   try {
     const { removeClassCalendarEvents, restoreClassCalendarEvents } = requireFixture('../lib/calendar/ensureClassCalendarEvent');
     const { updateAdminClassRun } = requireFixture('../lib/class/updateAdminClassRun');
@@ -111,13 +111,13 @@ test('an expired Google event is replaced once and the native binding follows it
       if (!event) throw Object.assign(new Error('expired'), { code: 410 });
       return { data: event };
     },
-    insert: async (args: calendar_v3.Params$Resource$Events$Insert) => {
+    createEvent: async (args: calendar_v3.Params$Resource$Events$Insert) => {
       assert.equal(args.sendUpdates, 'none');
       const event: calendar_v3.Schema$Event = { ...args.requestBody, status: 'confirmed' };
       inventory.push(event);
       return { data: event };
     },
-    patch: async () => assert.fail('A freshly created event should already match'),
+    applyPatch: async () => assert.fail('A freshly created event should already match'),
   } as unknown as BasicCalendarDependencies['events'];
   const deps: BasicCalendarDependencies = {
     calendarId: 'test', events,

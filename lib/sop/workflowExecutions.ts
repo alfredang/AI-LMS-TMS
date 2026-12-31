@@ -239,7 +239,7 @@ const orders = (kind?: 'personal' | 'company') => async (): Promise<WorkflowExec
       { name: company ? 'Company form' : 'Personal form', done: r.form_submitted_at || (enrolled && true), detail: r.form_submitted_at ? 'Submitted' : enrolled ? 'Not needed: the order had every detail' : r.form_email_sent_at ? 'Emailed, not submitted yet' : '' },
       { name: 'Enrolled on TPGateway', done: enrolled && (r.enrolled_at || true), detail: r.company_verifying ? 'Waiting for TPGateway to confirm the enrolment' : '' },
       { name: 'On the class and the calendars', done: enrolled && (company
-        ? r.company_class_visible && r.calendar_result?.status === 'verified' && r.calendar_result?.runUuid === r.course_run_uuid
+        ? r.company_class_visible && ['verified', 'admin_saved'].includes(r.calendar_result?.status) && r.calendar_result?.runUuid === r.course_run_uuid
         : (r.course_run_uuid || r.calendar_result) && true), detail: company && enrolled ? r.calendar_result?.reason : '' },
       { name: 'Invoice', done: r.company_invoice || r.personal_invoice ? r.personal_invoiced || true : null, failed: text(r.invoice_error), skipped: oldEnrolment(r.enrolled_at) && 'No invoice recorded by this flow', detail: r.company_invoice || r.personal_invoice },
       { name: 'Website order set to Enrolled', done: r.storefront_enrolled_at, skipped: r.source === 'swda-form' ? 'A form, not an order' : oldEnrolment(r.enrolled_at) && 'Not reported by this flow' },

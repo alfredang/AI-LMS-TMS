@@ -39,8 +39,11 @@ test('manual status writes respect the real PostgreSQL confirmation and trainer 
   let restored = 0;
   stub('../lib/db', { __esModule: true, default: db });
   stub('../lib/class/autoCancelEmptyClasses', { forgetAutoCancel() {} });
-  stub('../lib/calendar/triggerClassCalendarSync', { syncClassCalendarWithReport() { return { status: 'ok' }; } });
-  stub('../lib/calendar/ensureClassCalendarEvent', { restoreClassCalendarEvents() { restored++; return { status: 'restored' }; } });
+  stub('../lib/calendar/googleCalendarWriter', { flushCalendarStatus: async () => {
+    if (await read() === 'Pending') restored++;
+    return { status: 'ok' };
+  } });
+
   stub('../lib/ssg/mutateEnrolmentForLearner', {});
   stub('../lib/class/unconfirmClass', {});
   stub('../lib/notifications/scheduleChangeEmail', {});
@@ -54,6 +57,7 @@ test('manual status writes respect the real PostgreSQL confirmation and trainer 
   }
   await db.query("UPDATE course_run SET course_run_id = '456' WHERE id = $1", [id]);
   assert.equal((await save('Pending', 'Confirmed')).status, 'Pending');
+  assert.equal(restored, 0, 'rejected confirmation was not a transition');
   await db.query('INSERT INTO enrollment VALUES ($1)', [id]);
   assert.equal(await read(), 'Pending');
   await db.query('INSERT INTO course_run_trainer VALUES ($1)', [id]);

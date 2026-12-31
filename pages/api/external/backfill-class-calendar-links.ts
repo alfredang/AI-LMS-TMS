@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '@lib/db';
-import { getCalendarClient } from '@lib/calendar/calendarClient';
+import { getCalendarReadClient } from '@lib/calendar/calendarClient';
 import { findEventOnDate } from '@lib/calendar/eventMatch';
 
 /**
@@ -35,7 +35,7 @@ export interface BackfillResult {
 export async function runBackfill(opts: { apply: boolean; limit?: number } = { apply: false }): Promise<BackfillResult> {
   const res: BackfillResult = { runsScanned: 0, linked: 0, noMatch: 0, ambiguous: 0, errors: 0, details: [] };
 
-  const client = await getCalendarClient();
+  const client = await getCalendarReadClient();
   if (!client) { res.details.push({ courseRunId: '-', date: '-', status: 'error', message: 'Google Calendar sync disabled' }); return res; }
   const { calendar, calendarId } = client;
 

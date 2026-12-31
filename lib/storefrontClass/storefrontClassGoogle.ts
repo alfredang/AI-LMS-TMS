@@ -69,10 +69,10 @@ async function write(c: StorefrontClass, out: StorefrontCalendarResult, { calend
     }
   };
   const remove = async (eventId: string): Promise<void> => {
-    try { await events.delete({ calendarId, eventId, sendUpdates: 'none' }); }
+    try { await events.removeEvent({ calendarId, eventId, sendUpdates: 'none' }); }
     catch (e) { if (![404, 410].includes(statusOf(e))) throw e; }
   };
-  const patch = async (event: GoogleEvent, requestBody: GoogleEvent): Promise<GoogleEvent> => (await events.patch(
+  const patch = async (event: GoogleEvent, requestBody: GoogleEvent): Promise<GoogleEvent> => (await events.applyPatch(
     { calendarId, eventId: event.id!, sendUpdates: 'none', requestBody, ...(requestBody.conferenceData ? { conferenceDataVersion: 1 } : {}) },
     { headers: { 'If-Match': event.etag || '*' } },
   )).data;
@@ -107,7 +107,7 @@ async function write(c: StorefrontClass, out: StorefrontCalendarResult, { calend
 
   const insert = async (day: string, extra: GoogleEvent = {}): Promise<void> => {
     const requestBody = { ...storefrontEventBody(c, day, link), attendees: guests.map((email) => ({ email })), ...extra };
-    current[day] = (await events.insert({ calendarId, sendUpdates: 'none', requestBody, ...(extra.conferenceData ? { conferenceDataVersion: 1 } : {}) })).data;
+    current[day] = (await events.createEvent({ calendarId, sendUpdates: 'none', requestBody, ...(extra.conferenceData ? { conferenceDataVersion: 1 } : {}) })).data;
     out.eventIds[day] = current[day]!.id!;
   };
 

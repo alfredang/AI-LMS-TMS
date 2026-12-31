@@ -242,7 +242,7 @@ export default function TentativeClassModal({ onClose, onSaved }: {
               <label>Company UEN (optional)<input className="input mt-1 w-full" name="companyUen" maxLength={30} /></label>
               <label>Contact name<input className="input mt-1 w-full" name="contactName" required maxLength={200} /></label>
               <label>Contact email<input className="input mt-1 w-full" name="contactEmail" type="email" required maxLength={254} />
-                <span className="block mt-1 text-xs text-muted">TMS adds this address to the Google Calendar event as a guest.</span>
+                <span className="block mt-1 text-xs text-muted">This address is included on the Google event when the booking appears on Admin Calendar.</span>
               </label>
               <label>Contact phone (optional)<input className="input mt-1 w-full" name="contactPhone" type="tel" maxLength={50} /></label>
               <label>Seats to reserve<input className="input mt-1 w-full" name="quantity" type="number" required min={1} max={10000} defaultValue={1} /></label>

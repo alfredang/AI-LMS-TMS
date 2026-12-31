@@ -1,21 +1,16 @@
 /**
  * useSessionReschedule — shared orchestration for rescheduling and cancelling SSG
  * course-run SESSIONS. Used by BOTH the Edit Class → Sessions tab and the
- * top-level "Reschedule & Cancel" page, so the SSG write flow, the up-front
- * Google-Calendar conflict resolution, and the opt-in calendar reconcile stay
- * identical everywhere.
+ * top-level rescheduler. Session edits alone never authorize a Google write.
  *
  *  - rescheduleSession : move one session to a new date/time/mode.
  *  - rescheduleDay     : move EVERY session on a given day to a new date (times kept).
  *  - cancelSession     : delete one session from SSG (two-step warning).
  *
- * Calendar writes are OPT-IN (syncCalendar) and the underlying helpers use
- * sendUpdates:'none'.
  */
 import { useState } from 'react';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { applyAttendeeDiffs } from '@/lib/calendar/attendeeDiffs';
-import { verifyRunCalendarAttendees, describeVerify } from '@/lib/calendar/verifyAttendees';
 import {
   sessionEditPatch,
   buildDeleteSessionsPayload,
@@ -127,7 +122,6 @@ const fmtRange = (a: string, b: string) => {
  * a sign its dates differ from ours — verify on TPGateway).
  */
 /** Shown on the success popup after a Google-Calendar-affecting action — the GCal view lags a live write. */
-const CAL_REFRESH_HINT = '↻ Refresh Google Calendar to see the change — it can take a moment to update.';
 
 function friendlySsgError(status: number, text: string): string {
   try {
@@ -152,18 +146,7 @@ async function applyStagedAttendees(
     busy?.(true); // keep the processing overlay up through apply + the settle poll below
     const r = await applyAttendeeDiffs(courseRunId, dec.attendeeRunUuid, dec.attendeeDiffs);
     let line = `Attendees: applied ${r.ok}${r.fail ? `, ${r.fail} failed (${r.fails.join(', ')})` : ''}.`;
-    // Don't declare done until the calendar actually reflects the override: the people we added
-    // are present and the people we removed are gone. See verifyRunCalendarAttendees.
-    const v = await verifyRunCalendarAttendees(courseRunId, {
-      present: dec.attendeeDiffs.joins, absent: dec.attendeeDiffs.leaves,
-    });
-    const vline = describeVerify(v);
-    if (vline) line += ' ' + vline;
-    // Calendar refresh hint — only if the reconcile (sync) path didn't already append it (baseMsg) and
-    // the staged adjust itself touched the calendar.
-    const stagedTouchedCal = (dec.attendeeDiffs.joins.length + dec.attendeeDiffs.leaves.length) > 0;
-    const hint = (!dec.sync && stagedTouchedCal) ? `\n\n${CAL_REFRESH_HINT}` : '';
-    return `${baseMsg}\n\n${line}${hint}`;
+    return baseMsg + '\n\n' + line + ' ' + r.googleNote;
   } catch (e) {
     return `${baseMsg}\n\n⚠ Attendee changes failed: ${e instanceof Error ? e.message : 'error'}`;
   } finally {
@@ -191,16 +174,6 @@ export function useSessionReschedule(cb: PopupCallbacks) {
       return 'Notification failed: ' + (e instanceof Error ? e.message : 'unknown error');
     }
   };
-
-  // Promise wrapper around the calendar-resolution modal (event dragged off its day).
-  const askResolution = (a: { eventId: string; htmlLink: string | null; liveDate: string; oldDate: string; newDate: string }) =>
-    new Promise<'reuse' | 'replace' | 'keepNew' | null>((resolve) => {
-      setReschedulePrompt({
-        eventId: a.eventId, htmlLink: a.htmlLink, liveDate: a.liveDate, oldDate: a.oldDate, newDate: a.newDate,
-        onChoose: (action) => { setReschedulePrompt(null); resolve(action); },
-        onCancel: () => { setReschedulePrompt(null); resolve(null); },
-      });
-    });
 
   // After a confirmed reschedule/cancel, OFFER (never auto) to email confirmed
   // attendees. The explicit "Send email" click is the admin processing step.
@@ -255,16 +228,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
   }) => {
     const requestBody = { courseReferenceNumber: p.courseReferenceNumber, sessions: p.sessionsToUpdate };
 
-    const updatedIds = new Set(p.sessionsToUpdate.map((s) => s.id));
-    const dateChanged = !!(p.oldDate && p.newDate && p.oldDate !== p.newDate);
-    const othersOnOldDate = dateChanged
-      ? p.allSessions.filter((s) => !updatedIds.has(s.id) && convertSsgDateToHtml(s.startDate || '') === p.oldDate).length
-      : 0;
-
-    // Applies the SSG update + local sync + (opt-in) calendar reconcile. Returns a
-    // success message, or null on failure (after showing the error). No success/notify
-    // popups here — the caller decides what to show.
-    const doApply = async (sync: boolean, resolution?: { eventId: string; action: 'reuse' | 'replace' | 'keepNew'; newDate: string }): Promise<string | null> => {
+    const doApply = async (): Promise<string | null> => {
       try {
         busy(true);
         const response = await fetch(`/api/ssg/courses/courseRuns/${p.courseRunId}?includeExpiredCourses=false&action=update-sessions`, {
@@ -286,19 +250,9 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           }
         } catch { extras.push('could not refresh the view'); }
 
-        if (sync) {
-          try {
-            const mresp = await fetch(getApiUrl('/api/admin/reconcile-run-calendar'), {
-              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId: p.courseRunId, resolution }),
-            });
-            const mdata = await mresp.json();
-            if (mdata?.success && mdata?.status === 'ok') extras.push(`Google Calendar updated (${mdata.created ?? 0} added, ${mdata.removedStale ?? 0} removed)`);
-            else extras.push(`Google Calendar not updated (${mdata?.reason || mdata?.error || 'unknown'})`);
-          } catch { extras.push('Google Calendar update failed'); }
-        }
 
         p.onApplied?.();
-        return 'Class rescheduled.' + (extras.length ? ' ' + extras.join(' · ') + '.' : '') + (sync ? '\n\n' + CAL_REFRESH_HINT : '');
+        return 'Class rescheduled.' + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
       } catch (error) {
         cb.showErrorPopup("Couldn't reschedule: " + (error instanceof Error ? error.message : 'something went wrong'));
         return null;
@@ -307,46 +261,16 @@ export function useSessionReschedule(cb: PopupCallbacks) {
       }
     };
 
-    // Reactive note about what the Google Calendar will do, given the Sync toggle.
-    const calendarImpact = (sync: boolean): string => {
-      if (!sync) return "Google Calendar won't be changed.";
-      if (!dateChanged) return 'Google Calendar will be updated to match.';
-      if (othersOnOldDate > 0) return `Adds a calendar event on ${fmtShort(p.newDate)} (${fmtShort(p.oldDate)} stays — ${othersOnOldDate} other session${othersOnOldDate === 1 ? '' : 's'} there).`;
-      return `Moves the ${fmtShort(p.oldDate)} event to ${fmtShort(p.newDate)}.`;
-    };
-
-    // Pre-flight (READ-ONLY): when syncing + old day empties + its event was dragged
-    // off-date, ask how to resolve the calendar BEFORE applying. Returns false if cancelled.
-    const resolveCalendarIfNeeded = async (sync: boolean): Promise<{ ok: true; resolution?: { eventId: string; action: 'reuse' | 'replace' | 'keepNew'; newDate: string } } | { ok: false }> => {
-      if (!(sync && dateChanged && othersOnOldDate === 0 && p.oldDate)) return { ok: true };
-      let detect: any = null;
-      try {
-        const dr = await fetch(getApiUrl(`/api/admin/preview-session-reschedule-calendar?courseRunId=${encodeURIComponent(p.courseRunId)}&oldDate=${encodeURIComponent(p.oldDate)}`));
-        detect = await dr.json();
-      } catch { /* fall through */ }
-      if (detect?.found && detect.liveDate && detect.liveDate !== p.oldDate) {
-        const currentDates = new Set(p.allSessions.map((s) => convertSsgDateToHtml(s.startDate || '')));
-        if (!currentDates.has(detect.liveDate)) {
-          const action = await askResolution({ eventId: detect.eventId, htmlLink: detect.htmlLink || null, liveDate: detect.liveDate, oldDate: p.oldDate, newDate: p.newDate });
-          if (!action) return { ok: false };
-          return { ok: true, resolution: { eventId: detect.eventId, action, newDate: p.newDate } };
-        }
-      }
-      return { ok: true };
-    };
-
-    // NEW standardized flow: confirm (with per-step Sync + Notify) → resolve calendar → apply → notify.
+    const calendarImpact = () => 'Google Calendar follows saved Admin Calendar changes.';
     if (cb.showStepConfirm) {
       const dec = await cb.showStepConfirm({
         title: p.confirmTitle, message: p.confirmMessage, confirmLabel: 'Confirm', cancelLabel: 'Cancel',
-        defaultSync: p.syncCalendar, defaultNotify: !!p.notifyAttendees,
+        defaultSync: false, defaultNotify: !!p.notifyAttendees,
         notify: { courseRunId: p.courseRunId, changeType: p.changeType, summary: p.changeSummary || 'Your class schedule has changed.' },
         calendarImpact,
       });
       if (!dec.confirmed) return;
-      const res = await resolveCalendarIfNeeded(dec.sync);
-      if (!res.ok) return;
-      const baseMsg = await doApply(dec.sync, res.resolution);
+      const baseMsg = await doApply();
       if (baseMsg == null) return;
       const msg = await applyStagedAttendees(p.courseRunId, dec, baseMsg, busy);
       if (dec.notifyPayload) { const nr = await sendNotify(p.courseRunId, p.changeType, dec.notifyPayload); cb.showSuccessPopup(`${msg}\n\n${nr}`); }
@@ -355,32 +279,14 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     }
 
     // LEGACY flow (no showStepConfirm): up-front resolution, fixed sync, post-apply notify offer.
-    const legacyApply = async (resolution?: { eventId: string; action: 'reuse' | 'replace' | 'keepNew'; newDate: string }) => {
-      const baseMsg = await doApply(p.syncCalendar, resolution);
+    const legacyApply = async () => {
+      const baseMsg = await doApply();
       if (baseMsg == null) return;
       if (p.notifyAttendees) offerNotify(p.courseRunId, p.changeType, p.changeSummary || 'Your class schedule has changed.', baseMsg);
       else cb.showSuccessPopup(baseMsg);
     };
-    const legacyMsg = p.confirmMessage + (p.syncCalendar ? `\n📅 ${calendarImpact(true)}` : '');
-    if (p.syncCalendar && dateChanged && othersOnOldDate === 0 && p.oldDate) {
-      let detect: any = null;
-      try {
-        const dr = await fetch(getApiUrl(`/api/admin/preview-session-reschedule-calendar?courseRunId=${encodeURIComponent(p.courseRunId)}&oldDate=${encodeURIComponent(p.oldDate)}`));
-        detect = await dr.json();
-      } catch { /* fall through */ }
-      if (detect?.found && detect.liveDate && detect.liveDate !== p.oldDate) {
-        const currentDates = new Set(p.allSessions.map((s) => convertSsgDateToHtml(s.startDate || '')));
-        if (!currentDates.has(detect.liveDate)) {
-          setReschedulePrompt({
-            eventId: detect.eventId, htmlLink: detect.htmlLink || null, liveDate: detect.liveDate, oldDate: p.oldDate, newDate: p.newDate,
-            onChoose: (action) => { setReschedulePrompt(null); void legacyApply({ eventId: detect.eventId, action, newDate: p.newDate }); },
-            onCancel: () => setReschedulePrompt(null),
-          });
-          return;
-        }
-      }
-    }
-    cb.showConfirmPopup(legacyMsg, () => { void legacyApply(undefined); }, p.confirmTitle, 'Confirm', 'Cancel');
+    const legacyMsg = p.confirmMessage;
+    cb.showConfirmPopup(legacyMsg, () => { void legacyApply(); }, p.confirmTitle, 'Confirm', 'Cancel');
   };
 
   // ── Reschedule one session ──────────────────────────────────────────────────
@@ -446,7 +352,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
   // ── Cancel (delete) one session ─────────────────────────────────────────────
   const cancelSession = async (args: CancelArgs) => {
     const { courseRunId, courseReferenceNumber, session, sessionLabel } = args;
-    const syncCalendar = !!args.syncCalendar;
+    const syncCalendar = false;
     if (!courseRunId?.trim() || !courseReferenceNumber?.trim()) {
       cb.showErrorPopup('Course Run ID and Course Reference Number are required for cancelling sessions'); return;
     }
@@ -455,7 +361,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
 
     // Deletes the session from SSG + local sync + (opt-in) calendar reconcile.
     // Returns a success message, or null on failure (after showing the error).
-    const doDelete = async (sync: boolean): Promise<string | null> => {
+    const doDelete = async (): Promise<string | null> => {
       try {
         busy(true);
         const response = await fetch(`/api/ssg/courses/courseRuns/${courseRunId}?includeExpiredCourses=false&action=delete-sessions`, {
@@ -474,19 +380,9 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           });
         } catch { extras.push('could not refresh the view'); }
 
-        if (sync) {
-          try {
-            const mresp = await fetch(getApiUrl('/api/admin/reconcile-run-calendar'), {
-              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId }),
-            });
-            const mdata = await mresp.json();
-            if (mdata?.success && mdata?.status === 'ok') extras.push(`Google Calendar updated (${mdata.removedStale ?? 0} removed)`);
-            else extras.push(`Google Calendar not updated (${mdata?.reason || mdata?.error || 'unknown'})`);
-          } catch { extras.push('Google Calendar update failed'); }
-        }
 
         args.onApplied?.();
-        return 'Session cancelled.' + (extras.length ? ' ' + extras.join(' · ') + '.' : '') + (sync ? '\n\n' + CAL_REFRESH_HINT : '');
+        return 'Session cancelled.' + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
       } catch (error) {
         cb.showErrorPopup("Couldn't cancel the session: " + (error instanceof Error ? error.message : 'something went wrong'));
         return null;
@@ -511,7 +407,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           notify: { courseRunId, changeType: 'session_cancel', summary }, calendarImpact,
         });
         if (!dec.confirmed) return;
-        const baseMsg = await doDelete(dec.sync);
+        const baseMsg = await doDelete();
         if (baseMsg == null) return;
         const msg = await applyStagedAttendees(courseRunId, dec, baseMsg, busy);
         if (dec.notifyPayload) { const nr = await sendNotify(courseRunId, 'session_cancel', dec.notifyPayload); cb.showSuccessPopup(`${msg}\n\n${nr}`); }
@@ -523,7 +419,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     cb.showConfirmPopup(
       `${warning}\n\nContinue?`,
       () => { setTimeout(() => cb.showConfirmPopup(`Permanently delete the session on ${dateLabel}? This can't be undone.`, () => { void (async () => {
-        const baseMsg = await doDelete(syncCalendar);
+        const baseMsg = await doDelete();
         if (baseMsg == null) return;
         if (args.notifyAttendees) offerNotify(courseRunId, 'session_cancel', summary, baseMsg);
         else cb.showSuccessPopup(baseMsg);
@@ -535,7 +431,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
   // ── Cancel (delete) every session on a day ──────────────────────────────────
   const cancelDay = async (args: CancelDayArgs) => {
     const { courseRunId, courseReferenceNumber, date, sessionsOnDay } = args;
-    const syncCalendar = !!args.syncCalendar;
+    const syncCalendar = false;
     if (!courseRunId?.trim() || !courseReferenceNumber?.trim()) {
       cb.showErrorPopup('Course Run ID and Course Reference Number are required for cancelling sessions'); return;
     }
@@ -543,7 +439,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     const requestBody = buildDeleteSessionsPayload(courseReferenceNumber, sessionsOnDay);
     const n = sessionsOnDay.length;
 
-    const doDelete = async (sync: boolean): Promise<string | null> => {
+    const doDelete = async (): Promise<string | null> => {
       try {
         busy(true);
         const response = await fetch(`/api/ssg/courses/courseRuns/${courseRunId}?includeExpiredCourses=false&action=delete-sessions`, {
@@ -562,19 +458,9 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           });
         } catch { extras.push('could not refresh the view'); }
 
-        if (sync) {
-          try {
-            const mresp = await fetch(getApiUrl('/api/admin/reconcile-run-calendar'), {
-              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId }),
-            });
-            const mdata = await mresp.json();
-            if (mdata?.success && mdata?.status === 'ok') extras.push(`Google Calendar updated (${mdata.removedStale ?? 0} removed)`);
-            else extras.push(`Google Calendar not updated (${mdata?.reason || mdata?.error || 'unknown'})`);
-          } catch { extras.push('Google Calendar update failed'); }
-        }
 
         args.onApplied?.();
-        return `${n} session${n === 1 ? '' : 's'} cancelled.` + (extras.length ? ' ' + extras.join(' · ') + '.' : '') + (sync ? '\n\n' + CAL_REFRESH_HINT : '');
+        return `${n} session${n === 1 ? '' : 's'} cancelled.` + (extras.length ? ' ' + extras.join(' · ') + '.' : '');
       } catch (error) {
         cb.showErrorPopup("Couldn't cancel the day: " + (error instanceof Error ? error.message : 'something went wrong'));
         return null;
@@ -599,7 +485,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
           notify: { courseRunId, changeType: 'day_cancel', summary }, calendarImpact,
         });
         if (!dec.confirmed) return;
-        const baseMsg = await doDelete(dec.sync);
+        const baseMsg = await doDelete();
         if (baseMsg == null) return;
         const msg = await applyStagedAttendees(courseRunId, dec, baseMsg, busy);
         if (dec.notifyPayload) { const nr = await sendNotify(courseRunId, 'day_cancel', dec.notifyPayload); cb.showSuccessPopup(`${msg}\n\n${nr}`); }
@@ -611,7 +497,7 @@ export function useSessionReschedule(cb: PopupCallbacks) {
     cb.showConfirmPopup(
       `${warning}\n\nContinue?`,
       () => { setTimeout(() => cb.showConfirmPopup(`Permanently delete all ${n} session${n === 1 ? '' : 's'} on ${fmtD(date)}? This can't be undone.`, () => { void (async () => {
-        const baseMsg = await doDelete(syncCalendar);
+        const baseMsg = await doDelete();
         if (baseMsg == null) return;
         if (args.notifyAttendees) offerNotify(courseRunId, 'day_cancel', summary, baseMsg);
         else cb.showSuccessPopup(baseMsg);

@@ -66,13 +66,22 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
         if (!input.lmsRunId) return null;
         const old = (await db.query(`SELECT ce.google_event_id,ce.base_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
           LEFT JOIN calendar_class_event be ON be.calendar_id=$3 AND be.event_id=ce.google_event_id
-          WHERE ce.course_run_id=$1 AND ce.event_date=$2::date`, [input.lmsRunId, session.date,client.calendarId])).rows[0];
+          WHERE ce.course_run_id=$1 AND ce.event_date=$2::date`, [input.lmsRunId, input.movedDays?.[session.date] || session.date,client.calendarId])).rows[0];
         return old ? { eventId: old.google_event_id, owned:!!old.owned, scheduleHash:old.schedule_hash || '',snapshot:old.basic_snapshot || undefined,
           owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined,manuallyCancelled:!!old.manual_cancelled_at,seriesId:old.base_event_id || undefined } : null;
       },
       save: async (session: BasicSession, binding: BasicBinding) => {
         await db.query('BEGIN');
         try {
+          const oldDay = input.movedDays?.[session.date];
+          if (oldDay && input.lmsRunId) {
+            await db.query(`UPDATE course_run_calendar_event SET event_date=$2,updated_at=now()
+              WHERE course_run_id=$1 AND event_date=$3 AND google_event_id=$4`,
+              [input.lmsRunId,session.date,oldDay,binding.eventId]);
+            await db.query(`UPDATE calendar_class_event SET session_key=$2,updated_at=now()
+              WHERE calendar_id=$1 AND session_key=$3 AND event_id=$4`,
+              [client.calendarId,session.key,oldDay,binding.eventId]);
+          }
           const prior=(await db.query('SELECT class_key,session_key FROM calendar_class_event WHERE calendar_id=$1 AND event_id=$2 FOR UPDATE',[client.calendarId,binding.eventId])).rows[0];
           if(!prior || prior.class_key===input.key && prior.session_key===session.key) {
           await db.query(`INSERT INTO calendar_class_event(calendar_id,class_key,session_key,event_id,owned,schedule_hash,basic_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)

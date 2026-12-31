@@ -1,5 +1,5 @@
 import pool from '../db';
-import { restoreClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
+import { flushCalendarStatus } from '../calendar/googleCalendarWriter';
 import { calendarWsqCourseSql } from '../calendar/myCalendarRule';
 import { isEnrollableDaStatus } from '../da-status';
 
@@ -49,7 +49,7 @@ export async function reopenForRegistration(
     console.warn('[registration] Could not close the automatic cancellation for', id, error);
   }
   if (!syncCalendar) return { status: 'skipped' as const, reason: 'Calendar sync was not requested' };
-  const calendar = await restoreClassCalendarEvents(id);
+  const calendar = await flushCalendarStatus(id);
   if (calendar.status !== 'restored') console.warn('[registration] Google Calendar needs review', id, calendar);
   return calendar;
 }

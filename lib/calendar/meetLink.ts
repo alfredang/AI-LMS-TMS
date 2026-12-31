@@ -49,7 +49,7 @@ export interface RunCalendarEvents {
  * avoid per-event GETs; mapped ids missing from it are fetched individually.
  */
 export async function collectRunCalendarEvents(
-  calendar: calendar_v3.Calendar,
+  calendar: { events: import('./googleCalendarWriter').EventReader },
   calendarId: string,
   run: { id: string; course_run_id: string | null },
   events?: calendar_v3.Schema$Event[]

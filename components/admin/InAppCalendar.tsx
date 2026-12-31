@@ -44,8 +44,6 @@ import CalendarAttendeesPanel from './CalendarAttendeesPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
 
 import { assignedTrainersOf, type ClassDayEvent } from '@/lib/class/adminClassDisplay';
-interface MissingCalendarRun { courseRunUuid: string; dates: string[] }
-const SYNC_MISSING_LABEL = 'Sync Missing to G Calendar';
 const BULK_CHUNK_SIZE = 20;
 interface DrillSession {
   ssgSessionId?: string; id?: string; sessionNumber?: string | number;
@@ -163,7 +161,6 @@ const InAppCalendar: React.FC = () => {
   // null = not checked (calendar off/unreachable) → no highlights (fail soft).
   const [gcalMatches, setGcalMatches] = useState<Record<string, boolean> | null>(null);
   const [onlyUnmatched, setOnlyUnmatched] = useState(false);
-  const [bulkSyncing, setBulkSyncing] = useState(false);
   const eventsReqSeq = useRef(0); // the latest classes-by-date request: an older answer is dropped
   const shownRangeKey = useRef(''); // the range rawEvents belongs to
 
@@ -221,9 +218,7 @@ const InAppCalendar: React.FC = () => {
   // stays the control point without admins remembering to tick it. The page-level
   // "Notify attendees" default was removed (user request, 2026-12-16): no email is
   // prepared unless the admin asks for one inside a confirmation.
-  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
-  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
-  const syncCalendar = true;
+  const syncCalendar = false;
   const notifyAttendees = false;
   // This admin's signed calendar feed (lib/calendar/calendarFeedRule.ts), behind the
   // add-to-calendar buttons; null = not available (no server secret) → buttons hidden.
@@ -576,90 +571,6 @@ const InAppCalendar: React.FC = () => {
       setEventModal((prev) => prev && { ...prev, sessions: data?.sessions || [] });
     } catch { /* keep */ }
   }, []);
-
-  // Create any missing Google Calendar events for this run's sessions (+ sync attendees), like the rescheduler.
-  const [creatingEvents, setCreatingEvents] = useState(false);
-  const createMissingEvents = useCallback(async () => {
-    const m = eventModalRef.current;
-    if (!m) return;
-    setCreatingEvents(true);
-    try {
-      const r = await fetch(getApiUrl('/api/admin/reconcile-run-calendar'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId: m.run.courseRunId }),
-      });
-      const j = await r.json();
-      if (j?.success && j?.status === 'ok') showSuccessPopup(`Google Calendar updated — ${j.created ?? 0} event(s) created, ${j.attendeesAdded ?? 0} added, ${j.attendeesRemoved ?? 0} removed.`);
-      else showErrorPopup(`Google Calendar not updated: ${j?.reason || j?.error || 'unknown'}`);
-      await refetchModalSessions();
-      if (range) void fetchRange(range.start, range.end);
-    } catch (e) { showErrorPopup('Calendar sync failed: ' + (e instanceof Error ? e.message : 'unknown error')); }
-    finally { setCreatingEvents(false); }
-  }, [refetchModalSessions, range, fetchRange]);
-
-  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
-
-  const processBulkList = async (runs: MissingCalendarRun[], totalDays: number) => {
-    setBulkSyncing(true);
-    setBulkProgress({ done: 0, total: totalDays });
-    let done = 0, verified = 0, eventsCreated = 0, attendeesAdded = 0;
-    const reasons = new Set<string>();
-    try {
-      for (let i = 0; i < runs.length; i += BULK_CHUNK_SIZE) {
-        const chunk = runs.slice(i, i + BULK_CHUNK_SIZE);
-        try {
-          const response = await fetch(getApiUrl('/api/admin/bulk-reconcile-calendar'), {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ runs: chunk }),
-          });
-          const result = await response.json();
-          if (!result?.success) throw new Error(result?.error || 'Calendar request failed');
-          verified += result.verifiedDays;
-          eventsCreated += result.totalEventsCreated;
-          attendeesAdded += result.totalAttendeesAdded;
-          for (const outcome of result.results) {
-            if (outcome.reason) reasons.add(outcome.reason);
-          }
-        } catch {
-          reasons.add('Calendar request failed');
-        }
-        done += chunk.reduce((count, run) => count + run.dates.length, 0);
-        setBulkProgress({ done, total: totalDays });
-      }
-      const message = `Verified ${verified} of ${totalDays} class days on Google Calendar. ${eventsCreated} events created and ${attendeesAdded} attendees added.`;
-      if (verified < totalDays) {
-        const reasonText = [...reasons].join('. ');
-        showErrorPopup(`${message}${reasonText ? ` ${reasonText}.` : ''}`);
-      } else {
-        showSuccessPopup(message);
-      }
-      const shown = currentRange.current;
-      if (shown) void fetchRange(shown.start, shown.end);
-    } finally {
-      setBulkSyncing(false);
-      setBulkProgress(null);
-    }
-  };
-
-  const prepareBulkSync = () => {
-    const datesByRun = new Map<string, Set<string>>();
-    for (const row of missingRows) {
-      const dates = datesByRun.get(row.courseRunUuid) ?? new Set<string>();
-      dates.add(row.sessionDate);
-      datesByRun.set(row.courseRunUuid, dates);
-    }
-    const runs = [...datesByRun].map(([courseRunUuid, dates]) => ({ courseRunUuid, dates: [...dates] }));
-    const totalDays = runs.reduce((count, run) => count + run.dates.length, 0);
-    if (!totalDays) return;
-    const days = totalDays === 1 ? '1 class day' : `${totalDays} class days`;
-    const classes = runs.length === 1 ? '1 run' : `${runs.length} runs`;
-    showConfirmPopup(
-      `Sync ${days} across ${classes} flagged on this Admin Calendar view. Google Calendar won't send emails.`,
-      () => void processBulkList(runs, totalDays),
-      SYNC_MISSING_LABEL,
-      'Sync now',
-      'Cancel'
-    );
-  };
 
   const goToClass = useCallback(async () => {
     const m = eventModalRef.current;
@@ -1065,14 +976,7 @@ const InAppCalendar: React.FC = () => {
             {unmatchedCount > 0 ? `⚠ ${unmatchedCount} not on GCal` : '✓ All on GCal'}
           </button>
         )}
-          {gcalMatches !== null && (
-            <button type="button" onClick={prepareBulkSync} disabled={bulkSyncing || !unmatchedCount}
-            title="Sync the flagged class days shown with the current Calendar filters. No emails are sent."
-            className="px-2 py-1 rounded-md text-xs font-medium border border-blue-300 dark:border-blue-700 text-primary hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 flex items-center gap-1">
-            {bulkSyncing && <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-blue-500" />}
-            {bulkProgress ? `Syncing ${bulkProgress.done}/${bulkProgress.total}…` : SYNC_MISSING_LABEL}
-          </button>
-        )}
+
 
           </div>
         </div>
@@ -1159,11 +1063,11 @@ const InAppCalendar: React.FC = () => {
       {!scheduleActive && <>
         <p className="calendar-help text-xs flex items-center gap-1">
           How to use this calendar
-          <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows classes with learners and upcoming bookings: <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> (drift from the source of truth) — open the class and use <strong>Create missing calendar events</strong>, or fix the date via reschedule.</HelpTip>
+          <HelpTip>Drag a day to reschedule it, or click a class to see details and move single sessions (use a session&apos;s <strong>date picker</strong> to reach another month). It shows classes with learners and upcoming bookings: <strong>green Confirmed</strong> = a trainer is assigned, <strong>orange Pending</strong> = no trainer yet, <strong>red Cancelled</strong> = the class is cancelled; a <strong>yellow left edge</strong> marks a non-WSQ course. Each chip's second line is the class's <strong>assigned trainer</strong> (assigned on the TMS, else on TPGateway) or <em>No trainer assigned</em>. Each filter narrows the view; <strong>Reset filters</strong> returns to the default. A <strong>red dashed border + ⚠</strong> marks a WSQ class day with <strong>no matching Google Calendar event</strong> in the current date range.</HelpTip>
         </p>
         <p className="calendar-help text-xs leading-relaxed">
           Select a date on the calendar to open a seven-day schedule. Use <strong>Previous</strong> or <strong>Next</strong> to move by seven days.
-          {' '}Open a class to see its details. A non-WSQ class (yellow left edge) is changed or deleted here too, and the storefront follows. Class changes flow from TMS to Google Calendar without emailing guests.
+          {' '}Open a class to see its details. A non-WSQ class (yellow left edge) is changed or deleted here too, and the storefront follows. Google Calendar follows saved Admin Calendar changes. Google sends no guest emails.
           {' '}Calendar subscription links are personal. Keep yours private.
         </p>
       </>}
@@ -1394,9 +1298,6 @@ const InAppCalendar: React.FC = () => {
                   <div ref={sessionListRef} onPointerDown={eventModal.cancelledBooking ? undefined : onSessionPointerDown}>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <h4 className="text-sm font-semibold text-on-surface">{eventModal.cancelledBooking ? 'SSG reference sessions' : 'Sessions'} ({eventModal.sessions.length})</h4>
-                      {!eventModal.cancelledBooking && <button type="button" onClick={() => void createMissingEvents()} disabled={creatingEvents}
-                        className="text-xs px-2 py-1 rounded-md border border-blue-300 dark:border-blue-700 text-primary hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 whitespace-nowrap"
-                        title="Add Google Calendar events for any sessions that don't have one (and update attendees)">{creatingEvents ? 'Creating…' : '🗓️ Create missing calendar events'}</button>}
                     </div>
                     {!eventModal.cancelledBooking && <p className="text-xs text-muted mb-2 flex items-center gap-1">
                       How to move sessions

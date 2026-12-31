@@ -61,8 +61,8 @@ test('real PostgreSQL receipts, cursor, shared Calendar runtime and same-invocat
   const client={calendarId:'fixture-calendar',calendar:{events:{
     list:async()=>({data:{items:[...events.values()].map(e=>structuredClone(e))}}),
     get:async(p:any)=>{if(!events.has(p.eventId))throw Object.assign(new Error('not found'),{code:404});return{data:structuredClone(events.get(p.eventId))};},
-    insert:async(p:any)=>{effects.push('create');const event={...structuredClone(p.requestBody),etag:'v1',status:'confirmed'};events.set(event.id,event);return{data:structuredClone(event)};},
-    patch:async(p:any,o:any)=>{effects.push('patch');const e=events.get(p.eventId);assert.equal(o.headers['If-Match'],e.etag);Object.assign(e,structuredClone(p.requestBody),{etag:'v'+effects.length});return{data:structuredClone(e)};},
+    createEvent:async(p:any)=>{effects.push('create');const event={...structuredClone(p.requestBody),etag:'v1',status:'confirmed'};events.set(event.id,event);return{data:structuredClone(event)};},
+    applyPatch:async(p:any,o:any)=>{effects.push('patch');const e=events.get(p.eventId);assert.equal(o.headers['If-Match'],e.etag);Object.assign(e,structuredClone(p.requestBody),{etag:'v'+effects.length});return{data:structuredClone(e)};},
   }}};
   const requireFixture=createRequire(path.join(process.cwd(),'tests/mms-registration-calendar-runtime.test.ts'));
   const originals=new Map<string,any>();

@@ -1,24 +1,10 @@
-/**
- * View + adjust the Google Calendar ATTENDEES of a course run's event(s), for the
- * admin-facing "Calendar attendees" panel (in-app calendar modal + rescheduler).
- *
- *  - listRunAttendees(runId)            — READ: who is currently on the run's GCal
- *                                         event(s), with RSVP status + LMS classification.
- *  - patchRunAttendee(runId, email, op) — WRITE (guarded): add/remove ONE attendee on
- *                                         every matched event. sendUpdates:'none'.
- *
- * Events are located the SAME way `class-sessions` matches them (live events.list over
- * the session-date window + findEventOnDate per date), so the panel always operates on
- * exactly the events shown as "On calendar" in the modal — independent of whether the
- * durable course_run_calendar_event mapping is populated. Manual full-reconcile (which
- * also creates/drops events + syncs the whole desired set) stays in reconcileRunCalendar.
- */
+import { calendarWritesAllowed } from './calendarGuard';
+/** Read Google guests and RSVP information for the Admin Calendar. */
 import type { calendar_v3 } from 'googleapis';
 import pool from '../db';
-import { getCalendarReadClient, getCalendarClient } from './calendarClient';
-import { findEventOnDate, eventDateIso, eventBelongsToRun } from './eventMatch';
-import { missingGuestDays, type RunGuestDay } from './applicantGuestRule';
-import { calendarWritesAllowed, CALENDAR_WRITES_BLOCKED_MSG } from './calendarGuard';
+import { getCalendarReadClient } from './calendarClient';
+import { findEventOnDate, eventDateIso } from './eventMatch';
+import { type RunGuestDay } from './applicantGuestRule';
 
 export type AttendeeClass = 'desired' | 'departed' | 'external';
 export interface RunAttendee {
@@ -158,7 +144,7 @@ function buildOpenUrl(htmlLink: string | null, calendarId: string, dateIso: stri
 
 /** Locate the run's GCal event instances (one per session date), de-duplicated by id. */
 async function findRunEvents(
-  calendar: calendar_v3.Calendar,
+  calendar: { events: import('./googleCalendarWriter').EventReader },
   calendarId: string,
   run: RunInfo,
 ): Promise<calendar_v3.Schema$Event[]> {
@@ -285,7 +271,7 @@ async function buildReconPeople(runUuid: string, events: calendar_v3.Schema$Even
 }
 
 export async function listRunAttendees(courseRunId: string): Promise<ListAttendeesResult> {
-  const writesEnabled = calendarWritesAllowed();
+  const writesEnabled = calendarWritesAllowed(); // TMS roster and TPG controls only.
   const run = await loadRunInfo(courseRunId);
   if (!run) return { status: 'skipped', reason: 'Course run not found', writesEnabled, courseRunUuid: null, events: [], people: [] };
   const client = await getCalendarReadClient();
@@ -332,57 +318,9 @@ export async function readRunGuests(courseRunId: string): Promise<{ days: string
 const guestDay = (ev: calendar_v3.Schema$Event): RunGuestDay =>
   ({ date: eventDateIso(ev), emails: (ev.attendees || []).filter(a => !a.resource && a.email).map(a => a.email!.toLowerCase()) });
 
-/**
- * Add or remove one guest on every event of the class, touching nothing else on the event.
- * `ownEventsOnly`: only events that carry the Course Run ID or are the class's mapped events, never
- * one matched on its title (for callers with nobody checking the result on screen).
- */
-export async function patchRunAttendee(courseRunId: string, email: string, action: 'add' | 'remove',
-  options: { ownEventsOnly?: boolean } = {}): Promise<PatchAttendeeResult> {
-  const base: PatchAttendeeResult = { status: 'ok', email, action, events: 0, changed: 0, onDays: [], missingDays: [] };
-  const target = (email || '').trim();
-  if (!target) return { ...base, status: 'skipped', reason: 'Email is required' };
-  const client = await getCalendarClient();   // hard write-guard (env)
-  if (!client) return { ...base, status: 'skipped', reason: CALENDAR_WRITES_BLOCKED_MSG };
-  const run = await loadRunInfo(courseRunId);
-  if (!run) return { ...base, status: 'skipped', reason: 'Course run not found' };
-
-  const { calendar, calendarId } = client;
-  const targetLower = target.toLowerCase();
-  try {
-    let events = await findRunEvents(calendar, calendarId, run);
-    if (options.ownEventsOnly) {
-      const mapped = new Set((await pool.query<{ google_event_id: string }>(
-        `SELECT google_event_id FROM course_run_calendar_event WHERE course_run_id = $1`, [run.id])).rows.map(r => r.google_event_id));
-      events = events.filter(ev => mapped.has(ev.id!) || (/^\d+$/.test(run.course_run_id || '') && eventBelongsToRun(ev, run.course_run_id)));
-    }
-    const days = await runDates(run);
-    base.events = events.length;
-    base.missingDays = days;
-    if (events.length === 0) return { ...base, status: 'skipped', noEvents: true, reason: 'No matching Google Calendar event found for this run' };
-
-    const after: RunGuestDay[] = [];
-    for (const ev of events) {
-      // Re-fetch each event fresh to avoid clobbering concurrent attendee edits.
-      const fresh = await calendar.events.get({ calendarId, eventId: ev.id! }).then(r => r.data).catch(() => null);
-      if (!fresh) { base.reason = 'An event of the class could not be read'; continue; }
-      const current = fresh.attendees || [];
-      const present = current.some(a => (a.email || '').toLowerCase() === targetLower);
-      let next: calendar_v3.Schema$EventAttendee[] | null = null;
-      if (action === 'add' && !present) {
-        next = [...current, { email: target, responseStatus: 'needsAction' }];
-      } else if (action === 'remove' && present) {
-        next = current.filter(a => (a.email || '').toLowerCase() !== targetLower);
-      }
-      if (!next) { after.push(guestDay(fresh)); continue; }   // already so on this event
-      const saved = await calendar.events.patch({ calendarId, eventId: ev.id!, requestBody: { attendees: next }, sendUpdates: 'none' });
-      after.push(guestDay(saved.data));
-      base.changed++;
-    }
-    base.missingDays = missingGuestDays(days, after, [target]);
-    base.onDays = days.filter(d => !base.missingDays.includes(d));
-    return base;
-  } catch (e) {
-    return { ...base, status: 'skipped', reason: e instanceof Error ? e.message : 'Failed to update calendar' };
-  }
+/** Legacy guest commands cannot authorize a Calendar mutation. */
+export async function patchRunAttendee(_courseRunId: string, email: string, action: 'add' | 'remove',
+  _options: { ownEventsOnly?: boolean } = {}): Promise<PatchAttendeeResult> {
+  return { email, action, status: 'skipped', reason: 'Google Calendar follows saved Admin Calendar changes.',
+    events: 0, changed: 0, onDays: [], missingDays: [] };
 }

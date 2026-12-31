@@ -23,9 +23,6 @@ import { sendOrderSfcProformas } from './orderSfcProforma';
 import { enrolLearner } from '../learner/selfEnrolment';
 import { triggerClassCalendarSync } from '../calendar/triggerClassCalendarSync';
 import { inviteTrainerForClassSoon } from '../trainers/trainerInvitationTrigger';
-import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncExistingCalendarCourseInfo } from '../calendar/ensureClassCalendarEvent';
-import { loadBasicLmsClass } from '../calendar/basicCalendarRuntime';
-import { pendingFundedCalendar } from '../calendar/mmsCalendarResolution';
 import { fetchAndSyncRunSessions } from '../ssg/syncRunSessions';
 import { withDaLock } from '../daAutomationLock';
 import { mmsCalendarConfig } from '../calendar/mmsCalendarConfig';
@@ -77,7 +74,7 @@ export interface IntakeRow {
   /** The payment option at checkout (storefront payment code, e.g. sfec, invoicing, bankpayment); null when not given. */
   payment_method: string | null;
   course_run_uuid: string | null;
-  calendar_result: { status: 'verified' | 'provisional' | 'retry'; eventIds: string[]; runUuid?: string; reason?: string } | null;
+  calendar_result: { status: 'verified' | 'provisional' | 'retry' | 'admin_saved'; eventIds: string[]; runUuid?: string; reason?: string } | null;
   historical_calendar_only: boolean;
   enrolment_result_key: string | null;
   token: string;
@@ -292,18 +289,16 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
   // A company order's booking contact is not a learner: its learners join from the company form
   // (bulkProcessCompanyApplications), so only a personal order puts the buyer on the class.
   const company = row.form_kind === 'company';
-  const alreadyVerified = row.calendar_result?.status === 'verified' && row.calendar_result.runUuid === row.course_run_uuid;
+  const alreadyVerified = ['verified', 'admin_saved'].includes(row.calendar_result?.status || '') && row.calendar_result?.runUuid === row.course_run_uuid;
   if (!company) {
     if (!dryRun) await tagOrderClassPlaces(row);
     if (!row.start_date || !row.buyer_email || alreadyVerified) return;
   }
-  if (dryRun) { report.steps.push(company ? 'Would verify the class\'s Google Calendar event (the company\'s learners are on the class from the form)' : 'Would add the booking contact to the class and verify the Google Calendar guest list'); return; }
-  const title = row.course_title || row.course_code;
+  if (dryRun) { report.steps.push('Would verify placement on the Admin Calendar'); return; }
   const email = (row.buyer_email || '').trim().toLowerCase();
   const runUuid = row.course_run_uuid || undefined;
   let result: NonNullable<IntakeRow['calendar_result']> = { status: 'retry', eventIds: row.calendar_result?.eventIds || [], runUuid };
   try {
-    let native = null;
     let adminReady = false;
     if (runUuid) {
       const run = await getEnrolmentRunContext(runUuid);
@@ -325,28 +320,10 @@ async function syncOrderCalendar(row: IntakeRow, report: IntakeStepReport, dryRu
         if (!adminReady) throw new Error('The learner needs staff review before joining this class');
       }
       await fetchAndSyncRunSessions(runUuid).catch(() => undefined);
-      native = await loadBasicLmsClass(runUuid).catch(() => null);
     }
-    if (company && !native) throw new Error('The class is not in the TMS yet');
-    const applied = await ensureClassCalendarEvent(native ? { ...native, attendees: company ? [] : [email] } : pendingFundedCalendar({
-      courseCode: row.course_code, title, startDate: row.start_date!, endDate: row.end_date, email,
-    }));
-    result.eventIds = applied.eventIds?.length ? applied.eventIds : result.eventIds;
-    if (applied.errors || applied.reviews || !applied.eventIds?.length) {
-      result.reason = applied.reasons?.join(', ') || applied.reason || 'Google guest verification pending';
-    } else {
-      result.status = native && adminReady ? 'verified' : company ? 'retry' : 'provisional';
-      result.reason ||= applied.warnings?.join(', ') || undefined;
-      if (!native && adminReady && runUuid && applied.meetLink) await storeClassMeetIfMissing(runUuid, applied.meetLink);
-      if (native) {
-        const enriched = await syncExistingCalendarCourseInfo({ courseRunId: native.lmsRunId }).catch(() => null);
-        if (!enriched || enriched.errors || enriched.details.some(detail => result.eventIds.includes(detail.eventId)
-          && detail.meetStatus && /pending|failed|conflict|unverified/.test(detail.meetStatus))
-          || applied.warnings?.some(warning => warning.startsWith('series_meet_'))) {
-          result.status = 'retry';
-          result.reason ||= 'Google Meet verification pending';
-        }
-      }
+    if (adminReady || !runUuid) {
+      result.status = 'admin_saved';
+      result.reason = 'Google Calendar follows saved Admin Calendar changes.';
     }
   } catch {
     result = { ...result, status: 'retry', reason: 'Class or Google Calendar requires reconciliation' };
@@ -1000,7 +977,7 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
         id: `new:${order.orderItemId}`, orderNumber: order.orderNumber, courseCode: order.courseCode, startDate: order.startDate,
         sponsorship: order.sponsorship, state: orderHandledHere(order.courseCode) ? 'received' : 'skipped',
         steps: [orderHandledHere(order.courseCode)
-          ? options.calendarOnly ? 'New order: would be saved and added to both calendars'
+          ? options.calendarOnly ? 'New order: would be saved on the Admin Calendar'
             : `New order: would be saved, then sent the ${formKindFor(order.sponsorship) === 'company' ? 'company' : 'SWDA'} form`
           : 'Not a funded course: the storefront handles it'],
       });
@@ -1030,9 +1007,9 @@ async function runOrderIntakeUnlocked(options: OrderIntakeOptions): Promise<Orde
         (NOT historical_calendar_only AND state = ANY($1::text[]))
         -- Enrolled self-sponsored orders whose QuickBooks invoices or invoice emails are not finished.
         OR ($3::boolean AND ${ordersToBillSql('$4')})
-        OR (historical_calendar_only AND start_date >= $2::date AND calendar_result->>'status' IS DISTINCT FROM 'verified')
+        OR (historical_calendar_only AND start_date >= $2::date AND COALESCE(calendar_result->>'status','') NOT IN ('verified','admin_saved'))
         OR (NOT historical_calendar_only AND state IN ('review','enrolled') AND start_date >= $2::date
-          AND (calendar_result->>'status' IS DISTINCT FROM 'verified')
+          AND (COALESCE(calendar_result->>'status','') NOT IN ('verified','admin_saved'))
           AND (state='enrolled' OR calendar_result->>'status'='retry'
             OR (course_run_uuid IS NULL AND calendar_result->>'status'='provisional'))))
         AND ${await notStoppedSql(`'order:' || oi.id::text`)}

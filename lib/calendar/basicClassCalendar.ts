@@ -7,6 +7,7 @@ import { findEventOnDate } from './eventMatch';
 
 export interface BasicSession { key: string; date: string; endDate?: string; allDay?: boolean; startTime: string; endTime: string; mode: 'Physical' | 'Virtual' | 'Hybrid' | 'Unspecified'; venue: string }
 export interface BasicCalendarClass {
+  adminStatus?: string; movedDays?: Record<string,string>;
   key: string; courseCode: string; title: string; courseRunId?: string; mmsClassId?: string;
   lmsRunId?: string; sourceFingerprint?: string; existingEventId?: string; canUpdateBasicFields?: boolean;
   usesSsgSchedule?: boolean; sessions: BasicSession[]; attendees?: string[]; removeAttendees?: string[];
@@ -16,7 +17,7 @@ export interface BasicSnapshot { start: string; end: string; summary: string; lo
 export interface BasicBinding { eventId: string; owned: boolean; scheduleHash: string; snapshot?: BasicSnapshot; owner?: string; manuallyCancelled?: boolean; seriesId?: string; replacesEventId?: string }
 export interface BasicCalendarDependencies {
   calendarId: string;
-  events: Pick<calendar_v3.Resource$Events, 'get' | 'list' | 'insert' | 'patch'> & Partial<Pick<calendar_v3.Resource$Events, 'instances'>>;
+  events: Pick<import('./googleCalendarWriter').CalendarEvents, 'get' | 'list' | 'createEvent' | 'applyPatch'> & Partial<Pick<calendar_v3.Resource$Events, 'instances'>>;
   binding(session: BasicSession): Promise<BasicBinding | null>;
   save(session: BasicSession, binding: BasicBinding): Promise<void>;
 }
@@ -188,7 +189,7 @@ export function validateBasicClass(input: BasicCalendarClass): void {
 async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarDependencies,
   inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, options: BasicCalendarWriteOptions) {
   const { dryRun, restoring, missingDates } = options;
-  if (!input.usesSsgSchedule || !input.courseRunId || input.sessions.length < 2 || !deps.events.instances) return false;
+  if (input.movedDays || !input.usesSsgSchedule || !input.courseRunId || input.sessions.length < 2 || !deps.events.instances) return false;
   const [first, ...later] = input.sessions;
   const { calendarId, events } = deps;
   const bindings = await Promise.all(input.sessions.map(session => deps.binding(session)));
@@ -223,7 +224,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     if (page.nextPageToken) throw new Error('series_inventory_incomplete');
     return page.items || [];
   };
-  const dateOfOccurrence = (event: calendar_v3.Schema$Event) => sgt(event.originalStartTime?.dateTime || event.start?.dateTime).slice(0, 10);
+  const dateOfOccurrence = (event: calendar_v3.Schema$Event) => sgt((input.adminStatus && event.start?.dateTime) || event.originalStartTime?.dateTime || event.start?.dateTime).slice(0, 10);
   let sameDates = false;
   let priorInstances: calendar_v3.Schema$Event[] = [];
   if (parent?.recurrence?.length) {
@@ -231,6 +232,12 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     const expected = new Set(input.sessions.map(session => session.date));
     // Replacing recurrence could erase operator overrides. Retain existing recurrence
     // when it covers these dates, and route an extra or cancelled day for review.
+    if (input.adminStatus && bindings.every(b => b?.seriesId === parentId) &&
+        priorInstances.some(event => !expected.has(dateOfOccurrence(event)) || event.status === 'cancelled')) {
+      // Only change mapped occurrences. A removed day is handled separately
+      // without rewriting the parent recurrence or its other exceptions.
+      return false;
+    }
     if (priorInstances.some(event => !expected.has(dateOfOccurrence(event)) || event.status === 'cancelled')) {
       out.reviews++; out.reasons.push('series_dates_require_review');
       return true;
@@ -249,7 +256,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
   };
   const patch = async (event: calendar_v3.Schema$Event, update: calendar_v3.Schema$Event, conferenceDataVersion?: number) => {
     if (!event.id || !event.etag) throw new Error('missing_calendar_version');
-    return (await events.patch({ calendarId, eventId: event.id, conferenceDataVersion, sendUpdates: 'none', requestBody: update }, { headers: { 'If-Match': event.etag } })).data;
+    return (await events.applyPatch({ calendarId, eventId: event.id, conferenceDataVersion, sendUpdates: 'none', requestBody: update }, { headers: { 'If-Match': event.etag } })).data;
   };
   if (dryRun) {
     if (!parent) { out.created++; return true; }
@@ -273,11 +280,11 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     const description = [`Course Title: ${input.title}`, `Course Code: ${input.courseCode}`, `Course Run ID: ${input.courseRunId}`,
       ...(courseware ? [`\nCourseware/LMS: ${courseware}`] : [])].join('\n');
     try {
-      await events.insert({ calendarId, sendUpdates: 'none', requestBody: { id: parentId, summary: snapshot.summary,
+      await events.createEvent({ calendarId, sendUpdates: 'none', requestBody: { id: parentId, summary: snapshot.summary,
         description: stampCalendarDescriptionUpdate(description), location: snapshot.location, colorId: snapshot.colorId,
         start: startField(first), end: endField(first), recurrence, guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false,
         ...(missingDates ? { attendees: (input.attendees || []).map(email => ({ email })) } : {}),
-        extendedProperties: { private: { lmsClassOwner: owner } } } });
+        extendedProperties: { private: { ...(input.adminStatus ? { tmsAdminStatus: input.adminStatus } : {}), lmsClassOwner: owner } } } });
     } catch (error) {
       parent = await get(parentId).catch(() => { throw error; });
       if (missingDates && (parent.status === 'cancelled' || !exactSchedule(parent, first) ||
@@ -291,6 +298,14 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     out.attendeesAdded += parent.attendees?.filter(guest => input.attendees?.includes(guest.email?.toLowerCase() || '')).length || 0;
   }
   const parentUpdate: calendar_v3.Schema$Event = {};
+  if (input.adminStatus && parent.extendedProperties?.private?.tmsAdminStatus !== input.adminStatus)
+    parentUpdate.extendedProperties = { private: { ...parent.extendedProperties?.private, tmsAdminStatus: input.adminStatus } };
+  if (input.adminStatus && firstBinding?.owned && firstBinding.snapshot) {
+    if (parent.summary === firstBinding.snapshot.summary) parentUpdate.summary = snapshot.summary;
+    if ((parent.location || '') === firstBinding.snapshot.location && firstBinding.snapshot.location !== snapshot.location)
+      parentUpdate.location = snapshot.location;
+    if (parentUpdate.summary === parent.summary) delete parentUpdate.summary;
+  }
   const parentDescription = updateBookingRunLabel(parent, input);
   if (parentDescription) parentUpdate.description = parentDescription;
   if (!exactSchedule(parent, first)) { parentUpdate.start = startField(first); parentUpdate.end = endField(first); }
@@ -322,6 +337,12 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     if (!exactSchedule(occurrence, session)) { update.start = startField(session); update.end = endField(session); }
     // Keep independently edited titles. The inherited title is the only one that needs a day number.
     if (index && occurrence.summary === parent.summary) update.summary = desiredSnapshot(input, session, index).summary;
+    const old = bindings[index]?.snapshot;
+    if (input.adminStatus && old && bindings[index]?.owned) {
+      const wanted = desiredSnapshot(input,session,index);
+      if (occurrence.summary === old.summary && old.summary !== wanted.summary) update.summary = wanted.summary;
+      if ((occurrence.location || '') === old.location && old.location !== wanted.location) update.location = wanted.location;
+    }
     const guests = attendeesFor(occurrence);
     if (guests.added.length || guests.removed) update.attendees = guests.attendees;
     const occurrenceMeet = eventGoogleMeet(occurrence);
@@ -470,7 +491,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
             if(!input.registrationFirst){out.reviews++; out.reasons.push('existing_class_schedule_or_identity_requires_review'); continue;}
             out.warnings.push('nearby_event_identity_for_human_review');
           }
-          if (input.removeAttendees?.length) { out.reviews++; out.reasons.push('withdrawal_event_not_found'); continue; }
+          if (!input.adminStatus && input.removeAttendees?.length) { out.reviews++; out.reasons.push('withdrawal_event_not_found'); continue; }
           const identityParts=['class-event', deps.calendarId, input.key, session.key];
           // A human may have repurposed the previously reserved event. Keep it
           // for rectification and reserve a different stable ID for this class.
@@ -497,12 +518,12 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           }
           try {
             if (existingMeet) description = addCalendarMeetDescription(description, existingMeet);
-            event = (await deps.events.insert({ calendarId: deps.calendarId, sendUpdates: 'none',
+            event = (await deps.events.createEvent({ calendarId: deps.calendarId, sendUpdates: 'none',
               ...(existingConference ? { conferenceDataVersion: 1 } : {}), requestBody: {
               id: eventId, summary: desired.summary, description: pendingSsgSchedule ? stampCalendarDescriptionUpdate(description) : description, location: desired.location,
               colorId: desired.colorId, start:startField(session),end:endField(session), guestsCanInviteOthers: false, guestsCanModify: false, guestsCanSeeOtherGuests: false,
               ...(missingDates ? { attendees: (input.attendees || []).map(email => ({ email })), conferenceData: existingConference } : {}),
-              extendedProperties: { private: { lmsClassOwner: owner,...(input.registrationFirst?{lmsBookingClassKey:input.key,lmsClassStartDate:input.classStartDate || input.sessions[0].date}:{}) } },
+              extendedProperties: { private: { ...(input.adminStatus ? { tmsAdminStatus: input.adminStatus } : {}), lmsClassOwner: owner,...(input.registrationFirst?{lmsBookingClassKey:input.key,lmsClassStartDate:input.classStartDate || input.sessions[0].date}:{}) } },
             } })).data;
           } catch (error) {
             // Includes an insert committed by Google with a lost response. Read the SAME ID.
@@ -524,14 +545,16 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         if(inventory.some(other=>other.id!==event!.id && candidate(other,input,session,seriesStarts)))out.warnings.push('duplicate_events_for_human_review');
         if(!options.dryRun)await deps.save(session,binding);
       }
-      if (inheritedBinding && !options.dryRun && exactSchedule(event, session)) await deps.save(session,binding);
+      if ((inheritedBinding || input.adminStatus && input.lmsRunId && binding.owned) && !options.dryRun && exactSchedule(event, session)) await deps.save(session,binding);
       const update: calendar_v3.Schema$Event = {};
       if(input.registrationFirst && (event.summary!==desired.summary || (event.location || '')!==desired.location))out.warnings.push('event_delivery_or_venue_for_human_review');
+      if (input.adminStatus && event.extendedProperties?.private?.tmsAdminStatus !== input.adminStatus)
+        update.extendedProperties = { private: { ...event.extendedProperties?.private, tmsAdminStatus: input.adminStatus } };
       const preserveBasic=input.registrationFirst && (protectedEvent(event,binding.owner || owner) || !identity(event,input));
       if(preserveBasic)out.warnings.push('existing_event_details_for_human_review');
       const description = !preserveBasic ? updateBookingRunLabel(event, input) : undefined;
       if (description) update.description = description;
-      const correctSsgTime = !preserveBasic && !exactSchedule(event,session) && ssgClassEvent(event,input,session,seriesStarts,true);
+      const correctSsgTime = !(input.adminStatus && binding.owned && binding.snapshot && snapshotMatches(event,binding.snapshot)) && !preserveBasic && !exactSchedule(event,session) && ssgClassEvent(event,input,session,seriesStarts,true);
       const basicChanged = !input.registrationFirst && !correctSsgTime && !!binding.owned && !!binding.snapshot && !snapshotMatches(event, desired);
       if (basicChanged && binding.snapshot && basicHash(binding.snapshot)!==basicHash(desired) && !input.canUpdateBasicFields) {
         out.reviews++; out.reasons.push('booking_cannot_change_shared_class'); continue;
@@ -568,10 +591,11 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       const kept = current.filter(a => !remove.has(a.email?.toLowerCase() || '') || a.organizer || a.self);
       const removed = current.length - kept.length;
       if (missing.length || removed) update.attendees = [...kept, ...missing.map(value => ({ email: value, responseStatus: 'needsAction' }))];
-      if ((missing.length || removed || update.start || update.description) && !options.dryRun) {
+      if (Object.keys(update).length && !options.dryRun) {
         if (!event.etag) throw new Error('missing_calendar_version');
-        await deps.events.patch({ calendarId: deps.calendarId, eventId: event.id, sendUpdates: 'none', requestBody: update }, { headers: { 'If-Match': event.etag } });
+        await deps.events.applyPatch({ calendarId: deps.calendarId, eventId: event.id, sendUpdates: 'none', requestBody: update }, { headers: { 'If-Match': event.etag } });
         const verified = (await deps.events.get({ calendarId: deps.calendarId, eventId: event.id })).data;
+        if (update.extendedProperties && verified.extendedProperties?.private?.tmsAdminStatus !== input.adminStatus) throw new Error('admin_status_readback_mismatch');
         if (update.description && verified.description !== update.description) throw new Error('course_run_label_readback_mismatch');
         if (verified.status === 'cancelled' || !missing.every(value => verified.attendees?.some(a => a.email?.toLowerCase() === value))
           || kept.some(a => !verified.attendees?.some(v=>v.email?.toLowerCase()===a.email?.toLowerCase() && v.responseStatus===a.responseStatus))
@@ -591,7 +615,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           const meet = await ensureEventMeet(event, {
             calendarId, get,
             request: async (eventId, etag, requestId) => {
-              await deps.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+              await deps.events.applyPatch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
                 requestBody: { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } },
               }, { headers: { 'If-Match': etag } });
             },
@@ -600,7 +624,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
             const currentDescription = meet.event.description || '';
             const descriptionWithMeet = addCalendarMeetDescription(currentDescription, meet.link);
             if (descriptionWithMeet !== currentDescription) {
-              await deps.events.patch({ calendarId, eventId, sendUpdates: 'none',
+              await deps.events.applyPatch({ calendarId, eventId, sendUpdates: 'none',
                 requestBody: { description: descriptionWithMeet },
               }, { headers: { 'If-Match': meet.event.etag } });
             }
@@ -611,7 +635,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       out.attendeesAdded += missing.length;
       out.attendeesRemoved += removed;
       out.addedEmails.push(...missing);
-      if (missing.length || removed || update.start || update.description) out.updated++;
+      if (missing.length || removed || update.start || update.description || update.extendedProperties) out.updated++;
       else if (!createdHere) out.unchanged++;
       out.eventIds.push(eventId);
     } catch (error) {

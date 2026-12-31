@@ -1,7 +1,5 @@
-import { manualCalendarAction } from '../calendar/manualStatusCalendar';
 import pool from '../db';
-import { restoreClassCalendarEvents, syncClassCalendarTitle } from '../calendar/ensureClassCalendarEvent';
-import { syncClassCalendarWithReport } from '../calendar/triggerClassCalendarSync';
+import { flushCalendarStatus } from '../calendar/googleCalendarWriter';
 import { forgetAutoCancel } from './autoCancelEmptyClasses';
 
 interface StoredClassStatus {
@@ -10,21 +8,10 @@ interface StoredClassStatus {
   previous_class_status: string | null;
 }
 
-export async function onAdminClassTypeSaved(row: {
-  id: string; class_status: string; class_type: string | null; previous_class_type: string | null;
-}) {
-  const wasVirtual = row.previous_class_type?.trim().toLowerCase() === 'virtual';
-  const isVirtual = row.class_type?.trim().toLowerCase() === 'virtual';
-  if (row.class_status === 'Cancelled' || wasVirtual === isVirtual) return;
-  return syncClassCalendarTitle(row.id);
-}
-
 export async function onAdminClassStatusSaved(row: StoredClassStatus, syncOtherStatuses = false) {
   await forgetAutoCancel(row.id);
-  if (manualCalendarAction(row.previous_class_status, row.class_status) === 'restore') {
-    return restoreClassCalendarEvents(row.id);
-  }
-  if (syncOtherStatuses) return syncClassCalendarWithReport(row.id);
+  if ((row.previous_class_status || 'Pending') === row.class_status) return;
+  if (syncOtherStatuses || row.previous_class_status === 'Cancelled') return flushCalendarStatus(row.id);
 }
 
 /** Use the locked previous row and the status actually stored by PostgreSQL.
@@ -53,6 +40,6 @@ export async function updateAdminClassRun(
   const calendar = options.statusChanged
     ? await onAdminClassStatusSaved({ id: data.id, class_status: data.class_status, previous_class_status }, options.syncOtherStatuses)
     : undefined;
-  const calendarTitleWarning = await onAdminClassTypeSaved({ ...data, previous_class_type });
+  const calendarTitleWarning = undefined;
   return { data, calendar, calendarTitleWarning };
 }

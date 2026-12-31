@@ -44,9 +44,8 @@ export async function changeManualClassStatus(input: unknown, actor: string) {
     if (!validBookingChange(input)) return { code: 400, error: 'A booking without a course run can only be Pending, Cancelled or Unconfirmed.' } as const;
     const { saveBookingStatus } = await import('./bookingClassStatus');
     if (!await saveBookingStatus(input, actor)) return stale;
-    const calendar = await import('../calendar/bookingStatusCalendar')
-      .then(({ syncBookingStatusCalendar }) => syncBookingStatusCalendar(input))
-      .catch(() => ({ status: 'review' }));
+    const { flushCalendarStatus } = await import('../calendar/googleCalendarWriter');
+    const calendar = await flushCalendarStatus(input.bookingKey);
     console.info('[manual-booking-status]', { actor, key: input.bookingKey, from: input.expected, stored: input.status, calendar: calendar.status });
     return { code: 200, status: input.status, calendar, messages: [
       'Saved in TMS. The storefront order and SSG enrolments are unchanged.',
@@ -63,7 +62,7 @@ export async function changeManualClassStatus(input: unknown, actor: string) {
     const reset = await unconfirmClass(id, { expectedStatus: expected });
     if (reset.status !== 'ok') return stale;
     await forgetAutoCancel(id);
-    messages.push('Trainer reset saved. Google Calendar update requested.');
+    messages.push('Trainer reset saved.');
     if (reset.ssg === 'failed') messages.push('Review the trainer on TPGateway. Removal failed.');
     console.info('[manual-class-status]', { ...audit, stored: status, trainer: reset.ssg });
     return { code: 200, status, messages } as const;

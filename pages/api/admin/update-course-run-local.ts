@@ -2,7 +2,6 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
-import { onAdminClassTypeSaved } from '@lib/class/updateAdminClassRun';
 import { CLASS_TYPES } from '@lib/class/upcomingClassColumns';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -96,12 +95,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(404).json({ success: false, error: 'Course run not found' });
     }
 
-    let calendarTitleWarning;
-    for (const row of result.rows) {
-      const warning = await onAdminClassTypeSaved(row);
-      if (warning) calendarTitleWarning = warning;
-    }
-    return res.status(200).json({ success: true, message: 'Course run updated locally', calendarTitleWarning });
+    return res.status(200).json({ success: true, message: 'Course run updated locally' });
   } catch (error) {
     console.error('Error updating course run locally:', error);
     return res.status(500).json({

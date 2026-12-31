@@ -45,6 +45,8 @@ test('new registrations reuse the cancelled run and restore its original Google 
       INSERT INTO course_run(course_id, course_run_id, start_date, end_date, class_status)
         SELECT id, '12345', current_date + 1, current_date + 1, 'Cancelled' FROM course;
     `);
+    await client.query(readFileSync('database/migrations/storefront_class.sql', 'utf8'));
+    await client.query(readFileSync('database/migrations/admin_calendar_status_queue.sql', 'utf8'));
     const run = (await client.query('SELECT id, start_date::text AS day, (end_date + 1)::text AS until FROM course_run')).rows[0];
     const status = async () => (await client.query('SELECT class_status FROM course_run WHERE id = $1', [run.id])).rows[0].class_status;
     let google = 'cancelled';
@@ -52,13 +54,21 @@ test('new registrations reuse the cancelled run and restore its original Google 
     const cancel = async () => {
       google = 'cancelled';
       await client.query("UPDATE course_run SET class_status = 'Cancelled'");
+      // The simulated Google cancellation has already consumed this transition.
+      await client.query("DELETE FROM admin_calendar_status_queue WHERE class_key = $1", [run.id]);
       await client.query("INSERT INTO course_run_calendar_cancellation VALUES ($1, 'test', 'original', 'confirmed')", [run.id]);
     };
     stub('../lib/db', { __esModule: true, default: db });
     stub('../lib/trainingPartnerIdentifiers', { getTrainingPartnerIdentifiers: async () => ({}) });
+    // This fixture covers the reopen transaction. The display integration test
+    // exercises the full booking and roster queries against a separate schema.
+    stub('../lib/calendar/adminCalendarProjection', { readProjection: async () => ({
+      rows: [{}], snapshot: { status: 'Pending' }
+    }) });
+    stub('../lib/calendar/calendarGuard', { calendarWritesAllowed: () => true });
     stub('../lib/calendar/calendarClient', { getCalendarClient: async () => ({ calendarId: 'test', calendar: { events: {
       get: async () => ({ data: { status: google, start: { date: run.day }, end: { date: run.until }, etag: 'v1' } }),
-      patch: async ({ eventId, requestBody, sendUpdates }: any) => {
+      applyPatch: async ({ eventId, requestBody, sendUpdates }: any) => {
         assert.equal(await status(), 'Pending');
         assert.equal(eventId, 'original');
         assert.equal(sendUpdates, 'none');

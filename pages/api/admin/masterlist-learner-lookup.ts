@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
@@ -163,7 +164,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             'https://developers.google.com/oauthplayground',
           );
           oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-          const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
+          const calendar = await calendarReader(oauth2Client);
 
           const evtRes = await calendar.events.get({ calendarId, eventId: googleEventId });
           if (calendarEventOwnedByMms(evtRes.data.description)) return res.json({ success: true, data: [], trainer: null, source: 'mms_calendar' });

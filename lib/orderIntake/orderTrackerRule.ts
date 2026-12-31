@@ -62,7 +62,7 @@ export function orderTracker(f: OrderTrackerFacts): OrderTracker {
     ...(company ? [{ key: 'verified', label: 'Documents checked by Finance and Operations', done: enrolled }] : []),
     { key: 'enrol', label: 'Enrolled on TPGateway', done: enrolled },
     ...(f.invoiced === null || f.invoiced === undefined ? [] : [{ key: 'invoice', label: company ? 'QuickBooks invoice emailed to the company' : 'QuickBooks invoices emailed to the learner and Finance', done: !!f.invoiced }]),
-    { key: 'calendar', label: 'On the Admin Calendar and Google Calendar', done: f.calendarStatus === 'verified' || (enrolled && f.calendarStatus === 'provisional') },
+    { key: 'calendar', label: 'On the Admin Calendar', done: f.calendarStatus === 'admin_saved' || f.calendarStatus === 'verified' || (enrolled && f.calendarStatus === 'provisional') },
   ];
 
   const kind = f.state === 'review' ? orderEscalationKindOf(f.lastError) : null;
@@ -89,6 +89,6 @@ export function orderTracker(f: OrderTrackerFacts): OrderTracker {
     : f.state === 'skipped' ? 'Not a funded course: handled by the storefront'
       : checkpoint ? `Needs attention at ${checkpoint}`
         : current ? `Now: ${current.label}`
-          : 'Enrolled, and on the calendars';
+          : 'Enrolled and on the Admin Calendar';
   return { steps, summary, checkpoint };
 }

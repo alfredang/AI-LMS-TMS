@@ -21,7 +21,12 @@ export function ensureTentativeClassBookings() {
     );
     CREATE INDEX IF NOT EXISTS tentative_class_booking_run_idx
       ON public.tentative_class_booking (course_run_uuid)
-  `).then(() => ensureColumns(pool, 'tentative_class_booking', { calendar_pending: 'boolean' })).catch((error) => { ready = undefined; throw error; });
+  `).then(async () => {
+    await ensureColumns(pool, 'tentative_class_booking', { calendar_pending: 'boolean' });
+    // Attach the watcher before the first insert on tenants that create this table lazily.
+    await pool.query(`DO $$ BEGIN IF to_regprocedure('public.install_admin_calendar_watchers()') IS NOT NULL
+      THEN PERFORM public.install_admin_calendar_watchers(); END IF; END $$`);
+  }).catch((error) => { ready = undefined; throw error; });
   return ready;
 }
 

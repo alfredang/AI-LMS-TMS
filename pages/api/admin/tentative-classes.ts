@@ -11,7 +11,7 @@ import { extractCourseRun } from '@/lib/ssg/course-run-response';
 import { parseSsgDate } from '@/lib/ssg/courseAvailabilityRules';
 import { fetchExistingRunsByDate } from '@/lib/ssg/courseRunDuplicateGuard';
 import { CourseRunPublishBusyError } from '@/lib/ssg/courseRunPublishLock';
-import { syncTentativeBookingCalendar } from '@/lib/calendar/tentativeBookingCalendar';
+import { fillBookedRunSessions } from '@/lib/ssg/fillBookedRunSessions';
 import { OptionalSelector } from '@/lib/ssg/models/course-runs';
 import { getSSGCredentialsService } from '@/lib/ssg/services/credentials-service';
 
@@ -130,7 +130,7 @@ async function saveBooking(db: PoolClient, booking: Booking, course: Course, run
     await db.query(`
       INSERT INTO tentative_class_booking
         (id, course_run_uuid, company_name, company_uen, contact_name, contact_email, contact_phone, quantity, created_by, calendar_pending)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false)
     `, [booking.requestId, runUuid, booking.companyName, booking.companyUen, booking.contactName,
       booking.contactEmail.toLowerCase(), booking.contactPhone, booking.quantity, staffId]);
     await db.query('COMMIT');
@@ -272,7 +272,8 @@ async function handler(req: AuthedApiRequest, res: NextApiResponse) {
       }
     });
     const sessions = await liveSchedule(api, course, saved.runId);
-    const warning = await syncTentativeBookingCalendar(saved.runUuid, sessions);
+    const warning = sessions.length ? await fillBookedRunSessions(pool, saved.runUuid, sessions, 'tentative')
+      .then(() => undefined).catch(() => 'Check session times in Admin Calendar.') : 'SSG session times are unavailable.';
     return res.json({ ...saved, warning });
   } catch (error) {
     if (error instanceof z.ZodError) return res.status(400).json({ error: error.issues[0]?.message ?? 'Check the booking details.' });

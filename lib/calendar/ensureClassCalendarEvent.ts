@@ -17,7 +17,6 @@ import { ensureEventMeet } from './eventMeet';
 import { ensureMeetAutoRecording } from './meetRecording';
 import { calendarWsqCourseSql } from './myCalendarRule';
 import { bookingClassKey, pendingFundedCalendar } from './mmsCalendarResolution';
-import { classTitleForMode } from './ssgCalendarSchedule';
 
 /**
  * Single, idempotent "make the class's calendar events exist" helper + its
@@ -77,75 +76,6 @@ export async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Pr
   }
 }
 
-/** A staff type change edits only the existing event titles. Target mapped occurrences
- * individually so each keeps its day number, including when a series is shared. */
-export async function syncClassCalendarTitle(runUuid: string): Promise<string | undefined> {
-  const review = 'Class type saved. Check Google Calendar because some event titles could not be verified.';
-  try {
-    const client = await getCalendarClient();
-    if (!client) return 'Class type saved. Google Calendar sync is disabled.';
-    const { calendar, calendarId } = client;
-    return await withRunLock(runUuid, async db => {
-      // Read the latest committed mode under the same lock as event creation and moves.
-      const run = (await db.query(`
-        SELECT cr.course_run_id, cr.class_type, cr.start_date::text
-          FROM course_run cr WHERE cr.id = $1 AND cr.is_deleted IS NOT TRUE
-           AND cr.class_status IS DISTINCT FROM 'Cancelled' AND ${calendarWsqCourseSql('cr')}`, [runUuid])).rows[0];
-      if (!run) return;
-      const mapped = (await db.query<{ google_event_id: string; day: string }>(`
-        SELECT google_event_id, event_date::text AS day FROM course_run_calendar_event
-         WHERE course_run_id = $1 ORDER BY event_date`, [runUuid])).rows;
-      const targets = new Map(mapped.map(row => [row.day, row.google_event_id]));
-      const dates = await sessionDates(db, runUuid, run.start_date);
-      let failed = false;
-      // Older events may have a run label but no mapping. Never match by title alone.
-      if (run.course_run_id && dates.some(date => !targets.has(date))) {
-        try {
-          const matches = new Map<string, string[]>();
-          let pageToken: string | undefined;
-          do {
-            const page = (await calendar.events.list({ calendarId, q: run.course_run_id, singleEvents: true,
-              timeZone: 'Asia/Singapore', timeMin: dates[0] + 'T00:00:00+08:00',
-              timeMax: dates[dates.length - 1] + 'T23:59:59+08:00', pageToken })).data;
-            for (const event of page.items || []) {
-              const day = event.start?.date || event.start?.dateTime?.slice(0, 10);
-              if (!event.id || !day || event.status === 'cancelled' || targets.has(day) || !dates.includes(day)) continue;
-              if (!readCalendarCourseInfo(event.description || '').courseRunId.includes(run.course_run_id)) continue;
-              matches.set(day, [...(matches.get(day) || []), event.id]);
-            }
-            pageToken = page.nextPageToken || undefined;
-          } while (pageToken);
-          for (const [date, ids] of matches) {
-            if (ids.length === 1) targets.set(date, ids[0]);
-            else failed = true;
-          }
-        } catch { failed = true; }
-      }
-      const get = async (eventId: string) => (await calendar.events.get({ calendarId, eventId })).data;
-      for (const eventId of new Set(targets.values())) {
-        try {
-          const event = await get(eventId);
-          const info = readCalendarCourseInfo(event.description || '');
-          if (event.status === 'cancelled' || !event.summary || event.recurrence?.length ||
-              (!mapped.some(row => row.google_event_id === eventId) && !info.courseRunId.includes(run.course_run_id)) ||
-              info.courseRunId.some(id => id !== run.course_run_id) || info.mmsClassId.length) {
-            failed = true;
-            continue;
-          }
-          const summary = classTitleForMode(event.summary, run.class_type?.trim().toLowerCase() === 'virtual');
-          if (summary === event.summary) continue;
-          if (!event.etag) { failed = true; continue; }
-          await calendar.events.patch({ calendarId, eventId, sendUpdates: 'none', requestBody: { summary } },
-            { headers: { 'If-Match': event.etag } });
-          if ((await get(eventId)).summary !== summary) failed = true;
-        } catch { failed = true; }
-      }
-      if (failed || (targets.size && dates.some(date => !targets.has(date)))) return review;
-      if (!targets.size) return 'Class type saved. No matching Google Calendar event was found.';
-    });
-  } catch { return review; }
-}
-
 export interface EnsureResult { status: 'ok' | 'skipped'; created: number; adopted: number; kept: number; errors: number; reason?: string;
   descriptionsUpdated?: number; descriptionConflicts?: number; meetLink?: string; }
 
@@ -156,7 +86,7 @@ export async function storeClassMeetIfMissing(runId: string, link: string): Prom
 }
 
 /** Shared by existing ensure/reconcile and trainer-confirmation paths. No attendee changes. */
-export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, calendarId: string,
+export async function stampCalendarCourseInfo(calendar: import('./calendarClient').CalendarClient['calendar'], calendarId: string,
   eventId: string, info: CalendarCourseInfo, now = new Date()) {
   const fresh = (await calendar.events.get({ calendarId, eventId })).data;
   if (fresh.status === 'cancelled') return { status: 'conflict' as const, reason: 'event_cancelled' };
@@ -167,7 +97,7 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
   const update = enrichCalendarCourseDescription(fresh.description, info, now);
   if (update.status !== 'updated') return update;
   if (!fresh.etag) return { status: 'conflict' as const, reason: 'missing_event_version' };
-  await calendar.events.patch({ calendarId, eventId, requestBody: { description: update.description }, sendUpdates: 'none' },
+  await calendar.events.applyPatch({ calendarId, eventId, requestBody: { description: update.description }, sendUpdates: 'none' },
     { headers: { 'If-Match': fresh.etag } });
   const verified = (await calendar.events.get({ calendarId, eventId })).data;
   if (verified.status === 'cancelled' || verified.description !== update.description) throw new Error('Calendar description readback failed');
@@ -182,7 +112,7 @@ export async function stampCalendarCourseInfo(calendar: calendar_v3.Calendar, ca
 export async function ensureClassCalendarEvent(input: string | BasicCalendarClass,
   options: BasicCalendarWriteOptions = {}): Promise<EnsureResult & { updated?: number; unchanged?: number; attendeesAdded?: number; notificationRequests?: number; reviews?: number; eventIds?: string[]; reasons?: string[]; warnings?: string[]; suppressedSessionKeys?: string[] }> {
   const empty: EnsureResult = { status: 'skipped', created: 0, adopted: 0, kept: 0, errors: 0 };
-  const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
+  const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient(typeof input === 'string' ? input : input.lmsRunId || input.key));
   if (!client) return { ...empty, reason: 'calendar sync disabled' };
   try {
     const resolved = typeof input === 'string' ? await loadBasicLmsClass(input) : input;
@@ -209,12 +139,12 @@ export async function ensureClassCalendarEvent(input: string | BasicCalendarClas
   }
 }
 
-/** Appended to the existing three-hour job and reused after SSG imports/syncs.
+/** Enrich the eligible class within its status dispatch.
  * Fully mapped/ongoing classes and classes without learners or local sessions
  * can be enriched. This path never creates/adopts events or modifies participants.
  */
 export async function syncExistingCalendarCourseInfo(options: { courseRunId?: string; daysAhead?: number; now?: Date; dryRun?: boolean } = {}): Promise<CourseInfoRefreshResult> {
-  const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient());
+  const client = await (options.dryRun ? getCalendarReadClient() : getCalendarClient(options.courseRunId || ''));
   if (!client) return { ...emptyCourseInfoRefresh(), status: 'skipped', reason: 'calendar sync disabled' };
   const now = options.now || new Date();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: SGT, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
@@ -291,20 +221,20 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
     },
     get: async eventId => (await calendar.events.get({ calendarId, eventId })).data,
     patch: async (eventId, description, etag) => {
-      await calendar.events.patch({ calendarId, eventId, requestBody: { description }, sendUpdates: 'none' }, { headers: { 'If-Match': etag } });
+      await calendar.events.applyPatch({ calendarId, eventId, requestBody: { description }, sendUpdates: 'none' }, { headers: { 'If-Match': etag } });
     },
     ensureMeet: event => ensureEventMeet(event, {
       calendarId,
       get: async eventId => (await calendar.events.get({ calendarId, eventId })).data,
       request: async (eventId, etag, requestId) => {
-        await calendar.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+        await calendar.events.applyPatch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
           requestBody: { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } } },
         { headers: { 'If-Match': etag } });
       },
     }),
     autoRecording: link => ensureMeetAutoRecording(link),
     shareMeet: async (eventId, etag, conferenceData, description) => {
-      await calendar.events.patch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
+      await calendar.events.applyPatch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
         requestBody: { conferenceData, ...(description === undefined ? {} : { description }) } }, { headers: { 'If-Match': etag } });
     },
     storeMeet: storeClassMeetIfMissing,
@@ -354,7 +284,7 @@ export async function restoreClassCalendarEvents(courseRunId: string): Promise<C
   try {
     const run = await loadRun(courseRunId);
     if (!run) return { status: 'skipped', reason: 'course run not found' };
-    const client = await getCalendarClient();
+    const client = await getCalendarClient(courseRunId);
     if (!client) return { status: 'skipped', reason: 'Google Calendar sync is disabled' };
     await ensureCalendarCancellationSchema();
     const { calendar, calendarId } = client;
@@ -474,7 +404,7 @@ async function loadRestoreBooking(run: RunMeta): Promise<BasicCalendarClass | nu
 }
 
 /**
- * Remove all calendar events for a class (cancellation / last-learner-removed).
+ * Cancel mapped events after a saved class cancellation.
  *
  * Live-match based (Phase 3): removes the UNION of
  *   (a) every event in the durable mapping (by id — caught regardless of date), and
@@ -485,7 +415,7 @@ async function loadRestoreBooking(run: RunMeta): Promise<BasicCalendarClass | nu
  */
 export async function removeClassCalendarEvents(courseRunId: string, _opts: { reason?: string; requireCancelled?: boolean } = {}): Promise<RemoveResult> {
   const out: RemoveResult = { status: 'ok', removed: 0, errors: 0 };
-  const client = await getCalendarClient();
+  const client = await getCalendarClient(courseRunId);
   if (!client) return { ...out, status: 'skipped', reason: 'calendar sync disabled' };
   const run = await loadRun(courseRunId);
   if (!run) return { ...out, status: 'skipped', reason: 'course run not found' };
@@ -496,8 +426,7 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
     const state = (await db.query<{ cancelled: boolean; funded: boolean }>(`
       SELECT cr.class_status = 'Cancelled' AS cancelled, ${calendarWsqCourseSql('cr')} AS funded
         FROM course_run cr WHERE cr.id = $1`, [run.id])).rows[0];
-    if (_opts.requireCancelled && !state?.cancelled) return { ...out, status: 'skipped', reason: 'class is no longer cancelled' };
-    const restorable = state?.cancelled && state.funded;
+    if (!state?.cancelled || !state.funded) return { ...out, status: 'skipped', reason: 'No saved TMS cancellation' };
     // (a) Mapped event ids — removed by id, regardless of where they now live.
     const mapped = (await db.query<{ google_event_id: string; base_event_id: string | null }>(
       `SELECT google_event_id,base_event_id FROM course_run_calendar_event WHERE course_run_id = $1`,
@@ -536,20 +465,18 @@ export async function removeClassCalendarEvents(courseRunId: string, _opts: { re
           throw error;
         });
         if (evt && evt.status !== 'cancelled') {
-          if (restorable) {
-            await db.query(`INSERT INTO course_run_calendar_cancellation (course_run_id, calendar_id, event_id, previous_status)
-              VALUES ($1, $2, $3, $4) ON CONFLICT (course_run_id, calendar_id, event_id)
-              DO UPDATE SET previous_status = EXCLUDED.previous_status`,
-            [run.id, calendarId, eventId, evt.status === 'tentative' ? 'tentative' : 'confirmed']);
+          const labels = readCalendarCourseInfo(evt.description || '');
+          if (labels.courseRunId.some(id => id !== run.course_run_id) || labels.mmsClassId.length) {
+            out.errors++;
+            continue;
           }
-          if ((evt.attendees || []).length > 0) {
-            await calendar.events.patch({ calendarId, eventId, requestBody: { status: 'cancelled' }, sendUpdates: 'none' });
-          } else {
-            await calendar.events.delete({ calendarId, eventId, sendUpdates: 'none' });
-          }
+          await db.query(`INSERT INTO course_run_calendar_cancellation (course_run_id, calendar_id, event_id, previous_status)
+            VALUES ($1, $2, $3, $4) ON CONFLICT (course_run_id, calendar_id, event_id)
+            DO UPDATE SET previous_status = EXCLUDED.previous_status`,
+          [run.id, calendarId, eventId, evt.status === 'tentative' ? 'tentative' : 'confirmed']);
+          await patchCalendarStatus(client, eventId, evt.etag, 'cancelled');
           out.removed++;
         }
-        if (!restorable) await db.query(`DELETE FROM course_run_calendar_event WHERE course_run_id = $1 AND (google_event_id = $2 OR base_event_id = $2)`, [run.id, eventId]);
       } catch (e) { out.errors++; }
     }
     return out;
@@ -602,7 +529,7 @@ export async function syncClassAttendees(
   opts: { includeTpgTrainer?: boolean; addOnly?: boolean } = {}
 ): Promise<AttendeeSyncResult> {
   const out: AttendeeSyncResult = { status: 'ok', added: 0, removed: 0, errors: 0 };
-  const client = await getCalendarClient();
+  const client = await getCalendarClient(courseRunId);
   if (!client) return { ...out, status: 'skipped', reason: 'calendar sync disabled' };
   const run = await loadRun(courseRunId);
   if (!run) return { ...out, status: 'skipped', reason: 'course run not found' };
@@ -665,7 +592,7 @@ export async function syncClassAttendees(
         const next: calendar_v3.Schema$EventAttendee[] = [...kept];
         for (const email of toAdd) next.push({ email, responseStatus: 'needsAction' });
 
-        await calendar.events.patch({ calendarId, eventId, requestBody: { attendees: next }, sendUpdates: 'none' });
+        await calendar.events.applyPatch({ calendarId, eventId, requestBody: { attendees: next }, sendUpdates: 'none' });
         out.added += toAdd.length;
         out.removed += removedCount;
       } catch (e) { out.errors++; }

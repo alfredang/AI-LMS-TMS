@@ -55,7 +55,7 @@ test('status words on the page', () => {
 });
 
 test('the migration file is the twin of the schema the app applies', () => {
-  assert.ok(read('database/migrations/storefront_class_change.sql').includes(STOREFRONT_CLASS_CHANGE_SCHEMA_SQL));
+  assert.ok(read('database/migrations/storefront_class_change.sql').replace(/\r\n/g, '\n').includes(STOREFRONT_CLASS_CHANGE_SCHEMA_SQL));
 });
 
 test('both website forms record through the store, and the page lists them', () => {

@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
@@ -25,7 +26,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const oauth2Client = new google.auth.OAuth2(credentials.clientId, credentials.clientSecret);
     oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
     const auth = oauth2Client;
-    const calendar = google.calendar({ version: 'v3', auth });
+    const calendar = await calendarReader(auth);
 
     // Get recently added DA applications that supposedly have calendar_added = true
     const result = await pool.query(`

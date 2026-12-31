@@ -55,7 +55,7 @@ export function useScheduleChangeConfirm() {
 
   const confirm = useCallback((args: StepConfirmArgs) => {
     setPayload(null); setAttendeeDiffs(null); setAttendeeRunUuid(null);
-    setState({ args, sync: args.defaultSync, notify: args.defaultNotify, adjust: false });
+    setState({ args, sync: false, notify: args.defaultNotify, adjust: false });
     return new Promise<StepConfirmResult>((resolve) => { resolverRef.current = resolve; });
   }, []);
 
@@ -78,7 +78,6 @@ export function useScheduleChangeConfirm() {
         <div className="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-3">
           {state.args.showSync !== false && (
             <div>
-              {/* No switch (user rule, 2026-12-21): a change made on the TMS always updates Google Calendar. */}
               {state.args.calendarImpact && <p className="text-xs text-gray-500 dark:text-gray-400">📅 {state.args.calendarImpact(state.sync)}</p>}
             </div>
           )}
@@ -101,7 +100,7 @@ export function useScheduleChangeConfirm() {
             <label className="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200 cursor-pointer select-none">
               <input type="checkbox" checked={state.adjust} onChange={(e) => setState((s) => s && { ...s, adjust: e.target.checked })} className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
               Change who's on this class (learners / trainers / TPG)
-              <HelpTip>Updates who&apos;s on this class on the TMS Admin Calendar and TPGateway. Saved when you confirm, after the date change; Google Calendar then follows.</HelpTip>
+              <HelpTip>Updates who&apos;s on this class on the TMS Admin Calendar and TPGateway. Saved when you confirm, after the date change; Google Calendar follows saved Admin Calendar changes.</HelpTip>
             </label>
             <p className="text-xs text-amber-600 dark:text-amber-400 ml-6">⚠️ Adding or removing someone affects the <strong>whole class</strong> (all its days).</p>
             {state.adjust && (

@@ -60,7 +60,7 @@ test('a historical order stays calendar-only when the regular scheduler processe
     const scheduled = await runOrderIntake({ dryRun: false, pull: false });
     assert.equal(scheduled.processed, 1);
     assert.equal(scheduled.orders[0].state, 'received');
-    assert.equal(calendarAttempts, 2);
+    assert.equal(calendarAttempts, 0);
     assert.equal(emailAttempts, 0);
   } finally {
     delete fixture.cache[moduleId];

@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { bookingStatuses } from './bookingClassStatus';
 import { adminClassDisplay, provisionalReason, storefrontDayRows } from './adminClassDisplay';
 import { listStorefrontClasses } from '../storefrontClass/storefrontClassStore';
@@ -61,6 +62,7 @@ interface CalendarEvent {
   acceptedTrainers: string[]; // trainers who ACCEPTED their invite (legacy; superseded by taggedTrainers)
   taggedTrainers: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags (calendar model)
   noSessions?: boolean; // true = run has NO scheduled sessions (rendered as an all-day block on its start date)
+  calendarBookings?: { key: string; emails: string[]; end: string; seats: number }[];
   provisionalBookingCount?: number;
   provisionalBookingContacts?: { name: string; email: string }[];
   tentativeBookings?: TentativeClassBooking[];
@@ -155,7 +157,7 @@ async function fetchCalendarTitles(monthStart: string, monthEnd: string): Promis
     'https://developers.google.com/oauthplayground'
   );
   oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-  const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
+  const calendar = await calendarReader(oauth2Client);
 
   const eventsRes = await calendar.events.list({
     calendarId,
@@ -175,7 +177,7 @@ async function fetchCalendarTitles(monthStart: string, monthEnd: string): Promis
 }
 
 /** Legacy date view also uses the schedule query, without the Admin Calendar visibility rules. */
-export async function loadClassSchedule(monthStart: string, monthEnd: string, view: 'dates' | 'calendar' | 'upcoming', bookingGuestsOnly = false) {
+export async function loadClassSchedule(monthStart: string, monthEnd: string, view: 'dates' | 'calendar' | 'upcoming', bookingGuestsOnly = false, captureBookings = false) {
     const includeProvisional = view !== 'dates';
     await ensureClassMembershipTables(); // calendarLearnerCountSql reads classMemberSql's tables
     await ensureRunColumns(); // invitation_paused, invitation_replies_blocked
@@ -249,7 +251,7 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
       FROM ranked r
       JOIN course_run cr ON cr.id = r.course_run_id
       JOIN course c ON c.id = cr.course_id
-      WHERE r.session_date >= $1 AND r.session_date ${includeProvisional ? '<' : '<='} $2
+      WHERE ${includeProvisional ? 'cr.is_deleted IS NOT TRUE AND' : ''} r.session_date >= $1 AND r.session_date ${includeProvisional ? '<' : '<='} $2
       ORDER BY r.session_date ASC, r.earliest_start ASC, cr.course_run_id ASC
       `,
       [compactStart, compactEnd]
@@ -355,11 +357,6 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
         }
       }
     }
-
-    // Track which rows we've already triggered a sticky-status write-back for,
-    // so we don't UPDATE the same course_run twice when it has multiple rows
-    // (multi-session multi-date).
-    const statusWriteBackDone = new Set<string>();
 
     const events: CalendarEvent[] = rows.map((row: any): CalendarEvent => {
       const trainerPool = splitTrainerList(row.trainers_list);
@@ -473,19 +470,7 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
         ? row.class_status
         : ((hasLocalTrainer || hasLegacyLocalTrainer || hasTpgTrainer) && hasLearners ? 'Confirmed' : 'Pending');
 
-      // Persist sticky-Confirmed/Pending (never overwrites Cancelled, Unconfirmed or a manual Confirmed).
-      // Dedupe writes across multi-session multi-date rows for the same course run.
-      if (view !== 'upcoming' && row.class_status !== derivedStatus && !statusWriteBackDone.has(row.course_run_uuid)) {
-        statusWriteBackDone.add(row.course_run_uuid);
-        pool.query(
-          `UPDATE course_run SET class_status = $1, updated_at = NOW()
-            WHERE id = $2 AND class_status IS DISTINCT FROM 'Cancelled'`,
-          [derivedStatus, row.course_run_uuid]
-        ).catch((err) => {
-          console.error('[classes-by-date] sticky status write-back failed for', row.course_run_uuid, err);
-        });
-      }
-
+      // Display reads never save a status or wake the Calendar writer.
       // Pick the "collapsed row" local display — prefer the match to the TPG
       // trainer so the collapsed TPG/Local comparison lines up when multiple
       // trainers are locally assigned. Match by normalized name OR by email.
@@ -685,6 +670,11 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
     for (const event of events) {
       event.tentativeBookings = tentative.get(event.courseRunUuid);
       const runBookings = byRun.get(event.courseRunUuid);
+      // The watcher needs the booking identity even after the first enrolment.
+      // Keep this private to server-side dispatch, outside the staff API response.
+      if (captureBookings && runBookings) event.calendarBookings = runBookings.map(b => ({
+        key: b.key, emails: [...b.contacts.keys()], end: b.endDate, seats: b.count,
+      }));
       if (event.hasLearners || !runBookings) continue;
       event.provisionalBookingCount = runBookings.reduce((total, booking) => total + booking.count, 0);
       event.provisionalBookingContacts = [...new Map(runBookings.flatMap(booking => [...booking.contacts])).values()];
@@ -725,10 +715,10 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
 }
 
 /** Both endpoints use the same half-open range, booking matching and display rule.
- * Upcoming never triggers the legacy calendar write-back or Google title lookup. */
-export async function loadAdminClassDays(start: string, end: string, view: 'calendar' | 'upcoming') {
+ * Calendar and Upcoming both read the saved class without writing back a derived status. */
+export async function loadAdminClassDays(start: string, end: string, view: 'calendar' | 'upcoming', captureBookings = false) {
   const [schedule, storefront] = await Promise.all([
-    loadClassSchedule(start, end, view),
+    loadClassSchedule(start, end, view, false, captureBookings),
     listStorefrontClasses(start, end).catch(error => {
       console.error('[admin-class-days] storefront unavailable', error);
       return null;

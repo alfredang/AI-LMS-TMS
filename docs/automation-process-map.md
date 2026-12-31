@@ -10,15 +10,15 @@ point to them, including Google Apps Script and n8n.
 
 | Business action | Native code to inspect | External automation search terms |
 |---|---|---|
-| Calendar creation and learner guests | `lib/calendar/ensureClassCalendarEvent.ts`, `lib/google-calendar/da-calendar-sync.ts`, `lib/google-calendar/ca-calendar-sync.ts`, `pages/api/external/auto-add-today-enrolments-to-calendar.ts` | Add Orders to Calendar; `createEvent`, `Calendar.Events`, `addGuest`, `detectNewOrders` |
+| Calendar creation and learner guests | `lib/calendar/googleCalendarWriter.ts` dispatches saved Admin Calendar changes to funded, booking and storefront handlers. | Add Orders to Calendar, detectNewOrders, Calendar.Events |
 | Manual class sessions | `CreateNewClassView.tsx` checks `/api/admin/course-session-patterns` for same-course schedules. The shared SSG writer publishes the staff-reviewed sessions. The form reads them back through `/api/admin/class-sessions`. | TMS staff entry |
-| Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` saves the booking, then `lib/calendar/tentativeBookingCalendar.ts` adds the saved contact to Google Calendar and syncs Meet to Upcoming Classes. The daily `sync-course-run-sessions` job retries pending Calendar work. | TMS staff entry. Storefront and MMS intake remain separate. |
+| Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` saves the booking. A visible booking reaches Google through the shared watcher. | TMS staff entry |
 | MMS application invitations (prepared 3 December update; cutover held) | `lib/calendar/mmsCalendarService.ts`, `mmsCalendarResolution.ts`, `basicClassCalendar.ts`; booking email is exposed by MMS `TmsRegistrationFeed.php` for Calendar-purpose reads | Add Orders to Calendar; `detectNewOrders`; old writer remains retained pending cutover. New rules prefer SSG timing, fall back to booking events and record enrichment issues without withholding guests. |
-| Calendar editing, reschedules and cancellations | `lib/rescheduleHelpers.ts`, `lib/directApplicationCancellation.ts`, `lib/calendar/operationalCalendarWriter.ts`, `lib/calendar/operationalCalendarProjection.ts` | `setTime`, `setDescription`, `setTitle`, `deleteEvent`, `Calendar.Events.patch`, `Calendar.Events.update` |
+| Calendar editing, reschedules and cancellations | `lib/calendar/calendarDisplaySync.ts` applies saved day and guest changes. The shared writer also dispatches cancellations and reopening. | Calendar.Events.patch, Calendar.Events.update |
 | Manual class status | `ClassStatusControl` → `PUT /api/admin/class-status` → `lib/class/classStatusService.ts` → `updateAdminClassRun`. Explicit cancellation options use the existing SSG enrolment and schedule email services. | Authenticated TMS staff only. Automated triggers, MMS and the scheduler remain separate. |
-| Restore a cancelled TMS class | `lib/class/updateAdminClassRun.ts` and `lib/class/autoCancelEmptyClasses.ts` call `restoreClassCalendarEvents` after the stored class status leaves Cancelled. The Google Calendar restore uses the class's original event when recoverable and the native class writer when a replacement is needed. | TMS status transition |
+| Restore a cancelled TMS class | The writer routes a saved reopening to the original event through `restoreClassCalendarEvents` for funded runs. | TMS status transition |
 | New registration for a cancelled class | `lib/class/reopenForRegistration.ts` sets the existing funded run to Pending on a new registration and invokes the same Google restore. The order and application workers continue normally. | TMS registration intake |
-| Trainer assignment and Calendar invitations | `lib/calendar/addTrainerToCalendar.ts`, `lib/calendar/confirmTrainerOnCalendar.ts` | `addGuest`, `removeGuest`, trainer, invite |
+| Trainer assignment and Calendar invitations | `lib/calendar/adminCalendarProjection.ts` resolves the assigned trainer. `confirmTrainerOnCalendar.ts` checks the result. | `addGuest`, `removeGuest`, trainer, invite |
 | Course confirmations and reminders | `lib/scheduler/scheduler.ts`, relevant `/api/external/` task route and configured email template | Course Confirmation Email; First Reminder; `sendEmail`, `GmailApp`, `MailApp` |
 | Courseware and Meet details | `lib/calendar/courseInfoRefresh.ts` (description refresh creates/reuses one Meet per verified SSG run or MMS class ID), `lib/calendar/ensureClassCalendarEvent.ts`, `pages/api/external/auto-send-courseware-attendance.ts`, `lib/learner/coursewareEmailTemplate.ts`, `lib/learner/coursewareMasterTemplate.ts` | Add Orders to Calendar; Courseware Delivery Automation; Google Meet Details to Learners; `conferenceData`, `sendEmail` |
 | Registration intake and enrolment | `lib/directApplicationAutomation.ts`, `lib/autoEnrolDirectApplications.ts`, `lib/autoEnrolCompanyApplications.ts`, `lib/mmsSync/`, `lib/registration/` | Auto Create Enrolment; Enrolment; Direct Applications Email Automation; `UrlFetchApp`, `SpreadsheetApp` |
@@ -36,6 +36,59 @@ For each investigated process, record:
 
 Update this map when an authorized change establishes or changes ownership.
 Do not infer active trigger coverage from source alone.
+
+### TMS Google Calendar writer, prepared 31 December 2026
+
+**Source and policy**
+
+This change is based on TMS main at 8bf46f40. It supersedes earlier Google
+write triggers in this map. TMS continues to use the existing class statuses.
+Both manual and automated saves can change the shared Admin Calendar display.
+A class without registrations is normally hidden. A personal or company
+booking can make it visible while its stored status stays Pending.
+
+The Node server installs `database/migrations/admin_calendar_status_queue.sql`
+at startup. The database triggers capture both ends of moves, including class
+sessions, orders, tentative bookings, enrolment and application records,
+trainer assignments, attendance, relevant contact fields, course details and
+Singapore storefront snapshots. Installation does not export existing classes.
+
+The scheduler process checks committed work every 15 seconds and checks for
+newly created optional tables every minute. An immediate callback can deliver
+the same work. Each key has a current revision and an advisory lock. The
+writer verifies the revision before each Google mutation. Review failures
+retry after 1, 4 and 16 minutes. Inspect attempts and last_result on exhausted
+rows in `admin_calendar_status_queue`. Existing cron schedules stay unchanged.
+
+`lib/calendar/adminCalendarProjection.ts` uses the Admin Calendar visibility
+and booking matcher and gathers the assigned trainers and managed guest emails.
+The server ignores personal view filters. `admin_calendar_applied` holds a digest,
+managed guest addresses, class identity and day references for reconciliation.
+Unchanged output requires no Google write. `lib/calendar/calendarDisplaySync.ts`
+uses existing mappings and verified SSG teaching days. Unmatched bookings use
+one provisional span. A withdrawal can remove the last visible class. The
+original binding is retained for recovery where possible. Passing a date alone
+never deletes an event. Incomplete reads and ambiguous moves require review.
+
+Only `lib/calendar/googleCalendarWriter.ts` owns SDK writes. The separate ai-mms
+checkout at 06bf1d84 also contains GoogleCalendarSync.php. No changes were made
+to external automations, the paused cutover or ownership of other countries.
+
+**Execution evidence, 31 December 2026**
+
+Coolify showed 8bf46f40 deployed successfully at 13:42 SGT. The TMS scheduler
+listed 55 tasks and no standalone Google Calendar sync. Enabled tasks included
+auto_cancel_empty_classes (hourly at :05 from 07 to 21, last recorded 13:05 SGT),
+setup_class_trainers (hourly at :25 from 07 to 22, last recorded 13:25 SGT) and
+sync_course_run_sessions (daily at 02:30, last recorded 02:30 SGT). No separate
+enabled Coolify task was found. These observations predate this change and do
+not prove an event was written. Local n8n exports contained no matching Calendar
+node or API call. Live n8n, MMS cron and Apps Script trigger ownership, including
+Add Orders to Calendar, was not independently verified. Local verification used
+disposable PostgreSQL and simulated Google responses. All 400 selected tests
+passed. A separate two-connection check verified commit visibility, rollback,
+the final status after multiple edits and exclusive processing of one key.
+No live events were edited.
 
 ### TMS class restoration
 

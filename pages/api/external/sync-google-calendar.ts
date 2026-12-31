@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { google, type calendar_v3 } from 'googleapis';
@@ -97,7 +98,7 @@ async function _runSyncGoogleCalendarInner(options?: SyncCalendarOptions) {
     'https://developers.google.com/oauthplayground'
   );
   oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-  const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
+  const calendar = await calendarReader(oauth2Client);
 
   // Fetch events for the date range
   const now = new Date();

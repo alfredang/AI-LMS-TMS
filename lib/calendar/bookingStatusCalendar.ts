@@ -53,7 +53,7 @@ async function belongsElsewhere(db: PoolClient, calendarId: string, key: string,
 
 export async function syncBookingStatusCalendar(change: BookingStatusChange): Promise<CalendarReport> {
   try {
-    const client = await getCalendarClient();
+    const client = await getCalendarClient(change.bookingKey);
     if (!client) return { status: 'skipped', reason: 'Google Calendar sync is disabled.' };
     await ensureMmsCalendarSchema();
     const { calendarId } = client;

@@ -36,7 +36,7 @@ const calendar = { events: {
       : { items: [structuredClone(remote.get('day-one'))], nextPageToken: 'second-page' } };
   },
   get: async ({ eventId }: { eventId: string }) => ({ data: structuredClone(remote.get(eventId)) }),
-  patch: async (params: any, options: any) => {
+  applyPatch: async (params: any, options: any) => {
     patches.push({ params, options });
     assert.equal(params.sendUpdates, 'none');
     assert.equal(options.headers['If-Match'], remote.get(params.eventId)!.etag);

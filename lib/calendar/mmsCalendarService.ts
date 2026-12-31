@@ -234,7 +234,7 @@ export async function runMmsRegistrationCalendar(options: { dryRun?: boolean } =
   const config = await mmsCalendarConfig();
   if (!config) return { ...report, status: 'skipped', reason: 'mms_calendar_disabled' };
   if (!dryRun && !config.legacyWritersRetired) return { ...report, status: 'skipped', reason: 'legacy_writer_cutover_required' };
-  const calendar = await (dryRun ? getCalendarReadClient() : getCalendarClient());
+  const calendar = await (dryRun ? getCalendarReadClient() : getCalendarClient('mms-intake'));
   if (!calendar || calendar.calendarId !== config.calendarId) return { ...report, status: 'skipped', reason: 'calendar_scope_not_verified' };
   const scope = basicHash([config.baseUrl, config.target, calendar.calendarId]);
   // Migrations are applied by deployment. Preview never creates schema or changes cursors.

@@ -40,9 +40,9 @@ test('a missing class fails the class step', () => {
 });
 
 test('an enrolled order on the calendar is complete; a cancelled one stops', () => {
-  const done = orderTracker({ ...base, state: 'enrolled', hasClass: true, formEmailedAt: 'x', formSubmittedAt: 'x', enrolledAt: 'x', calendarStatus: 'verified' });
+  const done = orderTracker({ ...base, state: 'enrolled', hasClass: true, formEmailedAt: 'x', formSubmittedAt: 'x', enrolledAt: 'x', calendarStatus: 'admin_saved' });
   assert.ok(done.steps.every((s) => s.status === 'done'));
-  assert.equal(done.summary, 'Enrolled, and on the calendars');
+  assert.equal(done.summary, 'Enrolled and on the Admin Calendar');
   const cancelled = orderTracker({ ...base, state: 'cancelled', hasClass: true, cancelledAt: 'x' });
   assert.deepEqual(cancelled.steps.map((s) => s.status), ['done', 'done', 'skipped', 'skipped', 'skipped', 'skipped']);
   assert.equal(cancelled.summary, 'Order cancelled');

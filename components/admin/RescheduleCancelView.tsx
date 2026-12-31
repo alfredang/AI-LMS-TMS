@@ -134,10 +134,8 @@ const RescheduleCancelView: React.FC = () => {
 
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [sessionsByRun, setSessionsByRun] = useState<Record<string, SessionsState>>({});
-  // Every change made here is written to the class's Google Calendar event (user rule, 2026-12-21:
-  // the TMS Admin Calendar controls Google Calendar, one way; there is no switch to leave Google out).
   // Notify stays OFF by default since it sends real emails.
-  const syncCalendar = true;
+  const syncCalendar = false;
   const [notifyAttendees, setNotifyAttendees] = useState(false);
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<EditDraft | null>(null);
@@ -261,29 +259,6 @@ const RescheduleCancelView: React.FC = () => {
     });
   };
 
-  // Create/sync the run's calendar events for its CURRENT sessions (no reschedule).
-  // Reconciles: creates missing day events, adopts matches, syncs attendees, drops stale.
-  const [calBusyRun, setCalBusyRun] = useState<string | null>(null);
-  const syncRunCalendar = async (run: ClassRow) => {
-    setCalBusyRun(run.id);
-    try {
-      const res = await fetch(getApiUrl('/api/admin/reconcile-run-calendar'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ courseRunId: run.courseRunId }),
-      });
-      const j = await res.json();
-      if (j?.success && j?.status === 'ok') {
-        showSuccessPopup(`Google Calendar updated — ${j.created ?? 0} event(s) created, ${j.removedStale ?? 0} removed.`);
-      } else {
-        showErrorPopup(`Calendar not updated: ${j?.reason || j?.error || 'unknown'}`);
-      }
-      void loadSessions(run, true);
-    } catch (e: any) {
-      showErrorPopup('Calendar sync failed: ' + (e?.message || 'unknown error'));
-    } finally {
-      setCalBusyRun(null);
-    }
-  };
-
   const saveDayReschedule = async (run: ClassRow, group: { date: string; sessions: SessionRow[] }) => {
     if (!dayEdit) return;
     const all = sessionsByRun[run.id]?.sessions || [];
@@ -319,7 +294,7 @@ const RescheduleCancelView: React.FC = () => {
     <div>
       <div className="mb-3">
         <h2 className="text-3xl font-bold dark:text-white">Reschedule &amp; Cancel</h2>
-        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class. Every change here also updates the class on the Admin Calendar and its Google Calendar event. Learner requests is the record of every reschedule and withdrawal a learner asked for on the website's forms, with what was done.</p>
+        <p className="text-sm text-muted mt-1">Reschedule or cancel individual sessions, move a class to another run, or cancel / reactivate a whole class. Google Calendar follows saved Admin Calendar changes. Learner requests is the record of every reschedule and withdrawal a learner asked for on the website's forms, with what was done.</p>
       </div>
 
       {/* Classes: staff changes. Learner requests: what learners asked for on the website forms. */}
@@ -331,11 +306,11 @@ const RescheduleCancelView: React.FC = () => {
       {pageTab === 'requests' && <StorefrontClassChangesPanel />}
 
       <div className={pageTab === 'classes' ? '' : 'hidden'}>
-      {/* Notify opt-in. Google Calendar always follows a change made here: no switch. */}
+      {/* Notify opt-in. Google delivery follows saved Admin Calendar changes. */}
       <div className="mb-4 rounded-md border border-default bg-surface-elevated p-3 text-sm space-y-2">
         <p className="text-xs text-muted -mb-1 flex items-center gap-1">
           Page defaults
-          <HelpTip>Session changes and moves use this setting. Whole-class cancellations always start with email off. Review recipients before confirming. The class's Google Calendar event always follows a change made here.</HelpTip>
+          <HelpTip>Session changes and moves use this setting. Whole-class cancellations always start with email off. Review recipients before confirming. Google Calendar follows saved Admin Calendar changes.</HelpTip>
         </p>
         <label className="flex items-center gap-2 cursor-pointer select-none text-on-surface-secondary">
           <input type="checkbox" checked={notifyAttendees} onChange={(e) => setNotifyAttendees(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
@@ -473,13 +448,6 @@ const RescheduleCancelView: React.FC = () => {
                               <div className="text-sm text-muted">No sessions found for this run.</div>
                             ) : (
                               <div className="space-y-3">
-                                <div className="flex items-center justify-end">
-                                  <button type="button" onClick={() => void syncRunCalendar(run)} disabled={calBusyRun === run.id}
-                                    title="Add Google Calendar events for any sessions that don't have one (and update attendees)"
-                                    className="px-2 py-1 rounded-md text-xs font-medium border border-blue-300 dark:border-blue-700 text-primary hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 whitespace-nowrap">
-                                    {calBusyRun === run.id ? 'Creating…' : '🗓️ Create missing calendar events'}
-                                  </button>
-                                </div>
                                 {groupByDay(sx?.sessions || []).map((group) => {
                                   const dayEditing = dayEdit && dayEdit.runUuid === run.id && dayEdit.date === group.date;
                                   return (

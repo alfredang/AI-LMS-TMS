@@ -18,6 +18,22 @@ changes. The writer reads and preserves the live run before edits, and applies
 Company Settings capacity defaults to publishes. Keep existing zero capacity
 values on edits. The lint and build check rejects new direct SSG write endpoints.
 
+# Google Calendar writes (31 December 2026)
+
+Google Calendar follows saved Admin Calendar visibility, class details and guest
+changes. Keep the existing statuses. A newly visible booking creates or reuses
+the class event even when the stored status stays Pending. Repeated saves,
+staff page loads, view filters and the calendar date passing cannot authorize
+writes. Preserve historical events. The paused MMS cutover remains held.
+
+Use lib/calendar/googleCalendarWriter.ts for every TMS Google event mutation.
+Save business changes in TMS. Database triggers queue affected classes and the
+worker compares the shared Admin Calendar display and managed guest addresses
+with the last successful result. Keep new data sources covered by the watcher
+and its tests. Never enqueue work by hand or add a second client, REST writer,
+sync job or manual bypass. Use calendarReader or getCalendarReadClient for reads.
+Run npm run check:calendar-writer and npm run test:class-status before submitting.
+
 # Calendar class identity and timing (user rule, 3 December 2026)
 
 For funded classes, matching course code, course title and class start date identify

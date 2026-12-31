@@ -168,7 +168,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 's-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
         'Only now, after the enrolment and its result email: a refused enrolment leaves nothing on the class',
         'Existing class: the learner is added. New class: created in the TMS with the course run ID',
-        'Admin Calendar, one Google Calendar event and one Google Meet; the learner is a guest with no Google email',
+        'The class is on the Admin Calendar. Google Calendar follows saved Admin Calendar changes',
       ] },
       ...trainerSteps('s', 's-inv'),
       { id: 's-inv', kind: 'process', system: 'QuickBooks', title: 'Invoice Generation Subflow', opens: INVOICE_SUBFLOW, lines: [
@@ -251,7 +251,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
       { id: 'c-class', kind: 'process', system: 'Admin Calendar', title: 'Class Creation Subflow', opens: CLASS_SUBFLOW, lines: [
         'Right after the enrolment data has gone to Finance and Operations: the class never waits for the Enhanced SFEC or the invoice',
         'Existing class: the enrolled learners are added. New class: created in the TMS with the course run ID',
-        'Admin Calendar, one Google Calendar event and one Google Meet; the learners are guests with no Google email',
+        'The class is on the Admin Calendar. Google Calendar follows saved Admin Calendar changes',
         'Class and trainer onboarding follow: the Trainer Assignment Subflow below, then the Pre Class Info emails',
       ] },
       ...trainerSteps('c', 'c-sfec'),
@@ -854,7 +854,7 @@ const OrderEnrolmentFlowChart: React.FC<{
             <div className={grid}><Connector lit={stateOf('to') !== 'idle'} label={sub!.nodes[sub!.nodes.length - 1].down} /></div>
             {variant === 'sfec'
               ? pill('to', `Back to ${parent.title}`, 'The company has one invoice, at the net fee after the grant and the Enhanced SFEC')
-              : pill('to', `Back to ${MAIN_WORKFLOW.title}`, 'Admin Calendar updates Google Calendar → Order enrolled and invoiced')}
+              : pill('to', `Back to ${MAIN_WORKFLOW.title}`, 'Admin Calendar change updates Google Calendar → Order enrolled and invoiced')}
           </>
         )}
       </div>

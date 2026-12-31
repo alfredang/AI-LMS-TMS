@@ -55,6 +55,7 @@ test('status transitions use the saved status, protect repeat requests and isola
     fixture.cache[name] = { id: name, filename: name, loaded: true, exports } as NodeModule;
     t.after(() => { if (old) fixture.cache[name] = old; else delete fixture.cache[name]; });
   };
+  let before = 'Pending';
   let stored = 'Confirmed';
   let failCalendar = false;
   let hasLearner = true;
@@ -66,7 +67,7 @@ test('status transitions use the saved status, protect repeat requests and isola
         assert.match(sql, /class_status::text, 'Pending'\) = \$3.*FOR UPDATE/);
         assert.equal(args[1], id);
         if (stored !== args[2]) return { rows: [] };
-        const previous = stored;
+        const previous = before = stored;
         stored = !hasLearner && args[0] === 'Confirmed' ? 'Pending' : args[0];
         return { rows: [{ id, course_run_id: '456', class_status: stored, previous_class_status: previous }] };
       }
@@ -79,6 +80,11 @@ test('status transitions use the saved status, protect repeat requests and isola
       if (sql.includes('UPDATE enrollment')) { calls.push('clear-' + args[0]); return { rows: [] }; }
       throw new Error('Unexpected SQL: ' + sql);
     },
+  } });
+  stub('../lib/calendar/googleCalendarWriter', { flushCalendarStatus(key: string) {
+    if (before !== 'Cancelled' && stored !== 'Cancelled') { calls.push('display'); return { status: 'synced' }; }
+    const { applyRunStatus } = fixture('../lib/calendar/triggerClassCalendarSync');
+    return applyRunStatus(key, before, stored);
   } });
   stub('../lib/class/autoCancelEmptyClasses', { forgetAutoCancel() {} });
   stub('../lib/class/unconfirmClass', { unconfirmClass() { calls.push('trainer-reset'); return { status: 'ok' }; } });
@@ -108,7 +114,7 @@ test('status transitions use the saved status, protect repeat requests and isola
   assert.deepEqual(calls.splice(0), ['restore']);
   hasLearner = true;
   assert.equal((await change({ expected: 'Pending', status: 'Confirmed' })).status, 'Confirmed');
-  assert.deepEqual(calls.splice(0), ['ensure', 'attendees']);
+  assert.deepEqual(calls.splice(0), ['display']);
   failCalendar = true;
   const result = await change({ cancelEnrolmentsOnTpg: true, notify });
   assert.equal(result.status, 'Cancelled');

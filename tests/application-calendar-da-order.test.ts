@@ -43,12 +43,11 @@ test('the alert says which days and why, in words', () => {
   assert.match(guestMissingMessage({ days: [], error: 'quota' }), /^The learner could not be added to the class's Google Calendar event \(quota\)\.$/);
 });
 
-test('the calendar add needs a confirmed application only, and only the class\'s own event', () => {
+test('application processing can verify guests without writing', () => {
   const code = src('lib/calendar/applicationCalendar.ts');
   assert.doesNotMatch(code, /pendingBooking|pendingFundedCalendar/);
-  // The Direct Application branch asks only for a confirmed application; the enrolment ID test is the company branch's.
-  assert.match(code, /\? "\(lower\(application_status\)='confirm application' OR lower\(application_status\) LIKE 'confirmed%'\)"\n\s+: "NULLIF/);
-  assert.match(code, /ownEventsOnly: true/);
+  assert.doesNotMatch(code, /getCalendarClient|patchRunAttendee|ensureClassCalendarEvent/);
+  assert.match(code, /readRunGuests/);
   const ready = code.slice(code.indexOf('export async function daCalendarReadiness'), code.indexOf('export interface ApplicationCalendarResult'));
   assert.match(ready, /daCalendarWait\(\{ classUuid: classId, takenOff, movedAway \}\)/);
   assert.match(ready, /class_status::text, ''\) <> 'Cancelled'/);
@@ -78,7 +77,7 @@ test('every exit of the pipeline keeps the learner on the calendars; Finance and
   assert.ok(reported > afterPlace, 'Finance and Operations after the calendars');
   assert.ok(invoice > reported, 'the invoice comes last');
   assert.ok(keeps.filter((k) => k > enrol && k < place).length >= 2, 'a refused enrolment still reaches the calendars');
-  const guarded = code.slice(code.indexOf('export async function addDaLearnerToCalendarGuarded'), code.indexOf('export async function addTrainerToCalendarEvent'));
+  const guarded = code.slice(code.indexOf('export async function addDaLearnerToCalendarGuarded'), code.indexOf('async function processDirectApplicationUnlocked'));
   assert.ok(guarded.indexOf('daCalendarReadiness') < guarded.indexOf('addDaLearnerToCalendar('));
 });
 
@@ -105,8 +104,8 @@ test('the class\'s guests are read live, and an add touches only events that are
   const code = src('lib/calendar/runAttendees.ts');
   assert.match(code, /export async function readRunGuests\(courseRunId: string\)/);
   const patch = code.slice(code.indexOf('export async function patchRunAttendee'));
-  assert.match(patch, /options: \{ ownEventsOnly\?: boolean \} = \{\}/);
-  assert.match(patch, /missingGuestDays\(days, after, \[target\]\)/);
+  assert.match(patch, /status: 'skipped'/);
+  assert.doesNotMatch(patch, /applyPatch|getCalendarClient/);
   assert.doesNotMatch(code, /sendUpdates: '(all|externalOnly)'/);
 });
 

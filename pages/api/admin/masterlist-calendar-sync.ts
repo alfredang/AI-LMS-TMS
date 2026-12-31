@@ -1,3 +1,4 @@
+import { calendarReader } from '@lib/calendar/googleCalendarWriter';
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { google } from 'googleapis';
@@ -139,7 +140,7 @@ async function getCalendarClient() {
     'https://developers.google.com/oauthplayground',
   );
   oauth2Client.setCredentials({ refresh_token: credentials.refreshToken });
-  return { calendar: google.calendar({ version: 'v3', auth: oauth2Client }), calendarId };
+  return { calendar: await calendarReader(oauth2Client), calendarId };
 }
 
 /**
@@ -326,7 +327,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    let calendar: ReturnType<typeof google.calendar>;
+    let calendar: Awaited<ReturnType<typeof calendarReader>>;
     let calendarId: string;
 
     try {

@@ -326,7 +326,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
       ) : mode === 'reconcile' ? (
         <>
           <p className="text-[11px] text-muted mb-2">
-            Tick to keep, untick to remove. Applies to the <strong>whole class</strong> (all its days) on the TMS Admin Calendar; Google Calendar then follows. No emails are sent.
+            Tick to keep, untick to remove. Applies to the <strong>whole class</strong> (all its days) on the TMS Admin Calendar; Google Calendar follows saved Admin Calendar changes. No emails are sent.
           </p>
           {!writesEnabled && <p className="text-[11px] text-warning mb-2">Editing is turned off here — view only.</p>}
           {people.length === 0 ? (
@@ -465,7 +465,7 @@ const CalendarAttendeesPanel: React.FC<Props> = ({ courseRunId, onChanged, class
                 {diffs.tpgPush && <li key="tpg-push">Set <strong>{diffs.tpgPush.email}</strong> as the trainer on TPGateway</li>}
                 {diffs.learnerTpgEnrol.map((p) => <li key={`lte-${p.email}`}>Enrol <strong>{p.email}</strong> on TPGateway</li>)}
                 {diffs.learnerTpgCancel.map((p) => <li key={`ltc-${p.email}`}><span className="text-warning">Cancel <strong>{p.email}</strong>&apos;s TPGateway enrolment</span></li>)}
-                <li key="google">Google Calendar then follows the class</li>
+                <li key="google">Google Calendar follows saved Admin Calendar changes</li>
               </ul>
               <div className="flex items-center justify-end gap-2">
                 <button onClick={() => setConfirming(null)} disabled={busy} className="text-xs px-2 py-1 rounded border border-strong text-on-surface-secondary disabled:opacity-50">Cancel</button>

@@ -34,6 +34,7 @@ export interface ClassDayEvent {
   displayOnly?: 'booking' | 'storefront';
   pendingReason?: string;
   courseType?: string;
+  calendarBookings?: { key: string; emails: string[]; end: string; seats: number }[];
   provisionalBookingCount?: number;
   provisionalBookingContacts?: { name: string; email: string }[];
   tentativeBookings?: import('@/lib/class/tentativeClassBooking').TentativeClassBooking[];

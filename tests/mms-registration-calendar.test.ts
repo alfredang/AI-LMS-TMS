@@ -15,10 +15,10 @@ function fixture() {
     save: async (s,b)=>{ bindings.set(s.key, structuredClone(b)); }, events: {
       list: async (p: any) => { if (failList) throw new Error('fixture list failed'); return { data: p.pageToken ? { items: pageTwo || [] } : { items: [...remote.values()].map(e=>structuredClone(e)), ...(pageTwo ? { nextPageToken: 'second' } : {}) } }; },
       get: async (p: any) => { if (!remote.has(p.eventId)) throw Object.assign(new Error('not found'), { code: 404 }); return { data: structuredClone(remote.get(p.eventId)) }; },
-      insert: async (p: any) => { writes.push({ op: 'insert', request: p }); const event = { ...structuredClone(p.requestBody), etag: 'v1', status: 'confirmed' };
+      createEvent: async (p: any) => { writes.push({ op: 'insert', request: p }); const event = { ...structuredClone(p.requestBody), etag: 'v1', status: 'confirmed' };
         if (remote.has(event.id)) throw Object.assign(new Error('already exists'), { code: 409 });
         remote.set(event.id,event); if (lostInsert) { lostInsert=false; throw new Error('response lost'); } return { data: structuredClone(event) }; },
-      patch: async (p: any, options: any) => { writes.push({ op: 'patch', request: p }); const event=remote.get(p.eventId);
+      applyPatch: async (p: any, options: any) => { writes.push({ op: 'patch', request: p }); const event=remote.get(p.eventId);
         if (conflict || event.etag !== options.headers['If-Match']) throw Object.assign(new Error('changed'), { code: 412 });
         Object.assign(event, structuredClone(p.requestBody), { etag: 'v'+writes.length });
         if (lostPatch) { lostPatch=false; throw new Error('response lost'); } return { data: structuredClone(event) }; },
@@ -50,8 +50,8 @@ test('funded intake reuses one parent for non-consecutive teaching days with dif
   const events = f.deps.events as any;
   events.list = async () => ({ data: { items: expand(getParent()) } });
   events.instances = async () => ({ data: { items: expand(getParent()) } });
-  const originalPatch = events.patch;
-  events.patch = async (request: any, options: any) => {
+  const originalPatch = events.applyPatch;
+  events.applyPatch = async (request: any, options: any) => {
     if (request.requestBody.conferenceData?.createRequest) {
       request.requestBody.conferenceData = { entryPoints: [{ entryPointType: 'video', uri: 'https://meet.google.com/abc-defg-hij' }] };
     }
@@ -419,10 +419,10 @@ test('duplicate matching events select one stable canonical event and continue i
 test('unresolved funded bookings share an all-day Google event labelled Pending until SSG verifies the run', async () => {
   const f = fixture();
   const events = f.deps.events as any;
-  const patch = events.patch;
+  const patch = events.applyPatch;
   const meetLink = 'https://meet.google.com/abc-defg-hij';
   let conferenceRequests = 0;
-  events.patch = async (request: any, options: any) => {
+  events.applyPatch = async (request: any, options: any) => {
     if (request.requestBody.conferenceData?.createRequest) {
       conferenceRequests++;
       assert.equal(request.conferenceDataVersion, 1);

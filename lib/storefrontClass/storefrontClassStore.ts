@@ -1,13 +1,16 @@
+import { patchCalendarStatus } from '../calendar/manualStatusCalendar';
+import { readCalendarCourseInfo } from '../calendar/courseInfoDescription';
 import type { PoolClient } from 'pg';
 import pool from '../db';
-import { getCalendarClient, type CalendarClient } from '../calendar/calendarClient';
+import { getCalendarClient } from '../calendar/calendarClient';
+import { ensureCalendarStatusQueue, flushCalendarStatus } from '../calendar/googleCalendarWriter';
 import { writeStorefrontClassCalendar, type StorefrontCalendarState } from './storefrontClassGoogle';
 import { STOREFRONT_CLASS_SCHEMA_SQL, type StorefrontClass } from './storefrontClassRule';
 
 /**
  * The non-WSQ storefront classes on the LMS Admin Calendar: table `storefront_class`, twin of
  * database/migrations/storefront_class.sql, created on first use. Rule: ./storefrontClassRule.ts.
- * The Admin Calendar record is saved first; Google Calendar follows, under the class's own lock.
+ * Only a saved Admin Calendar change authorizes the shared writer to update Google Calendar.
  */
 
 let ready: Promise<void> | null = null;
@@ -37,6 +40,7 @@ const OFF = 'Google Calendar writing is off here';
 
 async function withClassLock<T>(site: string, runId: number, work: (db: PoolClient) => Promise<T>): Promise<T> {
   await ensureStorefrontClassTable();
+  await ensureCalendarStatusQueue();
   const lock = `storefront-class:${site}:${runId}`;
   const db = await pool.connect();
   try {
@@ -49,6 +53,7 @@ async function withClassLock<T>(site: string, runId: number, work: (db: PoolClie
 }
 
 interface StoredRow {
+  snapshot: StorefrontClass; cancelled_events: Record<string, string>;
   status: string; version: string; event_ids: Record<string, string>; guests: string[];
   meet_link: string | null; meet_setup: string | null; calendar_ok: boolean | null; calendar_note: string | null;
 }
@@ -59,46 +64,35 @@ const answerOf = (r: StoredRow): StorefrontCalendarAnswer => ({
   ok: r.calendar_ok !== false, note: r.calendar_note || '', eventIds: r.event_ids || {}, meetLink: r.meet_link || '',
 });
 
-const readRow = async (db: PoolClient, site: string, runId: number): Promise<StoredRow | null> => (await db.query<StoredRow>(
-  `SELECT status, version::text AS version, event_ids, guests, meet_link, meet_setup, calendar_ok, calendar_note
+const readRow = async (db: Pick<PoolClient, 'query'>, site: string, runId: number): Promise<StoredRow | null> => (await db.query<StoredRow>(
+  `SELECT snapshot, cancelled_events, status, version::text AS version, event_ids, guests, meet_link, meet_setup, calendar_ok, calendar_note
      FROM storefront_class WHERE site = $1 AND run_id = $2`, [site, runId])).rows[0] || null;
 
-/** Puts the class on the Admin Calendar as the storefront sent it, then on Google Calendar. */
-export async function saveStorefrontClass(c: StorefrontClass, google: () => Promise<CalendarClient | null> = getCalendarClient): Promise<StorefrontSaveResult> {
-  return withClassLock(c.site, c.runId, async (db) => {
+/** Save the storefront snapshot and dispatch any display change. */
+export async function saveStorefrontClass(c: StorefrontClass): Promise<StorefrontSaveResult> {
+  const saved = await withClassLock(c.site, c.runId, async (db) => {
     const held = await readRow(db, c.site, c.runId);
     if (held && Number(held.version) > c.version) return { stale: true, calendar: { ...answerOf(held), skipped: true } };
     const { eventIds: _ids, departed: _departed, ...snapshot } = c;
     // A run id used again after its class was removed is a new class: it starts without events.
     await db.query(
-      `INSERT INTO storefront_class (site, run_id, class_id, course_code, start_date, end_date, snapshot, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+      `INSERT INTO storefront_class (site, run_id, class_id, course_code, start_date, end_date, snapshot, version, event_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb)
        ON CONFLICT (site, run_id) DO UPDATE SET
          class_id = EXCLUDED.class_id, course_code = EXCLUDED.course_code, start_date = EXCLUDED.start_date,
          end_date = EXCLUDED.end_date, snapshot = EXCLUDED.snapshot, version = EXCLUDED.version, status = 'active',
          event_ids = CASE WHEN storefront_class.status = 'removed' THEN '{}'::jsonb ELSE storefront_class.event_ids END,
+         cancelled_events = CASE WHEN storefront_class.status = 'removed' THEN '{}'::jsonb ELSE storefront_class.cancelled_events END,
          guests = CASE WHEN storefront_class.status = 'removed' THEN '[]'::jsonb ELSE storefront_class.guests END,
          meet_link = CASE WHEN storefront_class.status = 'removed' THEN NULL ELSE storefront_class.meet_link END,
          meet_setup = CASE WHEN storefront_class.status = 'removed' THEN NULL ELSE storefront_class.meet_setup END,
          updated_at = NOW()`,
-      [c.site, c.runId, c.classId, c.courseCode, c.days[0], c.days[c.days.length - 1], JSON.stringify(snapshot), c.version]);
+      [c.site, c.runId, c.classId, c.courseCode, c.days[0], c.days[c.days.length - 1], JSON.stringify(snapshot), c.version, JSON.stringify(c.eventIds)]);
     const row = (await readRow(db, c.site, c.runId))!;
-    const client = await google().catch((e) => { console.error('[storefront-class] Google sign-in failed', e?.message || e); return undefined; });
-    if (client === null) {
-      await saveCalendar(db, c, stateOf(row), true, OFF);
-      return { stale: false, calendar: { ...answerOf(row), ok: true, skipped: true, note: OFF } };
-    }
-    if (client === undefined) {
-      const note = 'Google Calendar: the sign-in failed';
-      await saveCalendar(db, c, stateOf(row), false, note);
-      return { stale: false, calendar: { ...answerOf(row), ok: false, note } };
-    }
-    const r = await writeStorefrontClassCalendar(c, stateOf(row), client);
-    const note = r.notes.join('. ').slice(0, 1000);
-    await saveCalendar(db, c, r, r.ok, note);
-    if (!r.ok) console.error(`[storefront-class] ${c.classId}: ${note}`);
-    return { stale: false, calendar: { ok: r.ok, note, eventIds: r.eventIds, meetLink: r.meetLink } };
+    const changed = !held || savedStatus(held) !== savedStatus(row) || Number(held.version) !== c.version || JSON.stringify(held.snapshot) !== JSON.stringify(row.snapshot);
+    return { stale: false, calendar: { ...answerOf(row), skipped: !changed } };
   });
+  return afterSave(c.site, c.runId, saved);
 }
 
 const saveCalendar = (db: PoolClient, key: { site: string; runId: number }, s: StorefrontCalendarState, ok: boolean, note: string) => db.query(
@@ -110,32 +104,94 @@ const saveCalendar = (db: PoolClient, key: { site: string; runId: number }, s: S
 /** The storefront removed the class: off the Admin Calendar, and its events off Google Calendar. */
 export async function removeStorefrontClass(
   key: { site: string; runId: number; classId: string; version: number; eventIds: string[] },
-  google: () => Promise<CalendarClient | null> = getCalendarClient,
 ): Promise<StorefrontSaveResult> {
-  return withClassLock(key.site, key.runId, async (db) => {
+  const saved = await withClassLock(key.site, key.runId, async (db) => {
     const held = await readRow(db, key.site, key.runId);
     if (held && Number(held.version) > key.version) return { stale: true, calendar: { ...answerOf(held), skipped: true } };
     await db.query(`UPDATE storefront_class SET status = 'removed', version = $3, updated_at = NOW() WHERE site = $1 AND run_id = $2`,
       [key.site, key.runId, key.version]);
-    const ids = new Set([...Object.values(held?.event_ids || {}), ...key.eventIds]);
-    const left: Record<string, string> = {};
-    let ok = true, note = OFF;
-    try {
-      const client = ids.size ? await google() : null;
-      if (client) {
-        for (const eventId of ids) {
-          try { await client.calendar.events.delete({ calendarId: client.calendarId, eventId, sendUpdates: 'none' }); }
-          catch (e: any) {
-            if (![404, 410].includes(Number(e?.code ?? e?.response?.status))) { left[`left-${Object.keys(left).length}`] = eventId; note = String(e?.message || e); }
-          }
-        }
-        ok = !Object.keys(left).length;
-        if (ok) note = 'Off Google Calendar';
-      } else if (!ids.size) note = 'It had no events on Google Calendar';
-    } catch (e: any) { ok = false; note = `Google Calendar: ${e?.message || e}`; Object.assign(left, held?.event_ids || {}); }
-    if (held) await saveCalendar(db, key, { eventIds: left, guests: [], meetLink: '', meetSetup: '' }, ok, note.slice(0, 1000));
-    return { stale: false, calendar: { ok, note, eventIds: {}, meetLink: '' } };
+    return { stale: false, calendar: { ok: true, note: '', eventIds: {}, meetLink: '',
+      skipped: !held || held.status === 'removed' } };
   });
+  return afterSave(key.site, key.runId, saved);
+}
+
+/** Status delivery shares the storefront lock with snapshot saves. */
+export async function syncStoredStorefrontStatus(key: string, status: string) {
+  const split = key.lastIndexOf(':');
+  const site = key.slice('storefront:'.length, split);
+  const runId = Number(key.slice(split + 1));
+  return withClassLock(site, runId, async db => {
+    const row = await readRow(db, site, runId);
+    if (!row || savedStatus(row) !== status) return { status: 'unchanged' };
+    const client = await getCalendarClient(key);
+    if (!client) return { status: 'skipped', reason: OFF };
+    const state = stateOf(row);
+    const c = { ...row.snapshot, site, runId, eventIds: state.eventIds, departed: [] };
+    const ownedEvent = async (eventId: string) => {
+      const event = (await client.calendar.events.get({ calendarId: client.calendarId, eventId })).data;
+      const owner = event.extendedProperties?.private?.mmsClassId;
+      const labels = readCalendarCourseInfo(event.description || '').mmsClassId;
+      if ((owner && owner !== c.classId) || labels.some(id => id !== c.classId)
+          || (!owner && !labels.includes(c.classId))) return null;
+      return event;
+    };
+    if (status === 'Removed') {
+      for (const [day, eventId] of Object.entries(state.eventIds)) {
+        try {
+          const event = await ownedEvent(eventId);
+          if (!event?.etag) continue;
+          await client.calendar.events.removeEvent({ calendarId: client.calendarId, eventId, sendUpdates: 'none' },
+            { headers: { 'If-Match': event.etag } });
+        } catch (error: any) {
+          if (![404, 410].includes(Number(error.code || error.response?.status))) continue;
+        }
+        delete state.eventIds[day];
+      }
+      const ok = !Object.keys(state.eventIds).length;
+      await saveCalendar(db, c, state, ok, ok ? 'Off Google Calendar' : 'Review remaining events.');
+      return { status: ok ? 'removed' : 'review' };
+    }
+    // Keep the original status until readback succeeds. A cancellation outside
+    // this writer is never silently reversed.
+    const originals: Record<string, string> = row.cancelled_events || {};
+    if (status === 'Cancelled' || Object.keys(originals).length) {
+      const cancelling = status === 'Cancelled';
+      const ids = cancelling ? Object.values(state.eventIds) : Object.keys(originals);
+      for (const eventId of new Set(ids)) {
+        const event = await ownedEvent(eventId);
+        if (!event) return { status: 'review', reason: 'Check the storefront event identity.' };
+        if (cancelling && event.status !== 'cancelled') {
+          originals[eventId] = event.status === 'tentative' ? 'tentative' : 'confirmed';
+          await db.query('UPDATE storefront_class SET cancelled_events = $3::jsonb WHERE site = $1 AND run_id = $2',
+            [site, runId, JSON.stringify(originals)]);
+          await patchCalendarStatus(client, eventId, event.etag, 'cancelled');
+        } else if (!cancelling && event.status === 'cancelled') {
+          await patchCalendarStatus(client, eventId, event.etag, originals[eventId]);
+        }
+      }
+      if (cancelling) return { status: 'removed' };
+      await db.query("UPDATE storefront_class SET cancelled_events = '{}'::jsonb WHERE site = $1 AND run_id = $2", [site, runId]);
+      return { status: 'restored' };
+    }
+    const r = await writeStorefrontClassCalendar(c, state, client);
+    const note = r.notes.join('. ').slice(0, 1000);
+    await saveCalendar(db, c, r, r.ok, note);
+    return { status: r.ok ? 'synced' : 'review', reason: note };
+  });
+}
+
+const savedStatus = (r: StoredRow) => r.status === 'removed' ? 'Removed' :
+  r.snapshot.cancelled ? 'Cancelled' : r.snapshot.confirmed ? 'Confirmed' : 'Pending';
+
+async function afterSave(site: string, runId: number, saved: StorefrontSaveResult): Promise<StorefrontSaveResult> {
+  if (saved.stale || saved.calendar.skipped) return saved;
+  const report = await flushCalendarStatus('storefront:' + site + ':' + runId);
+  const row = await readRow(pool, site, runId);
+  const calendar = row ? answerOf(row) : saved.calendar;
+  if (report.status === 'skipped') return { stale: false, calendar: { ...calendar, skipped: true, note: OFF } };
+  if (report.status === 'review') return { stale: false, calendar: { ...calendar, ok: false, note: report.reason || 'Check Google Calendar.' } };
+  return { stale: false, calendar };
 }
 
 export interface StorefrontClassView extends Omit<StorefrontClass, 'eventIds' | 'departed'> {

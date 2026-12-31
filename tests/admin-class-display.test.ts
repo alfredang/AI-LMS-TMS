@@ -119,7 +119,7 @@ test('both GETs show the Jan 1 booking once with a reason, then replace it with 
       if (event?.id !== eventId) throw Object.assign(new Error('Expired'), { code: 410 });
       return { data: structuredClone(event) };
     },
-    patch: async (args: any, options: any) => {
+    applyPatch: async (args: any, options: any) => {
       assert.equal(args.sendUpdates, 'none');
       assert.equal(options.headers['If-Match'], event.etag);
       assert.equal(args.eventId, event.id);
@@ -128,7 +128,7 @@ test('both GETs show the Jan 1 booking once with a reason, then replace it with 
       event = { ...event, ...args.requestBody };
       return { data: event };
     },
-    insert: async (args: any) => {
+    createEvent: async (args: any) => {
       assert.equal(args.sendUpdates, 'none');
       inserts++;
       event = { ...args.requestBody, etag: 'v2', status: 'confirmed', hangoutLink: original.hangoutLink };
@@ -136,6 +136,7 @@ test('both GETs show the Jan 1 booking once with a reason, then replace it with 
     },
   };
   const client = { calendarId: 'fixture', calendar: { events } };
+  stub('../lib/calendar/calendarGuard', { calendarWritesAllowed: () => true });
   stub('../lib/calendar/calendarClient', { getCalendarClient: async () => calendarEnabled ? client : null });
   stub('../lib/trainingPartnerIdentifiers', { getTrainingPartnerIdentifiers: async () => ({ companyAddress: 'Venue' }) });
   stub('../lib/db', { __esModule: true, default: pool });

@@ -231,6 +231,8 @@ export function ensureOrderIntakeSchema(): Promise<void> {
       await ensureEnrolmentDetailRequestTable();
       await ensureCompanyApplicationsTable();
       await pool.query(ORDER_INTAKE_SCHEMA_SQL);
+      await pool.query(`DO $$ BEGIN IF to_regprocedure('public.install_admin_calendar_watchers()') IS NOT NULL
+        THEN PERFORM public.install_admin_calendar_watchers(); END IF; END $$`);
     })().catch((err) => { ensured = null; throw err; });
   }
   return ensured;

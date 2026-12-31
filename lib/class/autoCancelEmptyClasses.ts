@@ -1,6 +1,6 @@
 import pool from '../db';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
-import { removeClassCalendarEvents, restoreClassCalendarEvents } from '../calendar/ensureClassCalendarEvent';
+import { flushCalendarStatus } from '../calendar/googleCalendarWriter';
 import { decideEmptyClassAction, emptyClassCandidatesSql, pendingRegistrationSql, reinstateStatus } from './emptyClassRule';
 
 /**
@@ -106,11 +106,7 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
                SET previous_status = EXCLUDED.previous_status, cancelled_at = NOW(), reinstated_at = NULL`,
             [r.id, r.class_status]
           );
-          // Same as a manual Cancel: the class's calendar events go (no emails sent).
-          const cal = await removeClassCalendarEvents(r.id, { reason: 'no learners on the start date', requireCancelled: true }).catch((e) => ({
-            status: 'error', reason: e instanceof Error ? e.message : String(e),
-          } as any));
-          change.calendar = cal?.status === 'ok' ? `removed ${cal.removed ?? 0}` : `${cal?.status}${cal?.reason ? `: ${cal.reason}` : ''}`;
+          change.calendar = (await flushCalendarStatus(r.id)).status;
         }
         summary.cancelled.push(change);
       } else {
@@ -126,7 +122,7 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
           if (!upd.rowCount) continue;
           await pool.query(`UPDATE class_auto_cancel SET reinstated_at = NOW() WHERE course_run_id = $1`, [r.id]);
           change.to = upd.rows[0].class_status;
-          const calendar = await restoreClassCalendarEvents(r.id);
+          const calendar = await flushCalendarStatus(r.id);
           change.calendar = calendar.reason ? `${calendar.status}: ${calendar.reason}` : calendar.status;
         }
         summary.reinstated.push(change);

@@ -28,8 +28,9 @@ test('no calendar write notifies guests, the trainer included', () => {
 });
 
 test('the trainer is added to the class events as a guest, silently', () => {
-  const source = readFileSync(join('lib', 'calendar', 'confirmTrainerOnCalendar.ts'), 'utf8');
-  assert.match(source, /attendees: \[\.\.\.attendees, \{ email: trainerEmail/);
+  const source = readFileSync(join('lib', 'calendar', 'ensureClassCalendarEvent.ts'), 'utf8');
+  assert.match(source, /FROM course_run_trainer t/);
+  assert.match(source, /next.push/);
   assert.doesNotMatch(source, /sendUpdates: 'all'/);
 });
 
@@ -44,7 +45,7 @@ test('every calendar write states sendUpdates (Google never chooses to notify)',
     const lines = readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, i) => {
       if (/^\s*(\/\/|\*)/.test(line)) return;
-      if (/\.events\.(insert|patch|update|delete|move|import)\(/.test(line) && !/sendUpdates/.test(callWindow(lines, i))) {
+      if (/\bevents\.(insert|patch|update|delete|move|import)\(/.test(line) && !/sendUpdates/.test(callWindow(lines, i))) {
         offenders.push(`${file}:${i + 1}`);
       }
     });

@@ -67,7 +67,7 @@ const CalendarCell: React.FC<{ s: ClassSession; checked: boolean }> = ({ s, chec
   if (s.calendarMatched) return <span className="text-success">Matched</span>;
   return (
     <span className="text-warning"
-          title="Google Calendar has no event for this class day yet. It follows the Admin Calendar: open the class there and use Create missing calendar events.">
+          title="Google Calendar has no event for this class day. It follows saved Admin Calendar changes.">
       Not found
     </span>
   );
@@ -149,7 +149,7 @@ export function ClassSessionsCard({ sessions, calendarChecked = false, ssgError 
       </div>
       {anyUnmatched && (
         <div className="mt-2 text-xs text-warning">
-          ⚠ Google Calendar has not caught up with some of these sessions. Open the class on the Admin Calendar and use <strong>Create missing calendar events</strong>.
+          ⚠ Some class days have no Google event. Google Calendar follows saved Admin Calendar changes.
         </div>
       )}
     </div>

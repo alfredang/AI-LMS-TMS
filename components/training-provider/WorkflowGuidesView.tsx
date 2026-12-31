@@ -97,7 +97,7 @@ const WORKFLOWS: Workflow[] = [
     ],
     endpoints: [
       { method: 'POST', url: '/api/admin/import-course-run', description: 'Creates the class in the TMS from its TPGateway course run' },
-      { method: 'POST', url: 'events.insert / events.patch', service: 'Google Calendar', description: 'The class event, its Meet and its guests, always with sendUpdates none' },
+      { method: 'POST', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
       { method: 'PATCH', url: 'spaces.patch', service: 'Google Meet', description: 'Turns auto-recording on for the class\'s Meet room' },
     ],
     dbTables: [
@@ -136,7 +136,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'PUT', url: '/api/training-provider/trainer-invitation-email-template', description: 'The invitation template, its CC and the exhausted-alert recipients' },
       { method: 'POST', url: '/api/course/last-trainer', description: 'The default last trainer: of one course (courseId), or of all courses (allCourses:true)' },
       { method: 'PUT', url: '/tpg/courses/runs/{runId}', service: 'SSG TPGateway', description: 'Puts the accepted trainer on the course run (as New in the TP Profile when missing)' },
-      { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'Adds the trainer as a guest on every class day, without a Google notice' },
+      { method: 'PATCH', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
       { method: 'POST', url: 'spaces.members', service: 'Google Meet', description: 'Makes the trainer co-host of the class\'s Meet, and takes a replaced trainer off it' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The invitation, reminder, accept and decline emails and the no-trainer escalation' },
     ],
@@ -669,7 +669,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Enrols each learner on the class\'s course run; its answer is the enrolment ID, or the reason it refused (escalation E4)' },
       { method: 'GET', url: '/courses/courseRuns/reference, /courses/runs/{id}/sessions', service: 'SSG TPGateway', description: 'Finds the course run and its sessions when the class is imported' },
       { method: 'POST', url: 'files.create, folders', service: 'Google Drive', description: 'Saves the company\'s supporting documents in WSQ Supporting Document / <date> - <company name>' },
-      { method: 'POST', url: 'events.insert / events.patch (sendUpdates: none)', service: 'Google Calendar', description: 'One event for the class with its later days as repeat dates and one Google Meet; learners added as guests without a Google email' },
+      { method: 'POST', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'Sends the form emails, the form data to staff, the enrolment result and the Needs Attention Alert' },
     ],
     dbTables: [
@@ -932,7 +932,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/external/reschedule-request', description: 'Moves the learner, by course run IDs or by course code and the date asked; { dryRun } default true checks and changes nothing (x-api-key)' },
       { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Learner requests)' },
       { method: 'POST', url: 'Enrolment update', service: 'SSG TPGateway', description: 'Moves the enrolment to the new course run' },
-      { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'Guests of the two classes; the events of a cancelled class (no Google email)' },
+      { method: 'PATCH', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
     ],
     dbTables: [
       { name: 'storefront_class_change', description: 'One row per website request: Received, Completed or Failed, with what happened' },
@@ -966,7 +966,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'GET', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'View Claim Details: the claim is read before anything is cancelled' },
       { method: 'POST', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'Cancel Claim, with the learner\'s NRIC and cancel code 55 (not enrolled for the course)' },
       { method: 'GET', url: '/api/admin/storefront-class-changes', description: 'The recorded website requests (Admin → Reschedule & Cancel → Learner requests)' },
-      { method: 'PATCH', url: 'events.patch, events.delete', service: 'Google Calendar', description: 'The learner removed as a guest; the events of a cancelled class (no Google email)' },
+      { method: 'PATCH', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
     ],
     dbTables: [
       { name: 'storefront_class_change', description: 'One row per website request: Received, Completed or Failed, with what happened; the NRIC masked' },
@@ -1000,7 +1000,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/admin/cancel-upcoming-enrolment', description: 'Cancels one enrolment of an upcoming class and runs this flow; called once per learner' },
       { method: 'POST', url: '/api/admin/ca-delete', description: 'Cancels Company Applications, at most 5 in one call; { dryRun: true } previews' },
       { method: 'POST', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'Cancel Claim, after the claim was read' },
-      { method: 'PATCH', url: 'events.patch', service: 'Google Calendar', description: 'The learner removed as a guest (no Google email)' },
+      { method: 'PATCH', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
     ],
     dbTables: [
       { name: 'enrolment_cancellation', description: 'One row per cancelled learner: each step with its result, and who was emailed; no NRIC' },
@@ -1105,7 +1105,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/tpg/enrolments, /tpg/enrolments/search', service: 'SSG TPGateway', description: 'Enrols the learner and reads the enrolment ID back' },
       { method: 'POST', url: '/tpg/grants/search', service: 'SSG TPGateway', description: 'Reads the grant ID and amounts for the invoices' },
       { method: 'POST', url: 'Invoice create / update / delete, invoice PDF', service: 'QuickBooks', description: 'The learner, SWDA grant and SkillsFuture Credit invoices; removed when an application is cancelled (never one with a payment)' },
-      { method: 'POST', url: 'events.insert / events.patch (sendUpdates: none)', service: 'Google Calendar', description: 'The learner joins the class\'s Google event as a guest, without a Google email' },
+      { method: 'POST', url: 'Admin Calendar change', service: 'Google Calendar', description: 'Google Calendar follows saved Admin Calendar changes. Google sends no guest notifications.' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The SWDA form, escalation, flow stopped, invoice and cancellation emails' },
     ],
     dbTables: [

@@ -1,6 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
-import { syncTentativeBookingCalendar } from '../../../lib/calendar/tentativeBookingCalendar';
 import { fetchAndSyncRunSessions } from '../../../lib/ssg/syncRunSessions';
 
 /**
@@ -65,26 +64,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         if (!r.ok) { failed++; if (errors.length < 25) errors.push({ runId: t.course_run_id, error: r.error || 'unknown' }); continue; }
         synced++;
         if (r.upserted > 0) withSessions++; else empty++;
-      }
-    }
-
-    // Only new staff bookings marked pending by the save route qualify. A session
-    // might already have been filled from Class Details before this job ran.
-    if (tables?.tentative) {
-      const pending = await pool.query<{ id: string }>(`
-        SELECT cr.id FROM course_run cr
-        WHERE cr.is_deleted IS NOT TRUE AND cr.class_status IS DISTINCT FROM 'Cancelled'
-          AND EXISTS (SELECT 1 FROM training_provider WHERE sync_google_calendar IS TRUE)
-          AND cr.end_date >= (now() AT TIME ZONE 'Asia/Singapore')::date
-          AND EXISTS (SELECT 1 FROM tentative_class_booking b
-            WHERE b.course_run_uuid = cr.id AND to_jsonb(b)->>'calendar_pending' = 'true')
-        ORDER BY cr.start_date, cr.id LIMIT $1`, [limit]).catch(error => {
-          console.warn('[tentative-calendar] Pending booking lookup failed', error instanceof Error ? error.name : 'unknown');
-          return { rows: [] };
-        });
-      for (const { id } of pending.rows) {
-        const warning = await syncTentativeBookingCalendar(id);
-        if (warning) console.warn('[tentative-calendar]', id, warning);
       }
     }
 
