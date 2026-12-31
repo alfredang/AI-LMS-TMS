@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 /**
  * RescheduleCancelView — top-level admin page to reschedule or cancel CONFIRMED /
  * PENDING (and reactivate CANCELLED) classes, per SESSION or as a whole, in one
@@ -312,85 +313,6 @@ const RescheduleCancelView: React.FC = () => {
     });
   };
 
-  const setClassStatus = async (run: ClassRow, status: 'Cancelled' | 'Confirmed', opts?: { cancelEnrolmentsOnTpg?: boolean }): Promise<any | null> => {
-    try {
-      setBusy(true);
-      const res = await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: run.id, class_status: status, cancelEnrolmentsOnTpg: opts?.cancelEnrolmentsOnTpg === true }),
-      });
-      const data = await res.json();
-      if (!data?.success) throw new Error(data?.error || 'Failed to update class status');
-      void fetchClasses();
-      return data;
-    } catch (e: any) {
-      showErrorPopup('Failed to update class: ' + (e?.message || 'unknown error'));
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Cancel an entire class — standardized step confirm with the Notify composer
-  // (calendar removal is automatic for a class cancel, so no Sync toggle).
-  const cancelEntireClass = (run: ClassRow) => { void (async () => {
-    const dec = await showStepConfirm({
-      title: 'Cancel entire class', destructive: true, confirmLabel: 'Cancel class', cancelLabel: 'Keep class',
-      message: `Cancel the ENTIRE class "${run.courseTitle}" (run ${run.courseRunId})?\n\nThis marks the class as Cancelled and removes all its Google Calendar events. The sessions themselves aren't deleted.`,
-      defaultSync: false, showSync: false, showAdjust: false, defaultNotify: notifyAttendees,
-      cancelTpgEnrolments: { default: false },
-      notify: { courseRunId: run.courseRunId, changeType: 'class_cancel', summary: `The class "${run.courseTitle}" (run ${run.courseRunId}) has been cancelled.` },
-    });
-    if (!dec.confirmed) return;
-    const data = await setClassStatus(run, 'Cancelled', { cancelEnrolmentsOnTpg: dec.cancelEnrolmentsOnTpg });
-    if (!data) return;
-    let tpgMsg = '';
-    if (dec.cancelEnrolmentsOnTpg && data.tpgEnrolments && !data.tpgEnrolments.skipped) {
-      const arr = data.tpgEnrolments.cancelled || [];
-      const ok = arr.filter((x: any) => x.status === 'synced').length;
-      const err = arr.filter((x: any) => x.status === 'error').length;
-      tpgMsg = `\nTPGateway: cancelled ${ok}/${arr.length} learner enrolment(s)${err ? ` ⚠️ ${err} failed — check TPGateway` : ''}.`;
-    }
-    if (dec.notifyPayload) {
-      const p = dec.notifyPayload;
-      try {
-        const r = await fetch(getApiUrl('/api/admin/notify-schedule-change'), {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ courseRunId: run.courseRunId, changeType: 'class_cancel', summary: p.message, subject: p.subject, reason: p.reason, recipients: p.recipients }),
-        });
-        const j = await r.json();
-        showSuccessPopup(`Class cancelled.${tpgMsg}\n\n${j?.success ? `Notified ${j.sent ?? 0} attendee(s)${j.failed ? `, ${j.failed} failed` : ''}.` : `Notification failed: ${j?.error || 'unknown'}`}`);
-      } catch (err: any) { showErrorPopup('Class cancelled, but notification failed: ' + (err?.message || 'unknown error')); }
-    } else {
-      showSuccessPopup(`Class cancelled.${tpgMsg}`);
-    }
-  })(); };
-
-  const reactivateClass = (run: ClassRow) => showConfirmPopup(
-    `Reactivate "${run.courseTitle}" (run ${run.courseRunId})?\n\nThis restores the class in Admin Calendar and triggers Google Calendar restoration.`,
-    () => { void (async () => {
-      const result = await setClassStatus(run, 'Confirmed');
-      if (!result) return;
-      const status = result.data?.class_status || 'Pending';
-      if (result.calendar?.status === 'review') {
-        showErrorPopup(`Class reactivated in TMS (${status}). Google Calendar needs review.\n\n${result.calendar.reason}`);
-      } else {
-        const calendar = result.calendar?.reason ? ` ${result.calendar.reason}.`
-          : result.calendar?.status === 'restored' ? ' Google Calendar restored.' : '';
-        showSuccessPopup(`Class reactivated (${status}).${calendar}`);
-      }
-    })(); }, 'Reactivate class', 'Reactivate', 'Keep cancelled',
-  );
-
-  const statusBadge = (status: string) => {
-    const map: Record<string, string> = {
-      Confirmed: 'bg-success-bg text-success',
-      Pending: 'bg-warning-bg text-warning',
-      Cancelled: 'bg-danger-bg text-danger',
-    };
-    return <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${map[status] || 'bg-surface-elevated text-on-surface-secondary'}`}>{status}</span>;
-  };
-
   const inputCls = 'w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:text-white';
 
   return (
@@ -413,11 +335,11 @@ const RescheduleCancelView: React.FC = () => {
       <div className="mb-4 rounded-md border border-default bg-surface-elevated p-3 text-sm space-y-2">
         <p className="text-xs text-muted -mb-1 flex items-center gap-1">
           Page defaults
-          <HelpTip>Every reschedule, cancel and move on this page uses this setting; you can still change it when you confirm an action. The class's Google Calendar event always follows a change made here.</HelpTip>
+          <HelpTip>Session changes and moves use this setting. Whole-class cancellations always start with email off. Review recipients before confirming. The class's Google Calendar event always follows a change made here.</HelpTip>
         </p>
         <label className="flex items-center gap-2 cursor-pointer select-none text-on-surface-secondary">
           <input type="checkbox" checked={notifyAttendees} onChange={(e) => setNotifyAttendees(e.target.checked)} className="h-4 w-4 rounded border-strong text-primary focus:ring-blue-500" />
-          <span><strong>Notify attendees by email</strong> — open each confirmation with the email ready to send to the learners and trainer(s). Off by default; never automatic.</span>
+          <span><strong>Notify attendees by email</strong> — prepare an email for session changes and moves. Whole-class cancellations have a separate opt-in.</span>
         </label>
       </div>
 
@@ -533,15 +455,10 @@ const RescheduleCancelView: React.FC = () => {
                         </td>
                         <td className="px-2 py-2 whitespace-nowrap text-on-surface-secondary">{fmtDateRange(run.startDate, run.endDate)}</td>
                         <td className="px-2 py-2 text-center text-on-surface-secondary">{run.numOfTrainee}</td>
-                        <td className="px-2 py-2 whitespace-nowrap">{statusBadge(run.classStatus)}</td>
+                        <td className="px-2 py-2 whitespace-nowrap"><ClassStatusControl mode="both" run={run} onSaved={() => void fetchClasses()} /></td>
                         <td className="px-2 py-2 text-right">
-                          {isCancelled ? (
-                            <button type="button" onClick={() => reactivateClass(run)} className="px-2 py-1 rounded-md text-xs font-medium text-white bg-green-700 hover:bg-green-800 whitespace-nowrap">Reactivate</button>
-                          ) : (
-                            <div className="flex flex-col gap-1 items-end">
-                              <button type="button" onClick={() => setMoveTarget(run)} className="w-full px-2 py-1 rounded-md text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap">Move class to another course run</button>
-                              <button type="button" onClick={() => cancelEntireClass(run)} className="w-full px-2 py-1 rounded-md text-xs font-medium text-white bg-red-600 hover:bg-red-700 whitespace-nowrap">Cancel Class</button>
-                            </div>
+                          {!isCancelled && (
+                            <button type="button" onClick={() => setMoveTarget(run)} className="px-2 py-1 rounded-md text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 whitespace-nowrap">Move class to another course run</button>
                           )}
                         </td>
                       </tr>

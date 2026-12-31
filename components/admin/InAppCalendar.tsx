@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 /**
  * InAppCalendar — Google-Calendar-like view of TMS class data (FullCalendar).
  *
@@ -572,7 +573,7 @@ const InAppCalendar: React.FC = () => {
         trainerInfo: d?.trainerInfo || {},
         tpgSyncStatus: d?.tpgSyncStatus ?? null,
         facts: factsFrom(d),
-        run: { ...prev.run, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
+        run: { ...prev.run, storedStatus: d?.classStatus || prev.run.storedStatus, startDate: d?.operationalSummary?.startDate, endDate: d?.operationalSummary?.endDate },
         sessions: cancelledBookingRun ? ssgReferenceSessions(sesRes?.data?.result?.sessions) : sesRes?.sessions || [],
         attendance: attendanceByKey(infoRes?.data),
       } : prev);
@@ -719,6 +720,7 @@ const InAppCalendar: React.FC = () => {
         startDate: cr?.startDate,
         endDate: cr?.endDate,
         classType: cr?.classType,
+        classStatus: m.run.storedStatus || m.run.classStatus,
         virtualMeetingLink: cr?.virtualMeetingLink,
         virtualMeetingProvider: cr?.virtualMeetingProvider,
         virtualMeetingExternalId: cr?.virtualMeetingExternalId,
@@ -1245,6 +1247,14 @@ const InAppCalendar: React.FC = () => {
             </div>
 
             <div className="p-4 space-y-4">
+              {!eventModal.loading && eventModal.run.courseRunUuid && (
+                <div className="flex flex-wrap items-center gap-3 border-b border-default pb-3">
+                  <span className="text-sm font-medium">Class status</span>
+                  <ClassStatusControl mode="both" run={{ ...eventModal.run, id: eventModal.run.courseRunUuid,
+                    classStatus: eventModal.run.storedStatus || eventModal.run.classStatus }}
+                    onSaved={() => { setEventModal(null); if (range) void fetchRange(range.start, range.end); }} />
+                </div>
+              )}
               {eventModal.cancelledBooking && <p className="text-sm text-danger">This storefront booking is still linked to a run marked Cancelled in TMS.</p>}
               {eventModal.loading ? (
                 <div className="text-sm text-muted flex items-center gap-2"><span className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-500" /> Loading…</div>

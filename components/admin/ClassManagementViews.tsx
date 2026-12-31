@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import { formatCourseRunDates } from '@/lib/dateHelpers';
 import { saveClassType } from '@/lib/class/saveClassType';
@@ -262,7 +263,10 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     const [localAssignedTrainerEmail, setLocalAssignedTrainerEmail] = useState(courseToEdit?.assignedTrainerEmail || '');
 
     // Class Status and Type
-    const [classStatus, setClassStatus] = useState(courseToEdit?.classStatus || 'Pending');
+    const [classStatus, setClassStatus] = useState(courseToEdit?.classStatus || '');
+    useEffect(() => {
+        setClassStatus(courseToEdit?.classStatus || '');
+    }, [courseToEdit?.id, courseToEdit?.classStatus]);
     const [invitationPaused, setInvitationPaused] = useState(!!(courseToEdit as any)?.invitationPaused);
     const [repliesBlocked, setRepliesBlocked] = useState(!!(courseToEdit as any)?.invitationRepliesBlocked);
 
@@ -273,13 +277,14 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
     // fields are missing, load them from /api/admin/run-trainer-panel.
     const [trainerPanelData, setTrainerPanelData] = useState<any | null>(null);
     useEffect(() => {
-        if (!courseToEdit?.id || (courseToEdit as any)?.trainersList !== undefined) return;
+        if (!courseToEdit?.id || ((courseToEdit as any)?.trainersList !== undefined && courseToEdit.classStatus)) return;
         let cancelled = false;
         (async () => {
             try {
                 const res = await fetch(getApiUrl(`/api/admin/run-trainer-panel?courseRunUuid=${encodeURIComponent(courseToEdit.id)}`));
                 const json = await res.json();
                 if (!cancelled && json?.success && json.data) {
+                    if (!courseToEdit.classStatus) setClassStatus(json.data.classStatus);
                     setTrainerPanelData(json.data);
                     setInvitationPaused(!!json.data.invitationPaused);
                     setRepliesBlocked(!!json.data.invitationRepliesBlocked);
@@ -1373,42 +1378,14 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                 courseVacancyCode: editFormData.courseVacancy?.code || undefined,
                 courseVacancyDescription: editFormData.courseVacancy?.description || undefined,
                 courseAdminEmail: editFormData.courseAdminEmail || currentUserEmail,
-                classStatus: classStatus || undefined,
                 classType: classType || undefined,
             };
 
-            const doLocalSave = (confirmCancellation = false) =>
-                fetch(getApiUrl('/api/admin/update-course-run-local'), {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(confirmCancellation ? { ...localBody, confirmCancellation: true } : localBody)
-                });
-
-            let localRes = await doLocalSave();
-
-            // Guard: cancelling a Confirmed or enrolled class is blocked server-side
-            // (409). Ask the admin to confirm before overriding, so live classes are
-            // never cancelled by accident.
-            if (localRes.status === 409) {
-                const errorData = await localRes.json().catch(() => ({} as any));
-                if (errorData?.requiresConfirmation) {
-                    const reasons: string[] = [];
-                    if (errorData.currentStatus === 'Confirmed') reasons.push('it is Confirmed');
-                    if (errorData.enrollmentCount > 0) reasons.push(`it has ${errorData.enrollmentCount} enrolled learner(s)`);
-                    const proceed = await showConfirmPopup(
-                        `This class cannot be cancelled silently because ${reasons.join(' and ')}.\n\nAre you sure you want to cancel it?`,
-                        () => {},
-                        'Cancel Confirmed Class?',
-                        'Yes, cancel it',
-                        'Keep class'
-                    );
-                    if (!proceed) {
-                        showInfoPopup('Cancellation aborted — the class was not changed.');
-                        return;
-                    }
-                    localRes = await doLocalSave(true);
-                }
-            }
+            const localRes = await fetch(getApiUrl('/api/admin/update-course-run-local'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(localBody),
+            });
 
             if (!localRes.ok) {
                 const errorData = await localRes.json();
@@ -2243,28 +2220,8 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
                                         <label className="block text-sm font-bold text-on-surface-secondary mb-1">Class Status *</label>
-                                        <select
-                                            value={classStatus}
-                                            onChange={async (e) => {
-                                                const newStatus = e.target.value;
-                                                setClassStatus(newStatus);
-                                                if (courseToEdit?.id) {
-                                                    try {
-                                                        await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-                                                            method: 'PUT',
-                                                            headers: { 'Content-Type': 'application/json' },
-                                                            body: JSON.stringify({ id: courseToEdit.id, class_status: newStatus }),
-                                                        });
-                                                    } catch { /* silent */ }
-                                                }
-                                            }}
-                                            className={`${inputClasses} text-center`}
-                                        >
-                                            <option value="Confirmed">Confirmed</option>
-                                            <option value="Pending">Pending</option>
-                                            <option value="Cancelled">Cancelled</option>
-                                            <option value="Unconfirmed">Unconfirmed</option>
-                                        </select>
+                                        <ClassStatusControl run={{ id: courseToEdit?.id || '', courseRunId: courseToEdit?.courseRunId || courseRunId,
+                                            courseTitle: courseToEdit?.courseTitle || '', classStatus }} onSaved={setClassStatus} />
                                     </div>
                                     <div>
                                         <label className="block text-sm font-bold text-on-surface-secondary mb-1">Class Type *</label>

@@ -37,7 +37,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   try {
     const runRes = await pool.query(
-      `SELECT cr.id, cr.course_run_id,
+      `SELECT cr.id, cr.course_run_id, cr.class_status,
               COALESCE(cr.invitation_paused, false) AS invitation_paused,
               COALESCE(cr.invitation_replies_blocked, false) AS invitation_replies_blocked,
               cr.assigned_trainer_name, cr.assigned_trainer_email,
@@ -134,6 +134,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         nextAvailableTrainerEmail,
         latestInvitationStatus: invRes.rows[0]?.status || '',
         trainerInvitations,
+        classStatus: run.class_status || 'Pending',
         invitationPaused: !!run.invitation_paused,
         invitationRepliesBlocked: !!run.invitation_replies_blocked,
         assignedTrainerName: run.assigned_trainer_name || '',

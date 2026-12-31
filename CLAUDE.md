@@ -14,6 +14,27 @@ Same codebase deployed for multiple tenants on **Coolify** (self-hosted, not Ver
 
 **Tenant-specific behavior must never overwrite shared code.** Branch on tenant config (DB row, env var, or feature flag like `payroll_enabled` in `lib/payroll/featureFlag.ts`) — do not fork files, hardcode tenant names in shared logic, or tweak shared components for one tenant's UI. If a tenant needs different behavior, gate it; if it needs a different asset, load by tenant key.
 
+## Manual class status changes
+
+For staff changes to an existing class, use `ClassStatusControl` and its shared
+confirmation dialog. Only `useClassStatus` calls `PUT /api/admin/class-status`.
+The route delegates to `lib/class/classStatusService.ts`. Display the status
+actually saved by PostgreSQL. A general edit must never resubmit class status.
+Cancellation starts with SSG learner cancellation and attendee email both off.
+Reactivation restores the Google event without re-enrolling learners. Releasing
+trainers is a separate explicit action on View Class by Date.
+
+This rule applies only to manual status changes. Keep registration, trainer
+assignment, withdrawals, moves, automatic cancellation and restoration,
+scheduler jobs and database triggers on their existing paths. They must never
+depend on an interactive confirmation or inherit its optional actions. Changes
+to those automations require separate system owner approval.
+
+Do not add alternate writers, duplicate UI or bypass the validation script.
+Update shared rules and tests together. Run `npm run check:class-status` and
+`npm run test:class-status`. The full integration suite uses the disposable
+PostgreSQL service in `.github/workflows/class-status.yml`.
+
 ## Workflow
 
 **Scan `git status` at session start.** If pre-existing modified/untracked files relate to the current task, surface them and ask whether to include in the commit. Silently leaving them caused real prod drift (Payroll role broke on live because dependent files were never committed). Untracked files imported by tracked files will fail the live build.

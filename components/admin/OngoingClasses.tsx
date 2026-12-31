@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import { ONGOING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import React, { useState, useEffect, useRef } from 'react';
@@ -602,30 +603,8 @@ const OngoingClasses: React.FC = () => {
                       <td className="px-4 py-2 text-sm font-medium overflow-hidden text-ellipsis"><button type="button" onClick={() => handleViewDetails(classItem)} className="text-left text-primary hover:underline">{classItem.courseTitle}</button></td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseCode}</td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm">
-                        <select
-                          value={classItem.classStatus === 'Cancelled' ? 'Cancelled' : 'auto'}
-                          onChange={async (e) => {
-                            // Two-option dropdown: "Pending/Confirmed" (auto-derived from local trainer)
-                            // or "Cancelled" (manual sticky override).
-                            const selection = e.target.value;
-                            const hasLocalTrainer = !!(classItem.assignedTrainerLocal || '').trim();
-                            const newStatus = selection === 'Cancelled'
-                              ? 'Cancelled'
-                              : (hasLocalTrainer ? 'Confirmed' : 'Pending');
-                            try {
-                              await fetch(getApiUrl('/api/admin/ongoing-classes'), {
-                                method: 'PUT',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ id: classItem.id, class_status: newStatus }),
-                              });
-                              setOngoingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: newStatus } : c));
-                            } catch { /* silent */ }
-                          }}
-                          className={`text-xs font-semibold rounded-full px-2 py-1 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 ${getStatusColor(classItem.classStatus)}`}
-                        >
-                          <option value="auto">{(classItem.assignedTrainerLocal || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                          <option value="Cancelled">Cancelled</option>
-                        </select>
+                        <ClassStatusControl run={classItem}
+                            onSaved={status => setOngoingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: status } : c))} />
                       </td>
                       <td className="px-4 py-2 whitespace-nowrap text-sm">
                         <span className={`px-2 py-0.5 inline-flex text-xs leading-5 font-semibold rounded-full ${(classItem.classType || 'Physical') === 'Virtual' ? 'bg-info-bg text-info' : (classItem.classType || 'Physical') === 'Hybrid' ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300' : (classItem.classType || 'Physical') === 'External' ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300' : 'bg-surface-elevated text-on-surface-secondary'}`}>{classItem.classType || 'Physical'}</span>

@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import React, { useState, useEffect, useRef } from 'react';
 import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
 import { CLASS_TYPES, UPCOMING_COLUMNS, upcomingColumnOptionLabel, type UpcomingColumn, type UpcomingColumnFilters, type UpcomingColumnOptions } from '@lib/class/upcomingClassColumns';
@@ -11,7 +12,6 @@ import { AdminPage } from '@app-types';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { getLocalYMD } from '@/lib/dateHelpers';
 import { sendTrainerInvitation } from '@/lib/trainers/sendInvitationClient';
-import { deriveClassStatus } from '@/lib/class/confirmedClassRule';
 import ClassExpandedRecords from './admin/ClassExpandedRecords';
 import TentativeClassModal, { type SavedTentativeClass } from './admin/TentativeClassModal';
 
@@ -1727,58 +1727,8 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             <td className="px-4 py-2 text-sm font-medium overflow-hidden text-ellipsis"><button type="button" onClick={() => handleViewDetails(classItem)} className="text-left text-primary hover:underline">{classItem.courseTitle}</button></td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseCode}</td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
-                                                <select
-                                                    value={classItem.classStatus === 'Cancelled' ? 'Cancelled' : classItem.classStatus === 'Unconfirmed' ? 'Unconfirmed' : 'auto'}
-                                                    onChange={async (e) => {
-                                                        // Two-option dropdown: "Pending/Confirmed" (auto-derived from local trainer)
-                                                        // or "Cancelled" (manual sticky override). When switching off Cancelled,
-                                                        // compute the auto-derived value client-side so the UI updates optimistically.
-                                                        const selection = e.target.value;
-                                                        const hasLocalTrainer = !!(classItem.assignedTrainerLocal || '').trim();
-                                                        const hasTpgTrainer = !!(classItem.assignedTrainerTpg || '').trim();
-                                                        // Confirmed only with learners (lib/class/confirmedClassRule.ts);
-                                                        // the database has the last word, so show what it stored.
-                                                        const newStatus = (selection === 'Cancelled' || selection === 'Unconfirmed')
-                                                            ? selection
-                                                            : deriveClassStatus({
-                                                                current: 'Pending',
-                                                                hasTrainer: hasLocalTrainer || hasTpgTrainer,
-                                                                hasLearners: classItem.hasLearners ?? classItem.numOfTrainee > 0,
-                                                            });
-                                                        try {
-                                                            const resp = await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-                                                                method: 'PUT',
-                                                                headers: { 'Content-Type': 'application/json' },
-                                                                body: JSON.stringify({ id: classItem.id, class_status: newStatus }),
-                                                            });
-                                                            const saved = await resp.json().catch(() => null);
-                                                            const stored: string = saved?.data?.class_status || newStatus;
-                                                            setUpcomingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: stored } : c));
-                                                        } catch { /* silent */ }
-                                                    }}
-                                                    className={`text-xs font-semibold rounded-full px-2 py-1 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 text-center ${getStatusColor(classItem.classStatus)}`}
-                                                    style={{ width: '120px', textAlignLast: 'center' }}
-                                                >
-                                                    {classItem.classStatus === 'Cancelled' ? (
-                                                        <>
-                                                            <option value="Cancelled" className="text-left">Cancelled</option>
-                                                            <option value="auto" className="text-left">Confirmed/Pending</option>
-                                                            <option value="Unconfirmed" className="text-left">Unconfirmed</option>
-                                                        </>
-                                                    ) : classItem.classStatus === 'Unconfirmed' ? (
-                                                        <>
-                                                            <option value="Unconfirmed" className="text-left">Unconfirmed</option>
-                                                            <option value="auto" className="text-left">Confirmed/Pending</option>
-                                                            <option value="Cancelled" className="text-left">Cancelled</option>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <option value="auto" className="text-left">{classItem.classStatus}</option>
-                                                            <option value="Cancelled" className="text-left">Cancelled</option>
-                                                            <option value="Unconfirmed" className="text-left">Unconfirmed</option>
-                                                        </>
-                                                    )}
-                                                </select>
+                                                <ClassStatusControl run={classItem}
+                                                    onSaved={status => setUpcomingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: status } : c))} />
                                             </td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
                                                 {classTypeCell(classItem)}

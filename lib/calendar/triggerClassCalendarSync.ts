@@ -26,7 +26,12 @@ export function triggerClassCalendarSync(courseRunId: string): void {
 
 /** The same work, awaitable, for a caller that follows many classes one after another. Never throws. */
 export async function syncClassCalendarNow(courseRunId: string): Promise<void> {
-  if (!courseRunId) return;
+  await syncClassCalendarWithReport(courseRunId);
+}
+
+/** The manual control also needs to surface a partial Google failure after the TMS commit. */
+export async function syncClassCalendarWithReport(courseRunId: string): Promise<{ status: string; reason?: string }> {
+  if (!courseRunId) return { status: 'review' };
   try {
     const row = (await pool.query<{ id: string; class_status: string | null; has_learner: boolean; funded: boolean }>(
       `SELECT cr.id, cr.class_status,
@@ -37,20 +42,27 @@ export async function syncClassCalendarNow(courseRunId: string): Promise<void> {
         WHERE cr.id::text = $1 OR cr.course_run_id = $1 LIMIT 1`,
       [courseRunId]
     )).rows[0];
-    if (!row) return;
+    if (!row) return { status: 'review' };
     // Deletion happens ONLY on a manual Cancel (class_status = 'Cancelled').
     // A class that merely has no confirmed learners (but isn't cancelled) is
     // left ALONE — we never delete its calendar events as a side effect of
     // losing learners or a trainer. Reschedules remove empty days separately
     // via reconcileRunCalendar (also UI-triggered).
     if (row.class_status === 'Cancelled') {
-      await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
+      const removed = await removeClassCalendarEvents(row.id, { reason: 'class cancelled', requireCancelled: true });
+      return removed.errors || removed.status !== 'ok'
+        ? { status: 'review', reason: removed.reason || 'Check remaining Google events.' }
+        : { status: 'removed' };
     } else if (row.has_learner && row.funded) {
       const applied = await ensureClassCalendarEvent(row.id);
       if (applied.meetLink) await storeClassMeetIfMissing(row.id, applied.meetLink);
-      await syncClassAttendees(row.id);
-      await syncExistingCalendarCourseInfo({ courseRunId: row.id });
+      const attendees = await syncClassAttendees(row.id);
+      const info = await syncExistingCalendarCourseInfo({ courseRunId: row.id });
+      if (applied.status !== 'ok' || applied.errors || applied.reviews || attendees.errors || attendees.status !== 'ok' || info.errors || info.conflicts || info.status === 'skipped') {
+        return { status: 'review', reason: applied.reason || attendees.reason || 'Verify the class event and guests.' };
+      }
+      return { status: 'synced' };
     }
-    // else: not cancelled + no confirmed learners → leave the calendar untouched.
-  } catch { /* best-effort — never surface to the caller */ }
+    return { status: 'unchanged' };
+  } catch { return { status: 'review', reason: 'Unable to verify the Google Calendar update.' }; }
 }

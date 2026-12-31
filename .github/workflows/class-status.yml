@@ -1,0 +1,39 @@
+name: Manual class status
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  status:
+    name: Class status safeguards
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 15578:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ENABLE_APP_SCHEDULER: 'false'
+      REGISTRATION_TEST_URL: postgresql://postgres:fixture@127.0.0.1:15578/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: node scripts/check-class-status-writes.js
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:class-status
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/class-status-ui.cjs

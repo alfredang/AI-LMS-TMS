@@ -35,3 +35,24 @@ Enrichment failures must not undo invitations or requeue completed bookings.
 Prioritise new pending applications over old exceptions. Preserve guests, RSVP,
 notes and Meet; independent class details remain for human rectification.
 The separately paused writer cutover remains held.
+
+# Manual class status changes
+
+For staff changes to an existing class, use `ClassStatusControl` and its shared
+confirmation dialog. Only `useClassStatus` calls `PUT /api/admin/class-status`.
+The route delegates to `lib/class/classStatusService.ts`. Display the status
+actually saved by PostgreSQL. A general edit must never resubmit class status.
+Cancellation starts with SSG learner cancellation and attendee email both off.
+Reactivation restores the Google event without re-enrolling learners. Releasing
+trainers is a separate explicit action on View Class by Date.
+
+This rule applies only to manual status changes. Keep registration, trainer
+assignment, withdrawals, moves, automatic cancellation and restoration,
+scheduler jobs and database triggers on their existing paths. They must never
+depend on an interactive confirmation or inherit its optional actions. Changes
+to those automations require separate system owner approval.
+
+Do not add alternate writers, duplicate UI or bypass the validation script.
+Update shared rules and tests together. Run `npm run check:class-status` and
+`npm run test:class-status`. The full integration suite uses the disposable
+PostgreSQL service in `.github/workflows/class-status.yml`.

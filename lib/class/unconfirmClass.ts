@@ -36,7 +36,7 @@ export interface UnconfirmResult {
 
 export async function unconfirmClass(
   courseRunUuid: string,
-  opts: { skipSsg?: boolean } = {}
+  opts: { skipSsg?: boolean; expectedStatus?: string } = {}
 ): Promise<UnconfirmResult> {
   const out: UnconfirmResult = { status: 'ok', trainersCleared: 0, invitationsSuperseded: 0, ssg: 'skipped_no_tpg' };
 
@@ -58,7 +58,9 @@ export async function unconfirmClass(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(`UPDATE course_run SET class_status = 'Unconfirmed', updated_at = NOW() WHERE id = $1`, [cr.id]);
+    const saved = await client.query(`UPDATE course_run SET class_status = 'Unconfirmed', updated_at = NOW()
+      WHERE id = $1 AND is_deleted IS NOT TRUE AND ($2::text IS NULL OR class_status::text = $2)`, [cr.id, opts.expectedStatus ?? null]);
+    if (!saved.rowCount) throw new Error('Class changed. Refresh before trying again.');
 
     const del = await client.query(`DELETE FROM course_run_trainer WHERE course_run_id = $1`, [cr.id]);
     out.trainersCleared = del.rowCount || 0;

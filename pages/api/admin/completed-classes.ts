@@ -2,7 +2,6 @@ import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { classHasLearnersSql } from '@lib/class/classListDefaults';
-import { updateAdminClassRun } from '@lib/class/updateAdminClassRun';
 import { classMemberSql } from '@lib/enrolment/classMembership';
 import { ensureClassMembershipTables } from '@lib/enrolment/classMembershipTables';
 
@@ -41,7 +40,7 @@ async function handler(
 ) {
   // Set CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
@@ -50,25 +49,6 @@ async function handler(
   if (req.method === 'OPTIONS') {
     res.status(200).end();
     return;
-  }
-
-  // PUT — Update class status for a completed class row
-  if (req.method === 'PUT') {
-    try {
-      const { id, class_status } = req.body;
-      if (!id) {
-        return res.status(400).json({ success: false, error: 'id is required' });
-      }
-      const validStatuses = ['Confirmed', 'Pending', 'Cancelled'];
-      if (!class_status || !validStatuses.includes(class_status)) {
-        return res.status(400).json({ success: false, error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
-      }
-      const result = await updateAdminClassRun(id, ['class_status = $1', 'updated_at = NOW()'], [class_status], { statusChanged: true });
-      return res.status(200).json({ success: true, ...result });
-    } catch (err) {
-      console.error('Error updating completed class status:', err);
-      return res.status(500).json({ success: false, error: 'Failed to update' });
-    }
   }
 
   if (req.method !== 'GET') {

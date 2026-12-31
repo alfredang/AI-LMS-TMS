@@ -15,6 +15,7 @@ point to them, including Google Apps Script and n8n.
 | Staff tentative corporate bookings | `pages/api/admin/tentative-classes.ts` saves the booking, then `lib/calendar/tentativeBookingCalendar.ts` adds the saved contact to Google Calendar and syncs Meet to Upcoming Classes. The daily `sync-course-run-sessions` job retries pending Calendar work. | TMS staff entry. Storefront and MMS intake remain separate. |
 | MMS application invitations (prepared 3 December update; cutover held) | `lib/calendar/mmsCalendarService.ts`, `mmsCalendarResolution.ts`, `basicClassCalendar.ts`; booking email is exposed by MMS `TmsRegistrationFeed.php` for Calendar-purpose reads | Add Orders to Calendar; `detectNewOrders`; old writer remains retained pending cutover. New rules prefer SSG timing, fall back to booking events and record enrichment issues without withholding guests. |
 | Calendar editing, reschedules and cancellations | `lib/rescheduleHelpers.ts`, `lib/directApplicationCancellation.ts`, `lib/calendar/operationalCalendarWriter.ts`, `lib/calendar/operationalCalendarProjection.ts` | `setTime`, `setDescription`, `setTitle`, `deleteEvent`, `Calendar.Events.patch`, `Calendar.Events.update` |
+| Manual class status | `ClassStatusControl` → `PUT /api/admin/class-status` → `lib/class/classStatusService.ts` → `updateAdminClassRun`. Explicit cancellation options use the existing SSG enrolment and schedule email services. | Authenticated TMS staff only. Automated triggers, MMS and the scheduler remain separate. |
 | Restore a cancelled TMS class | `lib/class/updateAdminClassRun.ts` and `lib/class/autoCancelEmptyClasses.ts` call `restoreClassCalendarEvents` after the stored class status leaves Cancelled. The Google Calendar restore uses the class's original event when recoverable and the native class writer when a replacement is needed. | TMS status transition |
 | New registration for a cancelled class | `lib/class/reopenForRegistration.ts` sets the existing funded run to Pending on a new registration and invokes the same Google restore. The order and application workers continue normally. | TMS registration intake |
 | Trainer assignment and Calendar invitations | `lib/calendar/addTrainerToCalendar.ts`, `lib/calendar/confirmTrainerOnCalendar.ts` | `addGuest`, `removeGuest`, trainer, invite |
@@ -248,3 +249,11 @@ Both migrations passed through apply.php. The CMS page rendered its own layout
 with both checkboxes, without changing CMS permissions. The Magento helper
 matched the sample C course by email and name and rendered both templates.
 Local checks made no live Google writes and sent no learner messages.
+
+### Read-only checks on 31 December 2026 (Singapore time)
+
+Coolify reported TMS revision `46f520d1` deployed at 00:35 SGT. The TMS
+scheduler API showed enabled jobs for empty-class cancellation (last run
+10:05 SGT), trainer setup (10:25 SGT) and enrolment cancellation reconciliation
+(05:13 SGT). These checks preceded the manual workflow changes. They are
+evidence of the existing deployment only. No production class was modified.

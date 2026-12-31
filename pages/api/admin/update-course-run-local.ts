@@ -2,7 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
-import { onAdminClassStatusSaved, onAdminClassTypeSaved } from '@lib/class/updateAdminClassRun';
+import { onAdminClassTypeSaved } from '@lib/class/updateAdminClassRun';
 import { CLASS_TYPES } from '@lib/class/upcomingClassColumns';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -31,7 +31,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     courseAdminEmail,
     classStatus,
     classType,
-    confirmCancellation,
   } = req.body ?? {};
 
   if (!courseRunId || String(courseRunId).trim() === '') {
@@ -42,42 +41,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    // Guard: never silently cancel a live class. If this edit sets status to
-    // 'Cancelled' while the run is currently 'Confirmed' or has enrollments,
-    // require an explicit confirmCancellation flag. Prevents accidental
-    // cancellation of confirmed/enrolled classes via the Edit Class form.
-    if (classStatus === 'Cancelled' && confirmCancellation !== true) {
-      const current = await pool.query(
-        `SELECT cr.class_status,
-                (SELECT COUNT(*) FROM enrollment e WHERE e.course_run_id = cr.id) AS enr_count
-           FROM course_run cr
-          WHERE cr.course_run_id = $1
-          LIMIT 1`,
-        [String(courseRunId).trim()]
-      );
-      const row = current.rows[0];
-      if (row) {
-        const isConfirmed = row.class_status === 'Confirmed';
-        const enrCount = parseInt(row.enr_count, 10) || 0;
-        if (isConfirmed || enrCount > 0) {
-          const reasons: string[] = [];
-          if (isConfirmed) reasons.push('it is Confirmed');
-          if (enrCount > 0) reasons.push(`it has ${enrCount} enrolled learner(s)`);
-          return res.status(409).json({
-            success: false,
-            error: `Cannot cancel this class because ${reasons.join(' and ')}. Re-submit with confirmCancellation: true to override.`,
-            requiresConfirmation: true,
-            currentStatus: row.class_status,
-            enrollmentCount: enrCount,
-          });
-        }
-      }
+    if (classStatus !== undefined) {
+      return res.status(409).json({ success: false, error: 'Refresh and use the shared class status control.' });
     }
 
-    const result = await pool.query<{ id: string; class_status: string; previous_class_status: string | null;
+    const result = await pool.query<{ id: string; class_status: string;
       class_type: string | null; previous_class_type: string | null }>(
       `WITH previous AS (
-         SELECT id, class_status, class_type FROM course_run WHERE course_run_id = $18 ORDER BY id FOR UPDATE
+         SELECT id, class_type FROM course_run WHERE course_run_id = $17 ORDER BY id FOR UPDATE
        )
        UPDATE course_run cr
        SET start_date                = COALESCE($1, start_date),
@@ -95,11 +66,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
            course_vacancy_code       = $13,
            course_vacancy_description = $14,
            course_admin_email        = $15,
-           class_status              = COALESCE($16, cr.class_status),
-           class_type                = COALESCE($17, cr.class_type),
+           class_type                = COALESCE($16, cr.class_type),
            updated_at                = NOW()
        FROM previous WHERE cr.id = previous.id
-       RETURNING cr.id, cr.class_status, previous.class_status AS previous_class_status,
+       RETURNING cr.id, cr.class_status,
                  cr.class_type, previous.class_type AS previous_class_type`,
       [
         courseStartDate || null,
@@ -117,7 +87,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseVacancyCode || null,
         courseVacancyDescription || null,
         courseAdminEmail || null,
-        classStatus || null,
         classType || null,
         String(courseRunId).trim(),
       ]
@@ -127,19 +96,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(404).json({ success: false, error: 'Course run not found' });
     }
 
-    const calendar = [];
-    if (classStatus) {
-      for (const row of result.rows) {
-        if (row.previous_class_status !== 'Cancelled' || row.class_status === 'Cancelled') continue;
-        calendar.push(await onAdminClassStatusSaved(row));
-      }
-    }
     let calendarTitleWarning;
     for (const row of result.rows) {
       const warning = await onAdminClassTypeSaved(row);
       if (warning) calendarTitleWarning = warning;
     }
-    return res.status(200).json({ success: true, message: 'Course run updated locally', calendar, calendarTitleWarning });
+    return res.status(200).json({ success: true, message: 'Course run updated locally', calendarTitleWarning });
   } catch (error) {
     console.error('Error updating course run locally:', error);
     return res.status(500).json({

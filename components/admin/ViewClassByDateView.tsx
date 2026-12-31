@@ -1,3 +1,4 @@
+import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLms } from '@contexts/LmsContext';
 import { AdminPage } from '@app-types';
@@ -375,41 +376,7 @@ const EventRow: React.FC<EventRowProps> = ({
             <DetailCell
               label="Class Status"
               value={
-                <select
-                  value={derivedStatus === 'Cancelled' ? 'Cancelled' : derivedStatus === 'Unconfirmed' ? 'Unconfirmed' : 'auto'}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    const selection = e.target.value;
-                    const hasLocalTrainer = !!(event.localTrainerName || '').trim();
-                    const newStatus = (selection === 'Cancelled' || selection === 'Unconfirmed')
-                      ? selection
-                      : (hasLocalTrainer ? 'Confirmed' : 'Pending');
-                    onChangeClassStatus(newStatus);
-                  }}
-                  className={`text-[11px] font-semibold rounded-full px-2 py-0.5 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 ${statusPillClass(derivedStatus)}`}
-                >
-                  {derivedStatus === 'Cancelled' ? (
-                    <>
-                      <option value="Cancelled" className="bg-surface text-on-surface">Cancelled</option>
-                      <option value="auto" className="bg-surface text-on-surface">Confirmed/Pending</option>
-                      <option value="Unconfirmed" className="bg-surface text-on-surface">Unconfirmed</option>
-                    </>
-                  ) : derivedStatus === 'Unconfirmed' ? (
-                    <>
-                      <option value="Unconfirmed" className="bg-surface text-on-surface">Unconfirmed</option>
-                      <option value="auto" className="bg-surface text-on-surface">Confirmed/Pending</option>
-                      <option value="Cancelled" className="bg-surface text-on-surface">Cancelled</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="auto" className="bg-surface text-on-surface">
-                        {(event.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}
-                      </option>
-                      <option value="Cancelled" className="bg-surface text-on-surface">Cancelled</option>
-                      <option value="Unconfirmed" className="bg-surface text-on-surface">Unconfirmed</option>
-                    </>
-                  )}
-                </select>
+                <ClassStatusControl allowTrainerReset run={{ ...event, id: event.courseRunUuid }} onSaved={onChangeClassStatus} />
               }
             />
             <DetailCell
@@ -738,6 +705,7 @@ const ViewClassByDateView: React.FC = () => {
       id: event.courseRunUuid,
       courseRunId: event.courseRunId,
       courseTitle: event.courseTitle,
+      classStatus: event.classStatus,
       courseCode: event.courseCode,
       startDate: event.sessionDate,
       endDate: event.sessionDate,
@@ -788,34 +756,7 @@ const ViewClassByDateView: React.FC = () => {
     setNextTrainerOverrides((prev) => ({ ...prev, [courseRunUuid]: trainerName }));
   }, []);
 
-  const handleChangeClassStatus = useCallback(async (courseRunUuid: string, newStatus: 'Confirmed' | 'Pending' | 'Cancelled' | 'Unconfirmed') => {
-    // Optimistic update — flip the row immediately, then PUT to the generic
-    // /api/admin/upcoming-classes endpoint which accepts any course_run UUID.
-    setEvents((prev) => prev.map((e) =>
-      e.courseRunUuid === courseRunUuid ? { ...e, classStatus: newStatus } : e
-    ));
-    try {
-      if (newStatus === 'Unconfirmed') {
-        // Unconfirm is a multi-step reset (clear trainer locally + on SSG, supersede
-        // invitations) — dedicated endpoint, not the generic status PUT.
-        await fetch(getApiUrl('/api/admin/unconfirm-class'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ courseRunUuid }),
-        });
-      } else {
-        await fetch(getApiUrl('/api/admin/upcoming-classes'), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: courseRunUuid, class_status: newStatus }),
-        });
-      }
-    } catch (err) {
-      console.error('[ViewClassByDateView] Failed to update class status:', err);
-      setToast('Failed to update class status');
-      setTimeout(() => setToast(null), 3500);
-    }
-  }, []);
+  const handleChangeClassStatus = () => setRefetchKey(key => key + 1);
 
   const handleChangeClassType = useCallback(async (courseRunUuid: string, newType: 'Physical' | 'Virtual' | 'Hybrid' | 'External') => {
     try {
@@ -1022,7 +963,7 @@ const ViewClassByDateView: React.FC = () => {
                         onToggle={() => toggleExpanded(key)}
                         onOpenEditor={() => handleOpenEditor(event)}
                         onChangeNextTrainer={(name) => handleSetNextTrainerOverride(event.courseRunUuid, name)}
-                        onChangeClassStatus={(newStatus) => handleChangeClassStatus(event.courseRunUuid, newStatus)}
+                        onChangeClassStatus={handleChangeClassStatus}
                         onChangeClassType={(newType) => handleChangeClassType(event.courseRunUuid, newType)}
                         onTogglePauseInvites={() => handleTogglePauseInvites(event.courseRunUuid)}
                         onToggleBlockReplies={() => handleToggleBlockReplies(event.courseRunUuid)}
@@ -1071,7 +1012,7 @@ const ViewClassByDateView: React.FC = () => {
                                 onToggle={() => toggleExpanded(key)}
                                 onOpenEditor={() => handleOpenEditor(event)}
                                 onChangeNextTrainer={(name) => handleSetNextTrainerOverride(event.courseRunUuid, name)}
-                                onChangeClassStatus={(newStatus) => handleChangeClassStatus(event.courseRunUuid, newStatus)}
+                                onChangeClassStatus={handleChangeClassStatus}
                                 onChangeClassType={(newType) => handleChangeClassType(event.courseRunUuid, newType)}
                                 onTogglePauseInvites={() => handleTogglePauseInvites(event.courseRunUuid)}
                                 onToggleBlockReplies={() => handleToggleBlockReplies(event.courseRunUuid)}
@@ -1127,31 +1068,7 @@ const ViewClassByDateView: React.FC = () => {
                                 <div className="ml-4 mt-1 mb-2 px-3 py-2 rounded border border-default bg-surface grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs">
                                   <div>
                                     <p className="text-muted mb-1">Class Status</p>
-                                    <select
-                                      value={oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed' ? oe.classStatus : 'auto'}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        const newStatus = val === 'auto'
-                                          ? ((oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending')
-                                          : val;
-                                        handleChangeClassStatus(oe.courseRunUuid, newStatus as any);
-                                      }}
-                                      className="text-[11px] font-semibold rounded-full px-2 py-0.5 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 bg-surface-elevated text-gray-800 dark:text-gray-300"
-                                    >
-                                      {(oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed') ? (
-                                        <>
-                                          <option value={oe.classStatus}>{oe.classStatus}</option>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                          <option value="Cancelled">Cancelled</option>
-                                          <option value="Unconfirmed">Unconfirmed</option>
-                                        </>
-                                      )}
-                                    </select>
+                                    <ClassStatusControl allowTrainerReset run={{ ...oe, id: oe.courseRunUuid }} onSaved={handleChangeClassStatus} />
                                   </div>
                                   <div>
                                     <p className="text-muted mb-1">Class Type</p>
@@ -1255,31 +1172,7 @@ const ViewClassByDateView: React.FC = () => {
                                 <div className="ml-4 mt-1 mb-2 px-3 py-2 rounded border border-default bg-surface grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs">
                                   <div>
                                     <p className="text-muted mb-1">Class Status</p>
-                                    <select
-                                      value={oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed' ? oe.classStatus : 'auto'}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        const newStatus = val === 'auto'
-                                          ? ((oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending')
-                                          : val;
-                                        handleChangeClassStatus(oe.courseRunUuid, newStatus as any);
-                                      }}
-                                      className="text-[11px] font-semibold rounded-full px-2 py-0.5 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 bg-surface-elevated text-gray-800 dark:text-gray-300"
-                                    >
-                                      {(oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed') ? (
-                                        <>
-                                          <option value={oe.classStatus}>{oe.classStatus}</option>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                          <option value="Cancelled">Cancelled</option>
-                                          <option value="Unconfirmed">Unconfirmed</option>
-                                        </>
-                                      )}
-                                    </select>
+                                    <ClassStatusControl allowTrainerReset run={{ ...oe, id: oe.courseRunUuid }} onSaved={handleChangeClassStatus} />
                                   </div>
                                   <div>
                                     <p className="text-muted mb-1">Class Type</p>
@@ -1361,31 +1254,7 @@ const ViewClassByDateView: React.FC = () => {
                                 <div className="ml-4 mt-1 mb-2 px-3 py-2 rounded border border-default bg-surface grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-2 text-xs">
                                   <div>
                                     <p className="text-muted mb-1">Class Status</p>
-                                    <select
-                                      value={oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed' ? oe.classStatus : 'auto'}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        const newStatus = val === 'auto'
-                                          ? ((oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending')
-                                          : val;
-                                        handleChangeClassStatus(oe.courseRunUuid, newStatus as any);
-                                      }}
-                                      className="text-[11px] font-semibold rounded-full px-2 py-0.5 border-0 cursor-pointer focus:ring-2 focus:ring-blue-500 bg-surface-elevated text-gray-800 dark:text-gray-300"
-                                    >
-                                      {(oe.classStatus === 'Cancelled' || oe.classStatus === 'Unconfirmed') ? (
-                                        <>
-                                          <option value={oe.classStatus}>{oe.classStatus}</option>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <option value="auto">{(oe.localTrainerName || '').trim() ? 'Confirmed' : 'Pending'}</option>
-                                          <option value="Cancelled">Cancelled</option>
-                                          <option value="Unconfirmed">Unconfirmed</option>
-                                        </>
-                                      )}
-                                    </select>
+                                    <ClassStatusControl allowTrainerReset run={{ ...oe, id: oe.courseRunUuid }} onSaved={handleChangeClassStatus} />
                                   </div>
                                   <div>
                                     <p className="text-muted mb-1">Class Type</p>
