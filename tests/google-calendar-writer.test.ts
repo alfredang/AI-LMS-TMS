@@ -75,15 +75,16 @@ test('only committed Admin Calendar work authorizes the scoped Google writer', {
     syncClassAttendees: async () => ({ status: 'ok' }), syncExistingCalendarCourseInfo: async () => ({ status: 'ok' }),
   });
   const projection = req('../lib/calendar/adminCalendarProjection');
-  stub('../lib/calendar/adminCalendarProjection', { ...projection, readProjection: async (c: any) => {
+  // The production instrumentation bundle resolves both modules asynchronously.
+  stub('../lib/calendar/adminCalendarProjection', Promise.resolve({ ...projection, readProjection: async (c: any) => {
     if (c.class_key.startsWith('storefront:')) return projection.readProjection(c);
     if (c.saved_status === 'Pending') return null;
     return { key: c.class_key, rows: [{}], snapshot: { digest: c.saved_status, status: c.saved_status } };
-  } });
-  stub('../lib/calendar/calendarDisplaySync', { syncDisplay: async (p: any) => {
+  } }));
+  stub('../lib/calendar/calendarDisplaySync', Promise.resolve({ syncDisplay: async (p: any) => {
     await perform(p.key);
     return { status: 'synced' };
-  } });
+  } }));
   const queue = async () => (await db.query('SELECT * FROM admin_calendar_status_queue')).rows;
   const id = (await db.query("INSERT INTO course_run(class_status) VALUES ('Pending') RETURNING id")).rows[0].id;
   await writer.drainCalendarStatusQueue();

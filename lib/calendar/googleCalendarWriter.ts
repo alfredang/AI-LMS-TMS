@@ -77,7 +77,8 @@ async function dispatch(scope: Scope): Promise<CalendarReport> {
   const { change, db } = scope;
   const { class_key: key, previous_status: previous, saved_status: status } = change;
   if (!change.details_changed && previous === status) return unchanged;
-  const { readProjection } = require('./adminCalendarProjection') as typeof import('./adminCalendarProjection');
+  // Next's server bundle can return promises for modules with async dependencies.
+  const { readProjection } = await require('./adminCalendarProjection') as typeof import('./adminCalendarProjection');
   // Explicit cancellation and reopening use the durable original binding, even
   // when a cancelled run no longer appears in the active schedule.
   if (previous !== status && !key.startsWith('storefront:') &&
@@ -141,7 +142,7 @@ async function dispatch(scope: Scope): Promise<CalendarReport> {
     // A receipt replay cannot reopen a cancelled booking.
     return unchanged;
   } else {
-    const { syncDisplay } = require('./calendarDisplaySync') as typeof import('./calendarDisplaySync');
+    const { syncDisplay } = await require('./calendarDisplaySync') as typeof import('./calendarDisplaySync');
     report = await syncDisplay(p,prior,client,change.previous_guests);
   }
   if (report.status === 'restored' && p.rows.length) scope.revisit = true;
