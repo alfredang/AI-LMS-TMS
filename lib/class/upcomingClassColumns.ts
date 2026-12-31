@@ -22,7 +22,7 @@ export type UpcomingColumnOptions = Partial<Record<UpcomingColumn, string[]>>;
 const columnKeys = Object.keys(UPCOMING_COLUMNS) as UpcomingColumn[];
 export const CLASS_TYPES = ['Physical', 'Virtual', 'Hybrid', 'External'];
 const fixedOptions: UpcomingColumnOptions = {
-  classStatus: ['Confirmed', 'Pending', 'Cancelled', 'Unconfirmed'],
+  classStatus: ['Confirmed', 'Pending', 'Cancelled', 'Provisional'],
   classType: CLASS_TYPES,
   enrolment: ['enrolled', 'provisional'],
   calendar: ['matched', 'unmatched', 'unchecked'],
@@ -30,6 +30,7 @@ const fixedOptions: UpcomingColumnOptions = {
 };
 
 interface ColumnValuesOfClass {
+  displayOnly?: 'booking' | 'storefront';
   courseRunId: string;
   courseTitle: string;
   courseCode: string;
@@ -94,7 +95,7 @@ export function upcomingColumnResults<T extends ColumnValuesOfClass>(classes: T[
       courseTitle: run.courseTitle,
       courseCode: run.courseCode,
       classStatus: run.classStatus,
-      classType: run.classType || 'Physical',
+      classType: run.classType || (run.displayOnly ? '' : 'Physical'),
       startDate: run.startDateText || '',
       endDate: run.endDateText || '',
       learners: String(run.enrolledLearners + run.provisionalLearners),
@@ -107,7 +108,9 @@ export function upcomingColumnResults<T extends ColumnValuesOfClass>(classes: T[
     for (const key of columnKeys) {
       if (key !== 'enrolment' && !fixedOptions[key] && values[key]) options.get(key)?.add(values[key]);
     }
-    return filterKeys.every(key => key === 'enrolment'
+    return filterKeys.every(key => key === 'classStatus' && filters.classStatus === 'Provisional'
+      ? run.displayOnly === 'booking' && run.classStatus === 'Pending'
+      : key === 'enrolment'
       ? (filters.enrolment === 'enrolled' ? run.enrolledLearners > 0 : run.provisionalLearners > 0)
       : values[key] === filters[key]);
   });

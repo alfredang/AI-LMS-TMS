@@ -36,6 +36,23 @@ Prioritise new pending applications over old exceptions. Preserve guests, RSVP,
 notes and Meet; independent class details remain for human rectification.
 The separately paused writer cutover remains held.
 
+## Admin Calendar and Upcoming Classes
+
+Use `loadAdminClassDays` in `lib/class/adminClassDays.ts` for both admin screens.
+Change membership, storefront matching and display status once in the shared
+loader and `lib/class/adminClassDisplay.ts`. Keep Upcoming's date window,
+one-row-per-class grouping and explicit filters separate from eligibility.
+Its default view and count include all shared statuses. Apply search, counts
+and pagination to the combined results. Keep the dashboard and rescheduling
+picker on their existing real-run-only path.
+
+A provisional booking is Pending with a distinct badge and an evidence-based
+reason. Do not infer an SSG rejection. Show one booking span until matched.
+Keep synthetic keys out of run IDs, edits, invitations and enrolment actions.
+Never persist a display status. Update `tests/admin-class-display.test.ts`
+and run `npm run check:class-status` and `npm run test:class-status` with
+the disposable PostgreSQL fixture when changing the shared rule.
+
 # Manual class status changes
 
 For staff changes to an existing class, use `ClassStatusControl` and its shared

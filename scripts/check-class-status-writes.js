@@ -22,7 +22,7 @@ const allowedWrites = {
   'pages/api/finance/import-course-run.ts': 1,
   'pages/api/external/upcoming-course-runs.ts': 1,
   'pages/api/public/trainer-invitation/respond.ts': 1,
-  'pages/api/admin/classes-by-date.ts': 1,
+  'lib/class/adminClassDays.ts': 1,
   'pages/api/admin/import-course-run.ts': 1,
   'pages/api/admin/remove-trainer.ts': 1,
   'pages/api/admin/run-bulk-tpg-assign.ts': 1,

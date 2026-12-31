@@ -257,3 +257,24 @@ scheduler API showed enabled jobs for empty-class cancellation (last run
 10:05 SGT), trainer setup (10:25 SGT) and enrolment cancellation reconciliation
 (05:13 SGT). These checks preceded the manual workflow changes. They are
 evidence of the existing deployment only. No production class was modified.
+
+## Admin Calendar and Upcoming Classes
+
+### Source
+
+Both admin GET handlers call `loadAdminClassDays` in
+`lib/class/adminClassDays.ts`. The loader combines TMS session days, tentative
+reservations, funded order intake and non-WSQ storefront snapshots. The shared
+projection in `lib/class/adminClassDisplay.ts` determines visibility and
+display status. Upcoming groups days by class before filtering and paging.
+Provisional reasons describe the local schedule match. Any WSQ support and
+renewal fields are contextual course data. This read path does not publish
+runs, change intake, enrol learners, invite guests or schedule jobs.
+
+### Verification on 31 December 2026
+
+A local regression fixture mirrors the January 1–4 Quantum Computing booking.
+Both handlers showed one provisional booking before a matching run existed.
+After matching, the calendar showed two teaching days and Upcoming showed one
+run. The fixture used disposable PostgreSQL for booking and course data and
+simulated schedule and roster query results. No live records were changed.

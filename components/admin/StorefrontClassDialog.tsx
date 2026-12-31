@@ -11,22 +11,8 @@ import { getApiUrl } from '@/lib/urlHelpers';
 import { classStatusClass } from '@components/calendar/ClassCalendarKit';
 import { adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
 import { STOREFRONT_MODE_LABEL, classHasEnded, type StorefrontMode } from '@/lib/storefrontClass/storefrontClassRule';
-import type { StorefrontClassView } from '@/lib/storefrontClass/storefrontClassStore';
-import type { TaggedTrainer } from '@/lib/trainers/taggedTrainers';
-
-export type StorefrontClassRow = StorefrontClassView;
-
-/** One Admin Calendar row per class day from `start` to before `end`. */
-export function storefrontDayRows(classes: StorefrontClassRow[], start: string, end: string) {
-  return classes.flatMap((c) => c.days.map((day, i) => ({
-    courseRunUuid: `storefront-${c.site}-${c.runId}`, courseRunId: c.classId, courseCode: c.courseCode, courseTitle: c.courseTitle,
-    classType: STOREFRONT_MODE_LABEL[c.mode], classStatus: c.cancelled ? 'Cancelled' : c.confirmed ? 'Confirmed' : 'Pending',
-    sessionDate: day, startTime: c.startTime, endTime: c.endTime, dayNumber: i + 1, allSessionDates: c.days,
-    numLearners: c.learners.length, hasLearners: c.learners.length > 0, classEnded: classHasEnded(c),
-    taggedTrainers: c.confirmed && c.trainer ? [{ name: c.trainer.name, email: c.trainer.email || null, tags: ['lms'] } as TaggedTrainer] : [],
-    storefront: c,
-  })).filter((r) => r.sessionDate >= start && r.sessionDate < end));
-}
+import type { StorefrontClassRow } from '@/lib/class/adminClassDisplay';
+export type { StorefrontClassRow } from '@/lib/class/adminClassDisplay';
 
 const dayText = (iso: string): string => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 

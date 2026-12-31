@@ -26,3 +26,15 @@
 /pages/api/admin/ongoing-classes.ts @alfredang
 /pages/api/admin/completed-classes.ts @alfredang
 /pages/api/admin/run-trainer-panel.ts @alfredang
+
+# Shared Admin Calendar and Upcoming Classes visibility
+/lib/class/adminClass* @alfredang
+/lib/class/upcoming* @alfredang
+/lib/class/classListDefaults.ts @alfredang
+/lib/calendar/myCalendarRule.ts @alfredang
+/lib/calendar/provisionalStorefrontBookings.ts @alfredang
+/pages/api/admin/classes-by-date.ts @alfredang
+/components/admin/ReadOnlyClassRow.tsx @alfredang
+/layouts/AdminLayout.tsx @alfredang
+/scripts/check-admin-class-display.js @alfredang
+/tests/admin-class-display.test.ts @alfredang

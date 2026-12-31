@@ -302,7 +302,7 @@ test('admin calendar: the view always asks the server, and the route no longer a
   assert.ok(fetchRange.includes('getAdminRange'));
   assert.ok(!/if \(lastCopy\)[^\n]*return/.test(fetchRange), 'a cached copy never replaces the request');
 
-  const route = fs.readFileSync(path.join(__dirname, '..', 'pages', 'api', 'admin', 'classes-by-date.ts'), 'utf8');
+  const route = fs.readFileSync(path.join(__dirname, '..', 'lib', 'class', 'adminClassDays.ts'), 'utf8');
   assert.ok(!/pool\.query\(\s*'ALTER TABLE/.test(route));
   assert.ok(route.includes('ensureCalendarIndexesSoon()'));
 });

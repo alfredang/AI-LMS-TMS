@@ -1,3 +1,6 @@
+import { loadAdminClassDays } from '@lib/class/adminClassDays';
+import { upcomingByClass, upcomingWindow } from '@lib/class/adminClassDisplay';
+import { upcomingDisplay, type DisplayFields } from '@lib/class/upcomingDisplay';
 import { withAuth } from '@lib/auth/withAuth';
 import { NextApiRequest, NextApiResponse } from 'next';
 import type { QueryResultRow } from 'pg';
@@ -10,7 +13,7 @@ import { BOOKING_TABLES_SQL, UPCOMING_SSG_ENROLMENTS_CTE, upcomingBookingsCteSql
 import { queryWithoutJit } from '@lib/dbSchemaGuard';
 import { CLASS_TYPES, parseUpcomingColumnFilters, upcomingColumnResults } from '@lib/class/upcomingClassColumns';
 
-interface UpcomingClass {
+interface UpcomingClass extends DisplayFields {
   id: string;
   courseRunId: string;
   courseTitle: string;
@@ -246,20 +249,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     const includeOngoing = req.query.includeOngoing === 'true';
 
-    const params: any[] = [];
-    let paramIndex = 1;
-    const filters: string[] = [
-      includeOngoing
-        ? '(cr.start_date > CURRENT_DATE OR (cr.start_date <= CURRENT_DATE AND cr.end_date >= CURRENT_DATE))'
-        : `(cr.start_date > CURRENT_DATE ${tables.tentativeBookings ? `OR (
-          cr.start_date = CURRENT_DATE AND EXISTS (
-            SELECT 1 FROM tentative_class_booking b WHERE b.course_run_uuid = cr.id
-          )
-        )` : ''})`,
-      `cr.start_date <= CURRENT_DATE + ($${paramIndex} * INTERVAL '1 day')`
+    // Reschedule & Cancel and the dashboard use the legacy real-run-only view.
+    const { today, end } = upcomingWindow(thresholdDays);
+    const display = includeOngoing ? null : await loadAdminClassDays(today, end, 'upcoming');
+    const days = display && upcomingByClass(display.events, today);
+    const hydrateAll = !!days || !!columnFilters;
+    const filters: string[] = days ? ['cr.id = ANY($1::uuid[])'] : [
+      '(cr.start_date > CURRENT_DATE OR (cr.start_date <= CURRENT_DATE AND cr.end_date >= CURRENT_DATE))',
+      "cr.start_date <= CURRENT_DATE + ($1 * INTERVAL '1 day')",
     ];
-    params.push(includeOngoing ? 365 : thresholdDays);
-    paramIndex++;
+    const params: any[] = [days ? [...days.values()].filter(day => !day.displayOnly).map(day => day.courseRunUuid) : 365];
+    let paramIndex = 2;
 
     if (search && search !== '') {
       filters.push(`(
@@ -368,13 +368,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       else filters.push(needsAttentionSql);
     }
 
-    if (!columnFilters?.classStatus && (classStatus === 'Confirmed' || classStatus === 'Pending' || classStatus === 'Cancelled')) {
+    if (!days && !columnFilters?.classStatus && (classStatus === 'Confirmed' || classStatus === 'Pending' || classStatus === 'Cancelled')) {
       filters.push(`cr.class_status = $${paramIndex}`);
       params.push(classStatus);
       paramIndex++;
-    } else if (!columnFilters?.classStatus && classStatus === 'ActiveOnly') {
-      // Default Upcoming Classes status view: hide cancelled runs.
-      // Learner presence is controlled separately by learnerFilter.
+    } else if (!days && !columnFilters?.classStatus && classStatus === 'ActiveOnly') {
       filters.push(`cr.class_status IN ('Confirmed', 'Pending')`);
     }
 
@@ -405,8 +403,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const learnerConditions = ['true'];
-    if (!columnFilters?.learners && learnerFilter === 'withLearners') learnerConditions.push('learners.enrolled + learners.provisional > 0');
-    if (!columnFilters?.learners && learnerFilter === 'noLearners') learnerConditions.push('learners.enrolled + learners.provisional = 0');
+    if (!days && !columnFilters?.learners && learnerFilter === 'withLearners') learnerConditions.push('learners.enrolled + learners.provisional > 0');
+    if (!days && !columnFilters?.learners && learnerFilter === 'noLearners') learnerConditions.push('learners.enrolled + learners.provisional = 0');
 
     // The column-filter view needs every candidate to resolve the displayed trainer and invitation before paging.
     const result = await queryWithoutJit(pool, `
@@ -463,7 +461,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ), page_rows AS (
         SELECT m.*, (m.num_of_trainee > 0 OR ${runHasLearnersSql('m')}) AS has_learners FROM matching_classes m
         ORDER BY start_date ASC NULLS LAST, end_date ASC NULLS LAST, id
-        ${columnFilters ? '' : `LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`}
+        ${hydrateAll ? '' : `LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`}
       )
       SELECT COALESCE((SELECT json_agg(p ORDER BY p.start_date, p.end_date, p.id) FROM page_rows p), '[]'::json) AS classes,
              COUNT(*) AS total_classes,
@@ -477,7 +475,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
              COUNT(*) FILTER (WHERE no_tpg) AS no_tpg,
              COUNT(*) FILTER (WHERE exhausted) AS exhausted
         FROM matching_classes
-    `, columnFilters ? params : [...params, limitNum, offset]);
+    `, hydrateAll ? params : [...params, limitNum, offset]);
     const [stats] = result.rows;
     const rows: Array<QueryResultRow & {
       id: string;
@@ -762,6 +760,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         courseTitle: row.course_title,
         courseCode: row.course_code,
         classStatus: derivedStatus,
+        storedStatus: derivedStatus,
         digitalAttendanceId: row.digital_attendance_id || '',
         startDate: row.start_date,
         endDate: row.end_date,
@@ -803,15 +802,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       };
     });
 
-    const filtered = columnFilters ? upcomingColumnResults(projectedClasses, columnFilters) : null;
-    const upcomingClasses = filtered ? filtered.matching.slice(offset, offset + limitNum) : projectedClasses;
-    const pageRunIds = upcomingClasses.map((row) => row.id);
+    const filtered = days ? upcomingDisplay(projectedClasses, days, {
+      ...req.query, from: isValidDate(startDateFrom) ? parseDDMMYYYY(String(startDateFrom)) : undefined,
+      until: isValidDate(endDateUntil) ? parseDDMMYYYY(String(endDateUntil)) : undefined,
+    }, columnFilters || {}) : columnFilters ? upcomingColumnResults(projectedClasses, columnFilters) : null;
+    const upcomingClasses: UpcomingClass[] = filtered ? filtered.matching.slice(offset, offset + limitNum) : projectedClasses;
+    const pageRunIds = upcomingClasses.filter(row => !row.displayOnly).map(row => row.id);
     const sourceRows = new Map(rows.map(row => [row.id, row]));
     for (const run of upcomingClasses) {
-      // As before, only persist status for classes shown on the page.
-      if (sourceRows.get(run.id)?.class_status !== run.classStatus) {
+      // Preserve the existing real-run write-back. Calendar colours never change stored status.
+      const source = sourceRows.get(run.id);
+      if (!run.displayOnly && source && run.storedStatus && source.class_status !== run.storedStatus) {
         pool.query(`UPDATE course_run SET class_status = $1, updated_at = NOW()
-          WHERE id = $2 AND class_status IS DISTINCT FROM 'Cancelled'`, [run.classStatus, run.id]).catch(() => {});
+          WHERE id = $2 AND class_status IS DISTINCT FROM 'Cancelled'`, [run.storedStatus, run.id]).catch(() => {});
       }
     }
 
@@ -845,9 +848,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const totalCount = filtered ? filtered.matching.length : Number(stats.total_classes);
-    const columnStats = filtered && Object.keys(columnFilters ?? {}).length > 0 ? filtered.matching.reduce((totals, run) => {
+    const columnStats = filtered && (days || Object.keys(columnFilters ?? {}).length > 0) ? filtered.matching.reduce((totals, run) => {
       const row = sourceRows.get(run.id);
-      if (row?.lms_assigned) totals.totalConfirmedClasses++;
+      if (run.classStatus === 'Confirmed') totals.totalConfirmedClasses++;
+      if (run.classStatus === 'Pending') totals.totalPendingClasses++;
+      if (row?.lms_assigned) totals.totalAssignedLocalClasses++;
       if (row?.assigned_trainer_tpg) totals.totalAssignedTpgClasses++;
       if (row?.needs_attention) totals.totalNeedsAttention++;
       if (row?.no_lms) totals.attentionNoLms++;
@@ -855,13 +860,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       if (row?.no_tpg) totals.attentionNoTpg++;
       if (row?.exhausted) totals.attentionExhausted++;
       return totals;
-    }, { totalConfirmedClasses: 0, totalAssignedTpgClasses: 0, totalNeedsAttention: 0,
+    }, { totalConfirmedClasses: 0, totalPendingClasses: 0, totalAssignedLocalClasses: 0, totalAssignedTpgClasses: 0, totalNeedsAttention: 0,
       attentionNoLms: 0, attentionNoLmsWithTpg: 0, attentionNoTpg: 0, attentionExhausted: 0 }) : null;
 
     res.status(200).json({
       success: true,
       data: {
         classes: upcomingClasses,
+        storefrontMissing: display?.storefrontMissing,
         columns: filtered?.columns,
         totalCount,
         currentPage: pageNum,
@@ -869,8 +875,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         stats: columnStats ? {
           ...columnStats,
           totalClasses: totalCount,
-          totalPendingClasses: totalCount - columnStats.totalConfirmedClasses,
-          totalAssignedLocalClasses: columnStats.totalConfirmedClasses,
         } : {
           totalClasses: parseInt(stats.total_classes || '0', 10),
           totalConfirmedClasses: parseInt(stats.total_confirmed_classes || '0', 10),

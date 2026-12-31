@@ -12,10 +12,10 @@ export const ONGOING_LIST_DEFAULTS = {
   learnerFilter: 'withLearners',
 } as const;
 
-/** Upcoming Classes: active (Confirmed or Pending) classes with learners, starting within 30 days. */
+/** Upcoming Classes: every Admin Calendar class starting in the next 30 days. */
 export const UPCOMING_LIST_DEFAULTS = {
-  classStatus: 'ActiveOnly',
-  learnerFilter: 'withLearners',
+  classStatus: 'all',
+  learnerFilter: 'all',
   thresholdDays: '30',
   atRiskDays: '7',
 } as const;

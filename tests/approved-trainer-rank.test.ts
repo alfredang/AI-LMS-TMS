@@ -136,8 +136,8 @@ test('a backup trainer is invited by hand, once staff confirm; a failed ranking 
     assert.deepEqual(bodies.slice(1), [call, { ...call, confirmBackup: true }]);
   } finally { globalThis.fetch = realFetch; }
   // Neither class list pre-selects a trainer from the typed list order.
-  for (const f of ['upcoming-classes', 'classes-by-date']) {
-    assert.match(fs.readFileSync(`pages/api/admin/${f}.ts`, 'utf8'), /const nextAvailableTrainer = pendingInvitation\?\.trainer_name \|\| '';/);
+  for (const f of ['pages/api/admin/upcoming-classes.ts', 'lib/class/adminClassDays.ts']) {
+    assert.match(fs.readFileSync(f, 'utf8'), /const nextAvailableTrainer = pendingInvitation\?\.trainer_name \|\| '';/);
   }
   assert.match(fs.readFileSync('lib/trainers/approvedTrainerStats.ts', 'utf8'), /return rankApprovedTrainers\(splitTrainerList\(fallbackList\)/);
 });

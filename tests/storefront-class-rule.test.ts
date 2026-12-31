@@ -8,12 +8,12 @@ import {
 } from '../lib/storefrontClass/storefrontClassRule';
 import { eventChanges, mergeGuests, storefrontEventBody } from '../lib/storefrontClass/storefrontEventRule';
 import { writeStorefrontClassCalendar, type StorefrontCalendarState } from '../lib/storefrontClass/storefrontClassGoogle';
-import { storefrontDayRows } from '../components/admin/StorefrontClassDialog';
+import { storefrontDayRows } from '../lib/class/adminClassDisplay';
 
 // User request, 2026-12-28: a non-WSQ class goes on the LMS Admin Calendar first, the LMS writes it to
 // Google Calendar, and every edit and delete starts on the Admin Calendar.
 
-const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 const raw = (over: object = {}) => ({
   site: 'sg', runId: 41, classId: 'C000123', courseCode: 'C209', courseTitle: 'Python Basics', days: ['2027-03-02', '2027-03-01'],
   startTime: '09:30:00', endTime: '17:30:00', mode: 1, venue: '12 Woodlands Square #07-85', venueText: '',

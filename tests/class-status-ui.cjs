@@ -8,11 +8,16 @@ const bundle = buildSync({
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import ClassStatusControl from './components/admin/ClassStatusControl';
+    import { ReadOnlyClassRow } from './components/admin/ReadOnlyClassRow';
     function Fixture() {
       const [classStatus, setStatus] = React.useState('Confirmed');
-      return <ClassStatusControl mode="both" allowTrainerReset onSaved={setStatus} run={{
+      return <><table><tbody><ReadOnlyClassRow run={{
+        displayOnly: 'booking', courseRunId: '', courseTitle: 'Quantum Computing for Beginners', courseCode: 'TGS-2022017591',
+        startDate: '2027-01-01', endDate: '2027-01-04', enrolledLearners: 0, provisionalLearners: 1,
+        pendingReason: 'No matching scheduled course run.', classStatus: 'Pending'
+      }} /></tbody></table><ClassStatusControl mode="both" allowTrainerReset onSaved={setStatus} run={{
         id: '12345678-1234-4234-8234-123456789abc', classStatus, courseRunId: '456', courseTitle: 'Training'
-      }} />;
+      }} /></>;
     }
     createRoot(document.getElementById('root')).render(<Fixture />);
   ` },
@@ -47,6 +52,12 @@ async function main() {
     });
     await page.goto('http://127.0.0.1:3111/');
     await page.addScriptTag({ content: bundle });
+    const booking = page.getByRole('row');
+    await booking.getByText('Provisional booking').waitFor();
+    await booking.getByText('No matching scheduled course run.').waitFor();
+    assert.equal(await booking.locator('button, a, select, input').count(), 0);
+    assert.equal(await booking.locator('td').first().textContent(), '—');
+    assert.match(await booking.textContent(), /01\/01\/2027.*04\/01\/2027/);
     const button = name => page.getByRole('button', { name, exact: true });
     const status = page.getByRole('combobox');
     const options = page.getByRole('checkbox');

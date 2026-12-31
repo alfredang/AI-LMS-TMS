@@ -29,7 +29,7 @@ import { AdminPage } from '@app-types/index';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import SessionRescheduleModal from './SessionRescheduleModal';
 import MoveClassModal from './MoveClassModal';
-import StorefrontClassDialog, { storefrontDayRows, type StorefrontClassRow } from './StorefrontClassDialog';
+import StorefrontClassDialog, { type StorefrontClassRow } from './StorefrontClassDialog';
 import { useScheduleChangeConfirm } from '@/hooks/useScheduleChangeConfirm';
 import { convertSsgDateToHtml, getModeLabel } from '@/lib/ssg/sessionEditHelpers';
 import { ADMIN_CALENDAR_STATUSES, adminCalendarStatus } from '@/lib/calendar/myCalendarRule';
@@ -43,24 +43,7 @@ import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
 import CalendarAttendeesPanel from './CalendarAttendeesPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
 
-interface ClassDayEvent {
-  courseRunUuid: string; courseRunId: string; courseCode: string; courseTitle: string;
-  classType?: string;
-  classStatus: string; sessionDate: string; startTime: string; endTime: string;
-  dayNumber: number; allSessionDates: string[]; numLearners: number; calendarLearners?: number;
-  hasLearners?: boolean; // shown: a learner, and once ended Cancelled or attendance taken (adminCalendarClassShownSql)
-  classEnded?: boolean; // the class has ended (SGT): Confirmed or Cancelled only, never Pending
-  storedStatus?: string; // course_run.class_status (classStatus is the Admin Calendar status)
-  tpgTrainerName?: string; localTrainerName?: string; localTrainers?: Array<{ name: string; email: string }>;
-  taggedTrainers?: TaggedTrainer[]; // merged LMS + accepted + TPG trainers with tags
-  noSessions?: boolean; // run has no scheduled sessions (all-day block on its start date)
-  endDate?: string;
-  provisionalBookingCount?: number;
-  provisionalBookingContacts?: { name: string; email: string }[];
-  tentativeBookings?: import('@/lib/class/tentativeClassBooking').TentativeClassBooking[];
-  cancelledBookingRun?: { uuid: string; id: string };
-  storefront?: StorefrontClassRow; // a non-WSQ (C-code) class of the storefront (lib/storefrontClass/storefrontClassRule.ts)
-}
+import { assignedTrainersOf, type ClassDayEvent } from '@/lib/class/adminClassDisplay';
 interface MissingCalendarRun { courseRunUuid: string; dates: string[] }
 const SYNC_MISSING_LABEL = 'Sync Missing to G Calendar';
 const BULK_CHUNK_SIZE = 20;
@@ -137,13 +120,6 @@ const sgtDate = (v: string): string => {
 };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-// A class's ASSIGNED trainer: assigned on the TMS (course_run_trainer), else the trainer on
-// SSG TPGateway. A trainer who only accepted an invitation is not assigned yet.
-const assignedTrainersOf = (ts: TaggedTrainer[] | undefined): TaggedTrainer[] => {
-  const list = ts || [];
-  const tms = list.filter((t) => t.tags.includes('lms'));
-  return tms.length ? tms : list.filter((t) => t.tags.includes('tpg'));
-};
 // Where each trainer comes from, in words (popup).
 // Per-trainer facts from /api/admin/class-details (keyed by lower-case email).
 interface TrainerInfo { tel: string | null; invitationStatus: string | null; calendarStatus: string | null; cohostStatus: string | null; cohostMessage: string | null; }
@@ -326,15 +302,10 @@ const InAppCalendar: React.FC = () => {
     let hasFreshRows = false;
     try {
       const params = new URLSearchParams({ monthStart: startIso, monthEnd: endIso, includeProvisional: '1' });
-      // The storefront's non-WSQ classes are their own list: when it cannot be read, the funded classes still show.
-      const [res, storefront] = await Promise.all([
-        fetch(getApiUrl(`/api/admin/classes-by-date?${params}`)),
-        fetch(getApiUrl(`/api/admin/storefront-classes?start=${startIso}&end=${endIso}`)).then((r) => r.json()).catch(() => null),
-      ]);
+      const res = await fetch(getApiUrl(`/api/admin/classes-by-date?${params}`));
       const data = await res.json();
-      if (req === eventsReqSeq.current) setStorefrontMissing(!storefront?.success);
-      const fresh: ClassDayEvent[] | null = data?.success
-        ? [...(data.data?.events || []), ...storefrontDayRows(storefront?.classes || [], startIso, endIso)] : null;
+      if (req === eventsReqSeq.current) setStorefrontMissing(!!data?.data?.storefrontMissing);
+      const fresh: ClassDayEvent[] | null = data?.success ? data.data.events : null;
       hasFreshRows = fresh !== null;
       if (fresh) setAdminRange(key, fresh);
       if (req === eventsReqSeq.current) setRawEvents(fresh || lastCopy || []);
@@ -381,21 +352,8 @@ const InAppCalendar: React.FC = () => {
     return d.getFullYear() === viewYM.y && d.getMonth() === viewYM.m;
   }, [viewYM]);
 
-  // Upcoming bookings can appear before learners join; Cancelled = red,
-  // a class with a learner and assigned trainer = green Confirmed, otherwise
-  // orange Pending; a past class (shown only when Cancelled or attendance was taken) is
-  // Confirmed or Cancelled, never Pending. classStatus becomes that status; the stored one
-  // stays in storedStatus.
-  const calendarRows = useMemo<ClassDayEvent[]>(() => rawEvents.flatMap((r) => {
-    const tentative = Boolean(r.tentativeBookings?.length) && !r.hasLearners && !r.classEnded;
-    const status = adminCalendarStatus({
-      classStatus: r.classStatus,
-      hasLearners: tentative || Boolean(r.provisionalBookingCount) || (r.hasLearners ?? (r.numLearners || 0) > 0),
-      hasTrainer: !tentative && !r.provisionalBookingCount && assignedTrainersOf(r.taggedTrainers).length > 0,
-      ended: r.classEnded === true,
-    });
-    return status ? [{ ...r, storedStatus: r.classStatus, classStatus: status, statusOrder: ADMIN_CALENDAR_STATUSES.indexOf(status) }] : [];
-  }), [rawEvents]);
+  // The shared server projection already applies the visibility and status rules.
+  const calendarRows = rawEvents;
 
   const isGcalUnmatched = useCallback((r: ClassDayEvent): boolean => (
     !!gcalMatches && !!range && !r.noSessions && !isNonWsq(r.courseCode) && r.classStatus !== 'Cancelled' &&
@@ -430,7 +388,7 @@ const InAppCalendar: React.FC = () => {
         return trainerAssign === 'assigned' ? has : !has;
       })
       .filter((r) => !trainerFilter || (r.taggedTrainers || []).some((t) => t.name === trainerFilter))
-      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseRunId || r.cancelledBookingRun?.id || '').toLowerCase().includes(q));
+      .filter((r) => !q || r.courseTitle.toLowerCase().includes(q) || (r.courseCode || '').toLowerCase().includes(q) || (r.courseRunId || r.cancelledBookingRun?.id || '').toLowerCase().includes(q));
   }, [calendarRows, enabledStatuses, trainerAssign, trainerFilter, search, onlyUnmatched, isGcalUnmatched]);
 
   const missingRows = useMemo(() => visibleRows.filter(isGcalUnmatched), [visibleRows, isGcalUnmatched]);
@@ -539,7 +497,7 @@ const InAppCalendar: React.FC = () => {
           `${ev.provisionalBookingCount} storefront ${ev.provisionalBookingCount === 1 ? 'booking' : 'bookings'}`,
           `Course code ${ev.courseCode}`,
           `Booking dates ${bookedDates}`,
-          'Teaching times are unavailable for this booking.',
+          ev.pendingReason || 'Teaching times are unavailable for this booking.',
           ...(ev.provisionalBookingContacts || []).map(contact => `${contact.name} · ${contact.email}`),
         ].join('\n'),
         confirmText: 'Close', cancelText: '' });

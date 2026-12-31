@@ -55,13 +55,13 @@ export function matchScheduledStorefrontBookings(bookings: ProvisionalBooking[],
   }
 
   const byRun = new Map<string, ProvisionalBooking[]>();
-  const unmatched: ProvisionalBooking[] = [];
+  const unmatched: (ProvisionalBooking & { ambiguous?: boolean })[] = [];
   for (const booking of bookings) {
     const linkedKeys = [...booking.classKeys].filter(key => key.startsWith('run:'));
     const candidates = new Set((linkedKeys.length ? linkedKeys : [booking.key]).flatMap(key => [...(runsByKey.get(key) ?? [])]));
     const [runUuid] = candidates;
     if (candidates.size !== 1) {
-      unmatched.push(booking);
+      unmatched.push(candidates.size > 1 ? { ...booking, ambiguous: true } : booking);
       continue;
     }
     const matches = byRun.get(runUuid) ?? [];

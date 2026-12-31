@@ -9,7 +9,7 @@ permissions:
 jobs:
   status:
     name: Class status safeguards
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: node scripts/check-class-status-writes.js
+      - run: npm run check:class-status
       - run: npm ci --no-audit --no-fund
       - run: npm run test:class-status
       - run: npx playwright install --with-deps chromium

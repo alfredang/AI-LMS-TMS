@@ -1,3 +1,5 @@
+import { ReadOnlyClassRow, LearnerCountCells } from './admin/ReadOnlyClassRow';
+import type { DisplayFields } from '@/lib/class/upcomingDisplay';
 import ClassStatusControl from '@/components/admin/ClassStatusControl';
 import React, { useState, useEffect, useRef } from 'react';
 import { UPCOMING_LIST_DEFAULTS } from '@lib/class/classListDefaults';
@@ -220,7 +222,7 @@ const getStatusColor = (status: string) => {
     }
 };
 
-interface UpcomingClass {
+interface UpcomingClass extends DisplayFields {
     id: string; // UUID of the course run
     courseRunId: string;
     courseTitle: string;
@@ -315,17 +317,6 @@ function UpcomingColumnHeader({ column, label, value, options, onChange }: {
     </th>;
 }
 
-function LearnerCountCells({ run }: { run: UpcomingClass }) {
-    return <>
-        <td className="px-4 py-2 text-sm text-center text-on-surface-secondary">{run.enrolledLearners + run.provisionalLearners}</td>
-        <td className="px-3 py-2 whitespace-nowrap text-sm text-center font-medium tabular-nums">
-            <span className="text-success" title="Enrolled"><span className="sr-only">Enrolled: </span>{run.enrolledLearners}</span>
-            <span className="text-muted px-0.5" aria-hidden="true">/</span>
-            <span className="text-danger" title="Provisional"><span className="sr-only">Provisional: </span>{run.provisionalLearners}</span>
-        </td>
-    </>;
-}
-
 function ClassTypeSelect({ run, onSaved }: { run: UpcomingClass; onSaved: (type: string, warning?: string) => void }) {
     const [saving, setSaving] = useState('');
     const [message, setMessage] = useState('');
@@ -401,13 +392,13 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     const [courseCode, setCourseCode] = useState('');
     const [courseRunId, setCourseRunId] = useState('');
     const [selectedTrainer, setSelectedTrainer] = useState('');
-    // Default to 'ActiveOnly' (Pending + Confirmed) so the Upcoming Classes
-    // list doesn't clutter with cancelled runs. Admins can switch to 'all' or
-    // 'Cancelled' from the Advanced Filters dropdown to see cancelled classes.
-    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled'>(UPCOMING_LIST_DEFAULTS.classStatus);
+    const [storefrontMissing, setStorefrontMissing] = useState(false);
+    const defaultStatus = includeOngoing ? 'ActiveOnly' : UPCOMING_LIST_DEFAULTS.classStatus;
+    const defaultLearners = includeOngoing ? 'withLearners' : UPCOMING_LIST_DEFAULTS.learnerFilter;
+    const [selectedClassStatus, setSelectedClassStatus] = useState<'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Provisional' | 'Cancelled'>(defaultStatus);
     const [selectedClassType, setSelectedClassType] = useState<'all' | 'Physical' | 'Virtual' | 'Hybrid' | 'External'>('all');
     const [selectedCourseType, setSelectedCourseType] = useState<'all' | 'WSQ' | 'CASL' | 'IBF' | 'Non-WSQ'>('all');
-    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(UPCOMING_LIST_DEFAULTS.learnerFilter);
+    const [selectedLearnerFilter, setSelectedLearnerFilter] = useState<'all' | 'withLearners' | 'noLearners'>(defaultLearners);
     const [columnFilters, setColumnFilters] = useState<UpcomingColumnFilters>({});
     const [columnOptions, setColumnOptions] = useState<UpcomingColumnOptions | null>(null);
     const filterableHeaders = showFilters && !includeOngoing;
@@ -568,9 +559,6 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
             if (debouncedCourseCode) params.append('courseCode', debouncedCourseCode);
             if (debouncedCourseRunId) params.append('courseRunId', debouncedCourseRunId);
             if (selectedTrainer) params.append('trainer', selectedTrainer);
-            // Pass classStatus through unless the admin explicitly picks 'all'
-            // (which means "no filter — include cancelled"). 'ActiveOnly' is
-            // the new default and maps to "Confirmed OR Pending" server-side.
             if (selectedClassStatus !== 'all') params.append('classStatus', selectedClassStatus);
             if (selectedClassType !== 'all') params.append('classType', selectedClassType);
             if (selectedCourseType !== 'all') params.append('courseType', selectedCourseType);
@@ -596,6 +584,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
             if (result.success) {
                 console.log('✅ Upcoming classes loaded:', result.data.classes.length);
+                setStorefrontMissing(!!result.data.storefrontMissing);
                 setUpcomingClasses(result.data.classes);
                 setColumnOptions(result.data.columns ?? null);
                 setTotalCount(result.data.totalCount);
@@ -727,12 +716,10 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
         setCourseCode('');
         setCourseRunId('');
         setSelectedTrainer('');
-        // Reset to the default view (Pending + Confirmed), not 'all' —
-        // 'all' would surface cancelled runs which admins usually don't want.
-        setSelectedClassStatus(UPCOMING_LIST_DEFAULTS.classStatus);
+        setSelectedClassStatus(defaultStatus);
         setSelectedClassType('all');
         setSelectedCourseType('all');
-        setSelectedLearnerFilter(UPCOMING_LIST_DEFAULTS.learnerFilter);
+        setSelectedLearnerFilter(defaultLearners);
         setColumnFilters({});
         setSelectedTrainerAssignmentFilter('all');
         setAttentionOnly(false);
@@ -760,14 +747,14 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
     };
 
     const handleEditClass = (classItem: UpcomingClass) => {
-        setEditingCourseRun(classItem);
+        setEditingCourseRun({ ...classItem, classStatus: classItem.storedStatus || classItem.classStatus });
         setClassListCurrentPage(currentPage);
         setClassListReturnTo(AdminPage.UpcomingClasses);
         setAdminPage(AdminPage.EditClass);
     };
 
     const handleViewDetails = (classItem: UpcomingClass) => {
-        setEditingCourseRun(classItem);
+        setEditingCourseRun({ ...classItem, classStatus: classItem.storedStatus || classItem.classStatus });
         setSelectedCourseRunId(classItem.courseRunId);
         setClassListCurrentPage(currentPage);
         setClassListReturnTo(AdminPage.UpcomingClasses);
@@ -959,6 +946,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
 
     return (
         <div>
+            {storefrontMissing && <p role="status" className="mb-3 text-sm text-warning">Storefront classes could not be loaded. Refresh to try again.</p>}
             {showTitle && (
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                     <h3 className="text-3xl font-bold dark:text-white">Upcoming Classes</h3>
@@ -1275,13 +1263,14 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             <label className="block text-sm font-medium text-on-surface-secondary mb-1">Class Status</label>
                                             <select
                                                 value={selectedClassStatus}
-                                                onChange={(e) => setSelectedClassStatus(e.target.value as 'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Cancelled')}
+                                                onChange={(e) => setSelectedClassStatus(e.target.value as 'all' | 'ActiveOnly' | 'Confirmed' | 'Pending' | 'Provisional' | 'Cancelled')}
                                                 className="w-full px-3 py-2 border border-strong rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:text-white"
                                             >
                                                 <option value="ActiveOnly">Active (Pending + Confirmed)</option>
                                                 <option value="all">All (incl. Cancelled)</option>
                                                 <option value="Confirmed">Confirmed only</option>
-                                                <option value="Pending">Pending only</option>
+                                                <option value="Pending">{includeOngoing ? 'Pending only' : 'Pending (incl. provisional)'}</option>
+                                                {!includeOngoing && <option value="Provisional">Provisional bookings only</option>}
                                                 <option value="Cancelled">Cancelled only</option>
                                             </select>
                                         </div>
@@ -1524,8 +1513,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                         <Icon name={IconName.BookOpen} className="w-12 h-12 text-muted mx-auto mb-4" />
                         <p className="text-muted text-lg">No upcoming classes found</p>
                         <p className="text-muted text-sm mt-2">
-                            {/* 'ActiveOnly' is the default — don't count it as a user-applied filter */}
-                            {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || (selectedClassStatus !== 'all' && selectedClassStatus !== 'ActiveOnly') || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== 'withLearners' || hasColumnFilters || selectedTrainerAssignmentFilter !== 'all' || selectedUpcomingWindow !== '30' || startDateFrom || endDateUntil
+                            {searchQuery || courseTitle || courseCode || courseRunId || selectedTrainer || selectedClassStatus !== defaultStatus || selectedClassType !== 'all' || selectedCourseType !== 'all' || selectedLearnerFilter !== defaultLearners || hasColumnFilters || selectedTrainerAssignmentFilter !== 'all' || selectedUpcomingWindow !== '30' || startDateFrom || endDateUntil
                                 ? 'Try adjusting your search filters'
                                 : 'No classes are scheduled for the future'}
                         </p>
@@ -1715,6 +1703,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                         <td colSpan={15} className="px-4 py-8 text-center text-muted">No upcoming classes match these filters.</td>
                                     </tr>}
                                     {upcomingClasses.map((classItem) => {
+                                        if (classItem.displayOnly) return <ReadOnlyClassRow key={classItem.displayKey} run={classItem} />;
                                         return (
                                         <React.Fragment key={classItem.id}>
                                         <tr className="border-b dark:border-gray-700 hover:bg-surface-hover">
@@ -1727,8 +1716,11 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                             <td className="px-4 py-2 text-sm font-medium overflow-hidden text-ellipsis"><button type="button" onClick={() => handleViewDetails(classItem)} className="text-left text-primary hover:underline">{classItem.courseTitle}</button></td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm text-on-surface-secondary">{classItem.courseCode}</td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
-                                                <ClassStatusControl run={classItem}
-                                                    onSaved={status => setUpcomingClasses(prev => prev.map(c => c.id === classItem.id ? { ...c, classStatus: status } : c))} />
+                                                {classItem.storedStatus && classItem.storedStatus !== classItem.classStatus &&
+                                                    <div className="mb-1 text-xs">Calendar shows {classItem.classStatus}</div>}
+                                                <ClassStatusControl run={{ ...classItem, classStatus: classItem.storedStatus || classItem.classStatus }}
+                                                    onSaved={() => void fetchUpcomingClasses()} />
+                                                {classItem.pendingReason && <div className="mt-1 max-w-56 whitespace-normal text-xs text-muted">{classItem.pendingReason}</div>}
                                             </td>
                                             <td className="px-4 py-2 whitespace-nowrap text-sm">
                                                 {classTypeCell(classItem)}
