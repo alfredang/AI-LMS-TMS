@@ -21,7 +21,9 @@
  * the payroll list (which shows num_learners > 0 only); it is never deleted.
  */
 import pool from '../db';
-import { actualPaxSql, runHasLmsSessionsSql } from '../class/actualPaxRule';
+import { runHasLmsSessionsSql } from '../class/actualPaxRule';
+import { payrollAttendeesSql } from './payrollPaxRule';
+import { syncClassAttendanceForPayroll } from './payrollPaxSync';
 import { DEFAULT_PAYOUT_TIERS, PayoutTier, estimatedPayout } from './calculate';
 
 export interface PaxRecalcChange {
@@ -41,6 +43,8 @@ export interface PaxRecalcResult {
   pendingChecked: number;
   changed: number;
   droppedToZero: number;
+  /** Pending payouts that would drop to 0 pax: held, never changed automatically (a person checks them). */
+  heldAtZero: number;
   unchanged: number;
   skippedBilled: { payoutId: string; courseRunCode: string; oldLearners: number; actualPax: number }[];
   skippedNoSessions: number;
@@ -53,29 +57,60 @@ async function loadTiers(): Promise<PayoutTier[]> {
   return Array.isArray(v) && v.length > 0 ? (v as PayoutTier[]) : DEFAULT_PAYOUT_TIERS;
 }
 
-export async function recalculatePendingPayoutPax(opts: { dryRun: boolean }): Promise<PaxRecalcResult> {
+export async function recalculatePendingPayoutPax(opts: { dryRun: boolean; sync?: boolean; month?: string }): Promise<PaxRecalcResult> {
   const tiers = await loadTiers();
+  // Optional: only the classes that ended in one month (YYYY-MM), so a month can be checked and approved alone.
+  const monthOk = !opts.month || /^\d{4}-\d{2}$/.test(opts.month);
+  if (!monthOk) throw new Error('month must be YYYY-MM');
+  const monthSql = opts.month
+    ? `AND cr.end_date >= ($1 || '-01')::date AND cr.end_date < (($1 || '-01')::date + INTERVAL '1 month')`
+    : '';
+  const monthParams = opts.month ? [opts.month] : [];
+  // Copy each pending class's SSG e-attendance into the TMS first (the preview too), so the pax is
+  // the real count. Only the TMS attendance table is written; no payout changes unless !dryRun.
+  // A class whose sync failed keeps its current pax: its TMS rows may be incomplete, and a pax of 0
+  // from them would drop the payout.
+  const failedSync = new Set<string>();
+  if (opts.sync) {
+    const pending = await pool.query(
+      `SELECT DISTINCT tp.course_run_id AS id FROM trainer_payout tp JOIN course_run cr ON cr.id = tp.course_run_id
+        WHERE tp.status = 'pending' ${monthSql}`,
+      monthParams,
+    );
+    for (const p of pending.rows) {
+      const s = await syncClassAttendanceForPayroll(p.id);
+      if (s.errors.length || !s.synced) {
+        failedSync.add(p.id);
+        console.warn('payroll recalc: attendance sync', p.id, s.errors.slice(0, 2).join('; '));
+      }
+    }
+  }
   const rows = await pool.query(`
-    SELECT tp.id, cr.course_run_id AS course_run_code, crt.trainer_name,
+    SELECT tp.id, tp.course_run_id, cr.course_run_id AS course_run_code, crt.trainer_name,
            tp.num_learners, tp.course_fee, tp.tier_percent, tp.estimated_payout,
            EXISTS (SELECT 1 FROM trainer_bill tb WHERE tb.payout_id = tp.id AND tb.status <> 'voided') AS billed,
            ${runHasLmsSessionsSql('cr')} AS has_sessions,
-           ${actualPaxSql('cr')} AS actual_pax
+           ${payrollAttendeesSql('cr')} AS actual_pax
       FROM trainer_payout tp
       JOIN course_run cr ON cr.id = tp.course_run_id
       LEFT JOIN course_run_trainer crt ON crt.course_run_id = tp.course_run_id AND crt.trainer_id = tp.trainer_id
      WHERE tp.status = 'pending'
-     ORDER BY cr.end_date DESC NULLS LAST, cr.course_run_id`);
+     ${monthSql}
+     ORDER BY cr.end_date DESC NULLS LAST, cr.course_run_id`, monthParams);
 
   const result: PaxRecalcResult = {
-    dryRun: opts.dryRun, pendingChecked: rows.rows.length, changed: 0, droppedToZero: 0,
+    dryRun: opts.dryRun, pendingChecked: rows.rows.length, changed: 0, droppedToZero: 0, heldAtZero: 0,
     unchanged: 0, skippedBilled: [], skippedNoSessions: 0, changes: [],
   };
 
   for (const r of rows.rows) {
     if (!r.has_sessions) { result.skippedNoSessions++; continue; }
+    if (failedSync.has(r.course_run_id)) { result.unchanged++; continue; }
     const oldLearners = Number(r.num_learners) || 0;
     const actual = Number(r.actual_pax) || 0;
+    // Never cut a payout to 0 automatically: a class with no attendance on the TMS may be a read
+    // problem, not a real absence. Held for a person to check; the payout keeps its figure.
+    if (actual === 0 && oldLearners > 0) { result.heldAtZero++; continue; }
     const fee = Number(r.course_fee) || 0;
     const { tier, amount } = estimatedPayout(actual, fee, tiers);
     const newTier = tier?.percent ?? 0;

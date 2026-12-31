@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import { actualPaxSql, runHasLmsSessionsSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
+import { runHasLmsSessionsSql, attendanceComparisonColumnsSql } from '@lib/class/actualPaxRule';
+import { payrollAttendeesSql } from '@lib/payroll/payrollPaxRule';
 import pool from '@lib/db';
 import { comparePayrollRowsLatestFirst } from '@lib/payroll/wsqPayoutRule';
 import { createWsqPayoutRows, loadPayrollTiers } from '@lib/payroll/wsqPayoutCreate';
@@ -176,7 +177,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         -- The class's actual pax now (actualPaxRule), to flag a pending payout
         -- whose frozen figure no longer matches the e-attendance.
         -- NULL (no flag) for a class with no LMS sessions: no e-attendance data.
-        CASE WHEN ${runHasLmsSessionsSql('cr')} THEN ${actualPaxSql('cr')} END AS live_learners,
+        CASE WHEN ${runHasLmsSessionsSql('cr')} THEN ${payrollAttendeesSql('cr')} END AS live_learners,
         -- Compare: SSG enrolled / SSG e-attendance / manual attendance (actualPaxRule).
         ${attendanceComparisonColumnsSql('cr')}
       FROM trainer_payout tp

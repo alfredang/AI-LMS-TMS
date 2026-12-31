@@ -9,7 +9,9 @@
  * number is never reissued. Payroll switched off → the job reads and writes nothing.
  */
 import pool from '../db';
-import { actualPaxSql, attendanceComparisonColumnsSql } from '../class/actualPaxRule';
+import { attendanceComparisonColumnsSql } from '../class/actualPaxRule';
+import { payrollAttendeesSql } from './payrollPaxRule';
+import { syncClassAttendanceForPayroll } from './payrollPaxSync';
 import { DEFAULT_PAYOUT_TIERS, PayoutTier, estimatedPayout } from './calculate';
 import { ensureBillNoColumn, BILL_NO_LOCK_NAMESPACE } from './billNo';
 import { ensurePayoutColumns } from './ensurePayoutColumns';
@@ -85,9 +87,38 @@ export async function createWsqPayoutRows(opts: {
   tiers?: PayoutTier[];
   /** Also read SSG enrolment, e-attendance and manual attendance for the report (three more counts per class). */
   details?: boolean;
+  /**
+   * Copy each candidate class's SSG e-attendance into the TMS before counting its pax (the class
+   * trigger and the sanity check). The Payout List page does not, to stay quick; a missed copy
+   * is corrected by the pax recalculation while the payout is pending.
+   */
+  syncFirst?: boolean;
 }): Promise<WsqPayoutResult> {
   const tiers = opts.tiers ?? (await loadPayrollTiers());
   const win = windowSql(opts.window);
+
+  if (opts.syncFirst) {
+    const toSync = await pool.query(
+      `SELECT DISTINCT cr.id
+         FROM course_run cr
+         INNER JOIN course_run_trainer crt ON crt.course_run_id = cr.id
+        WHERE cr.end_date IS NOT NULL
+          AND ${win.sql}
+          AND cr.class_status::text = 'Confirmed'
+          AND NOT COALESCE(cr.is_deleted, false)
+          AND crt.trainer_id IS NOT NULL
+          AND ${wsqClassCompletedSql('cr')}
+          AND NOT EXISTS (
+            SELECT 1 FROM trainer_payout tp
+             WHERE tp.course_run_id = cr.id AND tp.trainer_id = crt.trainer_id
+          )`,
+      [win.param],
+    );
+    for (const row of toSync.rows) {
+      const s = await syncClassAttendanceForPayroll(row.id);
+      if (s.errors.length) console.warn('payroll: attendance sync for pax', row.id, s.errors.slice(0, 2).join('; '));
+    }
+  }
 
   // Every (class, trainer) pair of a Confirmed class that completed in the window and is not
   // in payroll yet. Trainers come from the course_run_trainer junction (canonical).
@@ -103,8 +134,8 @@ export async function createWsqPayoutRows(opts: {
         crt.trainer_id      AS trainer_id,
         crt.trainer_name    AS trainer_name,
         ${opts.details ? `${attendanceComparisonColumnsSql('cr')},` : ''}
-        -- Actual pax: SSG-enrolled learners who took e-attendance (actualPaxRule).
-        ${actualPaxSql('cr')} AS num_learners
+        -- Payroll pax: attendees per session, the highest session (payrollPaxRule).
+        ${payrollAttendeesSql('cr')} AS num_learners
       FROM course_run cr
       LEFT JOIN course c ON c.id = cr.course_id
       INNER JOIN course_run_trainer crt ON crt.course_run_id = cr.id
@@ -238,7 +269,9 @@ export async function runWsqPayrollClassCompleted(opts: { dryRun: boolean; days?
     : WSQ_PAYOUT_LOOKBACK_DAYS;
   await ensureBillNoColumn();
   await ensurePayoutColumns();
-  const result = await createWsqPayoutRows({ window: { days }, dryRun: opts.dryRun, details: true });
+  // Both the class trigger and the sanity check come here: each class's SSG attendance is copied
+  // first, so its pax is the real count (lib/payroll/payrollPaxRule.ts).
+  const result = await createWsqPayoutRows({ window: { days }, dryRun: opts.dryRun, details: true, syncFirst: true });
   return { status: 'ran', lookbackDays: days, result };
 }
 
