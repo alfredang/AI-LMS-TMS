@@ -4,6 +4,7 @@ import { cors } from '../../../lib/cors';
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getBaseUrl } from '../../../lib/config';
 import { getSignInPolicy } from '../../../lib/auth/signInPolicy';
+import { passkeysOffered } from '../../../lib/auth/passkey';
 import { webGoogleSignInOffered } from '../../../lib/auth/webGoogleSignIn';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -23,6 +24,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       passwordLogin: policy.passwordLogin,
       googleSignIn: await webGoogleSignInOffered(),
       googleSignInDomains: policy.googleDomains,
+      passkeySignIn: await passkeysOffered(),
     };
 
     // Helper function to ensure absolute URL for images

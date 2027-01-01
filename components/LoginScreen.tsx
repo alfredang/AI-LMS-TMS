@@ -3,10 +3,13 @@ import AppStoreBadges from './common/AppStoreBadges';
 import Router from 'next/router';
 import { UserRole } from '@app-types';
 import { Button } from './ui/Button';
-import { authService, LoginCredentials, User } from '@lib/services/authService';
+import { authService, AuthResponse, LoginCredentials, User } from '@lib/services/authService';
 import { useLms } from '@contexts/LmsContext';
 import { validateRegistrationEmail, validateCourseRunId } from '@lib/learner/registrationValidation';
 import { googleProblemMessage } from '@lib/auth/signInPolicyRule';
+import {
+  addPasskey, askLater, canUsePasskeys, cancelPasskeyPrompt, passkeyOnThisDevice, shouldOfferPasskey, signInWithPasskey,
+} from '@lib/passkeyClient';
 import { trainingProviderService, TrainingProviderData } from '@lib/services/trainingProviderService';
 
 // Helper to get display name for a role
@@ -44,7 +47,7 @@ interface LoginScreenProps {
 const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const { login, courses, trainingProviderProfile } = useLms();
 
-  const [step, setStep] = useState<'email' | 'otp' | 'password' | 'roleSelect' | 'changePassword' | 'forgotPassword' | 'profileSetup'>('email');
+  const [step, setStep] = useState<'email' | 'otp' | 'password' | 'roleSelect' | 'changePassword' | 'forgotPassword' | 'profileSetup' | 'passkeyOffer'>('email');
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState(''); // Pre-fill for testing
@@ -157,14 +160,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           setError(result.error || googleProblemMessage('failed'));
           return;
         }
-        const roles = result.data.roles || [result.data.role];
-        if (roles.length > 1) {
-          setPendingUser(result.data.user);
-          setAvailableRoles(roles);
-          setStep('roleSelect');
-        } else {
-          completeLogin(result.data.user, result.data.role);
-        }
+        enter(result.data);
       } finally {
         setIsLoading(false);
       }
@@ -172,6 +168,56 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Passkey: Face ID, fingerprint or screen lock (lib/auth/passkeyRule.ts). The code always works too.
+  const [passkeyUsable, setPasskeyUsable] = useState(false);
+  const [passkeyKnown, setPasskeyKnown] = useState(false);
+  const passkeyOn = trainingProviderData?.passkeySignIn === true;
+  const finishPasskey = (result: AuthResponse | null) => {
+    if (result?.success && result.data) enter(result.data);
+    else if (result) {
+      setError(result.error || null);
+      setPasskeyKnown(passkeyOnThisDevice());
+    }
+  };
+  useEffect(() => {
+    if (!passkeyOn || !canUsePasskeys()) return;
+    setPasskeyUsable(true);
+    setPasskeyKnown(passkeyOnThisDevice());
+    // Waits quietly: a saved passkey shows among the email box's suggestions.
+    signInWithPasskey(true).then(finishPasskey);
+    return cancelPasskeyPrompt;
+    // Once, when the server says passkeys are on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkeyOn]);
+
+  const handlePasskeySignIn = async () => {
+    setError(null);
+    setIsLoading(true);
+    try {
+      finishPasskey(await signInWithPasskey());
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleAddPasskey = async () => {
+    setError(null);
+    setIsLoading(true);
+    try {
+      const added = await addPasskey();
+      if (added.ok) leavePasskeyOffer();
+      else if (added.error) setError(added.error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const leavePasskeyOffer = () => {
+    setError(null);
+    if (availableRoles.length > 1) setStep('roleSelect');
+    else if (pendingUser) completeLogin(pendingUser, availableRoles[0] || pendingUser.role);
+  };
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,6 +254,18 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       setError('Failed to send OTP. Please try again.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Signed in: one role goes straight in, several roles choose one.
+  const enter = ({ user, role, roles: all }: { user: User; role: UserRole; roles?: UserRole[] }) => {
+    const roles = all || [role];
+    if (roles.length > 1) {
+      setPendingUser(user);
+      setAvailableRoles(roles);
+      setStep('roleSelect');
+    } else {
+      completeLogin(user, role);
     }
   };
 
@@ -301,16 +359,14 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           return;
         }
 
-        // If user has multiple roles, show role selector
-        if (roles.length > 1) {
-          console.log('User has multiple roles:', roles);
+        // Offered once on a device that can do it; "Not now" goes straight on.
+        if (passkeyOn && await shouldOfferPasskey()) {
           setPendingUser(result.data.user);
           setAvailableRoles(roles);
-          setStep('roleSelect');
-        } else {
-          // Single role - proceed directly
-          completeLogin(result.data.user, result.data.role);
+          setStep('passkeyOffer');
+          return;
         }
+        enter(result.data);
       } else {
         setError(result.error || 'Invalid OTP. Please try again.');
       }
@@ -543,6 +599,18 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
   const renderEmailStep = () => (
     <form onSubmit={handleSendOtp} className="space-y-6">
+      {passkeyUsable && passkeyKnown && (
+        <div className="space-y-4">
+          <Button type="button" className="w-full !py-3" size="lg" disabled={isLoading} onClick={handlePasskeySignIn}>
+            Sign in with Face ID or fingerprint
+          </Button>
+          <div className="flex items-center gap-3 text-xs text-blue-100/70">
+            <span className="h-px flex-1 bg-blue-100/20" />
+            or use a one-time code
+            <span className="h-px flex-1 bg-blue-100/20" />
+          </div>
+        </div>
+      )}
       <div>
         <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1 dark:text-gray-300">
           Email
@@ -551,7 +619,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           id="email"
           name="email"
           type="email"
-          autoComplete="email"
+          autoComplete={passkeyOn ? 'email webauthn' : 'email'}
           required
           value={email}
           onChange={(e) => setEmail(e.target.value.toLowerCase())}
@@ -560,10 +628,17 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       </div>
       {error && <p className="text-red-500 text-sm text-center">{error}</p>}
       <div>
-        <Button type="submit" className="w-full !py-3" size="lg" disabled={isLoading}>
-          {isLoading ? 'Sending...' : 'Send OTP'}
+        <Button type="submit" variant={passkeyUsable && passkeyKnown ? 'outline' : 'primary'} className="w-full !py-3" size="lg" disabled={isLoading}>
+          {isLoading ? 'Please wait...' : 'Send OTP'}
         </Button>
       </div>
+      {passkeyUsable && !passkeyKnown && (
+        <p className="text-center">
+          <button type="button" disabled={isLoading} onClick={handlePasskeySignIn} className="text-sm font-medium text-blue-400 hover:underline">
+            Have a passkey? Sign in with Face ID or fingerprint
+          </button>
+        </p>
+      )}
       {passwordLogin && (
         <div className="text-center">
           <button
@@ -579,7 +654,7 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         <div className="space-y-3">
           <div className="flex items-center gap-3 text-xs text-blue-100/70">
             <span className="h-px flex-1 bg-blue-100/20" />
-            Staff only
+            For staff only
             <span className="h-px flex-1 bg-blue-100/20" />
           </div>
           {/* A full page load: the server sends the browser on to Google. */}
@@ -590,11 +665,12 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
               <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
             </svg>
-            Sign in with Google
+            Staff sign in with Google
           </a>
           {!!trainingProviderData.googleSignInDomains?.length && (
             <p className="text-center text-xs text-blue-100/70">
-              Needs a {trainingProviderData.googleSignInDomains.map((d) => `@${d}`).join(' or ')} account.
+              Works only with {trainingProviderData.googleSignInDomains.map((d) => `@${d}`).join(' or ')} accounts.
+              Learners and trainers: please use the OTP above.
             </p>
           )}
         </div>
@@ -651,6 +727,24 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           {passwordLogin ? 'Use Password' : 'Use another email'}
         </button>
       </div>
+    </div>
+  );
+
+  const renderPasskeyOfferStep = () => (
+    <div className="space-y-5 text-center">
+      <h2 className="text-2xl font-bold text-blue-50">Sign in faster next time?</h2>
+      <p className="text-blue-100/80">
+        Use this device&apos;s Face ID, fingerprint or screen lock instead of waiting for a code.
+        Your face and fingerprint stay on your device.
+      </p>
+      {error && <p className="text-red-500 text-sm">{error}</p>}
+      <Button type="button" className="w-full !py-3" size="lg" disabled={isLoading} onClick={handleAddPasskey}>
+        {isLoading ? 'Please wait...' : 'Yes, set it up'}
+      </Button>
+      <Button type="button" variant="ghost" className="w-full !py-3" size="lg" disabled={isLoading} onClick={() => { askLater(); leavePasskeyOffer(); }}>
+        Not now
+      </Button>
+      <p className="text-xs text-blue-100/80">On a shared or classroom computer, please choose Not now.</p>
     </div>
   );
 
@@ -963,6 +1057,8 @@ const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       return renderProfileSetupStep();
     } else if (step === 'roleSelect') {
       return renderRoleSelectStep();
+    } else if (step === 'passkeyOffer') {
+      return renderPasskeyOfferStep();
     } else if (securitySettings.enableOtpLogin && step === 'otp') {
       return renderOtpStep();
     } else if (step === 'password') {

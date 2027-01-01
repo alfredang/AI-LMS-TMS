@@ -30,6 +30,8 @@ export interface AuthResponse {
     requiresProfileSetup?: boolean;
   };
   error?: string;
+  /** Passkey sign-in: why it was refused (lib/auth/passkeyRule.ts). */
+  problem?: string;
 }
 
 class AuthService {
@@ -88,6 +90,25 @@ class AuthService {
       return result;
     } catch {
       return { success: false, error: 'Google sign-in did not complete. Please try again, or use the one-time code (OTP).' };
+    }
+  }
+
+  /** The device's answer to a passkey prompt → the session. */
+  async completePasskeySignIn(answer: unknown): Promise<AuthResponse> {
+    try {
+      const response = await fetch('/api/auth/passkey-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ response: answer }),
+      });
+      const result: AuthResponse = await response.json();
+      if (response.ok && result.success && result.data) {
+        this.setAuthData(result.data.user, result.data.token);
+        applyAccountThemePreference(result.data.user.themePreference);
+      }
+      return result;
+    } catch {
+      return { success: false, error: 'Sign-in did not complete. Please try again, or use the one-time code (OTP).' };
     }
   }
 

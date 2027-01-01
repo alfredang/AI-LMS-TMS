@@ -10,6 +10,8 @@ export interface TrainingProviderData {
   /** The login page offers staff Google sign-in, for these email domains. */
   googleSignIn?: boolean;
   googleSignInDomains?: string[];
+  /** Passkeys are offered (lib/auth/passkeyRule.ts). */
+  passkeySignIn?: boolean;
   colorScheme: string | null;
   forceFirstPasswordChange: boolean;
   privacyPolicy: string | null;

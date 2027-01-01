@@ -59,6 +59,17 @@ Google through `GET /api/auth/google-start` (a browser page load, not an API cal
 
 ---
 
+### Passkey (website)
+
+Face ID, fingerprint or screen lock, for a tenant with `passkey_login_enabled`.
+
+- **POST** `/auth/passkey-options`: public; answers `options` for the browser's passkey prompt (single-use challenge).
+- **POST** `/auth/passkey-login` with `{ "response": … }`: public; answers like `/auth/login`.
+- **GET / POST / DELETE** `/profile/passkeys`: the signed-in person's own passkeys. `POST { "action": "options" }`, then
+  `{ "action": "save", "response": … }`, within 15 minutes of signing in (else 403 `problem: "reauth"`); `DELETE { "id": … }`.
+
+---
+
 ### Send OTP
 
 **POST** `/auth/send-otp`

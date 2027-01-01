@@ -38,6 +38,8 @@ const PUBLIC = new Set([
   'auth/forgot-password.ts',
   'auth/google-start.ts', // staff Google sign-in: stores a single-use state tied to this browser's cookie, rate limited, redirects to Google
   'auth/google-exchange.ts', // single-use, 2 minutes, only the browser that signed in with Google (HttpOnly cookie); active staff accounts only
+  'auth/passkey-options.ts', // starts a passkey sign-in: stores a single-use challenge, names no account, rate limited
+  'auth/passkey-login.ts', // signature checked against the stored public key, this site's address and the single-use challenge; active accounts only
   'auth/self-register.ts', // login-screen learner self-enrolment: rate limited, live runs only, OTP-only new accounts
   'auth/verify.ts', // validates the presented token itself
   'auth/logout.ts', // revokes the presented token itself
@@ -63,6 +65,7 @@ const PUBLIC_PREFIXES = ['public/'];
  * route here is a security decision: give the reason. Prefer { roles } or { self }.
  */
 const ANY_SIGNED_IN = {
+  'profile/passkeys.ts': 'own passkeys only; adding one needs a sign-in of the last 15 minutes',
   'admin/supporting-documents-zip.ts': 'submissionReviewAccess: staff roles and Finance / Operations team members',
   'admin/update-profile.ts': 'accountAccess: own account, or an administrator',
   'ai/chat.ts': 'assistant for every role; server-side key, per-account limit',
