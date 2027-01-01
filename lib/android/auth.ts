@@ -3,9 +3,10 @@ import { ensureAndroidSchema } from './schema';
 import { createHash } from 'crypto';
 export function normalizedEmail(value:unknown){return typeof value==='string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) && value.length<255 ? value.trim().toLowerCase():null;}
 export async function mobileAccount(email:string){
- const r=await pool.query(`SELECT u.id FROM app_user u WHERE (lower(u.email)=$1 OR lower(u.secondary_email)=$1)
+ const r=await pool.query(`SELECT u.id FROM app_user u WHERE (lower(u.email)=$1 OR lower(u.secondary_email)=$1
+ OR $1 = ANY (SELECT lower(trim(x)) FROM unnest(coalesce(u.additional_emails,'{}')) AS x))
  AND coalesce(lower(u.account_status),'active')='active'
- AND EXISTS(SELECT 1 FROM user_role_map r WHERE r.user_id=u.id AND lower(r.role::text) IN ('learner','trainer')) LIMIT 1`,[email]);return r.rows[0];
+ AND EXISTS(SELECT 1 FROM user_role_map r WHERE r.user_id=u.id AND lower(r.role::text) IN ('learner','trainer')) ORDER BY (lower(u.email)=$1) DESC LIMIT 1`,[email]);return r.rows[0];
 }
 export async function limited(key:string,max:number,minutes:number){
  await ensureAndroidSchema();

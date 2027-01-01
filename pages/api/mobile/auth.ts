@@ -2,6 +2,7 @@ import type {NextApiRequest,NextApiResponse} from 'next';
 import crypto from 'node:crypto';
 import pool from '../../../lib/db';
 import {createSession} from '../../../lib/auth/session';
+import {clientAddress} from '../../../lib/auth/attemptLimitRule';
 import {loadAppRoles} from '../../../lib/mobile/roles';
 import {sendViaGmailOAuth,trySendViaGmailServiceAccount} from '../../../lib/gmailOauthSend';
 import {isSmtpEnabled,sendViaSmtp,getSmtpConfig} from '../../../lib/smtp';
@@ -19,7 +20,8 @@ export default async function handler(req:NextApiRequest,res:NextApiResponse){
  try{
  await ensure();
  const window=Math.floor(Date.now()/900000);
- const ip=req.socket.remoteAddress||'unknown';
+ // The phone's own address: behind the proxy the socket address is the same for everyone.
+ const ip=clientAddress(req.headers,req.socket?.remoteAddress);
  for(const [value,max] of [[email,action==='send'?5:15],[ip,200]] as [string,number][]){
  const bucket=crypto.createHash('sha256').update(`${action}:${value}:${window}`).digest('hex');
  const rate=await pool.query(`INSERT INTO mobile_auth_rate(bucket,count,expires_at) VALUES($1,1,now()+interval '30 minutes') ON CONFLICT(bucket) DO UPDATE SET count=mobile_auth_rate.count+1 RETURNING count`,[bucket]);
