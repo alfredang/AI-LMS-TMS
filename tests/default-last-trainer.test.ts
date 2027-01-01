@@ -7,9 +7,9 @@ import {
 } from '../lib/trainers/trainerInvitationTriggerRule';
 
 // User rule, 2026-12-20: "create a default last trainer role and it will be the last backup trainer
-// in the approved list." User rule, 2026-12-25: one default last trainer for all the courses, with
-// the same 7 days as every trainer: "If the Default Last Trainer did not accept in 7 days, then alert
-// ... to source for trainers for the course."
+// in the approved list." User rule, 2026-12-25: one default last trainer for all the courses. User rule,
+// 2027-01-01: "repeated reminders to the Default Last Trainer until he decline every 3 days, or one day
+// before class start"; then staff are alerted to source a trainer.
 
 const t = (name: string, averageScoreValue: number | null, extra: object = {}, listIndex = 0) =>
   ({ name, starred: false, averageScore: averageScoreValue, classesConducted: 0, responses: 0, listIndex, ...extra });
@@ -44,17 +44,28 @@ test('an invitation is the last trainer\'s when the names match, whatever the sp
   assert.equal(isLastTrainerInvitation('Dr. Alfred Ang', null), false);
 });
 
-test('the default last trainer has the same reminder and expiry as every trainer', () => {
-  const sentAt = sgt('2026-12-01', '16:30');
-  const due = (day: string, reminderCount = 0) => invitationDueReminder({ status: 'pending', sentAt, now: sgt(day), reminderCount });
+test('the default last trainer is reminded every 3 days, until the day before the class starts', () => {
+  const base = { status: 'pending', sentAt: sgt('2026-12-01', '16:30'), lastTrainer: true, classStart: '2026-12-20' };
+  const due = (day: string, remindedOn?: string) =>
+    invitationDueReminder({ ...base, now: sgt(day), reminderCount: remindedOn ? 1 : 0, remindedAt: remindedOn ? sgt(remindedOn) : null });
   assert.equal(due('2026-12-03'), false);
   assert.equal(due('2026-12-04'), true);
-  assert.equal(due('2026-12-07', 1), false);
-  assert.equal(invitationExpired({ status: 'pending', sentAt, now: sgt('2026-12-07') }), false);
-  assert.equal(invitationExpired({ status: 'pending', sentAt, now: sgt('2026-12-08') }), true);
+  assert.equal(due('2026-12-06', '2026-12-04'), false);
+  assert.equal(due('2026-12-07', '2026-12-04'), true);
+  // Still reminded long after the 7 days of the others.
+  assert.equal(due('2026-12-16', '2026-12-13'), true);
+  // The day before the class: the invitation expires, no more reminders.
+  assert.equal(invitationExpired({ ...base, now: sgt('2026-12-18') }), false);
+  assert.equal(invitationExpired({ ...base, now: sgt('2026-12-19', '09:30') }), true);
+  assert.equal(due('2026-12-19', '2026-12-16'), false);
+  // Declined: nothing more.
+  assert.equal(invitationDueReminder({ ...base, status: 'declined', now: sgt('2026-12-07'), reminderCount: 0 }), false);
+  // Every other trainer: one reminder, 7 days.
+  const other = { ...base, lastTrainer: false };
+  assert.equal(invitationDueReminder({ ...other, now: sgt('2026-12-07'), reminderCount: 1, remindedAt: sgt('2026-12-04') }), false);
+  assert.equal(invitationExpired({ ...other, now: sgt('2026-12-08') }), true);
   assert.match(lastTrainerInvitationSql('ti'), /to_jsonb\(ti\) ->> 'last_trainer'/);
-  // No exception left in the SQL the jobs run.
-  assert.doesNotMatch(invitationExpiredSql('ti') + invitationDueReminderSql('ti'), /last_trainer/);
+  assert.match(invitationExpiredSql('ti') + invitationDueReminderSql('ti'), /last_trainer/);
 });
 
 test('one default last trainer covers every course; a course may have its own', () => {
@@ -77,7 +88,7 @@ test('every part of the flow uses the role', () => {
   assert.match(stats, /namesWithLastTrainer\(/);
   assert.match(stats, /isLast:/);
   const reminder = fs.readFileSync('pages/api/external/auto-remind-trainer-invitations.ts', 'utf8');
-  assert.doesNotMatch(reminder, /buildInvitationReplacements\(\{[^}]*lastTrainer/);
+  assert.match(reminder, /lastTrainer/);
   const migration = fs.readFileSync('database/migrations/course_last_trainer.sql', 'utf8');
   assert.match(migration, /ALTER TABLE course ADD COLUMN IF NOT EXISTS last_trainer_id UUID/);
   assert.match(migration, /ALTER TABLE trainer_invitation ADD COLUMN IF NOT EXISTS last_trainer BOOLEAN/);
@@ -90,8 +101,12 @@ test('every part of the flow uses the role', () => {
   assert.match(fs.readFileSync('components/CourseEditor.tsx', 'utf8'), /\/api\/course\/last-trainer/);
 });
 
-// User rule, 2026-12-30: the video courses have a default and starred trainers only, no default last trainer.
-test('a course whose own last trainer is its default trainer has no last stage', () => {
+// User rule, 2026-12-30: the video courses have a default and starred trainers only, no default last
+// trainer. Its own flag since 2027-01-01, so a course's last trainer may also be its default trainer.
+test('a course marked as having no default last trainer has no last stage', () => {
   const src = fs.readFileSync('lib/trainers/courseLastTrainer.ts', 'utf8');
-  assert.match(src, /CASE WHEN \$\{c\}\.last_trainer_id IS NOT NULL AND \$\{c\}\.last_trainer_id::text = \(to_jsonb\(\$\{c\}\) ->> 'default_trainer_id'\) THEN NULL/);
+  assert.match(src, /CASE WHEN COALESCE\(\(to_jsonb\(\$\{c\}\) ->> 'no_last_trainer'\)::boolean, false\) THEN NULL/);
+  const sql = fs.readFileSync('database/migrations/course_trainer_groups.sql', 'utf8');
+  // The older marker is converted once, when the column is added, never again.
+  assert.match(sql, /IF NOT EXISTS[\s\S]*ADD COLUMN no_last_trainer[\s\S]*SET no_last_trainer = true, last_trainer_id = NULL[\s\S]*END IF/);
 });

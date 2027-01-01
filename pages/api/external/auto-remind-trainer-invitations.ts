@@ -23,6 +23,8 @@ import {
   parseCcList,
 } from '../../../lib/trainerInvitations';
 import { runStopRequested } from '../../../lib/sop/workflowStop';
+import type { ExecutionStep } from '../../../lib/sop/workflowExecutionRule';
+import { jobEmailStep } from '../../../lib/trainers/trainerEmailLogRule';
 
 /**
  * External API — Remind Pending Trainer Invitations
@@ -33,11 +35,13 @@ import { runStopRequested } from '../../../lib/sop/workflowStop';
  *
  * RULE (user rule, 2026-12-17): "after the invite sent to a new trainer, the invitation link will
  * expire in 7 days, send a reminder to the trainer 3 days later if the trainer did not respond.
- * Invite and Remind via email and whatsapp". Timing in lib/trainers/trainerInvitationTriggerRule.ts.
+ * Invite and Remind via email and whatsapp". The default last trainer is reminded every 3 days until
+ * they answer or the day before the class starts (user rule, 2027-01-01). Timing in lib/trainers/trainerInvitationTriggerRule.ts.
  *
  * FLOW:
- *   1. Find the class's latest trainer_invitation that is still 'pending', was sent 3 or more days
- *      ago (SGT dates), has not been reminded and has not expired, whose course run:
+ *   1. Find each trainer_invitation that is still 'pending', was sent 3 or more days ago (SGT dates),
+ *      has not expired and has not been reminded (the default last trainer: not in the last 3 days),
+ *      whose course run:
  *        - starts today or later (SGT)
  *        - has no locally-assigned trainer yet
  *        - is not invitation-paused
@@ -46,7 +50,7 @@ import { runStopRequested } from '../../../lib/sop/workflowStop';
  *      original email, so either message works. The answer-by and expiry dates
  *      are counted from the original send. A WhatsApp reminder goes with it.
  *   3. Stamp reminder_sent_at / reminder_count on the invitation row (one reminder
- *      per invitation, never two) and log into auto_send_trainer_invitation_log
+ *      per invitation; only the default last trainer gets more) and log into auto_send_trainer_invitation_log
  *      (status 'reminder_sent') so the admin log view shows the batch.
  *
  * POST /api/external/auto-remind-trainer-invitations
@@ -74,6 +78,8 @@ interface ReminderSummary {
   skipped: number;
   errors: number;
   results: ReminderResult[];
+  /** The Execution tab's steps: which trainer was emailed, and when. */
+  executionSteps?: ExecutionStep[];
 }
 
 async function ensureReminderColumns() {
@@ -141,6 +147,7 @@ async function sendReminderForInvitation(
     declineUrl,
     sentAt: inv.sent_at, // the original send: the reminder shows the same answer-by date
     shared: inv.shared === true, // other trainers hold an invitation for the class too
+    lastTrainer: inv.last_trainer === true,
   });
 
   // Render the latest class details with the original Accept/Decline links.
@@ -194,8 +201,8 @@ async function sendReminderForInvitation(
 }
 
 /**
- * The invitations due their one reminder: every pending invitation of the class (a stage goes to
- * several trainers at once, user rule, 2026-12-25), sent 3 or more days ago (SGT), not reminded yet and not expired (invitationDueReminderSql), for an upcoming class with no trainer
+ * The invitations due a reminder: every pending invitation of the class (a stage goes to
+ * several trainers at once, user rule, 2026-12-25), timed by invitationDueReminderSql, for an upcoming class with no trainer
  * on the TMS or TPGateway (`hasTrainerSql` = resolveClassHasTrainerSql(pool, 'cr'), the database's
  * Confirmed definition; the inline twin by default).
  * Carries every field buildInvitationReplacements needs (same aliases as the sender's classRow
@@ -230,8 +237,8 @@ export function dueRemindersSql(hasTrainerSql: string = classHasTrainerFallbackS
      JOIN course_run cr ON cr.id = ti.course_run_id
      JOIN course c ON c.id = cr.course_id
      WHERE ti.status = 'pending'
-       -- One reminder, 3 days after it was sent, before it expires (user rule, 2026-12-17), the
-       -- default last trainer's included (user rule, 2026-12-25).
+       -- One reminder, 3 days after it was sent, before it expires (user rule, 2026-12-17); the
+       -- default last trainer every 3 days until the day before the class (user rule, 2027-01-01).
        AND ${invitationDueReminderSql('ti')}
        AND cr.start_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date
        AND COALESCE(cr.invitation_paused, false) = false
@@ -258,7 +265,7 @@ export async function previewReminders() {
       sentAt: r.sent_at,
       lastTrainer: r.last_trainer === true,
       remindersSent: Number(r.reminder_count || 0),
-      expiresOn: r.sent_at ? formatSgtDay(invitationExpiresOn(new Date(r.sent_at))) : null,
+      expiresOn: r.sent_at ? formatSgtDay(invitationExpiresOn(new Date(r.sent_at), { lastTrainer: r.last_trainer === true, classStart: r.start_date })) : null,
     })),
   };
 }
@@ -300,6 +307,7 @@ async function _runInner(): Promise<ReminderSummary> {
   );
 
   const results: ReminderResult[] = [];
+  const executionSteps: ExecutionStep[] = [];
   let sent = 0;
   let skipped = 0;
   let errors = 0;
@@ -335,6 +343,7 @@ async function _runInner(): Promise<ReminderSummary> {
     try {
       const r = await sendReminderForInvitation(inv, tp);
       results.push(r);
+      executionSteps.push(jobEmailStep('Reminder', r, new Date(), r.status === 'error' ? r.message || 'Not sent' : undefined));
       await insertLogRow(runId, r);
       if (r.status === 'reminder_sent') sent++;
       else errors++;
@@ -353,9 +362,11 @@ async function _runInner(): Promise<ReminderSummary> {
         message: msg,
       };
       results.push(r);
+      executionSteps.push(jobEmailStep('Reminder', r, new Date(), msg));
       await insertLogRow(runId, r);
     }
   }
+  if (!executionSteps.length) executionSteps.push({ name: 'No reminder due today', status: 'completed' });
 
   const summary: ReminderSummary = {
     runId,
@@ -365,6 +376,7 @@ async function _runInner(): Promise<ReminderSummary> {
     skipped,
     errors,
     results,
+    executionSteps,
   };
 
   console.log(

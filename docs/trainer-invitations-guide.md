@@ -11,24 +11,26 @@ Each **course** has a list of **Approved Trainers**. When a class with learners 
 | Stage | Who is invited |
 |---|---|
 | 1 | The course's **default trainer** (if none is set, the first of the ranked list) |
-| 2 | The **starred trainers** (up to 3, ranks 1 to 3), at the same time |
-| 3 | The **unstarred trainers** (up to 4, ranks 4 to 7), at the same time |
-| 4 | The **default last trainer** |
-| – | **Backup trainers** (everyone else on the list): not invited automatically, staff invite one by hand when needed |
+| 2 | All the **star trainers** (typically 3, at most 3), at the same time |
+| 3 | All the **unstarred (backup) trainers** (typically 4 to 5, at most 5), at the same time |
+| 4 | The **default last trainer**, reminded every 3 days |
+| – | **Reserved trainers** (everyone else on the list): never emailed automatically, staff invite one by hand as a last resort |
 
 1. Every invitation goes by email and WhatsApp. The Accept and Decline buttons open a page where the trainer presses **Confirm**.
 2. **The first to accept takes the class.** The trainer is put on the class, the Admin Calendar and TPGateway, the class is Confirmed, and everyone else's links close.
-3. **No answer after 3 days:** one reminder. **No answer after 7 days:** the links expire and the next stage is invited.
+3. **No answer after 3 days:** one reminder. **No answer after 7 days:** the links expire and the next stage is invited. The **default last trainer** is reminded every 3 days until they accept or decline, or until the day before the class starts.
 4. **Everyone in a stage declined:** the next stage is invited at once.
 5. **Nobody accepted, the default last trainer included:** staff are emailed to source a trainer (the exhausted-list alert).
 
-The default trainer and the default last trainer are not counted in the ranks. To invite a backup trainer, pick them under **Next Trainer** in Upcoming Classes, press **Send Invite** and confirm. **Next in order** in that list invites the next stage.
+The default trainer and the default last trainer are not counted in the ranks. To invite a reserved trainer, pick them under **Next Trainer** in Upcoming Classes, press **Send Invite** and confirm. **Next in order** in that list invites the next stage.
 
 **When invitations go out.** As soon as a learner joins a class with no confirmed trainer (a new class with its first learner), however far ahead the class is. Every 5 minutes the TMS also looks for a new class with a confirmed learner that has no invitation yet and sends it. Every Monday at 10 AM a check catches the classes starting in the next 14 days that still have no confirmed trainer. Staff can also send or resend an invitation to one trainer by hand.
 
 A trainer who teaches another class at the same time is not invited.
 
-**Default last trainer.** One is set for all courses in **Templates → Trainer Invitation Email**. A course can have its own instead (**Last** in its Approved Trainers table).
+**Default last trainer.** One is set for all courses in **Templates → Trainer Invitation Email**. A course can have its own instead (**Last** in its Approved Trainers table), or none (**No last trainer for this course**). One trainer can be both the default and the default last trainer: asked first, and again at the end.
+
+**Which trainer was emailed, and when.** Agentic Workflows → Trainer Assignment Agentic Flow → **Execution**. Open a class to see every invitation and reminder with the trainer, their email, the date and time, and the answer. Each run of the Monday check and the daily jobs lists its emails too.
 
 ---
 
@@ -36,8 +38,10 @@ A trainer who teaches another class at the same time is not invited.
 
 **Where:** **Admin View → Course Management → View Course → Edit Course → Approved Trainers** tab (Admin / Developer only).
 
-- The table shows every approved trainer with their rank, classes conducted and average score.
-- **Set default** → invited first. **★** → always one of the 3 starred trainers, whatever the rank. **Set last** → this course's own default last trainer. The table marks the **Unstarred** and **Backup** trainers.
+- The box at the top names the trainers in each of the course's five groups, in the order they are invited. Every course has its own groups.
+- The table shows every approved trainer with their group, rank, classes conducted and average score.
+- **Group** → put a trainer in Star (up to 3), Unstarred (up to 5) or Reserved. **By ranking** leaves it to the average score and classes conducted, which fill the places left.
+- **Set default** → invited first. **Set last** → this course's own default last trainer.
 - **Add** a trainer with the search box; **×** removes one.
 
 > The list is **per course**, so changing it affects **every run** of that course.
@@ -94,7 +98,7 @@ A red banner appears above the Upcoming Classes table whenever any run needs att
 
 Flagged rows also carry a small tag (**⚠ Not in LMS** / **⚠ Not in TPG**) next to their status badge. The window is adjustable in the advanced filter ("Approaching start within N days"). The **⚠ Needs attention** filter-bar button toggles all types at once.
 
-> **Why "Not in LMS" matters most:** four stages of 7 days take up to 4 weeks, so a class can come close to its start date before the list is exhausted. The time-based **Not in LMS** alert is what catches those before the class starts.
+> **Why "Not in LMS" matters most:** the stages take 3 weeks or more, so a class can come close to its start date before the list is exhausted. The time-based **Not in LMS** alert is what catches those before the class starts.
 
 **Each run shows under exactly one chip / tag.** The three issue types are mutually exclusive — a run is counted once and tagged once. A run with **no LMS *and* no TPG trainer** shows only as **Not in LMS** (the blocking gap); "Not in TPG" only applies once a trainer *is* assigned in the LMS (you can't be missing the TPG push until there's an LMS trainer to push).
 
@@ -117,7 +121,7 @@ The trainer is staffed locally but the SSG/TPG record is missing (a push likely 
 
 ### Case 3 — "List exhausted" (everyone declined)
 The whole approved list declined. Options:
-1. **Invite a backup trainer** by hand (Upcoming Classes → Next Trainer), or **add more trainers** to the course's Approved Trainers list (Section 2) — the stages pick up new names on the next send.
+1. **Invite a reserved trainer** by hand (Upcoming Classes → Next Trainer), or **add more trainers** to the course's Approved Trainers list (Section 2) — the stages pick up new names on the next send.
 2. **Reorder** to retry a stronger candidate, then **Resend** from Edit → Trainer Management.
 3. **Assign a trainer manually** if you've sourced someone outside the list.
 4. If it genuinely can't be staffed, escalate / reschedule / cancel. (The configured **Exhausted-list Alert Recipients** also get an **automatic email** when this happens — Section 5.)
@@ -169,7 +173,7 @@ All trainer email/CC/notification settings live under **Training Provider View �
 | **Pending** | Invitation sent, awaiting the trainer's response |
 | **Accepted** | Trainer confirmed; assigned + calendar invite sent |
 | **Declined** | Trainer declined; the next stage is invited once everyone in the stage has declined |
-| **Expired** | No response within 7 days; the links stopped working |
+| **Expired** | No response within 7 days (default last trainer: by the day before the class); the links stopped working |
 | **Closed** | Another trainer accepted first; the links stopped working |
 | **Resent** | A previous pending invite was superseded by a newer one |
 | **Not Sent** | In the approved list but never invited for this run |

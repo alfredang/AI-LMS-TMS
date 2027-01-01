@@ -1,4 +1,5 @@
 import ClassStatusControl from '@/components/admin/ClassStatusControl';
+import { ClassTrainerGroups } from '@components/TrainerGroups';
 import { getApiUrl, getFileUrl } from '@/lib/urlHelpers';
 import { formatCourseRunDates } from '@/lib/dateHelpers';
 import { saveClassType } from '@/lib/class/saveClassType';
@@ -3896,7 +3897,8 @@ export const ClassManagerView: React.FC<ClassManagerViewProps> = ({ courseToEdit
                             {/* Approved Trainers List */}
                             <div>
                                 <h4 className="text-lg font-medium text-on-surface mb-3">Approved Trainers for This Course</h4>
-                                <p className="text-xs text-muted mb-3">Trainers approved to teach this course (from course record). Invitations follow the ranked order: default, starred, unstarred, default last trainer. Backup trainers are invited by hand from Upcoming Classes.</p>
+                                <p className="text-xs text-muted mb-3">Trainers approved to teach this course (from course record). The groups below are this course's own, in the order they are invited. Reserved trainers are invited by hand from Upcoming Classes.</p>
+                                {courseToEdit?.id && <ClassTrainerGroups courseRunUuid={courseToEdit.id} />}
                                 {courseToEdit?.trainersList ? (() => {
                                     const approvedTrainers = (courseToEdit.trainersList.includes('|') ? courseToEdit.trainersList.split('|') : courseToEdit.trainersList.split(',')).map((t: string) => t.trim()).filter(Boolean);
                                     const nextName = courseToEdit.nextAvailableTrainer;
@@ -8411,7 +8413,7 @@ export const AutoSendTrainerInvitationLogView: React.FC = () => {
       </div>
 
       <p className="text-sm text-muted mb-4">
-        Scheduled sweep (Mondays 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next stage: the default trainer, then the starred trainers (up to 3), then the unstarred trainers (up to 4), then the default last trainer. Backup trainers are invited by hand from Upcoming Classes. A class is also invited at once, however far ahead, when a learner joins it. Use <strong>Run Now</strong> to trigger manually.
+        Scheduled sweep (Mondays 10:00 AM SGT): scans upcoming course runs within the lookahead window and, for every class missing a locally-assigned trainer, invites the next stage: the default trainer, then the starred trainers (up to 3), then the unstarred (backup) trainers (up to 5), then the default last trainer. Reserved trainers are invited by hand from Upcoming Classes. A class is also invited at once, however far ahead, when a learner joins it. Use <strong>Run Now</strong> to trigger manually.
       </p>
 
       {runResult && (

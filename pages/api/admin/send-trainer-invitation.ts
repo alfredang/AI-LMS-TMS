@@ -6,8 +6,8 @@ import { sendNextTrainerInvitationForCourseRun } from '@/lib/trainerInvitationSe
  * POST /api/admin/send-trainer-invitation
  * Body: { courseRunUuid: string, overrideTrainerName?: string, confirmBackup?: boolean }
  *
- * Naming a backup trainer without confirmBackup answers 409 code BACKUP_TRAINER and sends nothing: the
- * screens ask first, because a backup trainer is invited by hand only (user rule, 2026-12-29).
+ * Naming a reserved trainer (called backup until 2027-01-01) without confirmBackup answers 409 code BACKUP_TRAINER and sends nothing: the
+ * screens ask first, because a reserved trainer is invited by hand only (user rule, 2026-12-29).
  *
  * Thin wrapper around the shared `sendNextTrainerInvitationForCourseRun`
  * helper so the admin UI, the on-decline auto-escalation, and the weekly

@@ -2,7 +2,8 @@
  * The screens' one way to send a trainer invitation by hand (Upcoming Classes, Classes by Date).
  *
  * With no trainer named, the class's next stage is invited (lib/trainers/invitationStageRule.ts).
- * A backup trainer is invited by hand only (user rule, 2026-12-29: "don't send to backup trainers,
+ * A reserved trainer (until 2027-01-01 called a backup trainer, hence confirmBackup and BACKUP_TRAINER)
+ * is invited by hand only (user rule, 2026-12-29: "don't send to backup trainers,
  * those will be send manually if needed"), so the server refuses a named one until staff confirm it.
  */
 export interface SendInvitationAnswer { success: boolean; cancelled?: boolean; message?: string; error?: string }

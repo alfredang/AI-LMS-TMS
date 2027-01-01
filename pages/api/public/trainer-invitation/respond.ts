@@ -90,7 +90,7 @@ function answeredMessage(invitation: { status: string; trainer_name: string }): 
     case 'declined': return `This invitation was declined. The class may have been assigned to another trainer.`;
     case 'closed': return `Thank you, ${invitation.trainer_name}. Another trainer has accepted this class, so this link has expired. We appreciate your willingness and will reach out for future opportunities.`;
     case 'blocked': return `Thank you for your response, ${invitation.trainer_name}. Unfortunately, this class has already been assigned. We appreciate your willingness and will reach out for future opportunities.`;
-    case 'expired': return `This invitation has expired, ${invitation.trainer_name} — we did not receive a response within a week, so the class has been offered to another trainer. We hope to work with you on a future session.`;
+    case 'expired': return `This invitation has expired, ${invitation.trainer_name} — we did not receive a response in time, so the class is no longer held for you. We hope to work with you on a future session.`;
     default: return `This invitation for ${invitation.trainer_name} was already marked as ${invitation.status}.`;
   }
 }

@@ -126,7 +126,7 @@ const WORKFLOWS: Workflow[] = [
     endpoints: [
       { method: 'POST', url: '/api/external/auto-send-trainer-invitations', description: 'The schedule trigger, Mondays 10 AM (x-api-key): expires invitations unanswered for a week, then runs the subflow for every class in the next 14 days still without a confirmed trainer' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The reminder 3 days after an unanswered invitation, daily 10 AM (x-api-key; previews unless dryRun:false)' },
-      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next stage now, or the one trainer picked, a backup trainer included (after a confirmation)' },
+      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next stage now, or the one trainer picked, a reserved trainer included (after a confirmation)' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'The page the email\'s Accept and Decline buttons open: it shows the class and one Confirm button, and records nothing' },
       { method: 'POST', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept|decline', description: 'The Confirm button. Accept: the first to accept is assigned to the class and pushed to TPGateway, and the other trainers\' links close. Decline (or an accept refused for a class at the same time): once every trainer of the stage has declined, the next stage is invited, while Auto Send Trainer Invitations is on' },
       { method: 'POST', url: '/api/external/class-trainer-setup', description: 'Sets up an assigned trainer on the class: TMS account, Google Calendar guest place (no Google notice), Meet co-host (x-api-key; dryRun default true)' },
@@ -163,7 +163,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Assignment Subflow',
     icon: '🔁',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → the starred trainers (up to 3) at the same time → the unstarred trainers (up to 4) at the same time → the default last trainer. Backup trainers are invited by hand only. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
+    description: 'Started by the Trainer Assignment Agentic Flow (event or schedule trigger) for a class with no confirmed trainer: invite the default trainer → the starred trainers (up to 3) at the same time → the unstarred (backup) trainers (up to 5) at the same time → the default last trainer. Each course has its own groups. Reserved trainers are invited by hand only. Each stage has 7 days: one reminder 3 days after it was sent (email and WhatsApp), then the links expire and the next stage is invited; the default last trainer is reminded every 3 days until they decline or the day before the class starts; when everyone of a stage has declined, the next stage goes at once. A trainer with a class at the same time (TMS or non-WSQ) is not invited. The first to accept is assigned and pushed to TPGateway, and the other links close; nobody left to invite: staff are emailed to source a trainer (Cc Operations).',
     flowChart: 'trainer-assignment-subflow',
     updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="subflow", which is the source of truth.
@@ -171,12 +171,12 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Ready to invite? Course run ID, a learner, no trainer, no invitation out', detail: '', type: 'logic' },
       { title: 'Invite the next stage, all its trainers at the same time: default trainer, starred trainers, unstarred trainers, default last trainer', detail: '', type: 'email' },
       { title: 'Schedule conflict on the class days (another class on the TMS, or a non-WSQ class on the storefront, under any of the trainer\'s emails): not invited', detail: '', type: 'logic' },
-      { title: 'Everyone of the stage declined: the next stage at once while Auto Send Trainer Invitations is on; no answer: reminder after 3 days, next stage after 7', detail: '', type: 'logic' },
+      { title: 'Everyone of the stage declined: the next stage at once while Auto Send Trainer Invitations is on; no answer: reminder after 3 days, next stage after 7; the default last trainer is reminded every 3 days until the day before the class', detail: '', type: 'logic' },
       { title: 'First to accept: on the class, the Admin Calendar, TPGateway and Google Calendar (no Google notice); the other links close', detail: '', type: 'success' },
       { title: 'Nobody left to invite: Training team emailed, Cc Operations', detail: '', type: 'warning' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next stage now, or the one trainer picked, a backup trainer included (after a confirmation)' },
+      { method: 'POST', url: '/api/admin/send-trainer-invitation', description: 'Send Invitation on Upcoming Classes: invites the next stage now, or the one trainer picked, a reserved trainer included (after a confirmation)' },
       { method: 'POST', url: '/api/external/auto-remind-trainer-invitations', description: 'The reminder 3 days after an unanswered invitation, daily 10 AM (x-api-key; previews unless dryRun:false)' },
       { method: 'POST', url: '/api/external/expire-trainer-invitations', description: 'Daily 9:30 AM (x-api-key, dryRun): expires invitations unanswered for a week and invites the next stage' },
       { method: 'GET', url: '/api/public/trainer-invitation/respond?token={TOKEN}&action=accept', description: 'The page the email\'s Accept and Decline buttons open: it shows the class and one Confirm button, and records nothing' },
@@ -204,7 +204,7 @@ const WORKFLOWS: Workflow[] = [
     title: 'Trainer Ranking Subflow',
     icon: '⭐',
     color: 'border-blue-500 bg-info-bg',
-    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then 3 starred trainers, 4 unstarred trainers and the default last trainer; everyone else is a backup trainer, invited by hand only. Starred and unstarred follow the average Course Feedback score and classes conducted, and a star given by the admin comes first. Every trainer shows their score and classes conducted.',
+    description: 'Used by the Trainer Assignment Subflow to decide who is invited first. The order: the course\'s one default trainer (invited first, accepts or declines like every trainer), then up to 3 starred trainers, up to 5 unstarred (backup) trainers and the default last trainer; everyone else is a reserved trainer, invited by hand only. The groups are set per course: the admin places a trainer in a group, and the average Course Feedback score and classes conducted fill the places left. Every trainer shows their score and classes conducted.',
     flowChart: 'trainer-ranking-subflow',
     updated: '26 Dec 2026',
     // Summary only: the detail page draws TrainerAssignmentFlowChart variant="ranking", which is the source of truth.
@@ -212,7 +212,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Count the classes each approved trainer conducted for the course', detail: '', type: 'logic' },
       { title: 'Average the 1 to 5 Course Feedback ratings of those classes', detail: '', type: 'logic' },
       { title: 'Automatic rank: highest average score, then most classes conducted', detail: '', type: 'logic' },
-      { title: 'The default trainer first, then 3 starred trainers, 4 unstarred trainers and the default last trainer; the rest are backup trainers, invited by hand', detail: '', type: 'success' },
+      { title: 'The default trainer first, then up to 3 starred trainers, up to 5 unstarred trainers and the default last trainer; the rest are reserved trainers, invited by hand', detail: '', type: 'success' },
       { title: 'The next stage with a trainer not yet invited for the class is invited', detail: '', type: 'email' },
     ],
     endpoints: [
@@ -220,7 +220,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/api/course/approved-trainer-ranking', description: 'Star or unstar a trainer: { courseId, trainerName, starred } (Admin, Training Provider, Developer)' },
     ],
     dbTables: [
-      { name: 'course', description: 'trainers_list (approved trainers), favorite_trainers (starred), default_trainer_id' },
+      { name: 'course', description: 'trainers_list (approved trainers), favorite_trainers (star), unstarred_trainers, reserved_trainers, default_trainer_id, last_trainer_id, no_last_trainer' },
       { name: 'course_run / course_run_trainer', description: 'The classes each trainer conducted for the course' },
       { name: 'feedback_form_response', description: 'The Course Feedback ratings the average score is taken from' },
     ],

@@ -3,10 +3,18 @@ import { trainingHoursClassSql } from '../trainer/trainingHoursRule';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../feedbackFormDefaults';
 import { splitTrainerList } from '../trainerInvitations';
 import {
-  averageScore, canStarAnother, MAX_STARRED_TRAINERS, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats, type RankMarks,
+  averageScore, HAND_GROUP_LIMIT, namesWithDefaultTrainer, namesWithLastTrainer, rankApprovedTrainers, responseRatings, starredSet, trainerKey, type ApprovedTrainerStats, type HandGroup, type RankMarks,
 } from './approvedTrainerRankRule';
-import { courseBackupTrainers } from './courseLastTrainer';
+import { courseBackupTrainers, ensureCourseLastTrainerSchema } from './courseLastTrainer';
 import type { StageTrainer } from './invitationStageRule';
+
+/** The course's approved list and the groups staff placed its trainers in (a database not migrated yet has none). */
+async function courseGroupRow(courseId: string) {
+  return (await pool.query(
+    `SELECT c.trainers_list, to_jsonb(c) ->> 'favorite_trainers' AS favorite_trainers,
+            to_jsonb(c) ->> 'unstarred_trainers' AS unstarred_trainers, to_jsonb(c) ->> 'reserved_trainers' AS reserved_trainers
+       FROM course c WHERE c.id::text = $1`, [courseId])).rows[0];
+}
 
 /**
  * A course's approved trainers with their numbers, ranked (rule: ./approvedTrainerRankRule.ts):
@@ -14,9 +22,7 @@ import type { StageTrainer } from './invitationStageRule';
  * class's assigned trainer), and the mean of the 1–5 ratings in those classes' Course Feedback.
  */
 export async function loadApprovedTrainerRanking(courseId: string): Promise<Array<ApprovedTrainerStats & RankMarks>> {
-  await pool.query(`ALTER TABLE course ADD COLUMN IF NOT EXISTS favorite_trainers TEXT`).catch(() => undefined);
-  const course = (await pool.query(
-    `SELECT trainers_list, favorite_trainers FROM course WHERE id::text = $1`, [courseId])).rows[0];
+  const course = await courseGroupRow(courseId);
   if (!course) return [];
   // The default trainer's name, when the course has one (the column is optional per tenant).
   const defaultName: string | undefined = (await pool.query(
@@ -31,6 +37,8 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
   const names = namesWithLastTrainer(namesWithDefaultTrainer(splitTrainerList(course.trainers_list), defaultName), lastName);
   if (!names.length) return [];
   const stars = starredSet(course.favorite_trainers);
+  const unstarred = starredSet(course.unstarred_trainers);
+  const reserved = starredSet(course.reserved_trainers);
 
   // Who taught each class of this course that really ran.
   const runs = (await pool.query(
@@ -82,6 +90,7 @@ export async function loadApprovedTrainerRanking(courseId: string): Promise<Arra
       isDefault: !!defaultKey && trainerKey(name) === defaultKey,
       isLast: !!lastName && trainerKey(name) === lastKey,
       starred: stars.has(trainerKey(name)),
+      placed: stars.has(trainerKey(name)) ? null : reserved.has(trainerKey(name)) ? 'reserved' as const : unstarred.has(trainerKey(name)) ? 'unstarred' as const : null,
       classesConducted: taught.length,
       averageScore: averageScore(taught.flatMap((id) => ratingsOfRun.get(id) || [])),
       responses: taught.reduce((n, id) => n + (responsesOfRun.get(id) || 0), 0),
@@ -111,22 +120,33 @@ export async function rankedApprovedTrainerNames(courseId: string, fallbackList?
   return (await rankedTrainersToInvite(courseId, fallbackList)).map((t) => t.name);
 }
 
-/** Star or unstar one approved trainer of a course; returns the new ranking. */
-export async function setTrainerStar(courseId: string, trainerName: string, starred: boolean) {
-  await pool.query(`ALTER TABLE course ADD COLUMN IF NOT EXISTS favorite_trainers TEXT`);
-  const row = (await pool.query(`SELECT trainers_list, favorite_trainers FROM course WHERE id::text = $1`, [courseId])).rows[0];
+const GROUP_COLUMN: Record<HandGroup, string> = { star: 'favorite_trainers', unstarred: 'unstarred_trainers', reserved: 'reserved_trainers' };
+const GROUP_NAME: Record<HandGroup, string> = { star: 'starred', unstarred: 'unstarred', reserved: 'reserved' };
+
+/**
+ * Place one approved trainer in a group of this course, or (null) leave them to the ranking; returns the
+ * new ranking. The default and the default last trainer are set by their own routes.
+ */
+export async function setTrainerGroup(courseId: string, trainerName: string, group: HandGroup | null) {
+  await ensureCourseLastTrainerSchema();
+  const row = await courseGroupRow(courseId);
   if (!row) throw new Error('Course not found');
   const approved = splitTrainerList(row.trainers_list);
   const key = trainerKey(trainerName);
-  const hit = approved.find((n) => trainerKey(n) === key);
-  if (!hit) throw new Error(`${trainerName} is not an approved trainer of this course`);
-  const stars = starredSet(row.favorite_trainers);
-  if (starred && !stars.has(key) && !canStarAnother(approved.filter((n) => stars.has(trainerKey(n))))) {
-    throw new Error(`A course has at most ${MAX_STARRED_TRAINERS} starred trainers: remove a star first`);
-  }
-  if (starred) stars.add(key); else stars.delete(key);
-  // Saved as the approved list's own spelling, in list order.
-  const value = approved.filter((n) => stars.has(trainerKey(n))).join(' | ');
-  await pool.query(`UPDATE course SET favorite_trainers = $2 WHERE id::text = $1`, [courseId, value || null]);
+  // The default and the default last trainer are asked in their own stages: they take no place in a group.
+  const { last, defaultName } = await courseBackupTrainers(courseId);
+  const apart = new Set([trainerKey(defaultName), trainerKey(last?.name)]);
+  if (!approved.some((n) => trainerKey(n) === key)) throw new Error(`${trainerName} is not an approved trainer of this course`);
+  const values = (Object.keys(GROUP_COLUMN) as HandGroup[]).map((g) => {
+    const keys = starredSet(row[GROUP_COLUMN[g]]);
+    if (g === group) keys.add(key); else keys.delete(key);
+    // Saved as the approved list's own spelling, in list order.
+    const names = approved.filter((n) => keys.has(trainerKey(n)));
+    if (g === group && names.filter((n) => !apart.has(trainerKey(n))).length > HAND_GROUP_LIMIT[g]) {
+      throw new Error(`A course has at most ${HAND_GROUP_LIMIT[g]} ${GROUP_NAME[g]} trainers: move one to another group first`);
+    }
+    return names.join(' | ') || null;
+  });
+  await pool.query(`UPDATE course SET favorite_trainers = $2, unstarred_trainers = $3, reserved_trainers = $4 WHERE id::text = $1`, [courseId, ...values]);
   return loadApprovedTrainerRanking(courseId);
 }

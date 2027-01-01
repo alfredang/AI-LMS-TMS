@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { formatSgtDay, invitationAnswerBy, invitationExpiresOn, INVITATION_ANSWER_DAYS } from './trainers/trainerInvitationTriggerRule';
+import { formatSgtDay, invitationAnswerBy, invitationExpiresOn, INVITATION_ANSWER_DAYS, INVITATION_REMINDER_AFTER_DAYS } from './trainers/trainerInvitationTriggerRule';
 
 export const DEFAULT_TRAINER_INVITATION_SUBJECT = '{COMPANY_SHORT_NAME} LMS - Trainer Invitation for {COURSE_TITLE} ({COURSE_RUN_ID})';
 
@@ -198,6 +198,8 @@ export function buildInvitationReplacements(opts: {
    * lib/trainers/invitationStageRule.ts): the email says the first to accept takes the class.
    */
   shared?: boolean;
+  /** The last stage's invitation: open until the day before the class, reminded every 3 days. */
+  lastTrainer?: boolean;
 }): Record<string, string> {
   const { classRow, trainerName, companyShortName, companyPhone, companyEmail, acceptUrl, declineUrl } = opts;
 
@@ -206,16 +208,18 @@ export function buildInvitationReplacements(opts: {
   const { label: durationLabel } = resolveClassDurationDays(classRow);
 
   // Confirmation deadline (user rule, 2026-12-17): the links expire on the 7th day after the
-  // invitation was sent, so the last day to answer is the day before, 23:59 SGT. Counted from the
-  // ORIGINAL send, so the 3-day reminder carries the same date. DD-MM-YYYY with hyphens.
-  const sentAt = opts.sentAt ? new Date(opts.sentAt) : new Date();
-  const answerBy = invitationAnswerBy(Number.isNaN(sentAt.getTime()) ? new Date() : sentAt);
+  // invitation was sent (the default last trainer's: the day before the class), so the last day to
+  // answer is the day before that, 23:59 SGT. Counted from the ORIGINAL send, so a reminder carries the same date. DD-MM-YYYY with hyphens.
+  const given = opts.sentAt ? new Date(opts.sentAt) : new Date();
+  const sentAt = Number.isNaN(given.getTime()) ? new Date() : given;
+  const term = { lastTrainer: opts.lastTrainer, classStart: classRow.start_date };
+  const answerBy = invitationAnswerBy(sentAt, term);
   const answerByParts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Singapore', day: '2-digit', month: '2-digit', year: 'numeric',
   }).formatToParts(answerBy);
   const part = (t: string) => answerByParts.find((p) => p.type === t)?.value || '';
   const confirmByLabel = `${part('day')}-${part('month')}-${part('year')}, 23:59`;
-  const expiresLabel = formatSgtDay(invitationExpiresOn(Number.isNaN(sentAt.getTime()) ? new Date() : sentAt));
+  const expiresLabel = formatSgtDay(invitationExpiresOn(sentAt, term));
 
   // Course hours: show as "Xh" when a positive numeric value is present
   const trainingVal = classRow.training_hours != null ? Number(classRow.training_hours) : 0;
@@ -238,6 +242,7 @@ export function buildInvitationReplacements(opts: {
     CONFIRM_BY: confirmByLabel,
     INVITATION_EXPIRES: expiresLabel,
     SHARED_INVITATION: opts.shared ? 'yes' : '',
+    LAST_TRAINER_INVITATION: opts.lastTrainer ? 'yes' : '',
     TPG_TRAINER: classRow.tpg_assigned_trainer_name || 'N/A',
     ACCEPT_URL: acceptUrl,
     DECLINE_URL: declineUrl,
@@ -396,7 +401,7 @@ export function renderInvitationHtmlEmail(template: string, replacements: Record
   // "the invitation link will expire in 7 days"), and, for a class offered to several trainers at the
   // same time, that the first to accept takes it (user rule, 2026-12-25).
   const expiryNoteHtml = replacements.INVITATION_EXPIRES
-    ? `<p style="margin:0 0 16px;font-size:13px;color:#475569;">These Accept and Decline links stop working on <strong>${replacements.INVITATION_EXPIRES}</strong>, ${INVITATION_ANSWER_DAYS} days after this invitation was sent.${replacements.SHARED_INVITATION ? ' This class is offered to several trainers at the same time: the first to accept takes it, and the other links then stop working.' : ''}</p>`
+    ? `<p style="margin:0 0 16px;font-size:13px;color:#475569;">These Accept and Decline links stop working on <strong>${replacements.INVITATION_EXPIRES}</strong>${replacements.LAST_TRAINER_INVITATION ? `. Until you accept or decline, we will remind you every ${INVITATION_REMINDER_AFTER_DAYS} days.` : `, ${INVITATION_ANSWER_DAYS} days after this invitation was sent.`}${replacements.SHARED_INVITATION ? ' This class is offered to several trainers at the same time: the first to accept takes it, and the other links then stop working.' : ''}</p>`
     : '';
 
   htmlBody = htmlBody.replace(/\{PRESERVED_ACTIONS\}/g, actionButtonsHtml + expiryNoteHtml);

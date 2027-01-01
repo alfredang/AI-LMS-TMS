@@ -200,7 +200,7 @@ export function stepsFromJobResult(jobName: string, data: unknown, error?: strin
     const STATUSES = ['completed', 'processing', 'failed', 'stopped', 'waiting', 'skipped'];
     for (const s of own as ExecutionStep[]) {
       if (!s || typeof s.name !== 'string') continue;
-      steps.push({ name: maskPersonalIds(s.name), status: STATUSES.includes(s.status) ? s.status : 'completed', ...(s.detail ? { detail: maskPersonalIds(String(s.detail)).slice(0, 1000) } : {}) });
+      steps.push({ name: maskPersonalIds(s.name), status: STATUSES.includes(s.status) ? s.status : 'completed', ...(s.detail ? { detail: maskPersonalIds(String(s.detail)).slice(0, 1000) } : {}), ...(iso(s.at) ? { at: iso(s.at) } : {}) });
     }
     if (error && !steps.some((s) => s.status === 'failed')) steps.push({ name: jobName, status: 'failed', detail: maskPersonalIds(error.slice(0, 3000)) });
     return steps;

@@ -94,17 +94,17 @@ export const NOBODY_LEFT_TO_INVITE: ReadonlySet<TrainerInvitationSendStatus> = n
 ]);
 
 /** What happened to one approved trainer of the class, for the E1 alert (pure). */
-export function approvedTrainerOutcome(t: { invitationStatus?: string | null; hasAccount: boolean; clashes: boolean; isBackup?: boolean }): string {
+export function approvedTrainerOutcome(t: { invitationStatus?: string | null; hasAccount: boolean; clashes: boolean; isReserved?: boolean }): string {
   switch (t.invitationStatus) {
     case 'declined': return 'invited, declined';
-    case 'expired': return 'invited, no answer within a week';
+    case 'expired': return 'invited, no answer in time';
     case 'blocked': return 'invited, answered after the class was taken';
     case 'closed': return 'invited, another trainer took the class first';
     case 'resent': return 'invited, invitation replaced';
     default: break;
   }
   if (t.invitationStatus) return `invited (${t.invitationStatus})`;
-  if (t.isBackup) return 'backup trainer: not invited, staff can invite them by hand';
+  if (t.isReserved) return 'reserved trainer: not invited, staff can invite them by hand';
   if (!t.hasAccount) return 'not invited: no Trainer account with an email on the TMS';
   if (t.clashes) return 'not invited: teaches another class at the same time';
   return 'not invited';
@@ -198,8 +198,8 @@ export async function sendGmail(
 /**
  * Core logic: for a given course_run, invite the next STAGE of the course's approved trainers
  * (user rule, 2026-12-25; lib/trainers/invitationStageRule.ts): the default trainer alone, then every
- * starred trainer (at most 3) at the same time, then every unstarred trainer (at most 4) at the same time,
- * then the default last trainer. A backup trainer is invited only by hand (`overrideTrainerName`). While
+ * starred trainer (at most 3) at the same time, then every unstarred (backup) trainer (at most 5) at the same time,
+ * then the default last trainer. A reserved trainer is invited only by hand (`overrideTrainerName`). While
  * any invitation for the class is pending, nobody else is invited.
  *
  * Nobody is invited when the class already has a trainer on the TMS (course_run_trainer,
@@ -213,8 +213,8 @@ export async function sendGmail(
  * callers never invite the same stage twice, and the first trainer to accept finds the others' rows
  * to close. A trainer whose email could not be sent loses the row and is invited on the next pass.
  *
- * Pass `overrideTrainerName` to invite one specific trainer (the admin UI's Send Invitation). A backup
- * trainer also needs `confirmBackup: true`: the class lists pre-select a trainer, and a backup trainer is
+ * Pass `overrideTrainerName` to invite one specific trainer (the admin UI's Send Invitation). A reserved
+ * trainer also needs `confirmBackup: true`: the class lists pre-select a trainer, and a reserved trainer is
  * invited only when staff mean it (user rule, 2026-12-29).
  *
  * Pass `allowResend: true` for admin-initiated manual sends. When set, any pre-existing pending
@@ -411,11 +411,11 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
         message: `Invitation already pending for ${override}`,
       };
     }
-    // A backup trainer is invited by hand only, and only when staff mean it (user rule, 2026-12-29).
-    if (!confirmBackup && ranked.some((t) => t.isBackup && normalizeTrainerName(t.name) === overrideNormalized)) {
+    // A reserved trainer is invited by hand only, and only when staff mean it (user rule, 2026-12-29).
+    if (!confirmBackup && ranked.some((t) => t.isReserved && normalizeTrainerName(t.name) === overrideNormalized)) {
       return {
         ...baseResult, status: 'needs_backup_confirmation', courseRunUuid, trainerName: override,
-        message: `${override} is a backup trainer of this course. Backup trainers are not invited automatically.`,
+        message: `${override} is a reserved trainer of this course. Reserved trainers are not invited automatically.`,
       };
     }
     const trainer = emailByNormalizedName.get(overrideNormalized);
@@ -433,14 +433,15 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     // invitation closed because another trainer accepted first, lets the trainer be invited again.
     // The list is ranked live, so a new star or approved trainer joins the stage still to come.
     const invitedResult = await pool.query(
-      `SELECT trainer_name, ${lastTrainerInvitationSql('ti')} AS last_trainer
+      `SELECT trainer_name, ti.status, ${lastTrainerInvitationSql('ti')} AS last_trainer
          FROM trainer_invitation ti WHERE ti.course_run_id = $1 AND ti.status NOT IN ('reset', 'closed')`,
       [courseRunUuid]
     );
     const groups = remainingStages(
       ranked,
       invitedResult.rows.map((r: any) => r.trainer_name),
-      invitedResult.rows.some((r: any) => r.last_trainer === true)
+      invitedResult.rows.some((r: any) => r.last_trainer === true),
+      invitedResult.rows.filter((r: any) => r.status === 'declined').map((r: any) => r.trainer_name)
     );
     for (const group of groups) {
       const free: InvitationTarget[] = [];
@@ -502,6 +503,7 @@ export async function sendNextTrainerInvitationForCourseRun(opts: {
     const replacements = buildInvitationReplacements({
       classRow,
       shared,
+      lastTrainer,
       trainerName: trainer.full_name || name,
       companyShortName: tp.company_shortname || tp.company_name || 'Training Provider',
       companyPhone: tp.contact_tel || tp.company_tel || '',
@@ -643,7 +645,7 @@ export type ExhaustedAlertResult =
 /**
  * Escalation E1: alert the Training team (Cc Operations) when nobody is left to
  * invite for a class with no trainer: every approved trainer was invited and none
- * took it (declined, blocked, or no answer within a week), none of them could be
+ * took it (declined, blocked, or no answer in time), none of them could be
  * invited (no Trainer account, or a class at the same time), or the course has no
  * approved trainer at all. The class needs a person.
  *
@@ -713,7 +715,7 @@ export async function sendExhaustedListAlert(
     // What happened to each approved trainer, in the order they are invited.
     const ranked = await rankedTrainersToInvite(run.course_id, run.trainers_list);
     const approved = ranked.map((t) => t.name);
-    const backupKeys = new Set(ranked.filter((t) => t.isBackup).map((t) => normalizeTrainerName(t.name)));
+    const reservedKeys = new Set(ranked.filter((t) => t.isReserved).map((t) => normalizeTrainerName(t.name)));
     const invRes = await pool.query(
       `SELECT DISTINCT ON (LOWER(BTRIM(trainer_name))) trainer_name, status
          FROM trainer_invitation WHERE course_run_id = $1 AND status <> 'reset'
@@ -734,21 +736,21 @@ export async function sendExhaustedListAlert(
     const accountOf = new Map<string, { id: string; email: string }>(
       accRes.rows.filter((r: any) => r.email).map((r: any) => [normalizeTrainerName(r.full_name), { id: r.id, email: r.email }])
     );
-    const outcomes: Array<{ name: string; invited: boolean; isBackup: boolean; text: string }> = [];
+    const outcomes: Array<{ name: string; invited: boolean; isReserved: boolean; text: string }> = [];
     for (const name of approved) {
       const key = normalizeTrainerName(name);
       if (!key) continue;
       const invitationStatus = invitationOf.get(key) || null;
       const account = accountOf.get(key);
-      const isBackup = backupKeys.has(key);
-      const clashes = !invitationStatus && !isBackup && account
+      const isReserved = reservedKeys.has(key);
+      const clashes = !invitationStatus && !isReserved && account
         ? (await findTrainerClashes(courseRunUuid, { id: account.id, email: account.email }).catch(() => [])).length > 0
         : false;
-      outcomes.push({ name, invited: !!invitationStatus, isBackup: isBackup && !invitationStatus, text: approvedTrainerOutcome({ invitationStatus, hasAccount: !!account, clashes, isBackup }) });
+      outcomes.push({ name, invited: !!invitationStatus, isReserved: isReserved && !invitationStatus, text: approvedTrainerOutcome({ invitationStatus, hasAccount: !!account, clashes, isReserved }) });
     }
     const invitedCount = outcomes.filter((o) => o.invited).length;
-    const backupCount = outcomes.filter((o) => o.isBackup).length;
-    const toInvite = outcomes.length - backupCount;
+    const reservedCount = outcomes.filter((o) => o.isReserved).length;
+    const toInvite = outcomes.length - reservedCount;
 
     const fmt = (v: any) => formatDateLabel(v);
     const subject = approved.length === 0
@@ -761,7 +763,7 @@ export async function sendExhaustedListAlert(
       : invitedCount === 0
       ? 'none of the course\'s approved trainers could be invited (no Trainer account with an email on the TMS, or a class at the same time)'
       : invitedCount === toInvite
-      ? 'every trainer to invite for this course run was invited and none took the class (declined, or no answer within a week)'
+      ? 'every trainer to invite for this course run was invited and none took the class (declined, or no answer in time)'
       : `${invitedCount} of the ${toInvite} trainers to invite were invited and none took the class; the others could not be invited`;
     const declinedList = outcomes.map((o) => `&bull; ${o.name}: ${o.text}`).join('<br/>');
     const htmlBody = `
@@ -775,7 +777,7 @@ export async function sendExhaustedListAlert(
   </table>
   <p style="color:#6b7280;margin:8px 0 2px;">Approved trainers, in invitation order:</p>
   <p style="margin:0 0 12px;">${declinedList || '<em>none configured</em>'}</p>
-  <p><strong>Next step:</strong> ${backupCount ? 'invite one of the backup trainers above from Upcoming Classes, or ' : ''}source a trainer, add them to the course's approved trainers and send them an invitation from Upcoming Classes, or assign a trainer manually, or reschedule/cancel the run.</p>
+  <p><strong>Next step:</strong> ${reservedCount ? 'invite one of the reserved trainers above from Upcoming Classes, or ' : ''}source a trainer, add them to the course's approved trainers and send them an invitation from Upcoming Classes, or assign a trainer manually, or reschedule/cancel the run.</p>
   <div style="border-top:1px solid #e5e7eb;padding-top:12px;margin-top:20px;">
     <p style="margin:0;font-size:12px;color:#94a3b8;font-style:italic;">Automated alert from the TMS trainer-assignment workflow.</p>
   </div>

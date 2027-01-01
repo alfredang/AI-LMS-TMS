@@ -15,7 +15,7 @@ import {
   type ExecutionStep, type StepFact, type WorkflowExecution,
 } from './workflowExecutionRule';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
-import { INVITATION_STAGE_LABEL, type InvitationStage } from '../trainers/invitationStageRule';
+import { trainerEmailLog, trainerEmailSummary, type InvitationEmail, type ReminderEmail } from '../trainers/trainerEmailLogRule';
 import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
 import { lateSignedAsrSql } from '../assessment/summaryRecordTemplateRule';
@@ -404,26 +404,26 @@ async function trainerAssignments(): Promise<WorkflowExecution[]> {
     SELECT cr.id::text, 'trainer:' || cr.id::text AS stop_key, to_jsonb(cr)->>'invitation_paused' = 'true' AS paused, cr.course_run_id AS run, c.title, cr.class_status::text AS class_status, cr.is_deleted, ${hasTrainer} AS has_trainer,
            cr.start_date::date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date AS started, i.started_at, i.list, i.last_answer
       FROM (SELECT ti.course_run_id, MIN(COALESCE(ti.sent_at, ti.created_at)) AS started_at, MAX(COALESCE(ti.sent_at, ti.created_at)) AS last_sent, MAX(ti.responded_at) AS last_answer,
-                   jsonb_agg(jsonb_build_object('name', COALESCE(ti.trainer_name, ti.trainer_email), 'status', ti.status::text, 'sent', COALESCE(ti.sent_at, ti.created_at), 'answered', ti.responded_at, 'reminders', ti.reminder_count, 'stage', to_jsonb(ti)->>'invite_stage')
+                   jsonb_agg(jsonb_build_object('name', COALESCE(ti.trainer_name, ti.trainer_email), 'email', ti.trainer_email, 'status', ti.status::text, 'sent', COALESCE(ti.sent_at, ti.created_at), 'answered', ti.responded_at, 'reminded', to_jsonb(ti)->>'reminder_sent_at', 'stage', to_jsonb(ti)->>'invite_stage')
                              ORDER BY COALESCE(ti.sent_at, ti.created_at)) AS list
               FROM trainer_invitation ti GROUP BY 1 ORDER BY last_sent DESC LIMIT ${LIMIT}) i
       JOIN course_run cr ON cr.id = i.course_run_id LEFT JOIN course c ON c.id = cr.course_id`);
-  const answer: Record<string, string> = { declined: 'Declined', expired: 'No answer within a week', superseded: 'Replaced by another invitation', cancelled: 'Withdrawn', reset: 'Reset by staff', blocked: 'Answered after the class was taken', closed: 'Link closed: another trainer accepted first' };
+  // Every reminder that went out: the invitation row keeps only its last one.
+  const reminders = new Map<string, ReminderEmail[]>();
+  const logged = await pool.query(`SELECT course_run_uuid::text AS run, trainer_name AS name, trainer_email AS email, created_at AS at
+    FROM auto_send_trainer_invitation_log WHERE status = 'reminder_sent' AND course_run_uuid::text = ANY($1::text[])`, [rows.map((r: Row) => r.id)])
+    .catch((e) => { if (e?.code === '42P01') return { rows: [] as Row[] }; throw e; });
+  for (const r of logged.rows) reminders.set(r.run, [...(reminders.get(r.run) || []), r as ReminderEmail]);
   return rows.map((r: Row) => {
     const gone = r.is_deleted || r.class_status === 'Cancelled';
-    const list: Row[] = r.list || [];
+    const list: InvitationEmail[] = r.list || [];
+    const emails = trainerEmailLog(list, reminders.get(r.id) || []);
     const waiting = list.some((x) => ['pending', 'resent'].includes(x.status));
-    const over = gone ? 'The class was cancelled' : r.has_trainer ? 'The class has another trainer' : '';
     // Staff's own switch on the class (Pause invitations) is this workflow's Stop.
-    return { paused: r.paused === true, ...item(r, 'Class needs a trainer', `Run ${r.run}`, text(r.title), [
+    return { paused: r.paused === true, ...item(r, 'Class needs a trainer', `Run ${r.run}`, join(r.title, trainerEmailSummary(emails)), [
       { name: 'Approved trainers ranked', done: r.started_at },
-      ...list.map((x): StepFact => {
-        const stage = INVITATION_STAGE_LABEL[x.stage as InvitationStage];
-        const name = `Invited ${x.name}${stage ? ` (${stage})` : ''}`;
-        if (x.status === 'accepted') return { name, done: x.answered || x.sent, detail: 'Accepted' };
-        if (['pending', 'resent'].includes(x.status)) return { name, skipped: over || (r.started ? 'No answer before the class started' : ''), detail: `Waiting for an answer${x.reminders ? ', reminded' : ''}` };
-        return { name, skipped: answer[x.status] || x.status };
-      }),
+      // One step per email: which trainer, when it was sent, and the answer (user request, 2027-01-01).
+      ...emails,
       { name: 'Trainer confirmed on the class', done: r.has_trainer && (r.last_answer || true), skipped: gone ? 'The class was cancelled' : '',
         failed: !r.has_trainer && !gone && (r.started ? 'The class started with no trainer' : !waiting ? 'No invitation is waiting for an answer: assign a trainer, or invite the next one' : ''),
         detail: waiting ? 'After an acceptance' : '' },

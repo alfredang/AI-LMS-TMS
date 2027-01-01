@@ -37,7 +37,7 @@ test('at most 3 starred trainers', () => {
   assert.equal(canStarAnother(['A', 'a', 'B']), true);
   assert.deepEqual(capStarred(['A', 'a', 'B', 'C', 'D']), ['A', 'B', 'C']);
   const stats = fs.readFileSync('lib/trainers/approvedTrainerStats.ts', 'utf8');
-  assert.match(stats, /canStarAnother\(/);
+  assert.match(stats, /HAND_GROUP_LIMIT\[g\]/);
   assert.match(fs.readFileSync('pages/api/courses/update-course.ts', 'utf8'), /capStarred\(/);
 });
 
@@ -102,31 +102,52 @@ test('a new class is offered to the default trainer first, then starred, then ra
   assert.match(chart, /default trainer too must accept/i);
 });
 
-test('limits: 1 default, 3 starred, 4 unstarred, 1 default last, the rest backups (user rules, 2026-12-26 and 2026-12-29)', () => {
+test('limits: 1 default, 3 starred, 5 unstarred, 1 default last, the rest reserved (user rules, 2026-12-26 and 2027-01-01)', () => {
   const many = Array.from({ length: 12 }, (_, i) => t(`T${i + 1}`, null, 0, {}, i + 1));
   const marks = (list: any[]) => {
     const r = rankApprovedTrainers(list);
     const names = (f: (x: any) => boolean) => r.filter(f).map((x) => x.name);
-    return { stars: names((x) => x.starred), unstarred: names((x) => x.isUnstarred), backups: names((x) => x.isBackup) };
+    return { stars: names((x) => x.starred), unstarred: names((x) => x.isUnstarred), reserved: names((x) => x.isReserved) };
   };
   const full = marks([t('D', null, 0, { isDefault: true }, 0), ...many, t('L', null, 0, { isLast: true }, 99)]);
-  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], unstarred: ['T4', 'T5', 'T6', 'T7'], backups: ['T8', 'T9', 'T10', 'T11', 'T12'] });
-  // No default trainer set: the best ranked is invited first and is not one of the 7.
+  assert.deepEqual(full, { stars: ['T1', 'T2', 'T3'], unstarred: ['T4', 'T5', 'T6', 'T7', 'T8'], reserved: ['T9', 'T10', 'T11', 'T12'] });
+  // No default trainer set: the best ranked is invited first and is not one of the 8.
   assert.deepEqual(marks(many).stars, ['T2', 'T3', 'T4']);
-  assert.deepEqual(marks(many).backups, ['T9', 'T10', 'T11', 'T12']);
+  assert.deepEqual(marks(many).reserved, ['T10', 'T11', 'T12']);
   // A score beats the order added; a star by hand beats both.
   const scored = many.map((x) => x.name === 'T12' ? { ...x, averageScore: 4.5, classesConducted: 3 } : x.name === 'T11' ? { ...x, starred: true } : x);
   assert.deepEqual(marks([t('D', null, 0, { isDefault: true }, 0), ...scored]).stars, ['T11', 'T12', 'T1']);
 });
 
-test('a backup trainer is invited by hand, once staff confirm; a failed ranking keeps the limits', async () => {
-  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /!confirmBackup && ranked\.some\(\(t\) => t\.isBackup && normalizeTrainerName\(t\.name\) === overrideNormalized\)/);
+// User rule, 2027-01-01: "the grouping must be course level as every course has different Default, Star,
+// Unstar, Default last and reserved trainers".
+test('a trainer placed in a group by hand stays there; the ranking fills the places left', () => {
+  const many = Array.from({ length: 10 }, (_, i) => t(`T${i + 1}`, 5 - i / 10, 1, {}, i + 1));
+  const place: Record<string, object> = { T1: { placed: 'reserved' }, T2: { placed: 'unstarred' }, T10: { starred: true } };
+  const ranked = rankApprovedTrainers([t('D', null, 0, { isDefault: true }, 0), ...many.map((x) => ({ ...x, ...place[x.name] })), t('L', 5, 9, { isLast: true }, 99)]);
+  const group = (g: string) => ranked.filter((x) => x.group === g).map((x) => x.name);
+  assert.deepEqual(group('default'), ['D']);
+  assert.deepEqual(group('star').sort(), ['T10', 'T3', 'T4']);
+  assert.deepEqual(group('unstarred'), ['T2', 'T5', 'T6', 'T7', 'T8']);
+  assert.deepEqual(group('reserved'), ['T1', 'T9']);
+  assert.deepEqual(group('last'), ['L']);
+  assert.equal(ranked[ranked.length - 1].name, 'L');
+  assert.deepEqual(ranked.filter((x) => x.byHand).map((x) => x.name).sort(), ['D', 'L', 'T1', 'T10', 'T2']);
+  // With no default trainer, a trainer staff reserved is never the one invited first.
+  assert.equal(rankApprovedTrainers([t('R', 5, 9, { placed: 'reserved' } as any, 0), t('A', 1, 0, {}, 1)])[0].name, 'A');
+  // The course editor and the class page name the groups.
+  assert.match(fs.readFileSync('components/CourseEditor.tsx', 'utf8'), /<TrainerGroups/);
+  assert.match(fs.readFileSync('components/admin/ClassManagementViews.tsx', 'utf8'), /<ClassTrainerGroups/);
+});
+
+test('a reserved trainer is invited by hand, once staff confirm; a failed ranking keeps the limits', async () => {
+  assert.match(fs.readFileSync('lib/trainerInvitationSender.ts', 'utf8'), /!confirmBackup && ranked\.some\(\(t\) => t\.isReserved && normalizeTrainerName\(t\.name\) === overrideNormalized\)/);
   // The screens ask first, then send again with the confirmation; "no" sends nothing more.
   const bodies: any[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (_url: any, init: any) => {
     const body = JSON.parse(init.body); bodies.push(body);
-    return { json: async () => body.confirmBackup ? { success: true, message: 'sent' } : { success: false, code: 'BACKUP_TRAINER', error: 'X is a backup trainer.' } };
+    return { json: async () => body.confirmBackup ? { success: true, message: 'sent' } : { success: false, code: 'BACKUP_TRAINER', error: 'X is a reserved trainer.' } };
   }) as any;
   try {
     const call = { courseRunUuid: 'u', overrideTrainerName: 'X' };

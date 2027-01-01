@@ -1803,7 +1803,7 @@ export const UpcomingClassesTable: React.FC<UpcomingClassesTableProps> = ({
                                                         <select
                                                             value={nextTrainerOverrides[classItem.id] ?? waiting}
                                                             onChange={e => setNextTrainerOverrides(prev => ({ ...prev, [classItem.id]: e.target.value }))}
-                                                            title="Next in order: the default trainer, the starred trainers, the unstarred trainers, then the default last trainer. Pick a name to invite one trainer by hand, a backup trainer included."
+                                                            title="Next in order: the default trainer, the starred trainers, the unstarred trainers, then the default last trainer. Pick a name to invite one trainer by hand, a reserved trainer included."
                                                             className="w-full min-w-[160px] border border-strong rounded-md px-2 py-1 text-xs bg-surface dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                                                         >
                                                             <option value="">Next in order</option>

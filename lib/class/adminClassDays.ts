@@ -426,7 +426,7 @@ export async function loadClassSchedule(monthStart: string, monthEnd: string, vi
 
       // The picker's pre-selected trainer: whoever has an invitation out (Resend), else nobody, which
       // means "next in order": the server invites the next stage (lib/trainers/invitationStageRule.ts).
-      // Never a name taken from the typed list order: that could pre-select a backup trainer, and those
+      // Never a name taken from the typed list order: that could pre-select a reserved trainer, and those
       // are invited by hand only (user rule, 2026-12-29).
       const pendingInvitation = invitations.find((entry) => entry.status === 'pending');
       const nextAvailableTrainer = pendingInvitation?.trainer_name || '';

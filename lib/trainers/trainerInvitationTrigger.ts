@@ -1,6 +1,6 @@
 import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
-import { NOBODY_LEFT_TO_INVITE, sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun } from '../trainerInvitationSender';
+import { NOBODY_LEFT_TO_INVITE, sendExhaustedListAlert, sendNextTrainerInvitationForCourseRun, type TrainerInvitationSendResult } from '../trainerInvitationSender';
 import { ensureCourseDefaultTrainerSchema } from './courseDefaultTrainer';
 import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINER_INVITATION_TASK_ID, type InviteDecision } from './trainerInvitationTriggerRule';
 
@@ -26,7 +26,7 @@ import { inviteDecision, pendingInvitationSql, resolveClassHasTrainerSql, TRAINE
  *
  * `runRef` is the course_run UUID or the SSG course run ID.
  */
-export async function inviteTrainerForClassNow(runRef: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string }> {
+export async function inviteTrainerForClassNow(runRef: string, why: string): Promise<{ decision: InviteDecision; status?: string; alert?: string; result?: TrainerInvitationSendResult }> {
   const job = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [TRAINER_INVITATION_TASK_ID]).catch(() => ({ rows: [] as any[] })))
     .rows[0];
   if (job?.enabled !== true) return { decision: { invite: false, reason: 'paused' }, status: 'job_off' };
@@ -53,9 +53,9 @@ export async function inviteTrainerForClassNow(runRef: string, why: string): Pro
   const runUuid: string = row.uuid;
   const result = await sendNextTrainerInvitationForCourseRun({ courseRunUuid: runUuid });
   console.log(`[trainerInvitationTrigger] ${why}: run=${row.course_run_id} ${result.status}${result.trainerName ? ` (${result.trainerName})` : ''}`);
-  if (!NOBODY_LEFT_TO_INVITE.has(result.status)) return { decision, status: result.status };
+  if (!NOBODY_LEFT_TO_INVITE.has(result.status)) return { decision, status: result.status, result };
   const alert = await sendExhaustedListAlert(runUuid);
-  return { decision, status: result.status, alert: alert.status };
+  return { decision, status: result.status, alert: alert.status, result };
 }
 
 /** Wait before checking, so the learner's row is committed and a bulk enrolment makes one call. */

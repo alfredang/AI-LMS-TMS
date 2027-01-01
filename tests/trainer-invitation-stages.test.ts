@@ -12,8 +12,8 @@ const COURSE: StageTrainer[] = [
   { name: 'Default', isDefault: true }, { name: 'Star 1', starred: true }, { name: 'Star 2', starred: true },
   { name: 'A' }, { name: 'B' }, { name: 'Backup', isLast: true },
 ];
-const next = (ranked: StageTrainer[], invited: string[], lastInvited = false) => {
-  const g = remainingStages(ranked, invited, lastInvited)[0];
+const next = (ranked: StageTrainer[], invited: string[], lastInvited = false, declined: string[] = []) => {
+  const g = remainingStages(ranked, invited, lastInvited, declined)[0];
   return g ? [g.stage, g.names] : null;
 };
 
@@ -25,8 +25,8 @@ test('the four stages, in order, then nobody', () => {
   assert.equal(next(COURSE, ['Default', 'Star 1', 'Star 2', 'A', 'B', 'Backup'], true), null);
 });
 
-test('a backup trainer is in no stage: only staff invite them (user rule, 2026-12-29)', () => {
-  const ranked = [...COURSE.slice(0, 5), { name: 'By hand', isBackup: true }, COURSE[5]];
+test('a reserved trainer is in no stage: only staff invite them (user rules, 2026-12-29 and 2027-01-01)', () => {
+  const ranked = [...COURSE.slice(0, 5), { name: 'By hand', isReserved: true }, COURSE[5]];
   assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2']), ['ranked', ['A', 'B']]);
   assert.deepEqual(next(ranked, ['Default', 'Star 1', 'Star 2', 'A', 'B']), ['last', ['Backup']]);
 });
@@ -54,8 +54,10 @@ test('default and default last in one: asked first, and once more only after oth
   assert.deepEqual(next(ranked, ['Both']), ['ranked', ['A']]);
   assert.deepEqual(next(ranked, ['Both', 'A']), ['last', ['Both']]);
   assert.equal(next(ranked, ['Both', 'A'], true), null);
-  // The only trainer of the course is not asked twice in a row.
-  assert.equal(next([{ name: 'Both', isDefault: true, isLast: true }], ['Both']), null);
+  // The only trainer of the course who declined is not asked again; one who did not answer is, as the last.
+  const only: StageTrainer[] = [{ name: 'Both', isDefault: true, isLast: true }];
+  assert.equal(next(only, ['Both'], false, ['Both']), null);
+  assert.deepEqual(next(only, ['Both']), ['last', ['Both']]);
   // A course with nobody but the backup invites the backup.
   assert.deepEqual(next([{ name: 'Backup', isLast: true }], []), ['last', ['Backup']]);
 });

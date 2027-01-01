@@ -11,15 +11,17 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * Course editor → Approved Trainers → Last: the default last trainer (user rules,
  * 2026-12-20 and 2026-12-25). The last stage of the invitations, after the unstarred trainers
- * (lib/trainers/invitationStageRule.ts): accepts or declines like any other, one reminder on day 3,
- * expires on day 7, then staff are alerted to source a trainer. Staff only.
+ * (lib/trainers/invitationStageRule.ts): accepts or declines like any other, reminded every
+ * 3 days until they answer or the day before the class starts, then staff are alerted to source a trainer. Staff only.
  *
  * A course's own last trainer (`course.last_trainer_id`) wins over the one set for all courses
  * (`training_provider.default_last_trainer_id`, Templates → Trainer Invitation Email).
  *
- * GET  ?courseId=     → { trainer, allCourses }: the course's effective one, and the one for all courses
+ * GET  ?courseId=     → { trainer, allCourses, none, own }: the course's effective one, the one for all
+ *                       courses, whether the course has none, and whether it is the course's own
  * GET  ?allCourses=1  → { trainer }
  * POST { allCourses: true, trainerId|trainerEmail|null } → save for all courses; sends no invitation
+ * POST { courseId, none: true } → the course has no default last trainer; sends no invitation
  * POST { courseId, trainerId|trainerEmail|null, applyToUpcoming } → save; optionally run the
  *      invitation step for every upcoming class with learners and no trainer, which reaches the last
  *      trainer only where the default, starred and unstarred trainers were already invited → { applied[], invited }.
@@ -37,7 +39,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (allCourses && req.method === 'GET') return res.status(200).json({ success: true, trainer: await tenantLastTrainer() });
     if (!allCourses && !UUID_RE.test(courseId)) return res.status(400).json({ success: false, error: 'courseId is required' });
     if (req.method === 'GET') {
-      return res.status(200).json({ success: true, trainer: (await courseBackupTrainers(courseId)).last, allCourses: await tenantLastTrainer() });
+      const { last, none, own } = await courseBackupTrainers(courseId);
+      return res.status(200).json({ success: true, trainer: last, allCourses: await tenantLastTrainer(), none: !!none, own: !!own });
     }
 
     let trainerId: string | null = req.body?.trainerId ? String(req.body.trainerId).trim() : null;
@@ -52,7 +55,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
     let trainer;
     try {
-      trainer = allCourses ? await setTenantLastTrainer(trainerId) : await setCourseLastTrainer(courseId, trainerId);
+      trainer = allCourses ? await setTenantLastTrainer(trainerId) : await setCourseLastTrainer(courseId, trainerId, req.body?.none === true);
     } catch (e) {
       const message = e instanceof Error ? e.message : '';
       if (/not a trainer|Course not found/.test(message)) return res.status(400).json({ success: false, error: message });
@@ -78,7 +81,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         }
       }
     }
-    return res.status(200).json({ success: true, trainer: trainer || (await courseBackupTrainers(courseId)).last, applied, invited: applied.filter((a) => a.status === 'sent').length });
+    const now = await courseBackupTrainers(courseId);
+    return res.status(200).json({ success: true, trainer: now.last, none: !!now.none, own: !!now.own, applied, invited: applied.filter((a) => a.status === 'sent').length });
   } catch (err: any) {
     console.error('[course last-trainer] failed:', err?.message);
     return res.status(500).json({ success: false, error: err?.message || 'Internal server error' });

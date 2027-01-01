@@ -10,8 +10,9 @@
  * The invitation itself walks the course's approved trainers in stages (./invitationStageRule.ts,
  * user rule, 2026-12-29: default trainer, starred, unstarred, default last trainer), sent by
  * lib/trainerInvitationSender.ts; this rule only says when to start a stage: while any invitation is
- * pending the class waits, and once every invitation of the stage was declined or expired after a
- * week (7 days) the next stage is invited. Pure: no database.
+ * pending the class waits, and once every invitation of the stage was declined or expired (after 7
+ * days; the default last trainer's on the day before the class) the next stage is invited. Pure: no
+ * database.
  */
 export const TRAINER_INVITATION_TASK_ID = 'auto_send_trainer_invitations';
 
@@ -150,11 +151,16 @@ export const pendingInvitationSql = (cr = 'cr') =>
  *     it expires the next Monday). Job expire_trainer_invitations (daily 9:30 AM SGT) expires it, its
  *     links stop working, and the next stage is invited at once (./invitationStageRule.ts). The Monday
  *     sweep applies the same rule first. A stage whose trainers have all declined is not waited for.
- *   - The default last trainer is no exception (user rule, 2026-12-25, replacing the never-expiring
- *     invitation of 2026-12-20): 7 days, then staff are alerted to source a trainer.
+ *   - The default last trainer is the exception (user rule, 2027-01-01, replacing the 7 days of
+ *     2026-12-25): "repeated reminders to the Default Last Trainer until he decline every 3 days, or
+ *     one day before class start". Nobody comes after them, so their invitation stays open until the
+ *     day before the class starts, reminded whenever 3 days have passed since the last message, until
+ *     they accept or decline or the class gets a trainer. On the day before the class it expires and
+ *     staff are alerted. Sent on that day or later, it has until the next day. A class with no start
+ *     date keeps the 7 days.
  */
 export const INVITATION_REMINDER_CRON = '0 10 * * *';
-/** Days after the invitation day on which the one reminder goes out. */
+/** Days after the invitation day on which the one reminder goes out; for the default last trainer, the days between reminders. */
 export const INVITATION_REMINDER_AFTER_DAYS = 3;
 /** Days a trainer has to answer an invitation before the next stage is invited. */
 export const INVITATION_ANSWER_DAYS = 7;
@@ -178,35 +184,55 @@ export function sgtDayStart(now: Date): Date {
   return new Date(Date.UTC(sgt.getUTCFullYear(), sgt.getUTCMonth(), sgt.getUTCDate()) - SGT_OFFSET_MS);
 }
 
-type InvitationTiming = { status: string; sentAt: Date; now: Date };
-const daysSinceSent = (i: { sentAt: Date; now: Date }) =>
-  Math.floor((sgtDayStart(i.now).getTime() - sgtDayStart(i.sentAt).getTime()) / DAY_MS);
+/** What decides how long an invitation stays open. */
+export interface InvitationTerm {
+  /** The invitation of the last stage, to the default last trainer. */
+  lastTrainer?: boolean;
+  /** The class's first day (course_run.start_date): "2027-01-20", or the Date the driver makes of it. */
+  classStart?: Date | string | null;
+}
+type InvitationTiming = { status: string; sentAt: Date; now: Date } & InvitationTerm;
+const daysBetween = (from: Date, to: Date) =>
+  Math.floor((sgtDayStart(to).getTime() - sgtDayStart(from).getTime()) / DAY_MS);
 
-/**
- * A pending invitation expires from the 7th day after it was sent (SGT): the same for every trainer,
- * the default trainer and the default last trainer included (user rule, 2026-12-25).
- */
-export function invitationExpired(i: InvitationTiming): boolean {
-  return i.status === 'pending' && daysSinceSent(i) >= INVITATION_ANSWER_DAYS;
+/** 00:00 SGT of a class day, or null when there is none. */
+function classDay(v: Date | string | null | undefined): Date | null {
+  if (!v) return null;
+  const day = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? new Date(`${v.slice(0, 10)}T00:00:00+08:00`) : new Date(v);
+  return Number.isNaN(day.getTime()) ? null : sgtDayStart(day);
 }
 
 /**
- * A pending invitation gets its one reminder from the 3rd day after the day it was sent (SGT), when it
- * has not been reminded yet and has not expired. Every trainer invited at the same time is reminded.
+ * The day the invitation's links stop working (00:00 SGT, as a UTC instant): the 7th day after it was
+ * sent; for the default last trainer the day before the class starts, and never before the day after
+ * it was sent.
  */
-export function invitationDueReminder(i: InvitationTiming & { reminderCount?: number | null }): boolean {
-  if (i.status !== 'pending' || Number(i.reminderCount || 0) > 0 || invitationExpired(i)) return false;
-  return daysSinceSent(i) >= INVITATION_REMINDER_AFTER_DAYS;
-}
-
-/** The day the invitation's links stop working: the 7th day after it was sent (00:00 SGT, as a UTC instant). */
-export function invitationExpiresOn(sentAt: Date): Date {
-  return new Date(sgtDayStart(sentAt).getTime() + INVITATION_ANSWER_DAYS * DAY_MS);
+export function invitationExpiresOn(sentAt: Date, term: InvitationTerm = {}): Date {
+  const sent = sgtDayStart(sentAt).getTime();
+  const start = term.lastTrainer ? classDay(term.classStart) : null;
+  return new Date(start ? Math.max(start.getTime() - DAY_MS, sent + DAY_MS) : sent + INVITATION_ANSWER_DAYS * DAY_MS);
 }
 
 /** The last day to answer: the day before the invitation expires (00:00 SGT, as a UTC instant). */
-export function invitationAnswerBy(sentAt: Date): Date {
-  return new Date(invitationExpiresOn(sentAt).getTime() - DAY_MS);
+export function invitationAnswerBy(sentAt: Date, term: InvitationTerm = {}): Date {
+  return new Date(invitationExpiresOn(sentAt, term).getTime() - DAY_MS);
+}
+
+/** A pending invitation expires from its expiry day (SGT): invitationExpiresOn. */
+export function invitationExpired(i: InvitationTiming): boolean {
+  return i.status === 'pending' && sgtDayStart(i.now).getTime() >= invitationExpiresOn(i.sentAt, i).getTime();
+}
+
+/**
+ * A pending invitation that has not expired gets its one reminder from the 3rd day after the day it
+ * was sent (SGT); every trainer invited at the same time is reminded. The default last trainer is
+ * reminded again each time 3 days have passed since the last reminder, so a day the job missed moves
+ * the reminder and never doubles it.
+ */
+export function invitationDueReminder(i: InvitationTiming & { reminderCount?: number | null; remindedAt?: Date | null }): boolean {
+  if (i.status !== 'pending' || invitationExpired(i)) return false;
+  if (i.lastTrainer) return daysBetween(i.remindedAt ?? i.sentAt, i.now) >= INVITATION_REMINDER_AFTER_DAYS;
+  return Number(i.reminderCount || 0) === 0 && daysBetween(i.sentAt, i.now) >= INVITATION_REMINDER_AFTER_DAYS;
 }
 
 /** An SGT calendar day for emails and WhatsApp, e.g. "Monday, 21 Dec 2026". */
@@ -223,15 +249,24 @@ export function formatSgtDay(day: Date): string {
 export const lastTrainerInvitationSql = (ti = 'ti') =>
   `COALESCE((to_jsonb(${ti}) ->> 'last_trainer')::boolean, false)`;
 
-const sqlDaysSinceSent = (ti: string) =>
-  `((NOW() AT TIME ZONE 'Asia/Singapore')::date - (${ti}.sent_at AT TIME ZONE 'Asia/Singapore')::date)`;
+const SQL_TODAY = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
+const sqlDay = (at: string) => `(${at} AT TIME ZONE 'Asia/Singapore')::date`;
+
+/** SQL form of invitationExpiresOn: a date. Reads the class's start date itself, so a moved class counts at once. */
+export const invitationExpiresOnSql = (ti = 'ti') =>
+  `(SELECT CASE WHEN ${lastTrainerInvitationSql(ti)} AND cr_term.start_date IS NOT NULL
+                THEN GREATEST(cr_term.start_date::date - 1, ${sqlDay(`${ti}.sent_at`)} + 1)
+                ELSE ${sqlDay(`${ti}.sent_at`)} + ${INVITATION_ANSWER_DAYS} END
+      FROM course_run cr_term WHERE cr_term.id = ${ti}.course_run_id)`;
 
 /** SQL form of invitationExpired for trainer_invitation aliased `ti` (status checked by the caller). */
 export const invitationExpiredSql = (ti = 'ti') =>
-  `(${sqlDaysSinceSent(ti)} >= ${INVITATION_ANSWER_DAYS})`;
+  `(${SQL_TODAY} >= ${invitationExpiresOnSql(ti)})`;
 
 /** SQL form of invitationDueReminder for trainer_invitation aliased `ti` (status checked by the caller). */
 export const invitationDueReminderSql = (ti = 'ti') =>
-  `(${sqlDaysSinceSent(ti)} >= ${INVITATION_REMINDER_AFTER_DAYS}
-    AND COALESCE(${ti}.reminder_count, 0) = 0
+  `((CASE WHEN ${lastTrainerInvitationSql(ti)}
+          THEN ${SQL_TODAY} - ${sqlDay(`COALESCE(${ti}.reminder_sent_at, ${ti}.sent_at)`)} >= ${INVITATION_REMINDER_AFTER_DAYS}
+          ELSE COALESCE(${ti}.reminder_count, 0) = 0
+           AND ${SQL_TODAY} - ${sqlDay(`${ti}.sent_at`)} >= ${INVITATION_REMINDER_AFTER_DAYS} END)
     AND NOT ${invitationExpiredSql(ti)})`;

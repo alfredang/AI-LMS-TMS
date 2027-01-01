@@ -51,7 +51,7 @@ test('E1 fires whenever nobody is left to invite, once per round', () => {
 test('the E1 alert says what happened to each approved trainer', () => {
   const fn = sender.slice(sender.indexOf('export function approvedTrainerOutcome'), sender.indexOf('export interface TrainerInvitationSendResult'));
   assert.match(fn, /'invited, declined'/);
-  assert.match(fn, /'invited, no answer within a week'/);
+  assert.match(fn, /'invited, no answer in time'/);
   assert.match(fn, /'not invited: no Trainer account with an email on the TMS'/);
   assert.match(fn, /'not invited: teaches another class at the same time'/);
   assert.match(sender, /no approved trainer to invite/);

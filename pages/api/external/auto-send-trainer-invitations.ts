@@ -14,6 +14,8 @@ import {
   classHasTrainerFallbackSql, invitationExpiredSql, pendingInvitationSql, resolveClassHasTrainerSql, TRAINER_INVITATION_WINDOW_DAYS,
 } from '../../../lib/trainers/trainerInvitationTriggerRule';
 import { runStopRequested } from '../../../lib/sop/workflowStop';
+import type { ExecutionStep } from '../../../lib/sop/workflowExecutionRule';
+import { expiredStep, invitationSteps } from '../../../lib/trainers/trainerEmailLogRule';
 
 /**
  * External API — Auto Send Trainer Invitations
@@ -57,6 +59,8 @@ interface AutomationSummary {
   skipped: number;
   errors: number;
   results: TrainerInvitationSendResult[];
+  /** The Execution tab's steps: which trainer was emailed, and when. */
+  executionSteps?: ExecutionStep[];
 }
 
 // ── Per-row log table ────────────────────────────────────────────────────────
@@ -170,7 +174,7 @@ export function eligibleRunsSql(columns: string, hasTrainerSql: string = classHa
 /**
  * Read-only preview of the sweep (dryRun): the invitations a real run would expire and the classes
  * it would invite a trainer for. Sends nothing and writes nothing (no log rows, no expiry).
- * A pending invitation older than a week counts as expired here, as the real run expires it first.
+ * A pending invitation past its last day counts as expired here, as the real run expires it first.
  */
 export async function previewAutomation() {
   const windowDays = await getWindowDays();
@@ -227,6 +231,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
 
   const runId = `trainer_invite_${Date.now()}`;
   const startedAt = new Date().toISOString();
+  const executionSteps: ExecutionStep[] = [];
   // Ensure the min-lead column exists before we read it (idempotent).
   await pool.query(`ALTER TABLE training_provider ADD COLUMN IF NOT EXISTS trainer_invitation_min_lead_days INTEGER DEFAULT 1`);
   const windowDays = await getWindowDays();
@@ -245,21 +250,22 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
   // Ensure invitation_paused column exists (idempotent)
   await pool.query(`ALTER TABLE course_run ADD COLUMN IF NOT EXISTS invitation_paused BOOLEAN DEFAULT false`);
 
-  // ── No answer within a week: the invitation expires ───────────────────────
+  // ── No answer in time: the invitation expires ─────────────────────────────
   // The daily job expire_trainer_invitations does this every morning; the sweep applies the same
-  // rule first so it never waits on a week-old invitation (user rule, 2026-12-17;
+  // rule first so it never waits on an expired invitation (user rule, 2026-12-17;
   // invitationExpired in lib/trainers/trainerInvitationTriggerRule.ts). The cascade below then
   // invites the next stage.
   try {
     const expired = await expireUnansweredInvitations();
     for (const row of expired) {
+      executionSteps.push(expiredStep(row, new Date()));
       await insertLogRow(runId, {
         status: 'invitation_expired',
         courseRunUuid: row.course_run_id,
         courseRunId: row.external_run_id,
         trainerName: row.trainer_name,
         trainerEmail: row.trainer_email,
-        message: 'No answer within a week: invitation expired; the next stage is invited once nobody else is left to answer',
+        message: 'No answer in time: invitation expired; the next stage is invited once nobody else is left to answer',
       } as unknown as TrainerInvitationSendResult);
     }
   } catch (expErr) {
@@ -291,6 +297,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
         tp,
       });
       results.push(result);
+      executionSteps.push(...invitationSteps(result, new Date()));
       await insertLogRow(runId, result);
 
       if (result.status === 'sent') {
@@ -328,9 +335,12 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
         message: msg,
       };
       results.push(errResult);
+      executionSteps.push(...invitationSteps(errResult, new Date()));
       await insertLogRow(runId, errResult);
     }
   }
+
+  if (!executionSteps.length) executionSteps.push({ name: 'No class needs an invitation', status: 'completed', detail: `Classes starting in the next ${windowDays} days` });
 
   const summary: AutomationSummary = {
     runId,
@@ -342,6 +352,7 @@ async function _runAutomationInner(): Promise<AutomationSummary> {
     skipped,
     errors,
     results,
+    executionSteps,
   };
 
   console.log(

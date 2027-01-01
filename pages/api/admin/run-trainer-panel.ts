@@ -74,8 +74,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
     }
 
-    // In ranked order; a backup trainer is invited by hand only, so never the next one.
-    const approved = (await rankedTrainersToInvite(run.course_uuid, run.trainers_list)).filter((t) => !t.isBackup).map((t) => t.name);
+    // In ranked order; a reserved trainer is invited by hand only, so never the next one.
+    const approved = (await rankedTrainersToInvite(run.course_uuid, run.trainers_list)).filter((t) => !t.isReserved).map((t) => t.name);
 
     // Resolve approved names → account emails (same query shape as the sender).
     const emailByName = new Map<string, string>();
@@ -97,7 +97,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const localNames = new Set<string>(localRes.rows.map((r: any) => normalizeTrainerName(r.trainer_name)));
     const localEmails = new Set<string>(localRes.rows.map((r: any) => String(r.trainer_email || '').toLowerCase()).filter(Boolean));
 
-    // Whoever has an invitation out comes first, a backup trainer invited by hand included.
+    // Whoever has an invitation out comes first, a reserved trainer invited by hand included.
     // Else walk the ranked approved list,
     // skip assigned / declined / blocked, and show the first remaining
     // trainer — a PENDING invitee is shown (with their status) so the admin

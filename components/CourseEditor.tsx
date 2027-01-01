@@ -16,7 +16,8 @@ import QuizEditorModal, { QuizQuestion } from './QuizEditorModal';
 import { TopicAccordion } from './CourseDetail';
 import ManualDateInput from './ui/ManualDateInput';
 import { displayDateToIso, isoDateToDisplayValue } from '@lib/manualDateInput';
-import { canStarAnother, MAX_STARRED_TRAINERS, MAX_UNSTARRED_TRAINERS, rankApprovedTrainers, trainerKey, type ApprovedTrainerStats } from '@lib/trainers/approvedTrainerRankRule';
+import { MAX_STARRED_TRAINERS, MAX_UNSTARRED_TRAINERS, rankApprovedTrainers, TRAINER_GROUPS, trainerKey, type ApprovedTrainerStats, type RankMarks } from '@lib/trainers/approvedTrainerRankRule';
+import { TrainerGroups } from '@components/TrainerGroups';
 
 // Sub topic asset buttons (URL Link / Embed Video / Quiz): same look as the
 // storefront's lesson builder: outlined, primary-coloured icon and label.
@@ -629,8 +630,13 @@ const CourseEditor: React.FC = () => {
     // approved list, invited after everyone else (user rule, 2026-12-20). Saved immediately, like the
     // default trainer. A course without its own has the one set for all courses (user rule, 2026-12-25).
     const [lastTrainerName, setLastTrainerName] = useState<string>('');
-    const [allCoursesLastTrainer, setAllCoursesLastTrainer] = useState<string>('');
-    const lastTrainerInherited = !!allCoursesLastTrainer && trainerKey(allCoursesLastTrainer) === trainerKey(lastTrainerName);
+    const [lastTrainerInherited, setLastTrainerInherited] = useState(false);
+    const [noLastTrainer, setNoLastTrainer] = useState(false);
+    const showLastTrainer = (json: any) => {
+        setLastTrainerName(json?.trainer?.name || '');
+        setLastTrainerInherited(!!json?.trainer && !json?.own);
+        setNoLastTrainer(!!json?.none);
+    };
 
     // State to track preview URL for cleanup
     const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -756,7 +762,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
             .catch(() => { /* leave unset */ });
         fetch(`/api/course/last-trainer?courseId=${encodeURIComponent(course.id)}`)
             .then(r => r.json())
-            .then(json => { if (cancelled || !json?.success) return; setLastTrainerName(json.trainer?.name || ''); setAllCoursesLastTrainer(json.allCourses?.name || ''); })
+            .then(json => { if (!cancelled && json?.success) showLastTrainer(json); })
             .catch(() => { /* leave unset */ });
         return () => { cancelled = true; };
     }, [role, isNewCourse, course.id]);
@@ -891,46 +897,72 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
             isDefault: !!defaultTrainerName && trainerKey(defaultTrainerName) === trainerKey(name),
             isLast: !!lastTrainerName && trainerKey(lastTrainerName) === trainerKey(name),
             starred: starredKeys.has(trainerKey(name)),
+            placed: starredKeys.has(trainerKey(name)) ? null : st?.placed ?? null,
             classesConducted: st?.classesConducted ?? 0,
             averageScore: st?.averageScore ?? null,
             responses: st?.responses ?? 0,
         };
     }));
 
-    // Star (favourite / preferred) a trainer: starred trainers lead the list. Saved at once for a
-    // trainer already on the saved course; a trainer just added is saved with Save Course.
-    const toggleTrainerStar = async (trainerName: string) => {
-        const key = trainerKey(trainerName);
-        const starring = !starredKeys.has(key);
-        if (starring && !canStarAnother(selectedApprovedTrainers.filter(n => starredKeys.has(trainerKey(n))))) {
-            setDefaultTrainerNote({ ok: false, text: `A course has at most ${MAX_STARRED_TRAINERS} starred trainers. Remove a star first.` });
-            return;
-        }
+    // Place a trainer in a group of this course (star, unstarred or reserved), or '' to leave them to the
+    // ranking (user rule, 2027-01-01: the groups are set per course). Saved at once.
+    const placeTrainer = async (trainerName: string, group: string) => {
+        if (!course.id || starBusy) return;
         setDefaultTrainerNote(null);
-        const next = starring
-            ? [...(course.favoriteTrainers || []), trainerName]
-            : (course.favoriteTrainers || []).filter(n => trainerKey(n) !== key);
-        setCourse(prev => ({ ...prev, favoriteTrainers: next }));
-        if (!course.id || isNewCourse || !statsByKey.has(key)) return;
         setStarBusy(trainerName);
         try {
             const res = await fetch('/api/course/approved-trainer-ranking', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ courseId: course.id, trainerName, starred: starring }),
+                body: JSON.stringify({ courseId: course.id, trainerName, group: group || null }),
             });
             const json = await res.json().catch(() => null);
-            if (res.ok && json?.success) setTrainerRanking(json.trainers || []);
-        } catch { /* kept in the form; Save Course stores it */ } finally {
+            if (!res.ok || !json?.success) {
+                setDefaultTrainerNote({ ok: false, text: json?.error || 'Could not change the group' });
+                return;
+            }
+            const ranking: Array<ApprovedTrainerStats & RankMarks> = json.trainers || [];
+            setTrainerRanking(ranking);
+            // Save Course writes the stars again, so the form keeps what was saved.
+            setCourse(prev => ({ ...prev, favoriteTrainers: ranking.filter(t => t.handStarred).map(t => t.name) }));
+        } catch {
+            setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
+        } finally {
             setStarBusy(null);
         }
     };
+
+    // No default last trainer for this course at all, or the one set for all courses again.
+    const switchNoLastTrainer = async (none: boolean) => {
+        if (!course.id || defaultTrainerBusy) return;
+        setDefaultTrainerBusy(true);
+        setDefaultTrainerNote(null);
+        try {
+            const res = await fetch('/api/course/last-trainer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ courseId: course.id, trainerId: null, none }),
+            });
+            const json = await res.json().catch(() => null);
+            if (!res.ok || !json?.success) {
+                setDefaultTrainerNote({ ok: false, text: json?.error || 'Could not update the default last trainer' });
+                return;
+            }
+            showLastTrainer(json);
+        } catch {
+            setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
+        } finally {
+            setDefaultTrainerBusy(false);
+        }
+    };
+    const lastTrainerNote = noLastTrainer ? 'None: this course has no default last trainer'
+        : !lastTrainerName ? '' : lastTrainerInherited ? '(set for all courses)' : '(set for this course)';
 
     // Set (or clear) the course's own default last trainer, invited after the
     // unstarred trainers. Cleared, the course has the one set for all courses again.
     const toggleLastTrainer = async (trainerName: string) => {
         if (!course.id || defaultTrainerBusy) return;
-        const clearing = trainerKey(lastTrainerName) === trainerKey(trainerName);
+        const clearing = !lastTrainerInherited && trainerKey(lastTrainerName) === trainerKey(trainerName);
         const email = trainerContactByName.get(trainerName)?.email || '';
         if (!clearing && !email) {
             setDefaultTrainerNote({ ok: false, text: `${trainerName} has no LMS account email, so cannot be the default last trainer.` });
@@ -950,8 +982,9 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                 return;
             }
             const invitedCount: number = Number(json.invited) || 0;
-            setLastTrainerName(json.trainer?.name || '');
-            if (!clearing) {
+            showLastTrainer(json);
+            // A last trainer who is also the default trainer stays first in the list.
+            if (!clearing && trainerKey(defaultTrainerName) !== trainerKey(trainerName)) {
                 const reordered = [...selectedApprovedTrainers.filter(n => n !== trainerName), trainerName];
                 setCourse(prev => ({
                     ...prev,
@@ -965,7 +998,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                 ok: true,
                 text: clearing
                     ? `${trainerName} is no longer the default last trainer of this course.${json.trainer?.name ? ` It has the one set for all courses again: ${json.trainer.name}.` : ''}`
-                    : `${trainerName} is the default last trainer: invited after the unstarred trainers, to accept or decline within 7 days.${invitedCount ? ` ${invitedCount} invitation${invitedCount === 1 ? '' : 's'} sent for upcoming classes that had no trainer.` : ''}`,
+                    : `${trainerName} is the default last trainer: invited after the unstarred trainers and reminded every 3 days until they accept or decline, or the day before the class starts.${invitedCount ? ` ${invitedCount} invitation${invitedCount === 1 ? '' : 's'} sent for upcoming classes that had no trainer.` : ''}`,
             });
         } catch {
             setDefaultTrainerNote({ ok: false, text: 'Request failed. Please try again.' });
@@ -2203,6 +2236,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                         {/* Approved Trainers — same table format as edit mode (read-only) */}
                         <Card id="view-approved-trainers" className="scroll-mt-6 p-6 dark:bg-gray-800 dark:border-gray-700">
                             <h3 className="text-xl font-bold mb-4">Approved Trainers</h3>
+                            {selectedApprovedTrainers.length > 0 && <div className="mb-4"><TrainerGroups trainers={rankedApprovedTrainers} lastNote={lastTrainerNote} /></div>}
                             {selectedApprovedTrainers.length > 0 ? (
                                 <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
                                     <table className="min-w-full text-sm">
@@ -2210,6 +2244,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                             <tr>
                                                 <th className="px-3 py-2 w-10">Rank</th>
                                                 <th className="px-3 py-2">Trainer</th>
+                                                <th className="px-3 py-2">Group</th>
                                                 <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
                                                 <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                 <th className="px-3 py-2">Telephone</th>
@@ -2223,9 +2258,10 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                     <tr key={t.name} className="bg-surface">
                                                         <td className="px-3 py-2 font-semibold text-muted">{t.rank}.</td>
                                                         <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">
-                                                            {t.starred && <span className="mr-1 text-warning" title="Starred: preferred trainer">★</span>}{t.name}
-                                                            {t.isDefault && <span className="ml-2 rounded-full bg-success-bg px-2 py-0.5 text-xs text-success">Default</span>}
-                                                            {t.isLast && !t.isDefault && <span className="ml-2 rounded-full bg-info-bg px-2 py-0.5 text-xs text-info">Default last</span>}
+                                                            {t.name}
+                                                        </td>
+                                                        <td className="px-3 py-2 text-on-surface-secondary whitespace-nowrap">
+                                                            {TRAINER_GROUPS.find(g => g.id === t.group)?.short}{t.isDefault && t.isLast ? ', and default last' : ''}
                                                         </td>
                                                         <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
                                                         <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
@@ -2886,16 +2922,29 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                     starred, then average score. The Trainer Assignment Subflow invites in this order. */}
                                 <div>
                                     <div className="text-sm text-muted mb-2">
-                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. Order: the default trainer, then by average score (highest first) and classes conducted, and the default last trainer at the end. The best {MAX_STARRED_TRAINERS} are the starred trainers (★ on another trainer puts them among the {MAX_STARRED_TRAINERS}), the next {MAX_UNSTARRED_TRAINERS} are the unstarred trainers, and the rest are backup trainers, invited only by hand from Upcoming Classes. A class invites the default trainer first, then the starred trainers at the same time, then the unstarred trainers at the same time, then the default last trainer. Each step has 7 days, and the first to accept takes the class.{lastTrainerName ? ` Default last trainer: ${lastTrainerName}${lastTrainerInherited ? ' (set for all courses)' : ''}.` : ''}
+                                        {selectedApprovedTrainers.length} approved trainer{selectedApprovedTrainers.length === 1 ? '' : 's'}. These groups are this course&apos;s own. Every class invites them in this order, and the first to accept takes the class. Choose a trainer&apos;s group in the table; the ranking (average score, then classes conducted) fills the places left, up to {MAX_STARRED_TRAINERS} star and {MAX_UNSTARRED_TRAINERS} unstarred trainers.
                                     </div>
+                                    {selectedApprovedTrainers.length > 0 && (
+                                        <div className="mb-3">
+                                            <TrainerGroups
+                                                trainers={rankedApprovedTrainers}
+                                                lastNote={lastTrainerNote}
+                                                lastAction={!isNewCourse && course.id && (lastTrainerName || noLastTrainer) ? (
+                                                    <button type="button" disabled={defaultTrainerBusy} onClick={() => switchNoLastTrainer(!noLastTrainer)} className="ml-2 text-xs text-primary underline disabled:opacity-50">
+                                                        {noLastTrainer ? 'Use the one set for all courses' : 'No last trainer for this course'}
+                                                    </button>
+                                                ) : null}
+                                            />
+                                        </div>
+                                    )}
                                     {selectedApprovedTrainers.length > 0 ? (
                                         <div className={`overflow-x-auto rounded-md border border-strong ${selectedApprovedTrainers.length > 10 ? 'max-h-[26rem] overflow-y-auto' : ''}`}>
                                             <table className="min-w-full text-sm">
                                                 <thead className="sticky top-0 bg-surface-elevated text-left text-xs uppercase text-muted">
                                                     <tr>
                                                         <th className="px-3 py-2 w-10">Rank</th>
-                                                        <th className="px-2 py-2 w-10" title="The 3 star trainers: the best ranked, or the ones you star. They are invited at the same time, after the default trainer and before the unstarred trainers">★</th>
                                                         <th className="px-3 py-2">Trainer</th>
+                                                        <th className="px-3 py-2" title="The trainer's group on this course. Choose one, or leave it to the ranking">Group</th>
                                                         <th className="px-3 py-2 text-right" title="Classes of this course that ran with this trainer">Classes conducted</th>
                                                         <th className="px-3 py-2 text-right" title="Average of the 1 to 5 ratings in the Course Feedback of those classes">Average score</th>
                                                         <th className="px-3 py-2">Telephone</th>
@@ -2910,24 +2959,27 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                         const trainerName = t.name;
                                                         const contact = trainerContactByName.get(trainerName);
                                                         const isDefaultTrainer = !!t.isDefault;
-                                                        const group = t.isBackup ? 'Backup' : t.isUnstarred ? 'Unstarred' : '';
+                                                        const ownStage = t.group === 'default' || t.group === 'last';
+                                                        const groupLabel = TRAINER_GROUPS.find(g => g.id === t.group)?.short || '';
                                                         return (
                                                             <tr key={trainerName} className="bg-surface">
                                                                 <td className="px-3 py-2 font-semibold text-muted">{t.rank}.</td>
-                                                                <td className="px-2 py-2">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => toggleTrainerStar(trainerName)}
-                                                                        disabled={starBusy === trainerName}
-                                                                        aria-pressed={t.starred}
-                                                                        aria-label={t.handStarred ? `Remove the star from ${trainerName}` : `Star ${trainerName} as a preferred trainer`}
-                                                                        title={t.handStarred ? 'Starred by you: a preferred trainer. Click to leave it to the ranking.' : t.starred ? 'Star trainer by rank. Click to keep the star whatever the ranking.' : 'Star as a preferred trainer (up to 3): invited after the default trainer.'}
-                                                                        className={`text-lg leading-none disabled:opacity-50 ${t.starred ? 'text-warning' : 'text-muted hover:text-warning'}`}
-                                                                    >
-                                                                        {t.starred ? '★' : '☆'}
-                                                                    </button>
+                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}</td>
+                                                                <td className="px-3 py-2 whitespace-nowrap">
+                                                                    {ownStage ? <span className="text-on-surface-secondary">{groupLabel}</span> : (
+                                                                        <select
+                                                                            value={t.byHand ? t.group : ''}
+                                                                            onChange={(e) => placeTrainer(trainerName, e.target.value)}
+                                                                            disabled={isNewCourse || !course.id || !statsByKey.has(trainerKey(trainerName)) || starBusy !== null}
+                                                                            aria-label={`Group of ${trainerName}`}
+                                                                            title={statsByKey.has(trainerKey(trainerName)) ? "The trainer's group on this course" : 'Save Course first, then choose the group'}
+                                                                            className="rounded-md border border-strong bg-surface px-2 py-1 text-xs text-on-surface disabled:opacity-50"
+                                                                        >
+                                                                            <option value="">{t.byHand ? 'By ranking' : `By ranking: ${groupLabel}`}</option>
+                                                                            {TRAINER_GROUPS.filter(g => ['star', 'unstarred', 'reserved'].includes(g.id)).map(g => <option key={g.id} value={g.id}>{g.short}</option>)}
+                                                                        </select>
+                                                                    )}
                                                                 </td>
-                                                                <td className="px-3 py-2 font-medium text-on-surface whitespace-nowrap">{trainerName}{group === 'Unstarred' && <span className="ml-2 rounded-full bg-info-bg px-2 py-0.5 text-xs font-normal text-info" title="Invited after the starred trainers">Unstarred</span>}{group === 'Backup' && <span className="ml-2 text-xs font-normal text-muted" title="Not invited automatically. Invite them from Upcoming Classes when needed, or star them.">Backup, by hand</span>}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary">{t.classesConducted}</td>
                                                                 <td className="px-3 py-2 text-right text-on-surface-secondary whitespace-nowrap">
                                                                     {t.averageScore != null ? <>{t.averageScore.toFixed(2)} <span className="text-xs text-muted">/ 5 ({t.responses})</span></> : '—'}
@@ -2956,7 +3008,7 @@ const isWrittenAssessmentUrl = !course.writtenAssessmentLink || course.writtenAs
                                                                             {isDefaultTrainer ? 'Also last' : 'Default last'}
                                                                         </span>
                                                                     )}
-                                                                    {!isNewCourse && course.id && !isDefaultTrainer && !(t.isLast && lastTrainerInherited) && (
+                                                                    {!isNewCourse && course.id && !(t.isLast && lastTrainerInherited) && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => toggleLastTrainer(trainerName)}

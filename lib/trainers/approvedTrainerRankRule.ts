@@ -27,21 +27,24 @@
  * be the last backup trainer in the approved list"): a course may name one trainer
  * (course.last_trainer_id, else the tenant's training_provider.default_last_trainer_id) who is always
  * the LAST of the list, whatever their star or score, and is added at the end when the approved list
- * leaves them out. They are invited only after the default, starred and unstarred trainers, with the same
- * reminder and expiry as everyone. A trainer who is both
+ * leaves them out. They are invited only after the default, starred and unstarred trainers, and are
+ * reminded every 3 days until they answer or the day before the class. A trainer who is both
  * the default and the default last trainer of a course is ranked first, and asked again at the end.
  *
  * The Trainer Assignment Subflow invites this list in stages (invitationStageRule.ts): the default
- * trainer, the starred trainers, the unstarred trainers, then the default last trainer; backup
+ * trainer, the starred trainers, the unstarred trainers, then the default last trainer; reserved
  * trainers never. Pure: no database (lib/trainers/approvedTrainerStats.ts loads the numbers).
  *
- * Limits (user rules, 2026-12-26 and 2026-12-29: "Default, Starred Trainers (sent at once), Unstarred
+ * Limits (user rules, 2026-12-26, 2026-12-29 and 2027-01-01; "backup" in the quote is now RESERVED: "Default, Starred Trainers (sent at once), Unstarred
  * Trainer (sent at once), Default last trainer; don't send to backup trainers, those will be send
  * manually if needed"): the default and the default last trainer are not counted in the ranks. Ranks
- * 1 to 3 are the starred trainers, 4 to 7 the unstarred trainers, and everyone after that is a BACKUP
+ * 1 to 3 are the starred trainers, 4 to 8 the unstarred (backup) trainers, and everyone after that is a RESERVED
  * trainer: they stay on the approved list, no trigger invites them, and staff invite one by hand when
  * needed. A trainer starred by hand comes first and takes one of the 3 stars; the best ranked take the
- * others. A course with no default trainer set has its best ranked as the default (the first invited),
+ * others. Staff may place any trainer of a course in a group by hand (user rule, 2027-01-01: "the
+ * grouping must be course level as every course has different Default, Star, Unstar, Default last and
+ * reserved trainers"): course.favorite_trainers, unstarred_trainers, reserved_trainers. A trainer placed
+ * by hand stays there whatever their score; the ranking places everyone else. A course with no default trainer set has its best ranked as the default (the first invited),
  * and the starred and unstarred trainers follow.
  *
  *   classesConducted  this course's classes that really ran (trainingHoursClassSql) with the trainer on them
@@ -55,6 +58,8 @@ export interface ApprovedTrainerStats {
   isLast?: boolean;
   /** Going in: starred by hand (course.favorite_trainers). Ranked: one of the 3 star trainers. */
   starred: boolean;
+  /** Placed by staff in the unstarred or the reserved group of this course. */
+  placed?: 'unstarred' | 'reserved' | null;
   classesConducted: number;
   /** 1–5, two decimals; null while no learner has rated one of their classes. */
   averageScore: number | null;
@@ -67,18 +72,35 @@ export interface ApprovedTrainerStats {
 /** A course has at most this many starred trainers (the default trainer is not one of them). */
 export const MAX_STARRED_TRAINERS = 3;
 
-/** ... and at most this many unstarred trainers, ranked 4 to 7, invited after the stars. */
-export const MAX_UNSTARRED_TRAINERS = 4;
+/** ... and at most this many unstarred (backup) trainers, ranked 4 to 8, invited after the stars. */
+export const MAX_UNSTARRED_TRAINERS = 5;
 
 export interface RankMarks {
   rank: number;
   /** Starred by hand, not only by rank. */
   handStarred: boolean;
-  /** One of the 4 unstarred trainers, invited after the starred ones. */
+  /** One of the 5 unstarred trainers, invited after the starred ones. */
   isUnstarred: boolean;
   /** Beyond those: stays on the approved list, invited only by hand, never by a trigger. */
-  isBackup: boolean;
+  isReserved: boolean;
+  /** The trainer's group on this course. A default trainer who is also the last one is 'default'. */
+  group: TrainerGroup;
+  /** Placed in the group by staff, not by the ranking. */
+  byHand: boolean;
 }
+
+/** The five groups of a course's approved trainers, in the order they are invited; reserved never is. */
+export type TrainerGroup = 'default' | 'star' | 'unstarred' | 'last' | 'reserved';
+export const TRAINER_GROUPS: ReadonlyArray<{ id: TrainerGroup; label: string; short: string; when: string }> = [
+  { id: 'default', label: 'Default trainer', short: 'Default', when: '1. Invited first' },
+  { id: 'star', label: 'Star trainers', short: 'Star', when: '2. Invited at the same time' },
+  { id: 'unstarred', label: 'Unstarred (backup) trainers', short: 'Unstarred (backup)', when: '3. Invited at the same time' },
+  { id: 'last', label: 'Default last trainer', short: 'Default last', when: '4. Invited last, reminded every 3 days' },
+  { id: 'reserved', label: 'Reserved trainers', short: 'Reserved', when: 'Never invited automatically: by hand, as a last resort' },
+];
+/** The groups staff place a trainer in with one choice; the default and the default last trainer are one each. */
+export type HandGroup = 'star' | 'unstarred' | 'reserved';
+export const HAND_GROUP_LIMIT: Record<HandGroup, number> = { star: MAX_STARRED_TRAINERS, unstarred: MAX_UNSTARRED_TRAINERS, reserved: Infinity };
 
 /** Whether one more trainer may be starred, given the names already starred. */
 export function canStarAnother(starredNames: Iterable<string>): boolean {
@@ -109,18 +131,40 @@ export function rankApprovedTrainers<T extends ApprovedTrainerStats>(trainers: T
       || b.classesConducted - a.classesConducted
       || a.listIndex - b.listIndex);
   // The default trainer (else the best ranked, who is invited first) and the default last trainer are not counted.
-  const first = sorted.find((t) => t.isDefault) ?? sorted.find((t) => !isFinal(t));
-  let place = 0;
-  return sorted.map((t, i) => {
-    const counted = t !== first && !isFinal(t);
-    if (counted) place += 1;
+  const first = sorted.find((t) => t.isDefault) ?? sorted.find((t) => !isFinal(t) && !t.placed)
+    ?? sorted.find((t) => !isFinal(t) && t.placed !== 'reserved');
+  const counted = sorted.filter((t) => t !== first && !isFinal(t));
+  const groupOf = new Map<T, TrainerGroup>();
+  // Staff's choices first, then the ranking fills the free places.
+  const free = { star: MAX_STARRED_TRAINERS, unstarred: MAX_UNSTARRED_TRAINERS };
+  const put = (t: T, group: 'star' | 'unstarred') => {
+    if (free[group] === 0) return false;
+    free[group] -= 1;
+    groupOf.set(t, group);
+    return true;
+  };
+  for (const t of counted) {
+    if (t.placed === 'reserved') groupOf.set(t, 'reserved');
+    else if (t.placed === 'unstarred') put(t, 'unstarred');
+    else if (t.starred) put(t, 'star');
+  }
+  for (const t of counted) {
+    if (!groupOf.has(t) && !(t.placed !== 'unstarred' && put(t, 'star')) && !put(t, 'unstarred')) groupOf.set(t, 'reserved');
+  }
+  for (const t of sorted) if (!groupOf.has(t)) groupOf.set(t, isFinal(t) ? 'last' : 'default');
+  const of = (group: TrainerGroup) => sorted.filter((t) => groupOf.get(t) === group);
+  // The default last trainer stays the last of the list; the reserved trainers stand before them.
+  return [...of('default'), ...of('star'), ...of('unstarred'), ...of('reserved'), ...of('last')].map((t, i) => {
+    const group = groupOf.get(t)!;
     return {
       ...t,
       rank: i + 1,
       handStarred: t.starred,
-      starred: counted && place <= MAX_STARRED_TRAINERS,
-      isUnstarred: counted && place > MAX_STARRED_TRAINERS && place <= MAX_STARRED_TRAINERS + MAX_UNSTARRED_TRAINERS,
-      isBackup: counted && place > MAX_STARRED_TRAINERS + MAX_UNSTARRED_TRAINERS,
+      starred: group === 'star',
+      isUnstarred: group === 'unstarred',
+      isReserved: group === 'reserved',
+      group,
+      byHand: group === 'star' ? t.starred : group === 'unstarred' || group === 'reserved' ? t.placed === group : true,
     };
   });
 }
