@@ -9,6 +9,7 @@ import {
   parseSignKind,
   signatureDataUrlOrNull,
   signOnPhoneLink,
+  signedOnAnotherDay,
 } from '../lib/assessment/signOnPhoneRule';
 import {
   asrFolderViewers,
@@ -57,6 +58,17 @@ test('the sign date defaults to the class last day once it has passed, else toda
   assert.equal(defaultSignDate(null, '2026-12-05'), '2026-12-05');
   assert.equal(parseSignDate('2026-12-02'), '2026-12-02');
   assert.equal(parseSignDate('02/12/2026'), null);
+});
+
+test('a late signature shows the day it was really given, in Singapore time', () => {
+  // Run 1433372: dated the class's last day, signed on 1 Jan 2027 at 9:33 PM.
+  assert.equal(signedOnAnotherDay('2026-11-06', '2027-01-01T13:33:59.639Z'), '2027-01-01');
+  assert.equal(signedOnAnotherDay('2026-11-06', '2026-11-06T09:19:18.583Z'), null);
+  // 00:30 on 7 Nov in Singapore is still 6 Nov in UTC.
+  assert.equal(signedOnAnotherDay('2026-11-07', '2026-11-06T16:30:00Z'), null);
+  assert.equal(signedOnAnotherDay('2026-11-06', '2026-11-06T16:30:00Z'), '2026-11-07');
+  assert.equal(signedOnAnotherDay('2026-11-06', null), null);
+  assert.equal(signedOnAnotherDay(null, '2026-11-06T09:19:18.583Z'), null);
 });
 
 test('a signature must be a PNG data URL of sensible size', () => {

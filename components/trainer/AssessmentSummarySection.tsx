@@ -6,6 +6,7 @@ import { useLms } from '@contexts/LmsContext';
 import { AssessorSignatureDialog, LearnerSignatureDialog, AssessorRecord } from './AssessorSignatureForm';
 import { QrOverlay, SignOnPhonePanel } from './SignOnPhone';
 import { summaryTemplateUrl } from '@lib/assessment/summaryRecordTemplateRule';
+import { signedOnAnotherDay } from '@lib/assessment/signOnPhoneRule';
 
 /**
  * Assessment Summary Record (ASR) card on the course page.
@@ -138,19 +139,27 @@ const SignatureThumb: React.FC<{ png: string | null | undefined; alt: string }> 
     ) : null
 );
 
-const SignedBadge: React.FC<{ party: PartyState | null; label: string }> = ({ party, label }) => (
-    party ? (
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-success" title={`${party.name || ''} · signed ${fmtDate(party.signDate)}`}>
-            <Icon name={IconName.CheckCircle} className="w-4 h-4" />
-            {label} signed {fmtDate(party.signDate)}
+/** The date written on the record and, when it was signed on another day, that day too. */
+const SignedBadge: React.FC<{ party: PartyState | null; label: string }> = ({ party, label }) => {
+    if (!party) {
+        return (
+            <span className="inline-flex items-center gap-1 text-xs text-muted">
+                <span className="inline-block w-3.5 h-3.5 rounded-full border border-strong" />
+                {label} pending
+            </span>
+        );
+    }
+    const otherDay = signedOnAnotherDay(party.signDate, party.signedAt);
+    return (
+        <span className="inline-flex flex-col items-start" title={party.name || undefined}>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
+                <Icon name={IconName.CheckCircle} className="w-4 h-4" />
+                {label} signed {fmtDate(otherDay || party.signDate)}
+            </span>
+            {otherDay && <span className="text-[11px] text-muted">Date on the record: {fmtDate(party.signDate)}</span>}
         </span>
-    ) : (
-        <span className="inline-flex items-center gap-1 text-xs text-muted">
-            <span className="inline-block w-3.5 h-3.5 rounded-full border border-strong" />
-            {label} pending
-        </span>
-    )
-);
+    );
+};
 
 const PdfLink: React.FC<{ file: RecordView['file'] }> = ({ file }) => (
     file ? (

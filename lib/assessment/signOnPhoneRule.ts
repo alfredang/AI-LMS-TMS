@@ -60,6 +60,19 @@ export function defaultSignDate(classEndDate: string | null | undefined, today: 
   return classEndDate && classEndDate <= today ? classEndDate : today;
 }
 
+/**
+ * The day (yyyy-mm-dd, Singapore) a signature was really given, when it is not the date written on the
+ * record; null when they are the same. A late signature carries the class's last day, so the class page
+ * shows this day as well: 2027-01-01 a trainer who had just signed five November records saw only the
+ * November dates, and took the reminder they had received for a mistake.
+ */
+export function signedOnAnotherDay(signDate: string | null | undefined, signedAt: string | null | undefined): string | null {
+  const at = signedAt ? Date.parse(signedAt) : NaN;
+  if (!signDate || Number.isNaN(at)) return null;
+  const day = new Date(at + 8 * 3600_000).toISOString().slice(0, 10);
+  return day === signDate.slice(0, 10) ? null : day;
+}
+
 /** The phone sends the drawn signature as a PNG data URL; null when it is not one. */
 export function signatureDataUrlOrNull(value: unknown): string | null {
   return typeof value === 'string' && value.startsWith('data:image/png;base64,') && value.length < 800_000
