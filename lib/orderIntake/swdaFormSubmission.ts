@@ -64,6 +64,8 @@ export interface SwdaFormAnswer {
   documents?: number;
   /** Company: learners released to TPGateway enrolment at once (the documents cover every learner). */
   autoEnrolled?: number;
+  /** Company: its own Google Drive folder for the documents (anyone with the link can edit). No `url`: emailed only. */
+  uploadFolder?: { name: string; url: string | null; emailed: boolean } | null;
 }
 
 interface FormIntakeInput {
@@ -343,7 +345,7 @@ export async function submitSwdaCompanyForm(body: any, docs: UploadedDoc[], file
     const result = await submitCompanyForm({ ...intake, course_run_uuid: cls.runUuid }, d, docs, null);
     return {
       accepted: true, reference, classFound: true, class: klass, learners: result.learners, documents: result.documents,
-      autoEnrolled: result.autoEnrolled, alreadyEnrolled: result.alreadyEnrolled === result.learners,
+      autoEnrolled: result.autoEnrolled, uploadFolder: result.uploadFolder, alreadyEnrolled: result.alreadyEnrolled === result.learners,
     };
   } catch (e: any) {
     if (e instanceof CompanyFormError) return { accepted: false, reference, classFound: true, class: klass, reason: e.message };

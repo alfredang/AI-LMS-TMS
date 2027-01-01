@@ -142,6 +142,31 @@ export async function sendStaffFormEmail(
 }
 
 /**
+ * The company's own documents folder (template company_docs_folder, user rule 2027-01-02): To the contact on
+ * the form, when the form came without its supporting documents or they do not cover every learner.
+ */
+export async function sendCompanyDocsFolderEmail(
+  ctx: OrderEmailContext,
+  input: { contactName: string; contactEmail: string; employerName: string; learnerNames: string[]; folderLink: string; folderName: string },
+  options: { dryRun: boolean },
+): Promise<OrderEmailResult> {
+  const template = (await loadOrderEmailTemplates()).company_docs_folder;
+  const names = input.learnerNames.filter(Boolean);
+  const mail = renderOrderEmail(template, {
+    ...(await baseVars(ctx)), CONTACT_NAME: input.contactName || 'Sir/Madam', EMPLOYER_NAME: input.employerName || 'your company',
+    LEARNER_NAMES: names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] || 'your learners'),
+    FOLDER_LINK: input.folderLink, FOLDER_NAME: input.folderName,
+  });
+  const to = splitAddresses(input.contactEmail).valid;
+  const cc = splitAddresses(template.cc).valid.filter((a) => !to.includes(a));
+  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject };
+  if (options.dryRun) return result;
+  if (!to.length) return { ...result, status: 'skipped', detail: 'The form has no valid contact email' };
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html: mail.html });
+  return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
+}
+
+/**
  * The Enhanced SFEC how-to-claim email (template ca_sfec_apply_guide, user requests 2026-12-17 and
  * 2026-12-19): To the company contact, Cc the template's Cc and the Finance team. Sent by the order flow
  * once the enrolment result has reached Finance and Operations, when the company will use the SFEC. Its

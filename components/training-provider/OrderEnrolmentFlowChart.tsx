@@ -210,9 +210,9 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'Two declarations: the details are true, and the documents show every learner as an employee',
         'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default; On when Enhanced SFEC was the payment option at checkout',
         'Every entry is checked before it is sent (UEN, NRIC check letter, mobile, email); no declaration, no submit',
-        'A company whose network blocks uploads ticks that it will email the documents: its learners then wait for staff to check them',
+        'A company whose network blocks uploads ticks that it will send the documents after the form: its learners then wait for staff to check them',
       ] },
-          { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to WSQ Supporting Document', lines: ['Tertiary WSQ Projects / WSQ Supporting Document /', '<date> - <company name>'] },
+          { id: 'c-drive', kind: 'process', system: 'Google Drive', title: 'Company folder in WSQ Supporting Document', lines: ['WSQ Supporting Document / <Course Run ID>_<Company Name>', 'Anyone with the link can edit; the parent folder is never shared', 'Documents missing: the company is emailed the link to add them (template Documents Folder to Company)'] },
         ] },
         { label: 'No: IBF course', nodes: [
           { id: 'c-ibf-mail', kind: 'email', system: 'Email', escalate: 'form_not_sent', title: 'IBF Company Form emailed to the client', lines: [
@@ -224,7 +224,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
             'Will the company use its $10K Enhanced SFEC for this course? A switch, Off by default; On when Enhanced SFEC was the payment option at checkout',
             'The IBF-STS answers are facts for Finance; they never block the enrolment',
           ] },
-          { id: 'c-ibf-drive', kind: 'process', system: 'Google Drive', title: 'Documents saved to IBF Supporting Document', lines: ['Tertiary WSQ Projects / IBF Supporting Document /', '<date> - <company name>'] },
+          { id: 'c-ibf-drive', kind: 'process', system: 'Google Drive', title: 'Company folder in IBF Supporting Document', lines: ['IBF Supporting Document / <Course Run ID>_<Company Name>', 'Anyone with the link can edit; the parent folder is never shared', 'Documents missing: the company is emailed the link to add them (template Documents Folder to Company)'] },
         ] },
       ] },
       { id: 'c-check', kind: 'process', system: 'TMS', title: 'Documents checked automatically', lines: [

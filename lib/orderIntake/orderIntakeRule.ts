@@ -14,7 +14,7 @@
  *   3. Company-sponsored: the buyer is emailed the company enrolment form, which replaces the
  *      "WSQ Training Grant Application Form - For Employer-Sponsored" Excel: company details,
  *      any number of learners, and the supporting documents. The documents are filed on Google
- *      Drive under <WSQ Supporting Document>/<date> - <company name>, and the learners wait as
+ *      Drive under <WSQ Supporting Document>/<Course Run ID>_<company name>, and the learners wait as
  *      company applications until staff verify the documents; then they are enrolled on
  *      TPGateway by the company application pipeline.
  *   4. Every submitted form is emailed to staff (To and Cc from Training Provider → Order
@@ -392,19 +392,21 @@ export function supportingDocAllowed(filename: string): boolean {
 
 /**
  * Some companies' networks block every file upload ("Uploads Disabled ... corporate policy", a hospital
- * group, 30 Dec 2026), so a company may tick that it will email the documents instead. The form is then
- * taken without a file, and its learners wait for staff: nobody is enrolled before the documents are
+ * group, 30 Dec 2026), so a company may tick that it will send the documents after the form: into its own
+ * Google Drive folder (companyDocsFolder.ts) or by email. The form is then taken without a file, and its learners wait for staff: nobody is enrolled before the documents are
  * checked (documentsCoverEveryLearner needs at least one document). Null when the form may be sent.
  */
 export function companyDocumentsError(documents: number, documentsByEmail: unknown): string | null {
-  return documents > 0 || yes(documentsByEmail) ? null : 'Upload at least one supporting document, or tick that you will email the documents';
+  return documents > 0 || yes(documentsByEmail) ? null : 'Upload at least one supporting document, or tick that you will send the documents after this form';
 }
 
-/** Folder of one company submission: "<YYYY-MM-DD> - <company name>" (the date it was sent, SGT). */
-export function supportingDocFolderName(submittedAt: Date, companyName: string): string {
-  const day = submittedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' });
-  const name = String(companyName || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-  return `${day} - ${name || 'Company'}`;
+/**
+ * A company's folder for one class: "<Course Run ID>_<Company Name>" (user rule, 2027-01-02); the course
+ * code stands in while the class has no course run ID.
+ */
+export function supportingDocFolderName(courseRunId: string | null | undefined, companyName: string, courseCode?: string | null): string {
+  const clean = (v: unknown) => String(v ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `${clean(courseRunId) || clean(courseCode) || 'Class'}_${clean(companyName) || 'Company'}`;
 }
 
 /**
@@ -652,11 +654,11 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
   | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'asr_signature_reminder' | 'order_sfc_proforma'
-  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation' | 'learner_withdrawal' | 'calendar_update_failed';
+  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation' | 'learner_withdrawal' | 'calendar_update_failed' | 'company_docs_folder';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
-  swda_form_request: 'order', company_form_request: 'order', ibf_form_request: 'order', ibf_company_form_request: 'order', staff_form_data: 'order', order_enrolment_result: 'order', order_review_alert: 'order',
+  swda_form_request: 'order', company_form_request: 'order', ibf_form_request: 'order', ibf_company_form_request: 'order', staff_form_data: 'order', order_enrolment_result: 'order', order_review_alert: 'order', company_docs_folder: 'order',
   da_swda_form_request: 'da', da_escalation_alert: 'da', da_flow_stopped: 'da', da_cancellation_finance: 'da',
   da_invoice_learner: 'da', da_invoice_finance: 'da', workflow_stopped: 'all',
   ca_sfec_invoice_company: 'order', ca_sfec_invoice_finance: 'order',
@@ -683,6 +685,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ibf_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   ibf_company_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
   da_swda_form_request: { name: 'FORM_LINK', why: 'or the recipient has no way to open the form' },
+  company_docs_folder: { name: 'FOLDER_LINK', why: 'or the company has no way to open its folder' },
   order_enrolment_result: { name: 'ITEMS', why: 'or the email does not list the learners and their enrolment' },
   order_review_alert: { name: 'ITEMS', why: 'or the email does not list the orders that stopped' },
   da_escalation_alert: { name: 'ITEMS', why: 'or the email does not list what needs an admin' },
@@ -748,6 +751,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     title: 'Enrolment form data to staff',
     sentTo: 'The To and Cc addresses below',
     when: 'When a learner or a company submits the form, before a company\'s learners are enrolled: a summary (company, learners, enrolled on TPGateway, enrolling, waiting) in the body, the form data as an Excel file and the supporting documents attached',
+  },
+  company_docs_folder: {
+    title: 'Supporting documents folder, to the company',
+    sentTo: 'The company contact on the Company SWDA / IBF Company Form, Cc the Cc addresses below',
+    when: 'When a company form came without its supporting documents, or they do not cover every learner: the link of the company\'s own Google Drive folder, <Course Run ID>_<Company Name>, where anyone with the link can add files',
   },
   order_enrolment_result: {
     title: 'Enrolment result to Finance',
@@ -883,6 +891,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   ibf_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ibf_company_form_request: ['CONTACT_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_QR', 'FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   staff_form_data: ['SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FORM_DATA', 'ENROLMENT_RESULT', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'COMPANY_NAME'],
+  company_docs_folder: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'FOLDER_LINK', 'FOLDER_NAME', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   order_enrolment_result: ['SUMMARY', 'SPONSORSHIP', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'ITEMS', 'ORDERS_LINK', 'COMPANY_NAME'],
   order_review_alert: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'ORDERS_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   da_swda_form_request: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'FORM_LINK', 'FORM_QR', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
@@ -1007,6 +1016,21 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '</ul>',
       ...formQrOptionLines('Open the company enrolment form'),
       '<p>You can add as many learners as you need and upload several documents. Please send it at least 5 days before the class starts.</p>',
+      '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  company_docs_folder: {
+    subject: 'Supporting documents for {COURSE_TITLE} ({COURSE_DATES}), {EMPLOYER_NAME}',
+    body: [
+      '<p>Dear {CONTACT_NAME},</p>',
+      '<p>Thank you. We have received the enrolment form of {EMPLOYER_NAME} for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), Course Run ID {COURSE_RUN_ID}, {COURSE_DATES}: {LEARNER_NAMES}.</p>',
+      '<p>To apply for the training grant we still need a supporting document for every learner: a company CPF90 report, the learner\'s CPF contribution report (best), a payslip, or a letter of employment. Mask sensitive information, but keep the company name, the learner\'s name as per NRIC and the last 4 characters of the NRIC clearly visible.</p>',
+      '<p><strong>Option 1: add them to your Google Drive folder</strong><br><a href="{FOLDER_LINK}">{FOLDER_LINK}</a><br>Folder: {FOLDER_NAME}. Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.</p>',
+      '<p><strong>Option 2: email them</strong><br>Reply to this email with the documents attached. Use this if your company network blocks uploads.</p>',
+      '<p>If you use the folder, please reply to this email when the documents are in, so that we check them and enrol your learners.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',
       '<p>Regards,<br>{COMPANY_NAME}</p>',
     ].join('\n'),

@@ -91,7 +91,7 @@ test('the Company SWDA form needs both declarations and checks each learner', ()
 
 // 30 Dec 2026: a hospital group's secure browser blocks every upload ("Uploads Disabled"), so it could not send the form.
 test('a company whose network blocks uploads may send the form without a file', () => {
-  assert.match(companyDocumentsError(0, undefined) ?? '', /email the documents/);
+  assert.match(companyDocumentsError(0, undefined) ?? '', /send the documents after this form/);
   assert.match(companyDocumentsError(0, false) ?? '', /Upload at least one/);
   assert.equal(companyDocumentsError(0, true), null);
   assert.equal(companyDocumentsError(1, false), null);

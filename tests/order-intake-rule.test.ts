@@ -47,11 +47,11 @@ test('a pushed order is normalised; one without an item id or course code is ref
   assert.equal(normaliseIncomingOrder({ orderItemId: 5 }), null);
 });
 
-test('supporting documents go to "WSQ Supporting Document / <date> - <company>"', () => {
+test('supporting documents go to "WSQ Supporting Document / <Course Run ID>_<Company Name>"', () => {
   assert.equal(SUPPORTING_DOCS_FOLDER_NAME, 'WSQ Supporting Document');
-  // 15 Dec 2026 23:30 UTC is already 16 Dec in Singapore.
-  assert.equal(supportingDocFolderName(new Date('2026-12-15T23:30:00Z'), ' Acme / Pte: Ltd '), '2026-12-16 - Acme Pte Ltd');
-  assert.equal(supportingDocFolderName(new Date('2026-12-15T03:00:00Z'), ''), '2026-12-15 - Company');
+  assert.equal(supportingDocFolderName('1361797', ' Acme / Pte: Ltd '), '1361797_Acme Pte Ltd');
+  assert.equal(supportingDocFolderName('1361797', ''), '1361797_Company');
+  assert.equal(supportingDocFolderName(null, 'Acme', 'TGS-2026061312'), 'TGS-2026061312_Acme');
   assert.equal(safeFileName('cpf/statement:2026.pdf'), 'cpf_statement_2026.pdf');
   assert.equal(supportingDocAllowed('CPF.PDF'), true);
   assert.equal(supportingDocAllowed('payslip.jpg'), true);
@@ -172,8 +172,10 @@ test('a company learner is enrolled when the documents cover every learner, else
   const verify = read('pages/api/admin/ca-verify-and-send.ts');
   assert.ok(verify.indexOf("supporting_doc_verification_status = 'verified'") < verify.indexOf('releaseCompanyLearners([companyApplicationId]'));
   assert.match(read('lib/orderIntake/companySubmissionReview.ts'), /releaseCompanyLearners\(waiting, verifiedBy\)/);
-  // Supporting documents keep the folder's sharing: never a public link.
-  assert.doesNotMatch(submission, /permissions\.create|anyone/);
+  // The company's own folder is shared by link (user rule, 2027-01-02), in companyDocsFolder.ts and nowhere else;
+  // one a former form made is emailed, never shown on the public page.
+  assert.doesNotMatch(submission, /permissions\.create/);
+  assert.match(submission, /url: folder\.created \? folder\.link : null/);
 });
 
 test('a website-order learner puts the class on the Admin Calendar before TPGateway has the enrolment', () => {

@@ -29,13 +29,16 @@ export const config = { api: { bodyParser: false } };
  *             company:  courseCode, courseTitle, startDate, orderNumber?, companyName, uen, contactName,
  *                       contactDesignation, contactPhone, contactEmail, plansSfec, consentTerms,
  *                       declarationTrue, declarationDocuments, documentTypes[], declarationVisible,
- *                       documentsByEmail? (true: no file, the company emails the documents; its learners wait),
+ *                       documentsByEmail? (true: no file, the company sends the documents after the form, into its
+ *                       Google Drive folder or by email; its learners wait),
  *                       consentMarketing, learners[{ fullName, identityType, idType, nric, dateOfBirth,
  *                       email, mobile, qualification, fundedBefore }]
  *             claim:    claimRef (from the personal answer), nric, claimId
  *   Files:  `doc` or `doc[n]` (company: the supporting documents), or `doc:<NRIC>` (for one learner)
  *   Answer: 200 { success: true, accepted: true, reference, classFound, class?, usesSfc?, proforma?,
- *                 mySkillsFutureUrl?, claimRef?, learners?, documents?, autoEnrolled?, alreadyEnrolled? }
+ *                 mySkillsFutureUrl?, claimRef?, learners?, documents?, autoEnrolled?, alreadyEnrolled?,
+ *                 uploadFolder? }  (company: { name, url, emailed }, its own folder that anyone with the link
+ *                 can edit; url null = made by an earlier form, so the link goes by email only)
  *           200 { success: true, accepted: false, reason } when the TMS does not take the form (the flow
  *               is off, no documents folder, a company form whose class is not in the TMS, an IBF class):
  *               the storefront emails the form to the Finance and Operations teams itself

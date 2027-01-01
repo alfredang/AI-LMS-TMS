@@ -1,6 +1,8 @@
 import pool from '../db';
 import { ensureCompanyApplicationsTable } from '../companyApplicationsTable';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
+import { getDriveClient } from '../google-drive/drive-helpers';
+import { listFolderDocuments } from './companyDocsFolder';
 import { releaseCompanyLearners } from './companySubmission';
 import { ensureStaffTeamTable } from '../staffTeams/staffTeams';
 import { escapeHtml, htmlFactTable, htmlRowTable, learnerEnrolState, type ReviewLearner } from './orderIntakeRule';
@@ -39,15 +41,45 @@ export async function isStaffTeamMember(userId: string): Promise<boolean> {
   return (rows[0]?.n ?? 0) > 0;
 }
 
+/**
+ * The company may add documents to its Drive folder after the form (user rule, 2027-01-02), and nothing tells
+ * the TMS: the folder is read when staff open the review page or the ZIP. A file not on record yet is
+ * recorded, and a waiting learner with no document gets the first one, for Check Supporting Document.
+ * Two forms of the same company share a folder, so a file an earlier form recorded is listed on both.
+ */
+async function syncFolderDocuments(submissionId: string, folderId: string, applicationIds: string[]): Promise<void> {
+  const files = await listFolderDocuments(await getDriveClient(), folderId);
+  let added: { id: string; link: string | null } | null = null;
+  for (const f of files) {
+    const saved = await pool.query(
+      `INSERT INTO order_intake_document (submission_id, drive_file_id, file_name, mime_type, bytes, web_view_link)
+       SELECT $1::uuid, $2::text, $3, $4, $5, $6
+        WHERE NOT EXISTS (SELECT 1 FROM order_intake_document WHERE submission_id = $1::uuid AND drive_file_id = $2::text)`,
+      [submissionId, f.id, f.name, f.mimeType, f.bytes, f.link]);
+    if (saved.rowCount && !added) added = f;
+  }
+  if (added && applicationIds.length) {
+    await pool.query(
+      `UPDATE public.company_application
+          SET supporting_doc_drive_file_id = $2, supporting_doc_drive_web_view_link = $3, supporting_doc_uploaded_at = now(), updated_at = now()
+        WHERE id = ANY($1::uuid[]) AND NULLIF(supporting_doc_drive_file_id, '') IS NULL AND auto_enrol_status = 'awaiting_verification'`,
+      [applicationIds, added.id, added.link]);
+  }
+}
+
 export async function loadSubmissionReview(id: string): Promise<SubmissionReview | null> {
   await ensureOrderIntakeSchema();
   const s = (await pool.query(
     `SELECT s.id, s.company_name, s.uen, s.contact_name, s.contact_designation, s.contact_phone, s.contact_email,
-            s.submitted_at, s.drive_folder_link, s.application_ids, i.order_number, i.course_code
+            s.submitted_at, s.drive_folder_id, s.drive_folder_link, s.application_ids, i.order_number, i.course_code
        FROM order_intake_company_submission s JOIN order_intake i ON i.id = s.order_intake_id
       WHERE s.id = $1`, [id])).rows[0];
   if (!s) return null;
   await ensureCompanyApplicationsTable();
+  if (s.drive_folder_id) {
+    await syncFolderDocuments(id, s.drive_folder_id, s.application_ids || [])
+      .catch((e) => console.error('[company form review] Drive folder not read:', e?.message));
+  }
   const learners = (await pool.query(
     `SELECT id, trainee_full_name, trainee_nric, date_of_birth, trainee_email, trainee_phone, trainee_highest_qualification,
             supporting_doc_verification_status, auto_enrol_status, auto_enrol_error, enrolment_id, ca_cancelled_at

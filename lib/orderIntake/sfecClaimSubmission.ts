@@ -8,7 +8,7 @@ import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { loadIntake, type IntakeRow } from './orderIntake';
 import { sendSfecClaimStaffEmail, type OrderEmailResult } from './orderIntakeEmail';
 import { escapeHtml, safeFileName } from './orderIntakeRule';
-import { supportingFolder } from './companySubmission';
+import { companyDocsFolder } from './companyDocsFolder';
 import { ensureSfecClaimTables, getSfecClaim, saveSfecClaim } from '../finance/sfecClaims';
 import { normaliseSfecClaim } from '../finance/sfecClaimRule';
 import { isStopped } from '../sop/workflowStop';
@@ -114,7 +114,11 @@ export async function submitSfecClaim(token: string, input: any, screenshot: Sfe
       let folderId = ctx.submission.drive_folder_id;
       if (!folderId) {
         const settings = await loadOrderIntakeSettings();
-        if (settings.driveParentFolderId) folderId = (await supportingFolder(settings.driveParentFolderId, ctx.submission.company_name, ctx.run.ibf)).id;
+        if (settings.driveParentFolderId) {
+          folderId = (await companyDocsFolder(await getDriveClient(), {
+            parentId: settings.driveParentFolderId, companyName: ctx.submission.company_name, courseRunId: ctx.run.courseRunId, courseCode: ctx.intake.course_code, ibf: ctx.run.ibf,
+          })).id;
+        }
       }
       if (folderId) {
         const drive = await getDriveClient();

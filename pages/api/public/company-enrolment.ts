@@ -23,7 +23,7 @@ export const config = { api: { bodyParser: false } };
  * GET  ?token=                         → the course and class of the order, the option lists
  * POST multipart: token, payload (JSON: company, contact, declarations, learners[]),
  *      files `doc` (for the whole company) or `doc:<NRIC>` (for one learner); no file when the payload
- *      says documentsByEmail (the company's network blocks uploads): its learners then wait for staff
+ *      says documentsByEmail (the company sends them after the form, into its Drive folder or by email): its learners then wait for staff
  *                                      → documents to Google Drive, learners saved as company
  *                                        applications waiting for verification, form data emailed
  *                                        to staff. Nothing goes to TPGateway from here.
@@ -144,7 +144,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     for (const doc of docs) if (doc.learnerNric && !nrics.has(doc.learnerNric)) doc.learnerNric = undefined;
 
     const result = await submitCompanyForm(found.intake, v.data, docs, ibf && ibf.ok ? ibf.data : null);
-    return res.status(200).json({ success: true, learners: result.learners, documents: result.documents, alreadyEnrolled: result.alreadyEnrolled });
+    return res.status(200).json({ success: true, learners: result.learners, documents: result.documents, uploadFolder: result.uploadFolder, alreadyEnrolled: result.alreadyEnrolled });
   } catch (err: any) {
     if (err instanceof CompanyFormError) return res.status(409).json({ success: false, error: err.message });
     console.error('[public company-enrolment] failed:', err?.message);

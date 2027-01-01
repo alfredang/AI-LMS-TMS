@@ -176,7 +176,7 @@ export default function SupportingDocumentsPage() {
               <section className="space-y-2">
                 <h2 className="text-lg font-bold text-on-surface">3. Supporting documents ({info.documents.length})</h2>
                 {info.documents.length === 0 ? (
-                  <p className="text-sm text-on-surface-secondary">No supporting document was uploaded with this form: the company said it will email the documents. Check them before you enrol the learners.</p>
+                  <p className="text-sm text-on-surface-secondary">No supporting document yet: the company adds them to its Google Drive folder or emails them. Files added to the folder show here when you open this page again. Check them before you enrol the learners.</p>
                 ) : (
                   <ul className="divide-y divide-default rounded-lg border border-default">
                     {info.documents.map((d, i) => (
@@ -192,7 +192,7 @@ export default function SupportingDocumentsPage() {
                 </button>
                 {s.driveFolderLink && (
                   <p className="text-sm text-on-surface-secondary">
-                    The same files are in the <a className="text-primary underline" href={s.driveFolderLink} target="_blank" rel="noreferrer">Google Drive folder</a>.
+                    The files are in the company&apos;s <a className="text-primary underline" href={s.driveFolderLink} target="_blank" rel="noreferrer">Google Drive folder</a>.
                   </p>
                 )}
               </section>

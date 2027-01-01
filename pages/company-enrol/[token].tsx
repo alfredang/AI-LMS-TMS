@@ -71,7 +71,7 @@ export default function CompanyEnrolmentPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ learners: number; documents: number; byEmail: boolean } | null>(null);
+  const [done, setDone] = useState<{ learners: number; documents: number; byEmail: boolean; folder: { name: string; url: string | null; emailed: boolean } | null } | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -146,7 +146,7 @@ export default function CompanyEnrolmentPage() {
         setError(json.error || 'Could not submit the form.');
         return;
       }
-      setDone({ learners: json.learners, documents: json.documents, byEmail: company.documentsByEmail });
+      setDone({ learners: json.learners, documents: json.documents, byEmail: company.documentsByEmail, folder: json.uploadFolder ?? null });
       window.scrollTo({ top: 0 });
     } catch {
       setError(docs.length
@@ -170,8 +170,19 @@ export default function CompanyEnrolmentPage() {
         </p>
         {done.byEmail && (
           <p className="mt-2 text-sm font-semibold text-on-surface">
-            One more step: reply to our email that brought you to this form, with the supporting documents attached. We enrol the learners once we have checked them.
+            One more step: {done.folder?.url ? 'add the supporting documents to your Google Drive folder below, or ' : done.folder?.emailed ? 'add the supporting documents to your Google Drive folder (we have emailed you the link), or ' : ''}
+            reply to our email that brought you to this form, with the supporting documents attached. We enrol the learners once we have checked them.
           </p>
+        )}
+        {done.folder?.url && (
+          <div className="mt-3 rounded-lg border border-default bg-surface p-3 text-sm text-on-surface">
+            <p className="font-semibold">{done.byEmail ? 'Your supporting documents folder' : 'To add another document later, use your folder'}</p>
+            <p className="mt-1 break-words"><a className="text-primary underline" href={done.folder.url} target="_blank" rel="noreferrer">{done.folder.name}</a></p>
+            <p className="mt-1 text-on-surface-secondary">
+              Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.
+              {done.folder.emailed ? ' We have also emailed you the link.' : ' Keep this link: you can copy it now.'}
+            </p>
+          </div>
         )}
       </div>
     );
@@ -328,9 +339,9 @@ export default function CompanyEnrolmentPage() {
             <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={company.documentsByEmail}
               onChange={(e) => { setC('documentsByEmail', e.target.checked); clear('documents'); }} />
             <span>
-              <strong>Our company network blocks file uploads. We will email the supporting documents instead.</strong>
+              <strong>Our company network blocks file uploads. We will send the supporting documents after this form.</strong>
               <span className="mt-1 block text-on-surface-secondary">
-                Submit this form first, then reply to our email that brought you here with the documents attached. We enrol the learners once we have checked them.
+                Submit this form first. You then get a Google Drive folder for your company to add the documents to, or reply to our email that brought you here with the documents attached. We enrol the learners once we have checked them.
               </span>
             </span>
           </label>

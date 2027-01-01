@@ -65,6 +65,13 @@ const TRAINER_REMINDER: SopEmailDef = {
   note: 'No email on a day with nothing to report', configure: 'Scheduler → Daily trainer reminder → Recipients',
 };
 
+const COMPANY_DOCS_FOLDER: SopEmailDef = {
+  name: 'Supporting documents folder to the company', kind: 'email',
+  when: 'When a company form comes without its supporting documents, or they do not cover every learner: the link of the company\'s own Google Drive folder',
+  to: { text: 'The company contact on the form' }, cc: { template: 'company_docs_folder', field: 'cc' },
+  note: 'The folder is <Course Run ID>_<Company Name>; anyone with the link can edit it', configure: ORDER_TEMPLATES,
+};
+
 const SFEC_APPLY_GUIDE: SopEmailDef = {
   name: 'How to claim Enhanced SFEC (company)', kind: 'email',
   when: 'When the company will use the Enhanced SFEC (Enhanced SFEC chosen as the payment option at checkout, or the switch on its company form): after its learners are enrolled and the enrolment data has gone to Finance and Operations; once per form',
@@ -134,6 +141,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       { name: 'Invoice to the company', kind: 'email' as const, when: 'After the learners are enrolled and the QuickBooks invoices are made; only after the supporting documents are verified. The learners join the class after it',
         to: { text: 'The company contact on the company form, sent by the TMS with the invoice PDF' }, cc: { text: 'QuickBooks\' default invoice Cc, the Finance team and the Operations team (Company Setting → Teams)' },
         note: 'Held while Company Application → Auto-send invoice email is off. A company that uses the Enhanced SFEC: held until its claim is in (Enhanced SFEC Claim form, or Finance records it), then sent once by the Enhanced SFEC Subflow at the net fee less the SFEC. Grant invoices are not emailed: they are billed to SSG', configure: 'Company Application → Auto-send invoice email' },
+      COMPANY_DOCS_FOLDER,
       SFEC_APPLY_GUIDE,
       SFEC_CLAIM_STAFF,
       ...pickSopEmails('storefront-order', ['Order needs attention alert (escalation to Operations)']),

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import pool from '../db';
-import { getDriveClient, findSubfolder, createSubfolder } from '../google-drive/drive-helpers';
+import { getDriveClient } from '../google-drive/drive-helpers';
 import { getEnrolmentRunContext } from '../learner/enrolmentDetailRequest';
 import type { GmailAttachment } from '../gmailOauthSend';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
@@ -13,10 +13,11 @@ import {
 } from './formDataWorkbookRule';
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
-import { sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
+import { companyDocsFolder, type CompanyDocsFolder } from './companyDocsFolder';
+import { sendCompanyDocsFolderEmail, sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
-  checkoutChoiceRows, courseDatesLabel, supportingDocsFolderNameFor, safeFileName, supportingDocFolderName, supportingDocsDownloadPath, toDmy,
+  checkoutChoiceRows, courseDatesLabel, safeFileName, supportingDocsDownloadPath, toDmy,
   type CompanySubmissionInput,
   supportingDocTypeLabels,
 } from './orderIntakeRule';
@@ -26,10 +27,12 @@ import { companyStopKeySql, isStopped, notStoppedSql } from '../sop/workflowStop
  * The company-sponsored enrolment form (replaces the Excel template, user rule 2026-12-15).
  *
  * One submit: the supporting documents go to Google Drive in
- *   <Tertiary WSQ Projects> / WSQ Supporting Document / <YYYY-MM-DD> - <company name>
- *   (an IBF class: <Tertiary WSQ Projects> / IBF Supporting Document / <YYYY-MM-DD> - <company name>)
- * (the parent folder is a setting, never code; the files keep the folder's own sharing: no
- * public link), each learner becomes a company application row that WAITS
+ *   <Tertiary WSQ Projects> / WSQ Supporting Document / <Course Run ID>_<Company Name>
+ *   (an IBF class: <Tertiary WSQ Projects> / IBF Supporting Document / <Course Run ID>_<Company Name>)
+ * (the parent folder is a setting, never code, and is never shared). Every form gets that folder, with or
+ * without a file, and anyone with its link can edit it (user rule, 2027-01-02: companyDocsFolder.ts), so a
+ * company whose network blocks the form's upload adds its documents there; the contact is emailed the link
+ * when documents are still missing. Each learner becomes a company application row that WAITS
  * (auto_enrol_status = 'awaiting_verification') and staff, with the Finance and Operations teams,
  * get the completed form at once (user flow 2026-12-19: form and documents to Finance and
  * Operations BEFORE the enrolment), the data as an Excel file, the documents attached and a link that
@@ -61,6 +64,8 @@ export interface CompanySubmissionResult {
   alreadyEnrolled: number;
   documents: number;
   driveFolderLink: string | null;
+  /** The company's own upload folder; null when it could not be made or shared. `url` only when this form made it. */
+  uploadFolder: { name: string; url: string | null; emailed: boolean } | null;
   documentCheck: DocCheckResult;
   /** Learners released to enrolment at once because every one is covered by the documents. */
   autoEnrolled: number;
@@ -73,16 +78,14 @@ export interface CompanySubmissionResult {
 export class CompanyFormError extends Error {}
 
 
-export async function supportingFolder(parentId: string, companyName: string, ibf: boolean): Promise<{ id: string; link: string }> {
-  const drive = await getDriveClient();
-  // WSQ Supporting Document, or IBF Supporting Document for an IBF class (user request, 2026-12-17).
-  const rootName = supportingDocsFolderNameFor(ibf);
-  const root = (await findSubfolder(drive, parentId, rootName))
-    ?? (await createSubfolder(drive, parentId, rootName));
-  const name = supportingDocFolderName(new Date(), companyName);
-  // A second submit from the same company on the same day lands in the same folder.
-  const id = (await findSubfolder(drive, root, name)) ?? (await createSubfolder(drive, root, name));
-  return { id, link: `https://drive.google.com/drive/folders/${id}` };
+/** The Drive folder of an earlier form of the same order, company (UEN) and contact email, if any. */
+async function earlierFolderId(intakeId: string, uen: string, contactEmail: string): Promise<string | null> {
+  const row = (await pool.query<{ drive_folder_id: string }>(
+    `SELECT drive_folder_id FROM order_intake_company_submission
+      WHERE order_intake_id = $1 AND UPPER(TRIM(uen)) = UPPER(TRIM($2)) AND LOWER(TRIM(contact_email)) = LOWER(TRIM($3))
+        AND NULLIF(drive_folder_id, '') IS NOT NULL
+      ORDER BY submitted_at DESC LIMIT 1`, [intakeId, uen, contactEmail])).rows[0];
+  return row?.drive_folder_id ?? null;
 }
 
 export async function submitCompanyForm(
@@ -102,10 +105,21 @@ export async function submitCompanyForm(
   }
 
   // 1. Documents → Google Drive.
-  let folder: { id: string; link: string } | null = null;
+  let folder: CompanyDocsFolder | null = null;
   const stored: Array<UploadedDoc & { fileId: string; link: string | null; name: string }> = [];
-  if (docs.length) {
-    folder = await supportingFolder(settings.driveParentFolderId!, data.companyName, run.ibf);
+  if (settings.driveParentFolderId) {
+    try {
+      folder = await companyDocsFolder(await getDriveClient(), {
+        parentId: settings.driveParentFolderId, companyName: data.companyName, courseRunId: run.course_run_id, courseCode: intake.course_code,
+        ibf: run.ibf, reuseId: await earlierFolderId(intake.id, data.uen, data.contactEmail),
+      });
+    } catch (e: any) {
+      // With no file to keep, the form still goes through: the company emails its documents.
+      if (docs.length) throw e;
+      console.error('[company form] documents folder not made:', e?.message);
+    }
+  }
+  if (folder && docs.length) {
     const drive = await getDriveClient();
     for (const doc of docs) {
       const name = `${doc.learnerNric ? `${doc.learnerNric}_` : ''}${safeFileName(doc.filename)}`;
@@ -243,8 +257,8 @@ export async function submitCompanyForm(
   const coverAll = documentsCoverEveryLearner(docCheck);
   const ctx = { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id };
   const stopped = await isStopped(`order:${intake.id}`);
-  const docsByEmail = !docs.length && data.documentsByEmail;
-  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : docsByEmail ? 'the company is emailing the supporting documents because its network blocks uploads: check them first'
+  const docsToCome = !docs.length && data.documentsByEmail;
+  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : docsToCome ? 'the company is sending the supporting documents after the form, into its Google Drive folder or by email: check them first'
     : !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
     : !settings.autoEnrol ? 'auto-enrol is off in Order Enrolment Emails' : '';
   const willEnrol = coverAll && settings.autoEnrol && !stopped;
@@ -261,7 +275,8 @@ export async function submitCompanyForm(
         ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
         ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
         ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
-        ['Supporting documents', stored.length ? `${stored.length} file(s)` : docsByEmail ? 'To come by email: the company\'s network blocks file uploads' : 'None uploaded'],
+        ['Supporting documents', stored.length ? `${stored.length} file(s)` : docsToCome ? 'To come: the company adds them to its Google Drive folder or emails them' : 'None uploaded'],
+        ['Google Drive folder', folder ? `${folder.name}${folder.shared ? ' (anyone with the link can edit)' : ' (not shared: Google refused the link sharing)'}` : 'Not made'],
         ['Kind of supporting document (ticked)', supportingDocTypeLabels(data.documentTypes)],
         ['Company name, trainee name and last 4 of NRIC visible (declared)', data.declarationVisible ? 'Yes' : 'No'],
         ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],
@@ -304,13 +319,27 @@ export async function submitCompanyForm(
     `UPDATE order_intake_company_submission SET staff_email_status = $2, staff_email_sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END WHERE id = $1`,
     [submission.id, email.status]).catch(() => undefined);
 
-  // 4. The documents cover every learner: enrol now (TPGateway, grants, invoice). The order flow then
+  // 4. Documents still missing: the contact gets the link of the company's own folder. Never fatal.
+  let folderEmailed = false;
+  if (folder?.shared && !coverAll) {
+    const mail = await sendCompanyDocsFolderEmail(ctx, {
+      contactName: data.contactName, contactEmail: data.contactEmail, employerName: data.companyName,
+      learnerNames: data.learners.map((l) => l.fullName), folderLink: folder.link, folderName: folder.name,
+    }, { dryRun: false }).catch((e: any): OrderEmailResult => ({ status: 'failed', to: [], cc: [], subject: '', detail: e?.message || String(e) }));
+    folderEmailed = mail.status === 'sent';
+    if (!folderEmailed) console.error('[company form] folder link not emailed to the company:', mail.detail);
+  }
+
+  // 5. The documents cover every learner: enrol now (TPGateway, grants, invoice). The order flow then
   //    emails the enrolment data, the Enhanced SFEC guide, and settles the class after the invoice.
   const released = willEnrol ? await releaseCompanyLearners(applicationIds, AUTO_DOC_CHECK_VERIFIER) : [];
 
   return {
     submissionId: submission.id, learners: data.learners.length, created, updated, alreadyEnrolled,
-    documents: stored.length, driveFolderLink: folder?.link ?? null, documentCheck: docCheck, autoEnrolled: released.length,
+    documents: stored.length, driveFolderLink: folder?.link ?? null,
+    // The form is public: a folder an earlier form made is never shown on the page, only emailed to its contact.
+    uploadFolder: folder?.shared ? { name: folder.name, url: folder.created ? folder.link : null, emailed: folderEmailed } : null,
+    documentCheck: docCheck, autoEnrolled: released.length,
     email, emailQueued: false,
   };
 }
