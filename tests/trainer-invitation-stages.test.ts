@@ -84,6 +84,8 @@ test('the first to accept takes the class and closes the other links, in one loc
   const record = respond.slice(respond.indexOf('async function recordAnswer'), respond.indexOf('async function sendFollowUpEmail'));
   assert.match(record, /FROM course_run WHERE id = \$1 FOR UPDATE/);
   assert.match(record, /ti\.status = 'accepted' AND ti\.id != \$3/);
+  // An accepted invitation counts only while the class still has a trainer (2027-01-01, run 1386108).
+  assert.match(record, /ti\.status = 'accepted' AND ti\.id != \$3\s+AND EXISTS \(SELECT 1 FROM course_run held WHERE held\.id = ti\.course_run_id AND \$\{hasTrainerSql\}\)/);
   assert.match(record, /SET status = 'closed'[\s\S]{0,120}status = 'pending' AND id != \$2/);
 });
 

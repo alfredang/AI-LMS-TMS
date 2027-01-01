@@ -15,6 +15,7 @@ import {
   DEFAULT_TRAINER_DECLINE_BODY,
 } from '@/lib/trainerInvitations';
 import { inviteTrainerForClassSoon } from '@/lib/trainers/trainerInvitationTrigger';
+import { resolveClassHasTrainerSql } from '@/lib/trainers/trainerInvitationTriggerRule';
 import { pushTrainerToTpgForRun } from '@/lib/ssg/pushTrainerToTpgForRun';
 import { autoShareCourseResourcesWithTrainerByRun } from '@/lib/google-drive/drive-helpers';
 import { confirmTrainerOnCalendar } from '@/lib/calendar/confirmTrainerOnCalendar';
@@ -108,11 +109,14 @@ type AnswerResult =
  *   1. an LMS assignment (junction table: manual admin assign, earlier accept)
  *   2. the legacy scalar (course_run.assigned_trainer_*), UNLESS that trainer declined or let an
  *      invitation for this run expire: a decliner or non-responder must not keep blocking
- *   3. another accepted invitation
+ *   3. another accepted invitation, while the class still has a trainer (TMS or TPGateway). Once that
+ *      trainer was taken off (2027-01-01, run 1386108: moved to another class) it is history and must
+ *      not refuse a new trainer.
  * Otherwise the class's scalar trainer becomes the accepting trainer here (so the class is never seen
  * without a trainer once accepted), and the other pending invitations are closed.
  */
 async function recordAnswer(invitation: any, action: 'accept' | 'decline', trainerId: string | null): Promise<AnswerResult> {
+  const hasTrainerSql = await resolveClassHasTrainerSql(pool, 'held');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -142,7 +146,8 @@ async function recordAnswer(invitation: any, action: 'accept' | 'decline', train
                                            WHERE ti.course_run_id = cr.id AND ti.status IN ('declined', 'expired')
                                              AND LOWER(BTRIM(ti.trainer_email)) = LOWER(BTRIM(cr.assigned_trainer_email))))
             OR EXISTS (SELECT 1 FROM trainer_invitation ti
-                        WHERE ti.course_run_id = $1 AND ti.status = 'accepted' AND ti.id != $3)) AS taken`,
+                        WHERE ti.course_run_id = $1 AND ti.status = 'accepted' AND ti.id != $3
+                          AND EXISTS (SELECT 1 FROM course_run held WHERE held.id = ti.course_run_id AND ${hasTrainerSql}))) AS taken`,
       [invitation.course_run_id, invitation.trainer_email, invitation.id]
     )).rows[0]?.taken === true;
     if (taken) {
