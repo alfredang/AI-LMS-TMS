@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
+import { companyDocumentsError, SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
 import { enrolmentFormName, formRouteRedirect, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
@@ -17,6 +17,8 @@ interface Company {
   companyName: string; uen: string; contactName: string; contactDesignation: string; contactPhone: string; contactEmail: string;
   consentTerms: boolean; declarationTrue: boolean; declarationDocuments: boolean; consentMarketing: boolean;
   documentTypes: string[]; declarationVisible: boolean;
+  /** The company's network blocks uploads: it emails the documents instead. */
+  documentsByEmail: boolean;
   /** IBF class only: the IBF-STS section of the IBF Company Form. */
   ibfCompanyType: string; ibfDeclaration: boolean;
   /** Will the company use the Enhanced SFEC for this course? (lib/finance/sfecApplyGuideRule.ts) */
@@ -37,7 +39,7 @@ const newLearner = (): Learner => ({
 const EMPTY: Company = {
   companyName: '', uen: '', contactName: '', contactDesignation: '', contactPhone: '', contactEmail: '',
   consentTerms: false, declarationTrue: false, declarationDocuments: false, consentMarketing: false,
-  documentTypes: [], declarationVisible: false,
+  documentTypes: [], declarationVisible: false, documentsByEmail: false,
   ibfCompanyType: '', ibfDeclaration: false, plansSfec: false,
 };
 
@@ -69,7 +71,7 @@ export default function CompanyEnrolmentPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ learners: number; documents: number } | null>(null);
+  const [done, setDone] = useState<{ learners: number; documents: number; byEmail: boolean } | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -122,7 +124,10 @@ export default function CompanyEnrolmentPage() {
     const found: Record<string, string> = check.ok ? {} : { ...check.errors };
     const ibfCheck = info?.ibf ? validateIbfCompany(company) : null;
     if (ibfCheck && !ibfCheck.ok) Object.assign(found, ibfCheck.errors);
-    if (!companyDocs.length) found.documents = 'Upload at least one supporting document';
+    // Ticked "we will email them": no file goes with the form, because the company's network would block it.
+    const docs = company.documentsByEmail ? [] : companyDocs;
+    const missing = companyDocumentsError(docs.length, company.documentsByEmail);
+    if (missing) found.documents = missing;
     if (Object.keys(found).length) {
       setErrors(found);
       setError('Please correct the fields marked in red.');
@@ -133,7 +138,7 @@ export default function CompanyEnrolmentPage() {
       const body = new FormData();
       body.append('token', token);
       body.append('payload', JSON.stringify({ ...company, plansSfec: company.plansSfec ? 'yes' : 'no', learners }));
-      companyDocs.forEach((f) => body.append('doc', f, f.name));
+      docs.forEach((f) => body.append('doc', f, f.name));
       const res = await fetch('/api/public/company-enrolment', { method: 'POST', body });
       const json = await res.json();
       if (!res.ok || !json.success) {
@@ -141,10 +146,12 @@ export default function CompanyEnrolmentPage() {
         setError(json.error || 'Could not submit the form.');
         return;
       }
-      setDone({ learners: json.learners, documents: json.documents });
+      setDone({ learners: json.learners, documents: json.documents, byEmail: company.documentsByEmail });
       window.scrollTo({ top: 0 });
     } catch {
-      setError('Could not submit the form. Please check your connection and try again.');
+      setError(docs.length
+        ? 'Could not submit the form. Please check your connection and try again. If your company network blocks file uploads, tick "we will email the supporting documents" in section 3 and submit again.'
+        : 'Could not submit the form. Please check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -158,9 +165,14 @@ export default function CompanyEnrolmentPage() {
       <div className="rounded-lg border border-success bg-success-bg p-4" role="status">
         <p className="font-semibold text-success">Thank you. We have received your form.</p>
         <p className="mt-1 text-sm text-on-surface">
-          {done.learners} learner{done.learners === 1 ? '' : 's'} and {done.documents} document{done.documents === 1 ? '' : 's'} were submitted for {info.course.title}.
-          We will verify the documents and enrol the learners. You do not need to send the Excel form.
+          Submitted for {info.course.title}: {done.learners} learner{done.learners === 1 ? '' : 's'}{done.byEmail ? '' : ` and ${done.documents} document${done.documents === 1 ? '' : 's'}`}.
+          {done.byEmail ? ' ' : ' We will verify the documents and enrol the learners. '}You do not need to send the Excel form.
         </p>
+        {done.byEmail && (
+          <p className="mt-2 text-sm font-semibold text-on-surface">
+            One more step: reply to our email that brought you to this form, with the supporting documents attached. We enrol the learners once we have checked them.
+          </p>
+        )}
       </div>
     );
   } else {
@@ -283,7 +295,7 @@ export default function CompanyEnrolmentPage() {
             </p>
           </div>
           <fieldset className="space-y-2" aria-describedby={errors.documentTypes ? 'doc-types-err' : undefined}>
-            <legend className="text-sm font-semibold text-on-surface">Tick the supporting document(s) you are uploading *</legend>
+            <legend className="text-sm font-semibold text-on-surface">Tick the supporting document(s) you are sending *</legend>
             {SUPPORTING_DOC_TYPES.map((t, i) => (
               <label key={t.key} className="flex items-start gap-3 text-sm text-on-surface">
                 <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={company.documentTypes.includes(t.key)}
@@ -293,21 +305,35 @@ export default function CompanyEnrolmentPage() {
             ))}
             {errors.documentTypes && <p id="doc-types-err" className="text-sm text-danger">{errors.documentTypes}</p>}
           </fieldset>
-          <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
-            aria-describedby={errors.documents ? 'docs-err' : undefined}
-            onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />
-          {errors.documents && <p id="docs-err" className="text-sm text-danger">{errors.documents}</p>}
-          {companyDocs.length > 0 && (
-            <ul className="divide-y divide-default rounded-lg border border-default">
-              {companyDocs.map((f, i) => (
-                <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-on-surface">
-                  <span className="min-w-0 truncate">{f.name} <span className="text-on-surface-secondary">· {fmtSize(f.size)}</span></span>
-                  <button type="button" className="btn btn-ghost text-danger" onClick={() => setCompanyDocs((d) => d.filter((_, n) => n !== i))}>Remove</button>
-                </li>
-              ))}
-            </ul>
+          {!company.documentsByEmail && (
+            <>
+              <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
+                aria-describedby={errors.documents ? 'docs-err' : undefined}
+                onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />
+              {companyDocs.length > 0 && (
+                <ul className="divide-y divide-default rounded-lg border border-default">
+                  {companyDocs.map((f, i) => (
+                    <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm text-on-surface">
+                      <span className="min-w-0 truncate">{f.name} <span className="text-on-surface-secondary">· {fmtSize(f.size)}</span></span>
+                      <button type="button" className="btn btn-ghost text-danger" onClick={() => setCompanyDocs((d) => d.filter((_, n) => n !== i))}>Remove</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-xs text-on-surface-secondary">{totalFiles} file{totalFiles === 1 ? '' : 's'} chosen</p>
+            </>
           )}
-          <p className="text-xs text-on-surface-secondary">{totalFiles} file{totalFiles === 1 ? '' : 's'} chosen</p>
+          {errors.documents && <p id="docs-err" className="text-sm text-danger">{errors.documents}</p>}
+          <label className="flex items-start gap-3 rounded-lg border border-default p-3 text-sm text-on-surface">
+            <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={company.documentsByEmail}
+              onChange={(e) => { setC('documentsByEmail', e.target.checked); clear('documents'); }} />
+            <span>
+              <strong>Our company network blocks file uploads. We will email the supporting documents instead.</strong>
+              <span className="mt-1 block text-on-surface-secondary">
+                Submit this form first, then reply to our email that brought you here with the documents attached. We enrol the learners once we have checked them.
+              </span>
+            </span>
+          </label>
           <div className="rounded-lg border border-default p-3">
             <label className="flex items-start gap-3 text-sm text-on-surface">
               <input type="checkbox" className="mt-1 h-4 w-4" checked={company.declarationVisible} onChange={(e) => setC('declarationVisible', e.target.checked)} />
@@ -384,7 +410,7 @@ export default function CompanyEnrolmentPage() {
           {([
             ['consentTerms', 'We consent to the collection and use of the learners\' personal data for SkillsFuture Singapore (SSG) course enrolment and training grant applications, and accept the SSG terms for funded training.', true],
             ['declarationTrue', 'We declare that the information given is true and that the learners are employees of the company.', true],
-            ['declarationDocuments', 'We declare that the supporting documents uploaded above (for example the latest CPF contribution report) show every learner on this form as an employee of the company.', true],
+            ['declarationDocuments', 'We declare that the supporting documents we upload or email (for example the latest CPF contribution report) show every learner on this form as an employee of the company.', true],
             ['consentMarketing', 'We would like to receive course updates and promotions (optional).', false],
           ] as Array<[keyof Company, string, boolean]>).map(([key, label]) => (
             <div key={key}>

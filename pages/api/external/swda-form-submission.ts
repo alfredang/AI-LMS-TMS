@@ -29,6 +29,7 @@ export const config = { api: { bodyParser: false } };
  *             company:  courseCode, courseTitle, startDate, orderNumber?, companyName, uen, contactName,
  *                       contactDesignation, contactPhone, contactEmail, plansSfec, consentTerms,
  *                       declarationTrue, declarationDocuments, documentTypes[], declarationVisible,
+ *                       documentsByEmail? (true: no file, the company emails the documents; its learners wait),
  *                       consentMarketing, learners[{ fullName, identityType, idType, nric, dateOfBirth,
  *                       email, mobile, qualification, fundedBefore }]
  *             claim:    claimRef (from the personal answer), nric, claimId

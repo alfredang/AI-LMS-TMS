@@ -176,7 +176,7 @@ export default function SupportingDocumentsPage() {
               <section className="space-y-2">
                 <h2 className="text-lg font-bold text-on-surface">3. Supporting documents ({info.documents.length})</h2>
                 {info.documents.length === 0 ? (
-                  <p className="text-sm text-on-surface-secondary">No supporting document was uploaded with this form.</p>
+                  <p className="text-sm text-on-surface-secondary">No supporting document was uploaded with this form: the company said it will email the documents. Check them before you enrol the learners.</p>
                 ) : (
                   <ul className="divide-y divide-default rounded-lg border border-default">
                     {info.documents.map((d, i) => (

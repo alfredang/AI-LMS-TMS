@@ -243,7 +243,9 @@ export async function submitCompanyForm(
   const coverAll = documentsCoverEveryLearner(docCheck);
   const ctx = { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id };
   const stopped = await isStopped(`order:${intake.id}`);
-  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
+  const docsByEmail = !docs.length && data.documentsByEmail;
+  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : docsByEmail ? 'the company is emailing the supporting documents because its network blocks uploads: check them first'
+    : !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
     : !settings.autoEnrol ? 'auto-enrol is off in Order Enrolment Emails' : '';
   const willEnrol = coverAll && settings.autoEnrol && !stopped;
 
@@ -259,7 +261,7 @@ export async function submitCompanyForm(
         ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
         ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
         ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
-        ['Supporting documents', stored.length ? `${stored.length} file(s)` : 'None uploaded'],
+        ['Supporting documents', stored.length ? `${stored.length} file(s)` : docsByEmail ? 'To come by email: the company\'s network blocks file uploads' : 'None uploaded'],
         ['Kind of supporting document (ticked)', supportingDocTypeLabels(data.documentTypes)],
         ['Company name, trainee name and last 4 of NRIC visible (declared)', data.declarationVisible ? 'Yes' : 'No'],
         ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],

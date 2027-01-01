@@ -45,3 +45,9 @@ test('the company is enrolled at once only when the documents cover every learne
   assert.equal(check([]), false);
   assert.equal(check([{ name: 'cpf.pdf', text: 'TAN MEI LING S1234567D LIM AH KOW' }], false), false);
 });
+
+test('documents that come by email: nobody is enrolled before staff check them', () => {
+  const none = checkSupportingDocuments({ learners, docs: [], declarationTrue: true, declarationDocuments: true });
+  assert.equal(none.status, 'incomplete');
+  assert.equal(documentsCoverEveryLearner(none), false);
+});

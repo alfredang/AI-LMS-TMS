@@ -9,7 +9,7 @@ import {
   INTAKE_COLUMNS, loadIntake, onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, processOrderIntake, type IntakeRow,
 } from './orderIntake';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from './companySubmission';
-import { validateCompanySubmission, type OrderIntakeState, type Sponsorship } from './orderIntakeRule';
+import { companyDocumentsError, validateCompanySubmission, type OrderIntakeState, type Sponsorship } from './orderIntakeRule';
 import {
   ensureEnrolmentDetailRequestTable, findEnrolmentRefByNric, getEnrolmentRunContext, validateEnrolmentDetails, NRIC_PATTERN,
 } from '../learner/enrolmentDetailRequest';
@@ -299,7 +299,10 @@ export async function submitSwdaCompanyForm(body: any, docs: UploadedDoc[], file
   const v = validateCompanySubmission(body);
   const fieldErrors: Record<string, string> = { ...(course.ok ? {} : course.errors), ...(v.ok ? {} : v.errors) };
   if (fileErrors.length) fieldErrors.documents = fileErrors.join('; ');
-  else if (!docs.length) fieldErrors.documents = 'Upload at least one supporting document';
+  else {
+    const missing = companyDocumentsError(docs.length, body?.documentsByEmail);
+    if (missing) fieldErrors.documents = missing;
+  }
   if (!course.ok || !v.ok || Object.keys(fieldErrors).length) return { accepted: false, fieldErrors };
   const settings = await loadOrderIntakeSettings();
   if (!settings.enabled) return { accepted: false, reason: SWDA_FORM_FLOW_OFF };

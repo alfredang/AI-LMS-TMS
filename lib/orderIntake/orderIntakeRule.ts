@@ -383,11 +383,21 @@ export const SUPPORTING_DOC_MAX_FILES = 30;
 export const SUPPORTING_DOC_MAX_BYTES = 15 * 1024 * 1024;
 /** A staff email carries the documents only while they fit in one message. */
 export const STAFF_EMAIL_MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
-const DOC_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'webp', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'zip'];
+const DOC_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'zip'];
 
 export function supportingDocAllowed(filename: string): boolean {
   const ext = String(filename || '').toLowerCase().split('.').pop() || '';
   return DOC_EXTENSIONS.includes(ext);
+}
+
+/**
+ * Some companies' networks block every file upload ("Uploads Disabled ... corporate policy", a hospital
+ * group, 30 Dec 2026), so a company may tick that it will email the documents instead. The form is then
+ * taken without a file, and its learners wait for staff: nobody is enrolled before the documents are
+ * checked (documentsCoverEveryLearner needs at least one document). Null when the form may be sent.
+ */
+export function companyDocumentsError(documents: number, documentsByEmail: unknown): string | null {
+  return documents > 0 || yes(documentsByEmail) ? null : 'Upload at least one supporting document, or tick that you will email the documents';
 }
 
 /** Folder of one company submission: "<YYYY-MM-DD> - <company name>" (the date it was sent, SGT). */
@@ -519,6 +529,8 @@ export interface CompanySubmissionInput {
   documentTypes: string[];
   /** Company name, trainee's name and the last 4 NRIC characters are clearly visible on the documents. */
   declarationVisible: boolean;
+  /** The company's network blocks uploads: it emails the documents instead (companyDocumentsError). */
+  documentsByEmail: boolean;
   consentMarketing: boolean;
   /** "Will the company use the Enhanced SFEC for this course?" (lib/finance/sfecApplyGuideRule.ts); null = not answered. */
   plansSfec: boolean | null;
@@ -570,6 +582,7 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
     documentTypes: SUPPORTING_DOC_TYPES.map((t) => t.key as string)
       .filter((k) => (Array.isArray(body?.documentTypes) ? body.documentTypes : []).includes(k)),
     declarationVisible: yes(body?.declarationVisible),
+    documentsByEmail: yes(body?.documentsByEmail),
     consentMarketing: yes(body?.consentMarketing),
     // A switch, Off by default (user rule, 2026-12-19): not answered = No.
     plansSfec: parsePlansSfec(body?.plansSfec) ?? false,
@@ -584,7 +597,7 @@ export function validateCompanySubmission(body: any, today = new Date()): Compan
   if (!data.consentTerms) errors.consentTerms = 'Consent is needed to apply for the training grant';
   if (!data.declarationTrue) errors.declarationTrue = 'Please confirm the declaration';
   if (!data.declarationDocuments) errors.declarationDocuments = 'Please confirm the supporting documents cover every learner';
-  if (!data.documentTypes.length) errors.documentTypes = 'Tick the supporting document(s) you are uploading';
+  if (!data.documentTypes.length) errors.documentTypes = 'Tick the supporting document(s) you are sending';
   if (!data.declarationVisible) errors.declarationVisible = 'Please confirm the company name, the trainee\'s name and the last 4 characters of the NRIC are clearly visible';
 
   const rows: any[] = Array.isArray(body?.learners) ? body.learners : [];

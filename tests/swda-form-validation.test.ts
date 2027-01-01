@@ -5,7 +5,7 @@ import {
   sgMobileValid, uenValid,
 } from '../lib/forms/swdaFieldRules';
 import { validateEnrolmentDetails } from '../lib/learner/enrolmentDetailRules';
-import { validateCompanySubmission } from '../lib/orderIntake/orderIntakeRule';
+import { companyDocumentsError, supportingDocAllowed, validateCompanySubmission } from '../lib/orderIntake/orderIntakeRule';
 
 // User rule, 2026-12-17: "The SWDA form must have validation for all the entries".
 
@@ -87,4 +87,16 @@ test('the Company SWDA form needs both declarations and checks each learner', ()
     assert.match(v.errors['learners.1.nric'], /S or T/);
     assert.ok(v.errors['learners.1.email']);
   }
+});
+
+// 30 Dec 2026: a hospital group's secure browser blocks every upload ("Uploads Disabled"), so it could not send the form.
+test('a company whose network blocks uploads may send the form without a file', () => {
+  assert.match(companyDocumentsError(0, undefined) ?? '', /email the documents/);
+  assert.match(companyDocumentsError(0, false) ?? '', /Upload at least one/);
+  assert.equal(companyDocumentsError(0, true), null);
+  assert.equal(companyDocumentsError(1, false), null);
+  for (const name of ['a.pdf', 'a.DOCX', 'a.xlsx', 'a.jpg', 'a.jpeg', 'a.png', 'a.webp', 'a.gif', 'a.bmp', 'a.tif', 'a.tiff', 'a.heic', 'a.heif']) {
+    assert.equal(supportingDocAllowed(name), true, name); // every format the website's form accepts
+  }
+  assert.equal(supportingDocAllowed('a.exe'), false);
 });

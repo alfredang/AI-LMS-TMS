@@ -10,7 +10,7 @@ import { loadIntake } from '../../../lib/orderIntake/orderIntake';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from '../../../lib/orderIntake/companySubmission';
 import {
   CLASS_PENDING_TEXT, COMPANY_FORM_MAX_LEARNERS, CONTACT_DESIGNATIONS, QUALIFICATIONS, SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES,
-  TRAINEE_IDENTITY_TYPES, TRAINEE_ID_TYPES, supportingDocAllowed, validateCompanySubmission,
+  TRAINEE_IDENTITY_TYPES, TRAINEE_ID_TYPES, companyDocumentsError, supportingDocAllowed, validateCompanySubmission,
 } from '../../../lib/orderIntake/orderIntakeRule';
 
 export const config = { api: { bodyParser: false } };
@@ -22,7 +22,8 @@ export const config = { api: { bodyParser: false } };
  *
  * GET  ?token=                         → the course and class of the order, the option lists
  * POST multipart: token, payload (JSON: company, contact, declarations, learners[]),
- *      files `doc` (for the whole company) or `doc:<NRIC>` (for one learner)
+ *      files `doc` (for the whole company) or `doc:<NRIC>` (for one learner); no file when the payload
+ *      says documentsByEmail (the company's network blocks uploads): its learners then wait for staff
  *                                      → documents to Google Drive, learners saved as company
  *                                        applications waiting for verification, form data emailed
  *                                        to staff. Nothing goes to TPGateway from here.
@@ -131,7 +132,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const ibf = found.run.ibf ? validateIbfCompany(body) : null;
     const errors: Record<string, string> = { ...(v.ok ? {} : v.errors), ...(ibf && !ibf.ok ? ibf.errors : {}) };
     if (fileErrors.length) errors.documents = fileErrors.join('; ');
-    else if (!docs.length) errors.documents = 'Upload at least one supporting document';
+    else {
+      const missing = companyDocumentsError(docs.length, body?.documentsByEmail);
+      if (missing) errors.documents = missing;
+    }
     if (!v.ok || Object.keys(errors).length) {
       return res.status(400).json({ success: false, error: 'Please correct the highlighted fields.', fieldErrors: errors });
     }
