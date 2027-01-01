@@ -37,6 +37,10 @@ export async function changeExecution(workflow: string, id: string, action: 'sto
     const { inviteTrainerForClassSoon } = await import('../trainers/trainerInvitationTrigger');
     inviteTrainerForClassSoon(classId, 'resumed on the Execution tab');
   }
+  for (const responseId of idsOf(execution, 'feedback')) {
+    const { postReviewSoon } = await import('../feedback/storefrontReview');
+    postReviewSoon(responseId);
+  }
   const orders = idsOf(execution, 'order'); const applications = idsOf(execution, 'ca');
   if (orders.length || applications.length) setImmediate(() => { carryOn(orders, applications).catch((e) => console.error('[workflow-stop] resume:', e?.message)); });
   return { ok: true };

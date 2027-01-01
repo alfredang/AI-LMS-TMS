@@ -34,10 +34,10 @@ export const DELIVERY_JOB_FAILED: FlowBranch = { escalate: true, title: 'Job fai
 ] };
 
 const STOPPED_ALERT = 'While the workflow status check (sop_flow_status_check) is on: Workflow Stopped Alert to the admin, Cc the Operations team, once a day';
-/** Delivery and Assessment, last day: the class evaluation email goes only for classes that ended today; an ASR whose record could not be made is tried again (summaryRecordTemplateRule.ts). */
+/** Delivery and Assessment, last day: class evaluation feedback not emailed yet is tried again, and so is an ASR whose record could not be made (summaryRecordTemplateRule.ts). */
 const EVALUATION_NOT_SENT: FlowBranch = { escalate: true, title: 'Class Evaluation not sent: the workflow shows Stopped', lines: [
   'The job\'s run fails with the class and the error in its log (Scheduler)',
-  'Only classes that ended today are emailed, so it is not sent again on a later day',
+  'Feedback not emailed yet goes with the next 7:30 PM run, up to 14 days after the class ended',
   STOPPED_ALERT,
 ] };
 const ASR_EMAIL_NOT_SENT: FlowBranch = { escalate: true, title: 'ASR email not sent: the workflow shows Stopped', lines: [
@@ -131,8 +131,9 @@ const PHASES: FlowPhase[] = [
     { id: 'a-attendance', kind: 'step', who: 'Trainer', title: 'Take both attendances for the assessment', lines: [
       'SSG e-attendance and manual attendance, as in every session; the trainer checks in and signs too',
     ] },
-    { id: 'a-feedback', kind: 'step', who: 'Learner', title: 'Course Feedback and TRAQOM', lines: [
+    { id: 'a-feedback', kind: 'step', who: 'Learner', title: 'Course Feedback and TRAQOM', opens: { id: 'course-feedback', label: 'Open the Course Feedback Agentic Flow' }, lines: [
       'Before the assessment the trainer asks every learner to do the Course Feedback (CF) and the TRAQOM survey (TQ)',
+      'Each Course Feedback goes to the website as a course review at once; 3 stars and above is published',
     ] },
     { id: 'a-brief', kind: 'check', who: 'Trainer', title: 'Brief the learners on the assessment', lines: [
       'The assessment paper is a PDF, Word (DOCX), ODT, Mac Pages file or a Google Doc',
@@ -200,7 +201,7 @@ const PHASES: FlowPhase[] = [
     // The Class Evaluation is its own subflow (user request, 2026-12-18: "Replace this section with the class evaluation sub flow").
     { id: 'e-evaluation-subflow', kind: 'step', who: 'TMS', title: 'Class Evaluation Subflow: Course Feedback to the trainer, reviews to the website', opens: { id: 'class-evaluation', label: 'Open the Class Evaluation Subflow' }, lines: [
       '7:30 PM: the Course Feedback of each class that ended today, and any late feedback, anonymised, To the class trainer(s), Cc the CC Recipients of the job in Scheduler',
-      'Each response is also posted as a course review on the storefront website',
+      'A course review that has not reached the website yet is sent in the same run',
       'If the email or a review fails: the workflow shows Stopped and the Workflow Stopped Alert goes to the admin, Cc the Operations team',
     ] },
   ] },
@@ -358,7 +359,7 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
     { id: 'v-feedback', kind: 'decision', who: 'TMS', title: 'Course Feedback received?', lines: [], no: {
       title: 'No email for the class', lines: [
         'Nothing is sent when the class has no Course Feedback by 7:30 PM',
-        'Feedback that arrives after the 7:30 PM run is emailed at the next run, marked "late feedback", and posted to the website as a review',
+        'Feedback that arrives after the 7:30 PM run is emailed at the next run, marked "late feedback"',
       ] } },
   ] },
   { id: 'email', title: 'Email to the trainer', hint: 'One email per class', nodes: [
@@ -373,17 +374,18 @@ export const CLASS_EVALUATION_SUBFLOW_PHASES: FlowPhase[] = [
         'With none, the email goes To the Cc list with a note to assign the trainer and forward it',
       ] } },
     { id: 'v-send', kind: 'step', who: 'Trainer', title: 'Email the Class Evaluation to the trainer', lines: [
-      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (the Email Alerts tab shows who; blank = the Feedback Email CC)',
+      'To the class trainer(s), Cc the CC Recipients of the job in Scheduler (blank = the Feedback Email CC)',
       'Subject: [company initials] Class Evaluation - <course title> (<course run ID>), from the company mailbox',
     ] },
     { id: 'v-sent', kind: 'decision', who: 'TMS', title: 'Class Evaluation sent?', lines: [], no: EVALUATION_NOT_SENT },
   ] },
-  { id: 'review', title: 'Course review on the website', hint: 'Same run, each response once', nodes: [
-    { id: 'v-review', kind: 'step', who: 'Website', title: 'Post each response as a course review', lines: [
+  { id: 'review', title: 'Course review on the website', hint: 'Same run: what was not sent yet', nodes: [
+    { id: 'v-review', kind: 'step', who: 'Website', title: 'Send each course review not on the website yet', opens: { id: 'course-feedback', label: 'Open the Course Feedback Agentic Flow' }, lines: [
+      'A course review is normally sent the moment the learner submits the feedback; this run sends the ones that did not get through',
       'On the course\'s page of the storefront website, matched by the current course code',
       'The star ratings (course, trainer, training environment) and the learner\'s comment',
-      'One review per learner per class: the latest response counts, another is skipped',
-      'Every ended class (not Cancelled) with a response not yet posted, so a late response goes up at the next run',
+      'One review per learner per class: another response is skipped',
+      'Every class (not Cancelled) with a response not yet sent',
     ] },
     { id: 'v-posted', kind: 'decision', who: 'TMS', title: 'Review posted?', lines: [], no: { escalate: true, title: 'Review not posted: the workflow shows Stopped', lines: [
       'The response is marked as failed and tried again at the next 7:30 PM run',

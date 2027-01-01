@@ -216,6 +216,8 @@ export function orderReviewRecipients(
  */
 export const SOP_STOPPED_TEAM_CC: Record<string, StaffTeamId[]> = {
   'lesson-delivery': ['operations'],
+  // The Course Feedback Agentic Flow: website reviews and the trainer's Class Evaluation (2026-12-30).
+  'course-feedback': ['operations'],
   // The Class Evaluation Subflow, called by Delivery and Assessment like the Certificate Subflow (2026-12-18).
   'class-evaluation': ['operations'],
   // The ASR Signing Subflow, called by Delivery and Assessment (2027-01-01).

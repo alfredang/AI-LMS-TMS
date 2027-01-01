@@ -1,7 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { cors } from '../../../lib/cors';
-import { postFeedbackReview } from '../../../lib/feedback/postReview';
+import { postReviewSoon } from '../../../lib/feedback/storefrontReview';
 import { getAuthedUser } from '../../../lib/auth/requireRole';
 import { findRosterPerson, loadRoster } from '../../../lib/attendance/checkin';
 import { classLearnerIdentity } from '../../../lib/feedback/classLearnerIdentity';
@@ -111,27 +111,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ]
     );
 
-    // Storefront review. A class in the LMS gets its reviews from the daily
-    // 7:30 PM class-evaluation job (pages/api/external/auto-send-class-evaluation.ts),
-    // posted with its evaluation email. A calendar-only class has no course run
-    // for that job to find, so its review is posted here. Never allowed to fail
-    // the submission; idempotent on the response id.
-    const review = resolvedRunId
-      ? { posted: false as const, skipped: 'posted_by_evaluation_job' }
-      : await postFeedbackReview({
-          responseId: result.rows[0].id,
-          courseRunId: null,
-          courseCode,
-          learnerName: learner_name || null,
-          answers,
-        }).catch(err => ({ posted: false, error: String(err) }));
-
-    if (!review.posted && 'error' in review && review.error) {
-      console.error('[feedback] storefront review post failed', {
-        response_id: result.rows[0].id,
-        error: review.error,
-      });
-    }
+    // The course review goes to the storefront website now, in the background (user request, 2026-12-30):
+    // the learner never waits for it, and one that does not get through goes with the 7:30 PM job.
+    // A calendar-only class has no course run to read the course code from, so it is passed on.
+    postReviewSoon(result.rows[0].id, resolvedRunId ? null : courseCode);
 
     // The review outcome is deliberately not returned: this form is public and
     // unauthenticated, and storefront errors are internal detail. The learner

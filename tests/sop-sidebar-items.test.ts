@@ -55,7 +55,7 @@ test('the categories, their names, their order and their flows', () => {
   // User request, 2026-12-25: Enrollment & Grant ends with the Enrollment Cancellation Agentic Flow.
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal', 'Cancellation']);
-  assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'ASR Signing Subflow', 'Evaluation Subflow', 'Certificate Subflow']);
+  assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'ASR Signing Subflow', 'Course Feedback', 'Evaluation Subflow', 'Certificate Subflow']);
   assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'SWDA Company Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
   // User request, 2026-12-21: a Marketing category with the Upload Reach Subscribers Subflow.
   assert.deepEqual(labels('marketing'), ['Upload Subscribers']);
@@ -76,7 +76,7 @@ test('each workflow on the page sits in the same category as in the sidebar, and
 
 test('every box that opens another workflow names one that exists', () => {
   const ids = new Set(items.map((i) => i.id));
-  const opens = ['financeFlowPhases.ts', 'sharedSubflowPhases.ts'].flatMap((f) => [...read(`components/training-provider/${f}`).matchAll(/opens: \{ id: '([^']+)'/g)].map((m) => m[1]));
+  const opens = ['financeFlowPhases.ts', 'sharedSubflowPhases.ts', 'courseFeedbackPhases.ts'].flatMap((f) => [...read(`components/training-provider/${f}`).matchAll(/opens: \{ id: '([^']+)'/g)].map((m) => m[1]));
   assert.ok(opens.length > 0);
   for (const id of opens) assert.ok(ids.has(id), `${id} is not a workflow`);
 });

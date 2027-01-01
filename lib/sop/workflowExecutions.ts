@@ -26,6 +26,8 @@ import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
 import { certificateRequestExecutions } from './certificateRequestExecution';
 import { companyStopKeySql, loadStops } from './workflowStop';
 import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalendarRule';
+import { evaluationClassRanSql, EVALUATION_LATE_DAYS } from '../feedback/classEvaluationRule';
+import { REVIEW_PUBLISH_MIN_AVERAGE, reviewAverage, reviewSkippedReason } from '../feedback/storefrontReviewRule';
 import { COMPANY_TPG_VERIFICATION_PENDING } from '../orderIntake/orderEnrolmentResultRule';
 
 const LIMIT = 200;
@@ -628,6 +630,34 @@ async function payrollRows(): Promise<WorkflowExecution[]> {
   ], r.updated_at));
 }
 
+/** Course Feedback: one learner's feedback each, the steps of its chart (components/training-provider/courseFeedbackPhases.ts). */
+async function courseFeedback(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`SELECT fr.id::text, 'feedback:' || fr.id::text AS stop_key, fr.submitted_at AS started_at, fr.learner_name, fr.answers,
+      fr.storefront_review_status AS review, fr.storefront_review_id AS review_id, fr.storefront_review_at AS reviewed_at, fr.trainer_emailed_at,
+      cr.id IS NOT NULL AS has_class, cr.course_run_id AS run, c.title, to_char(cr.end_date, 'FMDD Mon YYYY') AS ends, (${evaluationClassRanSql('cr')}) AS ran,
+      cr.end_date < (NOW() AT TIME ZONE 'Asia/Singapore')::date - ${EVALUATION_LATE_DAYS} AS too_late
+    FROM feedback_form_response fr LEFT JOIN course_run cr ON cr.id = fr.course_run_id LEFT JOIN course c ON c.id = cr.course_id
+   ORDER BY fr.submitted_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const average = reviewAverage(r.answers);
+    const stars = average === null ? '' : `Average ${average.toFixed(1)} of 5 stars`;
+    const cancelled = r.has_class && !r.ran ? 'The class was cancelled' : '';
+    const sent = r.review === 'approved' || r.review === 'pending';
+    const noReview = sent ? '' : cancelled || reviewSkippedReason(r.review);
+    return item(r, 'Learner', text(r.learner_name) || 'Learner', join(r.run && `Run ${r.run}`, r.title, stars), [
+      { name: 'Course Feedback received', done: r.started_at },
+      { name: 'Sent to the website (ai-mms)', done: sent && (r.reviewed_at || true), skipped: noReview,
+        failed: r.review === 'error' && !cancelled ? 'The website did not take the review. It is sent again at 7:30 PM.' : '' },
+      { name: `Course review published (${REVIEW_PUBLISH_MIN_AVERAGE} stars and above)`, done: r.review === 'approved' && (r.reviewed_at || true),
+        skipped: r.review === 'pending' ? `${stars || 'Low rating'}: held as Pending on the website, not shown` : noReview && 'No review for this response',
+        detail: r.review_id ? `Review ${r.review_id}${stars ? `, ${stars.toLowerCase()}` : ''}` : '' },
+      { name: 'Class Evaluation emailed to the trainer (7:30 PM)', done: r.trainer_emailed_at,
+        skipped: !r.trainer_emailed_at && (cancelled || (!r.has_class && 'The class is not in the TMS') || (r.too_late && `Not emailed: more than ${EVALUATION_LATE_DAYS} days after the class ended`)),
+        detail: r.trainer_emailed_at ? '' : `With the 7:30 PM email from the last day of the class${r.ends ? ` (${r.ends})` : ''}` },
+    ]);
+  });
+}
+
 /** Support Ticketing: the steps of its chart (components/training-provider/supportTicketPhases.ts). */
 async function supportTickets(): Promise<WorkflowExecution[]> {
   const { rows } = await pool.query(`SELECT t.id::text, t.ticket_number, t.subject, t.category, t.status, t.created_at AS started_at, t.updated_at,
@@ -663,6 +693,7 @@ const sfecTables = async () => {
   await (await import('../finance/sfecClaims')).ensureSfecClaimTables();
 };
 const changeTable = async () => (await import('../reschedule/storefrontClassChange')).ensureStorefrontClassChangeTable();
+const feedbackColumns = async () => (await import('../feedback/storefrontReview')).ensureFeedbackTrackingColumns();
 const cancellationTable = async () => (await import('../enrolment/enrolmentCancellation')).ensureEnrolmentCancellationTable();
 /** Beside the runs of the workflow's Scheduler jobs. A new workflow adds its source here, or a line to NO_EXECUTION_RECORD. */
 export const EXECUTION_SOURCES: Record<string, Source[]> = {
@@ -673,6 +704,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
+  'course-feedback': [after(feedbackColumns, courseFeedback)],
   'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords, after(recordingTables, classRecordings)], 'asr-signing': [summaryRecords], certificate: [certificates],
   'cert-request': [certificateRequestExecutions],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],

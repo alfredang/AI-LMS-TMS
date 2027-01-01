@@ -39,6 +39,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'trainer-assignment-subflow': ['auto_send_trainer_invitations', 'auto_remind_trainer_invitations', 'expire_trainer_invitations'],
   // Trainer Ranking Subflow: a rule the invitation uses, no job of its own (user rule, 2026-12-17).
   'trainer-ranking-subflow': [],
+  // Course Feedback Agentic Flow (user request, 2026-12-30): each submit sends its review; the 7:30 PM job emails the trainer and sends what is left.
+  'course-feedback': ['auto_send_class_evaluation'],
   // Class Evaluation Subflow, called by Delivery and Assessment (user request, 2026-12-18).
   'class-evaluation': ['auto_send_class_evaluation'],
   // ASR Signing Subflow, called by Delivery and Assessment (user request, 2027-01-01): the last-day signature check.

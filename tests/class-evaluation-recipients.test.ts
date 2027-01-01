@@ -56,6 +56,7 @@ test('late feedback goes with a later run, up to 14 days after the class ended',
 test('the job uses the rule for both the email and the website reviews', () => {
   const src = readFileSync('pages/api/external/auto-send-class-evaluation.ts', 'utf8');
   assert.match(src, /\$\{evaluationEmailClassSql\('cr'\)\}/);
-  assert.match(src, /\$\{evaluationClassRanSql\('cr'\)\}/);
+  assert.match(readFileSync('lib/feedback/storefrontReview.ts', 'utf8'), /\$\{evaluationClassRanSql\('cr'\)\}/);
+  assert.match(src, /reviews = await postPendingReviews\(\)/);
   assert.doesNotMatch(src, /class_status = 'Confirmed'/);
 });

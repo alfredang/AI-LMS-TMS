@@ -9,6 +9,7 @@ import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE
 import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
 import { CERT_REQUEST_PHASES } from './certificateRequestPhases';
+import { COURSE_FEEDBACK_PHASES } from './courseFeedbackPhases';
 import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
 import TrainerAssignmentFlowChart from './TrainerAssignmentFlowChart';
 import { SOP_SIDEBAR_CATEGORIES, type SopSidebarCategory } from '@lib/sop/sopSidebarItems';
@@ -64,7 +65,7 @@ const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
   // Class Delivery (id training)
-  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'class-evaluation', 'certificate',
+  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate',
   'cert-request',
   // Finance
   'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
@@ -248,23 +249,52 @@ const WORKFLOWS: Workflow[] = [
     ],
   },
   {
+    id: 'course-feedback',
+    category: 'training',
+    title: 'Course Feedback Agentic Flow',
+    icon: '💬',
+    color: 'border-info bg-info-bg',
+    description: 'Each learner\'s Course Feedback goes to the website (ai-mms) the moment it is submitted and is published as a course review when it averages 3 stars or above; a lower one is held as Pending. At 7:30 PM the Class Evaluation Subflow emails the class\'s feedback to its trainer.',
+    flowChart: 'phases',
+    phases: COURSE_FEEDBACK_PHASES,
+    chartNote: 'The questions are the Course Feedback form. The 7:30 PM time and the Cc list are the job\'s schedule and CC Recipients in Scheduler (Auto Send Class Evaluation to Trainers). Reviews need the storefront review API settings on the server. Classes held on the website only (C codes) collect and publish their feedback there.',
+    updated: '30 Dec 2026',
+    // Summary only: the detail page draws COURSE_FEEDBACK_PHASES, which is the source of truth.
+    steps: [
+      { title: 'Learner submits the Course Feedback', detail: '', type: 'action' },
+      { title: 'The TMS sends it to the website at once', detail: '', type: 'action' },
+      { title: 'Average 3 stars or above: published as a course review; below: held as Pending', detail: '', type: 'logic' },
+      { title: '7:30 PM: the Class Evaluation is emailed to the class trainer(s)', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/feedback-form/submit', description: 'The public Course Feedback form (/feedback/<class>)' },
+      { method: 'POST', url: '/api/mobile/feedback', description: 'The mobile app\'s Course Feedback' },
+      { method: 'POST', url: 'lms_feedback_review_api.php', service: 'Storefront website', description: 'Takes one response as a course review (STOREFRONT_REVIEW_API_URL / _KEY); the response id keeps it to one review' },
+      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 7:30 PM job (x-api-key): the trainer\'s email, then any review not sent yet' },
+    ],
+    dbTables: [
+      { name: 'feedback_form_response', description: 'Each learner\'s Course Feedback, its review (storefront_review_status / _id / _at) and trainer_emailed_at' },
+      { name: 'workflow_execution_stop', description: 'A response staff stopped on the Execution tab (feedback:<id>)' },
+    ],
+  },
+  {
     id: 'class-evaluation',
     category: 'training',
     title: 'Class Evaluation Subflow',
     icon: '📝',
     color: 'border-info bg-info-bg',
-    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 7:30 PM, the learners\' Course Feedback of each class that ended that day, and any late feedback, goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler, and each response is posted as a course review on the storefront website.',
+    description: 'Called by Delivery and Assessment Agentic Flow: every evening at 7:30 PM, the learners\' Course Feedback of each class that ended that day, and any late feedback, goes to the class trainer, anonymised, Cc the job\'s CC Recipients in Scheduler. Any response whose course review has not reached the storefront website yet is sent there in the same run.',
     flowChart: 'class-evaluation-subflow',
-    updated: '18 Dec 2026',
+    updated: '30 Dec 2026',
     // Summary only: the detail page draws TrainingDeliveryFlowChart with CLASS_EVALUATION_SUBFLOW_PHASES, which is the source of truth.
     steps: [
       { title: 'Every day at 7:30 PM: classes that ended today with Course Feedback, and late feedback of the last 14 days', detail: '', type: 'logic' },
       { title: 'Compile the ratings and comments, learners anonymised as Learner 1, Learner 2 …', detail: '', type: 'action' },
       { title: 'Email To the class trainer(s), Cc the job\'s CC Recipients in Scheduler', detail: '', type: 'email' },
-      { title: 'Post each response as a course review on the storefront website', detail: '', type: 'success' },
+      { title: 'Send any course review that has not reached the storefront website yet', detail: '', type: 'success' },
     ],
     endpoints: [
-      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 7:30 PM job (x-api-key): emails classes that ended today and late feedback, then posts the reviews' },
+      { method: 'POST', url: '/api/external/auto-send-class-evaluation', description: 'The daily 7:30 PM job (x-api-key): emails classes that ended today and late feedback, then sends the reviews not sent yet' },
       { method: 'POST', url: 'users.messages.send', service: 'Gmail', description: 'The Class Evaluation email, one per class' },
       { method: 'POST', url: 'lms_feedback_review_api.php', service: 'Storefront website', description: 'Posts one response as a review on the course page (STOREFRONT_REVIEW_API_URL / _KEY); the response id keeps it to one review' },
     ],

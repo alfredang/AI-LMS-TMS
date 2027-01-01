@@ -2,10 +2,10 @@ import { isServiceRequest } from '@lib/auth/serviceKey';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { sendViaGmailOAuth } from '../../../lib/gmailOauthSend';
-import { postFeedbackReview } from '../../../lib/feedback/postReview';
-import { evaluationClassRanSql, evaluationEmailClassSql, evaluationSubject } from '../../../lib/feedback/classEvaluationRule';
+import { ensureFeedbackTrackingColumns, feedbackStopKeySql, postPendingReviews } from '../../../lib/feedback/storefrontReview';
+import { evaluationEmailClassSql, evaluationSubject } from '../../../lib/feedback/classEvaluationRule';
 import type { FeedbackFormSection, FeedbackFormField } from '../../../types';
-import { runStopRequested } from '../../../lib/sop/workflowStop';
+import { notStoppedSql, runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
 // into the public JS bundle and must never act as an API key; with no key
@@ -58,11 +58,11 @@ if (g.__classEvaluationEmailRunning === undefined) g.__classEvaluationEmailRunni
  *   goes to the CC list as To, flagged in the subject, so no feedback waits
  *   silently for a trainer that was never assigned.
  *
- * STOREFRONT REVIEWS: each response is also posted to the storefront as a
- *   product review (lib/feedback/postReview.ts, idempotent on the response
- *   id), once. storefront_review_status records the outcome; only 'error' is
- *   retried on later runs. Rows that existed before this step was added are
- *   stamped 'legacy' when the column is created, so history is never posted.
+ * STOREFRONT REVIEWS: a response goes to the storefront as a course review the
+ *   moment the learner submits it (lib/feedback/storefrontReview.ts, user
+ *   request 2026-12-30). This run is the safety net: it sends whatever did not
+ *   get through ('error', or never sent), each response once. The website
+ *   publishes an average of 3 stars or more and holds the rest as Pending.
  */
 
 const TASK_ID = 'auto_send_class_evaluation';
@@ -94,86 +94,6 @@ export function resolveEvaluationRecipients(
   if (to.length > 0) return { to, cc, noTrainer: false };
   if (cc.length > 0) return { to: cc, cc: [], noTrainer: true };
   return null;
-}
-
-/** Adds the review-tracking columns; on first creation every existing row is marked 'legacy'. */
-async function ensureReviewColumns(): Promise<void> {
-  const { rows } = await pool.query(
-    `SELECT 1 FROM information_schema.columns
-      WHERE table_name = 'feedback_form_response' AND column_name = 'storefront_review_status'`
-  );
-  if (rows.length > 0) return;
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`ALTER TABLE feedback_form_response ADD COLUMN IF NOT EXISTS storefront_review_status TEXT`);
-    await client.query(`ALTER TABLE feedback_form_response ADD COLUMN IF NOT EXISTS storefront_review_id INTEGER`);
-    await client.query(`ALTER TABLE feedback_form_response ADD COLUMN IF NOT EXISTS storefront_review_at TIMESTAMPTZ`);
-    await client.query(`UPDATE feedback_form_response SET storefront_review_status = 'legacy' WHERE storefront_review_status IS NULL`);
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
-}
-
-/** Posts each not-yet-posted response of an ended class that ran to the storefront as a review. */
-async function postPendingReviews(): Promise<{ posted: number; held: number; skipped: number; failed: number }> {
-  const stats = { posted: 0, held: 0, skipped: 0, failed: 0 };
-  // One review per learner per class: the latest submission wins, and a learner
-  // who already has a review (or a legacy row) for the class is not posted again.
-  const { rows } = await pool.query(`
-    SELECT fr.id, fr.answers, fr.learner_name, fr.course_run_id,
-           (ROW_NUMBER() OVER (PARTITION BY fr.course_run_id, lower(trim(coalesce(fr.learner_name, fr.id::text)))
-                               ORDER BY fr.submitted_at DESC) > 1
-            OR EXISTS (SELECT 1 FROM feedback_form_response o
-                        WHERE o.course_run_id = fr.course_run_id AND o.id <> fr.id
-                          AND lower(trim(o.learner_name)) = lower(trim(fr.learner_name))
-                          AND o.storefront_review_status IN ('approved', 'pending', 'legacy'))) AS duplicate_learner
-    FROM feedback_form_response fr
-    JOIN course_run cr ON cr.id = fr.course_run_id
-    WHERE (fr.storefront_review_status IS NULL OR fr.storefront_review_status = 'error')
-      AND ${evaluationClassRanSql('cr')}
-      AND cr.end_date <= (NOW() AT TIME ZONE 'Asia/Singapore')::date
-    ORDER BY fr.submitted_at ASC
-  `);
-  for (const r of rows) {
-    if (r.duplicate_learner) {
-      await pool.query(`UPDATE feedback_form_response SET storefront_review_status = 'skipped:duplicate_learner' WHERE id = $1`, [r.id]);
-      stats.skipped++;
-      continue;
-    }
-    const result = await postFeedbackReview({
-      responseId: r.id,
-      courseRunId: r.course_run_id,
-      learnerName: r.learner_name,
-      answers: r.answers || {},
-    }).catch(err => ({ posted: false, error: String(err) } as const));
-
-    let status: string;
-    if (result.posted) {
-      status = result.status === 'pending' ? 'pending' : 'approved';
-      if (status === 'pending') stats.held++; else stats.posted++;
-    } else if ('skipped' in result && result.skipped) {
-      status = `skipped:${result.skipped}`;
-      stats.skipped++;
-    } else {
-      status = 'error';
-      stats.failed++;
-      console.error(`[auto-send-class-evaluation] storefront review for response ${r.id} failed — ${'error' in result ? result.error : 'unknown'}`);
-    }
-    await pool.query(
-      `UPDATE feedback_form_response
-          SET storefront_review_status = $2,
-              storefront_review_id = COALESCE($3, storefront_review_id),
-              storefront_review_at = CASE WHEN $4 THEN NOW() ELSE storefront_review_at END
-        WHERE id = $1`,
-      [r.id, status, result.posted ? (result as any).reviewId ?? null : null, result.posted]
-    );
-  }
-  return stats;
 }
 
 interface ResponseRow {
@@ -257,7 +177,7 @@ async function _runAutomationInner() {
   console.log(`[auto-send-class-evaluation] Starting run at ${new Date().toISOString()}`);
   try {
     // Existing installations may pre-date the migration.
-    await pool.query(`ALTER TABLE feedback_form_response ADD COLUMN IF NOT EXISTS trainer_emailed_at TIMESTAMPTZ`);
+    await ensureFeedbackTrackingColumns();
 
     const tpResult = await pool.query(`
       SELECT company_name, company_shortname, feedback_email_cc
@@ -277,8 +197,6 @@ async function _runAutomationInner() {
       .then(r => splitEmails(r.rows[0]?.alert_recipients))
       .catch(() => [] as string[]);
     const ccList: string[] = taskCc.length > 0 ? taskCc : splitEmails(tp.feedback_email_cc);
-
-    await ensureReviewColumns();
 
     // Feedback form template → ordered question labels.
     const tmplResult = await pool.query(
@@ -306,6 +224,7 @@ async function _runAutomationInner() {
       JOIN course c ON c.id = cr.course_id
       WHERE fr.trainer_emailed_at IS NULL
         AND ${evaluationEmailClassSql('cr')}
+        AND ${await notStoppedSql(feedbackStopKeySql('fr'))}
       ORDER BY cr.id, fr.submitted_at ASC
     `);
 

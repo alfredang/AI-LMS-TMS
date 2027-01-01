@@ -3,9 +3,10 @@
  * review (www.tertiarycourses.com.sg).
  *
  * The storefront endpoint (`lms_feedback_review_api.php`) decides moderation:
- * an average of 3 stars or more is published immediately, a lower one is held as
- * Pending for an admin to read. Nothing here needs to know that rule — we send
- * the ratings and record what the storefront decided.
+ * an average of 3 stars or more is published immediately, below 3 is held as
+ * Pending for an admin to read (./storefrontReviewRule.ts). Here we send the
+ * ratings and record what the storefront decided. Callers go through
+ * ./storefrontReview.ts, which sends each response once.
  *
  * Best-effort by design: a storefront outage must never fail a learner's
  * feedback submission, so every path here resolves rather than throws. The
@@ -14,17 +15,7 @@
  */
 
 import pool from '../db';
-
-/**
- * LMS feedback field id -> Magento rating_id on the storefront review form.
- * Verified against the live product page markup, which posts ratings[1],
- * ratings[2] and ratings[5].
- */
-const RATING_FIELD_MAP: Record<string, string> = {
-  rate_learning_objectives: '1', // course meets expectation
-  rate_trainer_knowledge: '2', // trainer knowledgeable
-  rate_training_environment: '5', // training environment
-};
+import { reviewRatings } from './storefrontReviewRule';
 
 export interface PostReviewInput {
   responseId: string;
@@ -41,16 +32,6 @@ export interface PostReviewResult {
   status?: 'approved' | 'pending';
   duplicate?: boolean;
   error?: string;
-}
-
-/** Collect the 1-5 star ratings, ignoring anything out of range or unparseable. */
-function extractRatings(answers: Record<string, unknown>): Record<string, number> {
-  const ratings: Record<string, number> = {};
-  for (const [fieldId, ratingId] of Object.entries(RATING_FIELD_MAP)) {
-    const n = Number(answers[fieldId]);
-    if (Number.isFinite(n) && n >= 1 && n <= 5) ratings[ratingId] = Math.round(n);
-  }
-  return ratings;
 }
 
 /**
@@ -80,7 +61,7 @@ export async function postFeedbackReview(input: PostReviewInput): Promise<PostRe
   if (!baseUrl || !apiKey) return { posted: false, skipped: 'not_configured' };
   if (!input.courseRunId && !input.courseCode) return { posted: false, skipped: 'no_course_run' };
 
-  const ratings = extractRatings(input.answers);
+  const ratings = reviewRatings(input.answers);
   if (Object.keys(ratings).length === 0) return { posted: false, skipped: 'no_ratings' };
 
   const nickname = (input.learnerName || '').trim();

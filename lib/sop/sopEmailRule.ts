@@ -47,7 +47,7 @@ const CLASS_EVALUATION: SopEmailDef = {
   name: 'Class Evaluation (trainer)', kind: 'email', when: 'Daily at 7:30 PM, for classes that ended today with Course Feedback, and late feedback of the last 14 days',
   to: { text: 'The class trainer(s); a class with no trainer goes to the Cc list' },
   cc: { scheduler: 'auto_send_class_evaluation', part: 'all', orColumn: 'feedback_email_cc' },
-  note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront website as a course review',
+  note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; the same run sends the website any course review that did not get through when the learner submitted',
   configure: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients (blank = the Feedback Email CC)',
 };
 /** The ASR Signing Subflow's reminder, also listed on Delivery and Assessment, which calls it (user request, 2027-01-01). */
@@ -255,6 +255,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   },
   // Trainer Ranking Subflow: a rule the invitation uses; it sends nothing itself.
   'trainer-ranking-subflow': [],
+  'course-feedback': [CLASS_EVALUATION],
   'class-evaluation': [CLASS_EVALUATION],
   'asr-signing': [ASR_SIGNATURE_REMINDER],
   certificate: [CERTIFICATE],

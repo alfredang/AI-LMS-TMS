@@ -3,6 +3,7 @@ import { withAuth, AuthedApiRequest } from '../../../lib/auth/withAuth';
 import pool from '../../../lib/db';
 import { DEFAULT_FEEDBACK_FORM_SECTIONS } from '../../../lib/feedbackFormDefaults';
 import { isEnrolled, UUID_RE } from '../../../lib/mobile/app';
+import { postReviewSoon } from '../../../lib/feedback/storefrontReview';
 
 // Course feedback for the learner app: the academy's own form for one of the learner's classes.
 //  GET  ?runId=          the form, the class details it autofills, and whether it was already sent
@@ -51,11 +52,12 @@ export default withAuth(async (req: AuthedApiRequest, res: NextApiResponse) => {
       if (!text && field.required) return res.status(400).json({ error: `Please answer: ${field.label}` });
       if (text) answers[field.id] = text;
     }
-    await pool.query(
+    const saved = await pool.query(
       `INSERT INTO feedback_form_response (template_id, course_run_id, user_id, learner_email, learner_name, answers)
        VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
       [tmpl?.id || null, runId, user.id, me.email, me.full_name, JSON.stringify(answers)]);
-    // The storefront review is posted by the daily 7:30 PM class-evaluation job.
+    // The course review goes to the storefront website in the background, like the web form's.
+    postReviewSoon(saved.rows[0].id);
     return res.status(201).json({ success: true });
   } catch {
     return res.status(500).json({ error: 'Your feedback could not be sent. Please try again.' });
