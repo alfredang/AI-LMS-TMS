@@ -2,9 +2,10 @@ import { withAuth, AuthedApiRequest } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { loadMyEvents } from '../../../lib/calendar/myEvents';
 import { isUuid } from '../../../lib/calendar/myEventsQuery';
+import { loadStorefrontClassDays } from '../../../lib/calendar/storefrontClassDays';
 
 /**
- * GET /api/calendar/my-events?role=trainer|learner&start=YYYY-MM-DD&end=YYYY-MM-DD[&fresh=1]
+ * GET /api/calendar/my-events?role=trainer|learner&start=YYYY-MM-DD&end=YYYY-MM-DD[&fresh=1][&storefront=1]
  *
  * Session-day events for the AUTHENTICATED user's own classes (Learner and Trainer
  * Calendars). One event per (course run, day with >=1 session), like the admin calendar,
@@ -21,6 +22,11 @@ import { isUuid } from '../../../lib/calendar/myEventsQuery';
  *
  * The query and its server cache live in lib/calendar/myEvents.ts (30 s per user and
  * window; `fresh=1` skips it). The answer's X-Calendar-Cache header says hit or miss.
+ *
+ * `storefront=1` (trainer only; off by default, so the calendars are unchanged) adds the
+ * trainer's non-WSQ classes from the storefront, marked `source: 'mms'`, and
+ * `data.storefront`: 'ok', or 'unavailable' when the storefront was not read, so a caller
+ * never takes missing classes for cancelled ones. Rule: lib/calendar/storefrontClassDays.ts.
  */
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
@@ -54,6 +60,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     const { events, cached } = await loadMyEvents({ userId, role, start, end }, { fresh: req.query.fresh === '1' });
     res.setHeader('X-Calendar-Cache', cached ? 'hit' : 'miss');
+    if (role === 'trainer' && req.query.storefront === '1') {
+      const days = await loadStorefrontClassDays(userId, start, end, { fresh: req.query.fresh === '1' });
+      return res.status(200).json({
+        success: true,
+        data: { events: [...events, ...(days || [])], storefront: days ? 'ok' : 'unavailable' },
+      });
+    }
     return res.status(200).json({ success: true, data: { events } });
   } catch (error) {
     console.error('[my-events] Database error:', error);

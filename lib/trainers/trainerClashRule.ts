@@ -127,6 +127,11 @@ async function trainerIdentities(trainer: { id?: string | null; email?: string |
   };
 }
 
+/** Every email of a trainer, over all their Trainer accounts: what the storefront is asked about. */
+export async function trainerEmails(trainerId: string): Promise<string[]> {
+  return (await trainerIdentities({ id: trainerId })).emails;
+}
+
 /** The days and hours of a TMS class: its sessions, else every day from its start to its end date. */
 async function classDaySlots(runUuid: string): Promise<ClassDaySlot[]> {
   const s = await pool.query(

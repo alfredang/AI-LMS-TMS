@@ -46,6 +46,9 @@ export interface StorefrontTrainerClass {
   endTime: string | null;
   learners: number;
   assignedToTrainer: boolean;
+  /** Taught online, and its meeting link (null when the storefront has none). */
+  virtual: boolean;
+  virtualLink: string | null;
 }
 
 /** One day of the TMS class. Null hours = the whole day. */
@@ -100,6 +103,8 @@ export function parseStorefrontTrainerClasses(body: any): StorefrontTrainerClass
       learners: Number(c?.learners_enrolled) || 0,
       // In trainer-only mode every class is the trainer's; the flag is absent only on an older storefront.
       assignedToTrainer: c?.assigned_to_trainer !== false,
+      virtual: /virtual/i.test(String(c?.mode ?? '')),
+      virtualLink: /^https?:\/\//i.test(String(c?.virtual_link ?? '').trim()) ? String(c.virtual_link).trim() : null,
     });
   }
   return out;
