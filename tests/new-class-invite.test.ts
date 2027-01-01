@@ -10,7 +10,7 @@ const sql = newClassesToInviteSql('public.course_run_has_trainer(cr.id)').replac
 test('a class with a confirmed learner, no trainer and no invitation is found', () => {
   assert.match(sql, /e\.enrolment_status, ''\)\) = 'confirmed'/);
   assert.match(sql, /s\.status, ''\)\) = 'confirmed'/);
-  assert.match(sql, /NOT EXISTS \(SELECT 1 FROM trainer_invitation t WHERE t\.course_run_id = cr\.id\)/);
+  assert.match(sql, /CASE WHEN EXISTS \(SELECT 1 FROM trainer_invitation t WHERE t\.course_run_id = cr\.id\)/);
   assert.match(sql, /AND NOT public\.course_run_has_trainer\(cr\.id\)/);
 });
 

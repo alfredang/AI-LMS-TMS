@@ -107,12 +107,19 @@ export const CLASS_CREATION_PHASES: FlowPhase[] = [
     ] } },
     { id: 'k-meet', kind: 'step', who: 'TMS', title: 'One Google Meet link for the class', lines: [
       'The same room on every session day, with auto-recording on',
-      'Saved on the TMS class as its Virtual Class Link',
+      'Saved on the TMS class as its Virtual Class Link, and corrected there when the class still holds another Meet link (never on a class day)',
     ] },
     { id: 'k-guest', kind: 'step', who: 'Learner', title: 'Learner added to the Google event', lines: [
       'As a guest on every session day; Google sends no email or notice',
       'Learners hear about their class from the TMS class emails only',
     ] },
+    { id: 'k-written', kind: 'decision', who: 'TMS', title: 'Google Calendar updated?', lines: [
+      'The one calendar worker tries each saved change up to 4 times, over about 20 minutes',
+      'An event dragged to another day on Google goes back to the class day, because the Admin Calendar decides',
+    ], no: { title: 'Staff are told, and can check the class again', escalate: true, lines: [
+      'Google Calendar Not Updated: to the calendar alert recipients, and the Operations team always; each class at most once a day',
+      'Check Google Calendar on the class in the Admin Calendar compares that one class again and repairs what is wrong or missing',
+    ] } },
   ] },
   { id: 'next', title: 'Trainer', hint: 'A class with learners needs a trainer', nodes: [
     { id: 'k-end', kind: 'end', who: 'Trainer', title: 'On to the Trainer Assignment Subflow', opens: { id: 'trainer-assignment-subflow', label: 'Open Trainer Assignment Subflow' }, lines: [

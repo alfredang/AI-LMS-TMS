@@ -9,6 +9,8 @@ export interface BasicSession { key: string; date: string; endDate?: string; all
 export interface BasicCalendarClass {
   adminStatus?: string; movedDays?: Record<string,string>;
   key: string; courseCode: string; title: string; courseRunId?: string; mmsClassId?: string;
+  /** Earlier codes of a renewed course. They count only on an event that names this very course run ID. */
+  courseCodeAliases?: string[];
   lmsRunId?: string; sourceFingerprint?: string; existingEventId?: string; canUpdateBasicFields?: boolean;
   usesSsgSchedule?: boolean; sessions: BasicSession[]; attendees?: string[]; removeAttendees?: string[];
   tentativeBooking?: boolean; registrationFirst?: boolean; classStartDate?: string; warnings?: string[]; bookingDetails?: string;
@@ -20,6 +22,10 @@ export interface BasicCalendarDependencies {
   events: Pick<import('./googleCalendarWriter').CalendarEvents, 'get' | 'list' | 'createEvent' | 'applyPatch'> & Partial<Pick<calendar_v3.Resource$Events, 'instances'>>;
   binding(session: BasicSession): Promise<BasicBinding | null>;
   save(session: BasicSession, binding: BasicBinding): Promise<void>;
+  /** The TMS's own record of an event it made, whatever class or booking key it is filed under. */
+  known?(eventId: string): Promise<BasicBinding | null>;
+  /** Of these events, each naming only other course runs, the ids that belong to a separate live class. */
+  separate?(events: { id: string; seriesId?: string; runs: string[] }[]): Promise<ReadonlySet<string>>;
 }
 export interface BasicCalendarResult {
   status: 'ok'; created: number; adopted: number; kept: number; updated: number; attendeesAdded: number;
@@ -83,8 +89,13 @@ const snapshotMatches = (event: calendar_v3.Schema$Event, snapshot: BasicSnapsho
 function identity(event: calendar_v3.Schema$Event, input: BasicCalendarClass): boolean {
   const info = readCalendarCourseInfo(event.description || '');
   if (info.courseRunId.some(id => id !== input.courseRunId) || info.mmsClassId.some(id => id !== input.mmsClassId)
-    || info.courseCode.some(code => code.toUpperCase() !== input.courseCode.toUpperCase())) return false;
+    || info.courseCode.some(code => !classCode(code.toUpperCase(), input, info.courseRunId))) return false;
   return true;
+}
+/** The class's current code, or an earlier code of its renewed course on an event naming this course run ID. */
+function classCode(code: string, input: BasicCalendarClass, runs: string[]) {
+  return code === input.courseCode.toUpperCase()
+    || !!input.courseRunId && runs.includes(input.courseRunId) && !!input.courseCodeAliases?.includes(code);
 }
 function exactSchedule(event: calendar_v3.Schema$Event, session: BasicSession) {
   return session.allDay?event.start?.date===session.date && event.end?.date===nextDay(session.endDate || session.date)
@@ -137,7 +148,7 @@ function ssgClassEvent(event: calendar_v3.Schema$Event, input: BasicCalendarClas
     || event.status === 'cancelled' || eventDate(event) !== session.date || !identity(event,input)) return false;
   const fields = readCalendarCourseInfo(event.description || '');
   const codes = [...fields.courseCode.map(code=>code.toUpperCase()), ...legacyCodes(event)];
-  if (!codes.length || codes.some(code=>code!==input.courseCode)) return false;
+  if (!codes.length || codes.some(code=>!classCode(code, input, fields.courseRunId))) return false;
   const title = calendarCourseTitle(input.title);
   if (fields.title.some(value=>calendarCourseTitle(value)!==title)
     || !fields.title.length && calendarCourseTitle(event.summary || '')!==title) return false;
@@ -187,7 +198,8 @@ export function validateBasicClass(input: BasicCalendarClass): void {
 
 /** Use the parent for shared details and the occurrences for SSG hours and roster exceptions. */
 async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarDependencies,
-  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, options: BasicCalendarWriteOptions) {
+  inventory: calendar_v3.Schema$Event[], starts: Map<string, string>, out: BasicCalendarResult, options: BasicCalendarWriteOptions,
+  separate: ReadonlySet<string>) {
   const { dryRun, restoring, missingDates } = options;
   if (input.movedDays || !input.usesSsgSchedule || !input.courseRunId || input.sessions.length < 2 || !deps.events.instances) return false;
   const [first, ...later] = input.sessions;
@@ -216,7 +228,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
   if (missingDates && parent) return false;
   if (!parent && firstBinding && (restoring || (missingDates && (firstBinding.seriesId || firstBinding.eventId.includes('_'))))) return false;
   if (parent && (parent.status === 'cancelled' || !identity(parent, input) || protectedEvent(parent, firstBinding?.owner || owner))) return false;
-  if (!parent && (input.removeAttendees?.length || inventory.some(event => unresolvedNearbyClass(event, input, first)))) return false;
+  if (!parent && (input.removeAttendees?.length || inventory.some(event => !separate.has(event.id || '') && unresolvedNearbyClass(event, input, first)))) return false;
 
   const recurrence = ['RDATE:' + later.map(session => new Date(startOf(session)).toISOString().replace(/[-:]|\.000/g, '')).join(',')];
   const readInstances = async () => {
@@ -308,15 +320,23 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
   }
   const parentDescription = updateBookingRunLabel(parent, input);
   if (parentDescription) parentUpdate.description = parentDescription;
-  if (!exactSchedule(parent, first)) { parentUpdate.start = startField(first); parentUpdate.end = endField(first); }
+  // Moving the start of a series rebuilds its days on Google and loses the ones set one by one. When its
+  // own first day is already at the class's day and time there is nothing to move.
+  const firstDayRight = sameDates && priorInstances.some(event => event.status !== 'cancelled' && exactSchedule(event, first));
+  if (!firstDayRight && !exactSchedule(parent, first)) { parentUpdate.start = startField(first); parentUpdate.end = endField(first); }
   if (!created && !sameDates && JSON.stringify(parent.recurrence) !== JSON.stringify(recurrence)) parentUpdate.recurrence = recurrence;
   if (parentGuests.added.length || parentGuests.removed) parentUpdate.attendees = parentGuests.attendees;
   if (Object.keys(parentUpdate).length) parent = await patch(parent, parentUpdate);
   out.attendeesAdded += parentGuests.added.length; out.attendeesRemoved += parentGuests.removed;
   out.addedEmails.push(...parentGuests.added);
   if (created) out.created++; else out.kept++;
-  let meetLink: string | undefined;
-  try {
+  // An older series carries the class's room on each day, not on the series itself. Learners hold that
+  // link, so it stays the class's room: never ask for a second one.
+  const dayRoom = eventGoogleMeet(parent) ? undefined : priorInstances
+    .filter(event => event.status !== 'cancelled' && eventGoogleMeet(event) && event.conferenceData?.entryPoints?.length)
+    .sort((a, b) => dateOfOccurrence(a).localeCompare(dateOfOccurrence(b)))[0];
+  let meetLink = dayRoom && eventGoogleMeet(dayRoom) || undefined;
+  if (!dayRoom) try {
     const meet = await ensureEventMeet(parent, { calendarId, get,
       request: async (_id, _etag, requestId) => { await patch(parent!, { conferenceData: { createRequest: { requestId, conferenceSolutionKey: { type: 'hangoutsMeet' } } } }, 1); } });
     parent = meet.event;
@@ -329,6 +349,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
 
   if (input.tentativeBooking && meetLink) out.meetLink = meetLink;
   const occurrences = await readInstances();
+  const conference = (dayRoom || parent).conferenceData;
   for (const [index, session] of input.sessions.entries()) {
     const matches = occurrences.filter(event => event.status !== 'cancelled' && dateOfOccurrence(event) === session.date);
     if (matches.length !== 1 || !matches[0].id) throw new Error('series_occurrence_requires_review');
@@ -346,7 +367,7 @@ async function writeFundedSeries(input: BasicCalendarClass, deps: BasicCalendarD
     const guests = attendeesFor(occurrence);
     if (guests.added.length || guests.removed) update.attendees = guests.attendees;
     const occurrenceMeet = eventGoogleMeet(occurrence);
-    if (meetLink && occurrenceMeet !== meetLink && parent.conferenceData?.entryPoints?.length) update.conferenceData = parent.conferenceData;
+    if (meetLink && occurrenceMeet !== meetLink && conference?.entryPoints?.length) update.conferenceData = conference;
     if (Object.keys(update).length) { occurrence = await patch(occurrence, update, update.conferenceData ? 1 : undefined); out.updated++; }
     const verifiedGuests = attendeesFor(occurrence);
     if (!occurrence.id || !exactSchedule(occurrence, session) || verifiedGuests.added.length || verifiedGuests.removed) throw new Error('series_occurrence_readback_mismatch');
@@ -390,6 +411,14 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       seriesStarts.set(event.recurringEventId,eventDate(parent));
     }catch(error){if(!input.registrationFirst)throw error;out.warnings.push('series_start_unavailable');}
   }
+  // An event of another course run is not this class under an older schedule when that run is a live
+  // class of its own: it starts on another date, or the TMS links the event to it.
+  const others = input.courseRunId && deps.separate ? inventory.flatMap(event => {
+    const runs = readCalendarCourseInfo(event.description || '').courseRunId;
+    return event.id && event.status !== 'cancelled' && runs.length && !runs.includes(input.courseRunId!)
+      ? [{ id: event.id, seriesId: event.recurringEventId || undefined, runs }] : [];
+  }) : [];
+  const separate: ReadonlySet<string> = others.length ? await deps.separate!(others) : new Set<string>();
   const alreadyMatched = new Map<string, calendar_v3.Schema$Event>();
   const activeEvents = missingDates ? inventory.filter(event => event.status !== 'cancelled') : [];
   if (missingDates) {
@@ -400,7 +429,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
     }
   }
   if ((!missingDates || !alreadyMatched.size && input.sessions.every(session => missingDates.has(session.date))) &&
-      await writeFundedSeries(input, deps, inventory, seriesStarts, out, options)) return out;
+      await writeFundedSeries(input, deps, inventory, seriesStarts, out, options, separate)) return out;
   const existingMeetEvent = activeEvents.find(event =>
     identity(event, input) && readCalendarCourseInfo(event.description || '').courseRunId.includes(input.courseRunId || '') &&
     !!eventGoogleMeet(event));
@@ -482,12 +511,18 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
             out.eventIds.push(matches[0].id);
             continue;
           }
-          if (protectedEvent(matches[0],owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
-          event = matches[0]; binding = { eventId: event.id!, owned: false, scheduleHash: scheduleHash(session), ...replaces };
+          // The TMS made this event for the booking that became this run (its key changes with the course
+          // title), and it names this course run ID: it is the class's own event.
+          const known = !input.registrationFirst && input.courseRunId
+            && readCalendarCourseInfo(matches[0].description || '').courseRunId.includes(input.courseRunId)
+            ? await deps.known?.(matches[0].id!) : null;
+          if (known?.manuallyCancelled) { (out.suppressedSessionKeys ||= []).push(session.key); continue; }
+          if (protectedEvent(matches[0],known?.owner || owner) && !input.registrationFirst) { out.reviews++; out.reasons.push('other_calendar_writer_owns_event'); continue; }
+          event = matches[0]; binding = { ...(known || { owned: false }), eventId: event.id!, scheduleHash: scheduleHash(session), ...replaces };
           if (!options.dryRun) await deps.save(session, binding);
           out.adopted++;
         } else {
-          if (inventory.some(item=>unresolvedNearbyClass(item,input,session))) {
+          if (inventory.some(item=>!separate.has(item.id || '') && unresolvedNearbyClass(item,input,session))) {
             if(!input.registrationFirst){out.reviews++; out.reasons.push('existing_class_schedule_or_identity_requires_review'); continue;}
             out.warnings.push('nearby_event_identity_for_human_review');
           }
@@ -547,6 +582,7 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       }
       if ((inheritedBinding || input.adminStatus && input.lmsRunId && binding.owned) && !options.dryRun && exactSchedule(event, session)) await deps.save(session,binding);
       const update: calendar_v3.Schema$Event = {};
+      let aligned: BasicSnapshot | undefined;
       if(input.registrationFirst && (event.summary!==desired.summary || (event.location || '')!==desired.location))out.warnings.push('event_delivery_or_venue_for_human_review');
       if (input.adminStatus && event.extendedProperties?.private?.tmsAdminStatus !== input.adminStatus)
         update.extendedProperties = { private: { ...event.extendedProperties?.private, tmsAdminStatus: input.adminStatus } };
@@ -556,6 +592,11 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
       if (description) update.description = description;
       const correctSsgTime = !(input.adminStatus && binding.owned && binding.snapshot && snapshotMatches(event,binding.snapshot)) && !preserveBasic && !exactSchedule(event,session) && ssgClassEvent(event,input,session,seriesStarts,true);
       const basicChanged = !input.registrationFirst && !correctSsgTime && !!binding.owned && !!binding.snapshot && !snapshotMatches(event, desired);
+      // The class's day is the TMS's to decide (Google Calendar is one way): an event the TMS made for this
+      // course run, dragged to another day on Google, goes back to the class day.
+      const movedByHand = basicChanged && !!input.adminStatus && !!input.courseRunId && !event.recurringEventId
+        && eventDate(event) !== session.date && sgt(binding.snapshot!.start).slice(0, 10) === session.date
+        && readCalendarCourseInfo(event.description || '').courseRunId.includes(input.courseRunId);
       if (basicChanged && binding.snapshot && basicHash(binding.snapshot)!==basicHash(desired) && !input.canUpdateBasicFields) {
         out.reviews++; out.reasons.push('booking_cannot_change_shared_class'); continue;
       }
@@ -576,6 +617,18 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
         update.summary = desired.summary; update.location = desired.location; update.colorId = desired.colorId;
         update.start = startField(session);
         update.end = endField(session);
+      } else if (basicChanged && input.adminStatus && (exactSchedule(event, session) || movedByHand)) {
+        // The class is already at the right day and time, so nothing holds its guests back. A field
+        // edited on Google since the last sync keeps that wording; the others follow the class.
+        const old = binding.snapshot!;
+        if (movedByHand) { update.start = startField(session); update.end = endField(session); }
+        if (event.summary === old.summary && old.summary !== desired.summary) update.summary = desired.summary;
+        if ((event.location || '') === old.location && old.location !== desired.location) update.location = desired.location;
+        if (event.colorId === old.colorId && old.colorId !== desired.colorId) update.colorId = desired.colorId;
+        // Edited fields keep the old record, so a later sync still sees them as edited.
+        const now = { summary: update.summary ?? event.summary, location: update.location ?? event.location ?? '', colorId: update.colorId ?? event.colorId };
+        aligned = { ...desired, ...(now.summary === desired.summary ? {} : { summary: old.summary }),
+          ...(now.location === desired.location ? {} : { location: old.location }), ...(now.colorId === desired.colorId ? {} : { colorId: old.colorId }) };
       } else if (basicChanged || !exactSchedule(event, session)) {
         // A registration cannot reschedule a pre-existing/manual event or overwrite independent edits.
         if(!input.registrationFirst){out.reviews++; out.reasons.push('mapped_schedule_changed'); continue;}
@@ -601,12 +654,15 @@ export async function ensureBasicClassCalendar(input: BasicCalendarClass, deps: 
           || kept.some(a => !verified.attendees?.some(v=>v.email?.toLowerCase()===a.email?.toLowerCase() && v.responseStatus===a.responseStatus))
           || verified.attendees?.some(a=>remove.has(a.email?.toLowerCase() || '') && !a.organizer && !a.self)) throw new Error('attendee_readback_mismatch');
         if (update.start) {
-          if (correctSsgTime ? !exactSchedule(verified,session) : !snapshotMatches(verified, desired)) throw new Error('basic_event_readback_mismatch');
+          if (correctSsgTime || aligned ? !exactSchedule(verified,session) : !snapshotMatches(verified, desired)) throw new Error('basic_event_readback_mismatch');
           await deps.save(session, { ...binding, scheduleHash: scheduleHash(session),
-            snapshot: correctSsgTime && binding.snapshot ? { ...binding.snapshot,start:desired.start,end:desired.end } : binding.snapshot ? desired : undefined });
+            snapshot: aligned || (correctSsgTime && binding.snapshot ? { ...binding.snapshot,start:desired.start,end:desired.end } : binding.snapshot ? desired : undefined) });
         }
         // Learners are never notified of a calendar change (user rule, 2026-12-14): options.notify is ignored.
         event = verified;
+      }
+      if (aligned && !options.dryRun && basicHash(aligned) !== basicHash(binding.snapshot)) {
+        await deps.save(session, { ...binding, scheduleHash: scheduleHash(session), snapshot: aligned });
       }
       if (!options.dryRun && pendingSsgSchedule && !event.recurringEventId && !event.recurrence?.length && !preserveBasic) {
         const calendarId = deps.calendarId;

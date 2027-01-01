@@ -6,7 +6,7 @@ import { fillBookedRunSessions } from '../ssg/fillBookedRunSessions';
 import type { BasicCalendarClass, BasicSession } from './basicClassCalendar';
 import { pendingFundedCalendar } from './mmsCalendarResolution';
 import { ssgCalendarSessions } from './ssgCalendarSchedule';
-import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
+import { ensureClassCalendarEvent, storeClassMeetLink, syncExistingCalendarCourseInfo } from './ensureClassCalendarEvent';
 import { ensureMeetAutoRecording } from './meetRecording';
 
 interface BookingRun {
@@ -69,7 +69,7 @@ export async function syncTentativeBookingCalendar(runUuid: string, liveSessions
     warning = meetReview;
     const reviewDetails = applied.warnings?.some(reason => reason.includes('review') || reason.includes('consolidation'));
     let recordingChecked = false;
-    if (applied.meetLink) await storeClassMeetIfMissing(runUuid, applied.meetLink);
+    if (applied.meetLink) await storeClassMeetLink(runUuid, applied.meetLink);
     if (input.usesSsgSchedule) {
       const info = await syncExistingCalendarCourseInfo({ courseRunId: runUuid });
       if (info.status === 'skipped' || info.scanned < input.sessions.length || info.errors || info.conflicts || info.skipped) notes.push(meetReview);

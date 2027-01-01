@@ -14,6 +14,7 @@ import { getBaseUrl } from '../config';
 import { calendarCoursewareLoginUrl, enrichCalendarCourseDescription, readCalendarCourseInfo, type CalendarCourseInfo } from './courseInfoDescription';
 import { emptyCourseInfoRefresh, refreshExistingCalendarCourseInfo, type CourseInfoRun, type CourseInfoRefreshResult } from './courseInfoRefresh';
 import { ensureEventMeet } from './eventMeet';
+import { meetCode } from './meetLinkRule';
 import { ensureMeetAutoRecording } from './meetRecording';
 import { calendarWsqCourseSql } from './myCalendarRule';
 import { bookingClassKey, pendingFundedCalendar } from './mmsCalendarResolution';
@@ -79,10 +80,23 @@ export async function withRunLock<T>(runUuid: string, fn: (db: PoolClient) => Pr
 export interface EnsureResult { status: 'ok' | 'skipped'; created: number; adopted: number; kept: number; errors: number; reason?: string;
   descriptionsUpdated?: number; descriptionConflicts?: number; meetLink?: string; }
 
-export async function storeClassMeetIfMissing(runId: string, link: string): Promise<void> {
-  await pool.query(`UPDATE course_run SET virtual_meeting_link = $2, virtual_meeting_provider = 'google_meet',
+/**
+ * The class's Virtual Class Link is the Google Meet room on its own calendar event (rule in ./meetLinkRule.ts).
+ * It is saved when the class has none, and when the class still holds another Meet room (the event was made
+ * again with a new room): otherwise the class page sends people to an empty call. Never on a class day, when
+ * people are already in the room, and a Zoom or Teams link set by staff is left alone.
+ */
+export async function storeClassMeetLink(runId: string, link: string): Promise<void> {
+  const code = meetCode(link);
+  await pool.query(`UPDATE course_run cr SET virtual_meeting_link = $2, virtual_meeting_provider = 'google_meet',
       virtual_meeting_synced_at = NOW(), updated_at = NOW()
-    WHERE id = $1 AND COALESCE(virtual_meeting_link, '') = ''`, [runId, link]);
+    WHERE cr.id = $1 AND (COALESCE(cr.virtual_meeting_link, '') = ''
+      OR $3::text IS NOT NULL AND cr.virtual_meeting_link ~* '^https?://meet[.]google[.]com/'
+        AND strpos(lower(cr.virtual_meeting_link), $3) = 0
+        AND cr.start_date IS DISTINCT FROM (NOW() AT TIME ZONE 'Asia/Singapore')::date
+        AND NOT EXISTS (SELECT 1 FROM course_session s WHERE s.course_run_id = cr.id AND s.deleted IS NOT TRUE
+          AND replace(s.start_date::text, '-', '') = to_char(NOW() AT TIME ZONE 'Asia/Singapore', 'YYYYMMDD')))`,
+  [runId, link, code]);
 }
 
 /** Shared by existing ensure/reconcile and trainer-confirmation paths. No attendee changes. */
@@ -237,7 +251,7 @@ export async function syncExistingCalendarCourseInfo(options: { courseRunId?: st
       await calendar.events.applyPatch({ calendarId, eventId, conferenceDataVersion: 1, sendUpdates: 'none',
         requestBody: { conferenceData, ...(description === undefined ? {} : { description }) } }, { headers: { 'If-Match': etag } });
     },
-    storeMeet: storeClassMeetIfMissing,
+    storeMeet: storeClassMeetLink,
     lock: withRunLock,
   }, { courseRunId: options.courseRunId, now: options.now, dryRun: options.dryRun });
 }
@@ -365,7 +379,7 @@ export async function restoreClassCalendarEvents(courseRunId: string): Promise<C
     if (!provisional) {
       try {
         await syncClassAttendees(run.id, { addOnly: true });
-        if (applied.meetLink) await storeClassMeetIfMissing(run.id, applied.meetLink);
+        if (applied.meetLink) await storeClassMeetLink(run.id, applied.meetLink);
         if (!originals.restored) await syncExistingCalendarCourseInfo({ courseRunId: run.id });
       } catch (error) {
         console.warn('[class-restored] Google Calendar enrichment failed for', run.id, error);

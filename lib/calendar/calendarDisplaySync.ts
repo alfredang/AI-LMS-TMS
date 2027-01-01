@@ -5,7 +5,7 @@ import type { BasicCalendarClass } from './basicClassCalendar';
 import type { CalendarClient } from './calendarClient';
 import { pendingFundedCalendar } from './mmsCalendarResolution';
 import { patchCalendarStatus, type CalendarReport } from './manualStatusCalendar';
-import { ensureClassCalendarEvent, restoreClassCalendarEvents, storeClassMeetIfMissing, syncExistingCalendarCourseInfo, withRunLock } from './ensureClassCalendarEvent';
+import { ensureClassCalendarEvent, restoreClassCalendarEvents, storeClassMeetLink, syncExistingCalendarCourseInfo, withRunLock } from './ensureClassCalendarEvent';
 import { readCalendarCourseInfo } from './courseInfoDescription';
 
 function review(reason: string): CalendarReport { return { status: 'review', reason }; }
@@ -124,7 +124,7 @@ export async function syncDisplay(p: Projection, prior: Applied | undefined, cli
   if (!booking && !input.registrationFirst) {
     // Description enrichment is independent of the invitation and may fail without resending it.
     try {
-      if (result.meetLink) await storeClassMeetIfMissing(key,result.meetLink);
+      if (result.meetLink) await storeClassMeetLink(key,result.meetLink);
       await syncExistingCalendarCourseInfo({ courseRunId: key });
     } catch { console.warn('[calendar-display] Check class details',key); }
   }

@@ -240,6 +240,13 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       configure: 'Scheduler → Email Assessment Summary Records to Assessor → CC Recipients (blank = the company mailbox)' },
     CERTIFICATE,
   ],
+  'class-creation': [
+    { name: 'Google Calendar not updated (staff alert)', kind: 'alert',
+      when: 'When a class change could not be written to Google Calendar after 4 tries (about 20 minutes); each class at most once a day until it is updated or over',
+      to: { template: 'calendar_update_failed', field: 'to' }, cc: { template: 'calendar_update_failed', field: 'cc' },
+      note: 'While To is empty it goes to the Escalation Recipients of the Direct Application job in Scheduler. The Operations team (Company Setting → Teams) is always added to the Cc',
+      configure: 'Training Provider → Templates → Order Enrolment Emails → Google Calendar Not Updated' },
+  ],
   'trainer-invitation': [
     { name: 'Trainer invitation and reminder', kind: 'email', when: 'When a class needs a trainer: a learner is added to a class with no confirmed trainer (at once), or the Monday 10 AM check of the next 2 weeks; one reminder to the same trainer 3 days after it was sent, and every 3 days to the default last trainer until the day before the class (email and WhatsApp); no answer within 7 days: the link expires and the next stage is invited (default trainer, starred trainers, unstarred trainers, default last trainer)',
       to: { text: 'The invited trainer' }, cc: { column: 'trainer_invitation_email_cc' }, configure: CLASS_TEMPLATES },

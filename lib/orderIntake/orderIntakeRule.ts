@@ -639,7 +639,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
   | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'asr_signature_reminder' | 'order_sfc_proforma'
-  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation' | 'learner_withdrawal';
+  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation' | 'learner_withdrawal' | 'calendar_update_failed';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -657,10 +657,11 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   certificate_request_review: 'all',
   learner_cancellation: 'all',
   learner_withdrawal: 'all',
+  calendar_update_failed: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
-export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result', 'ca_sfec_claim_staff', 'enrolment_cancelled_finance', 'certificate_request_review'];
+export const ORDER_EMAIL_STAFF_KEYS: OrderEmailKey[] = ['staff_form_data', 'order_enrolment_result', 'order_review_alert', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_finance', 'workflow_stopped', 'ca_sfec_invoice_finance', 'order_invoice_finance', 'da_enrolment_result', 'ca_sfec_claim_staff', 'enrolment_cancelled_finance', 'certificate_request_review', 'calendar_update_failed'];
 
 /** The variable a template cannot do without. */
 export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name: string; why: string }>> = {
@@ -680,6 +681,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   certificate_request_review: { name: 'ITEMS', why: 'or the email does not show the request and why it was not sent' },
   da_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
   da_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
+  calendar_update_failed: { name: 'ITEMS', why: 'or the email does not list the classes' },
   workflow_stopped: { name: 'REASON', why: 'or the email does not say why the workflow stopped' },
   ca_sfec_invoice_company: { name: 'NET_FEE', why: 'or the email does not say what the company still has to pay' },
   ca_sfec_invoice_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
@@ -804,6 +806,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The class trainer(s), Cc the Operations team of Company Setting → Teams and the Cc addresses below; a class with no trainer goes To the Operations team',
     when: 'On the last day of a funded class, at 5 PM (9 PM for an evening class): when a learner who attended, or the assessor for them, has not signed the Assessment Summary Record. Once per class per day',
   },
+  calendar_update_failed: {
+    title: 'Google Calendar not updated alert',
+    sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler. The Operations team of Company Setting → Teams is always added',
+    when: 'Checked every 10 minutes: sent when a class change on the Admin Calendar could not be written to Google Calendar after 4 tries, once a day for each class',
+  },
   workflow_stopped: {
     title: 'Workflow stopped alert (every agentic workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
@@ -873,6 +880,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   certificate_request_review: ['LEARNER_NAME', 'LEARNER_EMAIL', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'REASON', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   da_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'APPLICATION_ID', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  calendar_update_failed: ['SUMMARY', 'OPEN_COUNT', 'ITEMS', 'CALENDAR_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   attendance_tally_followup: ['TRAINER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   asr_signature_reminder: ['TRAINER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SIGNED_SUMMARY', 'ITEMS', 'LEARNER_LINK', 'SITE_LINK', 'COMPANY_NAME'],
@@ -1221,6 +1229,20 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<li>Assessor: in the same section, press Sign beside each learner you assessed.</li></ol>',
       '<p>A learner who did not take the assessment does not sign: reply to this email and tell us who.</p>',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once, on the last day of the class, when a record is not signed by both the learner and the assessor.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  calendar_update_failed: {
+    subject: 'Google Calendar not updated: {SUMMARY}',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Hello,</p>',
+      '<p>The Admin Calendar could not update Google Calendar for <strong>{SUMMARY}</strong>, after 4 tries. Learners and trainers may see old class details, or no event.</p>',
+      '{ITEMS}',
+      '<p><strong>What to do:</strong> <a href="{CALENDAR_LINK}">open the Admin Calendar</a>, click the class and press <strong>Check Google Calendar</strong>. When it fails again, tell the developer the reason shown.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent once a day for each class until it is updated or the class has ended.</p>',
       '</div>',
     ].join('\n'),
     to: '',

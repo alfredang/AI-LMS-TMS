@@ -3,7 +3,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import pool from '@lib/db';
 import { isUuid } from '@lib/calendar/myEventsQuery';
 import { loadBasicLmsClass } from '@lib/calendar/basicCalendarRuntime';
-import { ensureClassCalendarEvent, storeClassMeetIfMissing, syncClassAttendees, syncExistingCalendarCourseInfo } from '@lib/calendar/ensureClassCalendarEvent';
+import { ensureClassCalendarEvent, storeClassMeetLink, syncClassAttendees, syncExistingCalendarCourseInfo } from '@lib/calendar/ensureClassCalendarEvent';
 import { patchRunAttendee } from '@lib/calendar/runAttendees';
 import { moveLearnerCalendar } from '@lib/calendar/moveLearnerCalendar';
 import { MoveConflict, moveClassLearner } from '@lib/class/moveClassLearner';
@@ -28,7 +28,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     });
     inviteTrainerForClassSoon(to, 'learner moved by staff');
     const warnings = await moveLearnerCalendar(move, {
-      load: loadBasicLmsClass, ensure: ensureClassCalendarEvent, store: storeClassMeetIfMissing,
+      load: loadBasicLmsClass, ensure: ensureClassCalendarEvent, store: storeClassMeetLink,
       guests: syncClassAttendees, refresh: syncExistingCalendarCourseInfo, patch: patchRunAttendee,
     });
     return res.status(200).json({ success: true, warnings });

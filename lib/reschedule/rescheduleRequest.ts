@@ -2,7 +2,7 @@ import pool from '../db';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import { ensureClassAutoCancelTable } from '../class/autoCancelEmptyClasses';
 import {
-  ensureClassCalendarEvent, removeClassCalendarEvents, storeClassMeetIfMissing, syncClassAttendees, syncExistingCalendarCourseInfo,
+  ensureClassCalendarEvent, removeClassCalendarEvents, storeClassMeetLink, syncClassAttendees, syncExistingCalendarCourseInfo,
 } from '../calendar/ensureClassCalendarEvent';
 import { inviteTrainerForClassNow } from '../trainers/trainerInvitationTrigger';
 import { resolveClassHasTrainerSql } from '../trainers/trainerInvitationTriggerRule';
@@ -148,7 +148,7 @@ export async function settleNewClassCalendar(targetRunUuid: string): Promise<{ o
   try {
     const applied = await ensureClassCalendarEvent(targetRunUuid);
     if (applied.status !== 'ok') return { ok: false, note: `Google event not made: ${applied.reason || applied.status}` };
-    if (applied.meetLink) await storeClassMeetIfMissing(targetRunUuid, applied.meetLink);
+    if (applied.meetLink) await storeClassMeetLink(targetRunUuid, applied.meetLink);
     const guests = await syncClassAttendees(targetRunUuid);
     await syncExistingCalendarCourseInfo({ courseRunId: targetRunUuid }).catch(() => undefined);
     return { ok: guests.status === 'ok' && guests.errors === 0, note: guests.status === 'ok' ? `guests added ${guests.added}` : `guests not updated: ${guests.reason || guests.status}` };

@@ -1,5 +1,7 @@
 import pool from '../db';
 import { RUN_COURSE_CODE_SQL } from '../courseCode';
+import { formatClassVenue } from '../class/classVenueRule';
+import { getTenantDefaultClassVenue } from '../class/classVenue';
 import { adminClassDisplay, assignedTrainersOf, storefrontDayRows, type ClassDayEvent } from '../class/adminClassDisplay';
 import { loadAdminClassDays } from '../class/adminClassDays';
 import { classMemberSql } from '../enrolment/classMembership';
@@ -98,9 +100,12 @@ export async function readProjection(change: Change): Promise<Projection | null>
   const run = booking ? null : (await pool.query(`SELECT cr.course_run_id, ${RUN_COURSE_CODE_SQL} AS code, cr.start_date::text AS first,
     coalesce(cr.end_date,cr.start_date)::text AS last, cr.class_status, cr.is_deleted,
     ${calendarWsqCourseSql('cr')} AS funded, ${calendarHasLearnersSql('cr')} AS registered,
-    concat_ws(', ',nullif(trim(cr.venue_building),''),nullif(trim(cr.venue_block),''),nullif(trim(cr.venue_street),''),nullif(trim(cr.venue_floor),''),nullif(trim(cr.venue_unit),''),nullif(trim(cr.venue_room),''),nullif(trim(cr.venue_postal_code),'')) AS venue
+    cr.venue_block, cr.venue_street, cr.venue_building, cr.venue_floor, cr.venue_unit, cr.venue_postal_code
     FROM course_run cr JOIN course c ON c.id=cr.course_id WHERE cr.id=$1`, [key])).rows[0];
   if (!booking && (!run || !run.funded)) return null;
+  // The venue as every calendar, email and class page of the app writes it: the centre's own address, or the
+  // client's premises. Never the bare SSG parts ("07, 85-87, Training room, 737715").
+  const venue = run ? formatClassVenue(run, await getTenantDefaultClassVenue()) : '';
   const start = run?.first || change.booking_start;
   if (!start) throw Error('Calendar change lacks a class date');
   const end = run?.last || start;
@@ -141,7 +146,7 @@ export async function readProjection(change: Change): Promise<Projection | null>
   const replaced = display.events.some(r => r.cancelledBookingRun?.uuid === key ||
     r.courseRunUuid !== key && r.displayOnly === 'booking' && r.sessionDate === start &&
     run && r.courseCode === run.code);
-  return { key, rows, start, end: last, stored, venue: run?.venue || '',
+  return { key, rows, start, end: last, stored, venue,
     mayRemove: change.membership_change && !replaced && (!run || run.is_deleted || !run.registered),
-    snapshot: displaySnapshot(rows, emails, run?.venue || '', status, identity) };
+    snapshot: displaySnapshot(rows, emails, venue, status, identity) };
 }

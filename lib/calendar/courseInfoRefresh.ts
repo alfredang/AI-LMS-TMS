@@ -28,7 +28,7 @@ export interface CourseInfoRefreshDependencies {
   /** Copies the class's day-one Meet onto another session-day event, with the same guarded
    * client and conditional patch. A replacement also rewrites the old link in the description. */
   shareMeet?(eventId: string, etag: string, conferenceData: calendar_v3.Schema$ConferenceData, description?: string): Promise<void>;
-  /** Shows the class's Meet as its Virtual Class Link when the class has none stored yet. */
+  /** Shows the class's Meet as its Virtual Class Link: the room on its own calendar event. */
   storeMeet?(runId: string, link: string): Promise<void>;
 }
 export interface CourseInfoRefreshResult {

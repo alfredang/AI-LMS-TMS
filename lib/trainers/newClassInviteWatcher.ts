@@ -1,5 +1,6 @@
 /**
- * Finds a class with a new confirmed learner, no trainer and no invitation yet, and runs the event
+ * Finds a class with a confirmed learner, no trainer and no open invitation (a new one, or one whose
+ * trainer or invitation was withdrawn), and runs the event
  * trigger for it (rule: ./newClassInviteRule.ts). Started once per process by instrumentation.ts,
  * where the Scheduler runs (never on a developer's machine), like the payroll class trigger. It is not
  * a Scheduler job: it follows the switch of Auto Send Trainer Invitations.
@@ -24,7 +25,7 @@ export async function inviteForNewClasses(): Promise<NewClassInvitePass> {
   let invited = 0;
   for (const row of rows) {
     try {
-      const r = await inviteTrainerForClassNow(row.id, 'class with a new confirmed learner and no invitation');
+      const r = await inviteTrainerForClassNow(row.id, 'class with a confirmed learner, no trainer and no open invitation');
       if (r.status === 'sent') invited++;
     } catch (e) {
       console.warn(`[newClassInviteWatcher] run ${row.course_run_id} failed:`, e instanceof Error ? e.message : e);

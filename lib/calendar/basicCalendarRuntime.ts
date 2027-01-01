@@ -30,6 +30,15 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
         return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(s => s.key) };
       }
     }
+    // Two course runs of one course can start on the same day (a day class and an evening class), and the
+    // class key is course + start date. A run whose key is held by another run's events files its own
+    // under a key of its own, so neither run reads or replaces the other's event.
+    if (!input.registrationFirst && input.lmsRunId && input.courseRunId && (await db.query(`SELECT 1 FROM calendar_class_event b
+        JOIN course_run_calendar_event m ON m.google_event_id=b.event_id
+        WHERE b.calendar_id=$1 AND b.class_key=$2 AND m.course_run_id<>$3 LIMIT 1`,
+        [client.calendarId, input.key, input.lmsRunId])).rowCount) {
+      input = { ...input, key: `${input.key}:run:${input.courseRunId}` };
+    }
     const cancelled = await db.query(`SELECT 1 FROM calendar_class_event
       WHERE calendar_id=$1 AND class_key=$2 AND manual_cancelled_at IS NOT NULL LIMIT 1`, [client.calendarId, input.key]);
     if (cancelled.rowCount) return { ...emptyBasicResult(), suppressedSessionKeys: input.sessions.map(session => session.key) };
@@ -64,11 +73,34 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
         if (bound) return { eventId: bound.event_id, owned: bound.owned, scheduleHash: bound.schedule_hash, snapshot: bound.basic_snapshot || undefined,
           owner:basicHash([client.calendarId,bound.class_key]),manuallyCancelled:!!bound.manual_cancelled_at,seriesId:bound.base_event_id || undefined };
         if (!input.lmsRunId) return null;
-        const old = (await db.query(`SELECT ce.google_event_id,ce.base_event_id,be.class_key,be.owned,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
+        // A day whose own record is missing is still the class's when another day of the run has one.
+        const old = (await db.query(`SELECT ce.google_event_id,ce.base_event_id,be.owned,
+          COALESCE(be.class_key,(SELECT b2.class_key FROM course_run_calendar_event m2
+            JOIN calendar_class_event b2 ON b2.calendar_id=$3 AND b2.event_id=m2.google_event_id
+            WHERE m2.course_run_id=ce.course_run_id AND m2.base_event_id=ce.base_event_id ORDER BY b2.updated_at DESC LIMIT 1)) AS class_key,be.schedule_hash,be.basic_snapshot,be.manual_cancelled_at FROM course_run_calendar_event ce
           LEFT JOIN calendar_class_event be ON be.calendar_id=$3 AND be.event_id=ce.google_event_id
           WHERE ce.course_run_id=$1 AND ce.event_date=$2::date`, [input.lmsRunId, input.movedDays?.[session.date] || session.date,client.calendarId])).rows[0];
         return old ? { eventId: old.google_event_id, owned:!!old.owned, scheduleHash:old.schedule_hash || '',snapshot:old.basic_snapshot || undefined,
           owner:old.class_key?basicHash([client.calendarId,old.class_key]):undefined,manuallyCancelled:!!old.manual_cancelled_at,seriesId:old.base_event_id || undefined } : null;
+      },
+      known: async eventId => {
+        const row = (await db.query(`SELECT b.class_key,b.owned,b.schedule_hash,b.basic_snapshot,b.manual_cancelled_at
+          FROM calendar_class_event b WHERE b.calendar_id=$1 AND b.event_id=$2
+            AND NOT EXISTS (SELECT 1 FROM course_run_calendar_event m WHERE m.google_event_id=b.event_id AND m.course_run_id::text<>$3)`,
+          [client.calendarId, eventId, input.lmsRunId || ''])).rows[0];
+        return row ? { eventId, owned: !!row.owned, scheduleHash: row.schedule_hash || '', snapshot: row.basic_snapshot || undefined,
+          owner: basicHash([client.calendarId, row.class_key]), manuallyCancelled: !!row.manual_cancelled_at } : null;
+      },
+      separate: async events => {
+        const start = input.classStartDate || input.sessions.map(s => s.date).sort()[0];
+        const { rows } = await db.query<{ run: string; same_start: boolean; events: string[] }>(`SELECT cr.course_run_id AS run,
+            cr.start_date::date=$2::date AS same_start,
+            ARRAY(SELECT m.google_event_id FROM course_run_calendar_event m WHERE m.course_run_id=cr.id) AS events
+          FROM course_run cr WHERE cr.course_run_id=ANY($1::text[]) AND cr.is_deleted IS NOT TRUE
+            AND cr.start_date IS NOT NULL AND cr.class_status::text IS DISTINCT FROM 'Cancelled'`,
+          [[...new Set(events.flatMap(event => event.runs))], start]);
+        const separate = (id: string, run: string) => rows.some(row => row.run === run && (!row.same_start || row.events.includes(id)));
+        return new Set(events.filter(event => event.runs.every(run => separate(event.id, run))).map(event => event.id));
       },
       save: async (session: BasicSession, binding: BasicBinding) => {
         await db.query('BEGIN');
@@ -122,9 +154,18 @@ export async function writeBasicCalendar(input: BasicCalendarClass, client: Cale
   } finally { await db.query('SELECT pg_advisory_unlock(hashtext($1))', [lock]).catch(() => {}); db.release(); }
 }
 
+/** Every code the course has had. The history table is optional: a tenant may never have created it. */
+async function courseCodes(row: { course_id?: string; first_code?: string; renewed_code?: string }): Promise<string[]> {
+  const kept = (await pool.query(`SELECT to_regclass('public.course_code_history') IS NOT NULL AS kept`)).rows[0]?.kept === true;
+  const earlier = kept && row.course_id
+    ? (await pool.query<{ code: string }>('SELECT code FROM course_code_history WHERE course_id=$1', [row.course_id])).rows.map(h => h.code) : [];
+  return [...new Set([row.first_code, row.renewed_code, ...earlier].map(code => (code || '').trim().toUpperCase()).filter(Boolean))];
+}
+
 /** Funded Calendar timing comes from live SSG, independently of local/storefront hours. */
 export async function loadBasicLmsClass(runId: string): Promise<BasicCalendarClass | null> {
-  const row = (await pool.query(`SELECT cr.id,cr.course_run_id,c.title,${RUN_COURSE_CODE_SQL} AS course_code,to_jsonb(cr) meta
+  const row = (await pool.query(`SELECT cr.id,cr.course_run_id,c.title,${RUN_COURSE_CODE_SQL} AS course_code,to_jsonb(cr) meta,
+      c.id AS course_id,to_jsonb(c)->>'course_code' AS first_code,to_jsonb(c)->>'new_course_code' AS renewed_code
     FROM course_run cr JOIN course c ON c.id=cr.course_id
     WHERE (cr.id::text=$1 OR cr.course_run_id=$1) AND cr.is_deleted IS NOT TRUE AND COALESCE(cr.class_status::text,'')<>'Cancelled'`, [runId])).rows[0];
   if (!row) return null;
@@ -166,6 +207,7 @@ export async function loadBasicLmsClass(runId: string): Promise<BasicCalendarCla
     sessions = [...days.values()];
   }
   return { key: `class:${basicHash([row.course_code.toUpperCase(),calendarCourseTitle(row.title),String(row.meta.start_date || '').slice(0,10)])}`, lmsRunId: row.id, courseRunId: row.course_code.startsWith('TGS-') && /^\d+$/.test(row.course_run_id || '') ? row.course_run_id : undefined, mmsClassId,
-    courseCode: row.course_code, title: row.title, canUpdateBasicFields:true, usesSsgSchedule,
+    courseCode: row.course_code, courseCodeAliases: await courseCodes(row),
+    title: row.title, canUpdateBasicFields:true, usesSsgSchedule,
     sourceFingerprint:basicHash([row.id,row.course_code,row.title,row.course_run_id,mmsClassId,sessions]),sessions };
 }

@@ -24,14 +24,19 @@ Google Calendar follows saved Admin Calendar visibility, class details and guest
 changes. Keep the existing statuses. A newly visible booking creates or reuses
 the class event even when the stored status stays Pending. Repeated saves,
 staff page loads, view filters and the calendar date passing cannot authorize
-writes. Preserve historical events. The paused MMS cutover remains held.
+writes. Staff may ask for one class at a time to be compared again (Check Google
+Calendar on the class in the Admin Calendar, lib/calendar/calendarRecheck.ts): it
+saves a row in admin_calendar_recheck, the trigger queues that class, and the same
+worker writes only what differs. It is the only other way in; never call it from a
+job, a loop or a page load. Preserve historical events. The paused MMS cutover remains held.
 
 Use lib/calendar/googleCalendarWriter.ts for every TMS Google event mutation.
 Save business changes in TMS. Database triggers queue affected classes and the
 worker compares the shared Admin Calendar display and managed guest addresses
 with the last successful result. Keep new data sources covered by the watcher
 and its tests. Never enqueue work by hand or add a second client, REST writer,
-sync job or manual bypass. Use calendarReader or getCalendarReadClient for reads.
+sync job or manual bypass. A change that fails every try is emailed to staff
+(lib/calendar/stuckCalendarAlert.ts); never remove the alert. Use calendarReader or getCalendarReadClient for reads.
 Run npm run check:calendar-writer and npm run test:class-status before submitting.
 
 # Calendar class identity and timing (user rule, 3 December 2026)

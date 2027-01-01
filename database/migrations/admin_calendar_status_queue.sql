@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS public.admin_calendar_applied (
   class_key text PRIMARY KEY, snapshot jsonb NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Staff ask for ONE class to be compared with Google again (lib/calendar/calendarRecheck.ts). It changes no
+-- class: the watcher below queues the same comparison a saved change would, and only differences are written.
+CREATE TABLE IF NOT EXISTS public.admin_calendar_recheck (
+  course_run_id uuid PRIMARY KEY, requested_by text NOT NULL, requested_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS admin_calendar_applied_identity ON public.admin_calendar_applied ((snapshot->>'identity'));
 
 CREATE OR REPLACE FUNCTION public.queue_admin_calendar_change(k text, before_state text, after_state text,
@@ -92,6 +98,16 @@ BEGIN
       WHEN new_row#>>'{snapshot,confirmed}'='true' THEN 'Confirmed' ELSE 'Pending' END;
     PERFORM public.queue_admin_calendar_change('storefront:' || (new_row->>'site') || ':' || (new_row->>'run_id'),
       prior,st,(new_row->>'start_date')::date,NULL,true,true);
+    RETURN NULL;
+  ELSIF TG_TABLE_NAME = 'admin_calendar_recheck' THEN
+    SELECT coalesce(class_status::text,'Pending') INTO st FROM public.course_run
+      WHERE id=(new_row->>'course_run_id')::uuid AND is_deleted IS NOT TRUE;
+    IF FOUND AND st <> 'Cancelled' THEN
+      -- Forget only that the class looked right. Its managed guests stay known, and with no membership
+      -- change the comparison can never take the class off Google Calendar.
+      UPDATE public.admin_calendar_applied SET snapshot=snapshot - 'digest' WHERE class_key=new_row->>'course_run_id';
+      PERFORM public.queue_admin_calendar_change(new_row->>'course_run_id',st,st,NULL,NULL,false,true);
+    END IF;
     RETURN NULL;
   ELSIF TG_TABLE_NAME = 'course_run' THEN
     prior := COALESCE(old_row->>'class_status','Pending');
@@ -199,11 +215,12 @@ BEGIN
     ('course_code_history','course_id,code'),
     ('app_user','full_name,email'),
     ('admin_booking_status','status'),
+    ('admin_calendar_recheck','requested_at'),
     ('storefront_class','snapshot,status')
   ) AS specs(tab,fields) LOOP
     rel := to_regclass('public.'||spec.tab);
     IF rel IS NULL OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=rel AND tgname='admin_calendar_display_change') THEN CONTINUE; END IF;
-    operations := CASE WHEN spec.tab IN ('storefront_class','admin_booking_status') THEN 'INSERT OR UPDATE' ELSE 'INSERT OR UPDATE OR DELETE' END;
+    operations := CASE WHEN spec.tab IN ('storefront_class','admin_booking_status','admin_calendar_recheck') THEN 'INSERT OR UPDATE' ELSE 'INSERT OR UPDATE OR DELETE' END;
     EXECUTE format('CREATE OR REPLACE TRIGGER admin_calendar_display_change AFTER %s ON %s FOR EACH ROW EXECUTE FUNCTION public.capture_admin_calendar_status(%L)', operations,rel,spec.fields);
   END LOOP;
 END $$;

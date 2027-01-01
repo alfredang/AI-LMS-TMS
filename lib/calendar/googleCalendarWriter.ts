@@ -221,7 +221,7 @@ export async function flushCalendarStatus(key: string): Promise<CalendarReport> 
 let schema: Promise<void> | undefined;
 export function ensureCalendarStatusQueue() {
   return schema ??= (async () => {
-    const installed = await pool.query("SELECT to_regclass('public.admin_calendar_hidden_event') AS present");
+    const installed = await pool.query("SELECT to_regclass('public.admin_calendar_recheck') AS present");
     if (installed.rows[0]?.present) { await pool.query('SELECT public.install_admin_calendar_watchers()'); return; }
     const sql = await readFile(path.join(process.cwd(), 'database/migrations/admin_calendar_status_queue.sql'), 'utf8');
     await pool.query("SET LOCAL lock_timeout = '5s'; SELECT pg_advisory_xact_lock(hashtext('calendar-status-schema'));" +
@@ -242,6 +242,7 @@ export function startCalendarStatusWorker() {
   if (started || !calendarWritesAllowed()) return;
   started = true;
   let nextCheck = 0;
+  let nextAlert = Date.now() + 2 * 60000;
   const tick = async () => {
     try {
       await ensureCalendarStatusQueue();
@@ -250,6 +251,13 @@ export function startCalendarStatusWorker() {
         nextCheck = Date.now() + 60000;
       }
       await drainCalendarStatusQueue();
+      if (Date.now() >= nextAlert) {
+        nextAlert = Date.now() + 10 * 60000;
+        // A change that failed every try waits for staff: tell them (once a day for each class).
+        const { alertStuckCalendarUpdates } = await import('./stuckCalendarAlert');
+        await alertStuckCalendarUpdates().catch(error =>
+          console.warn('[calendar-status] Alert failed', error instanceof Error ? error.message : 'unknown'));
+      }
     } catch (error) {
       console.error('[calendar-status] Queue unavailable', error instanceof Error ? error.message : 'unknown');
     } finally {

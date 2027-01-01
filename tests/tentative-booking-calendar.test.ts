@@ -43,7 +43,7 @@ test('staff booking uses saved contacts, syncs Meet, retains incomplete work and
       if (disabled) return { status: 'skipped', reason: 'calendar sync disabled' };
       return { status: 'ok', warnings: review ? ['duplicate_events_for_human_review'] : [], eventIds: input.sessions.map((s: any) => s.key), meetLink: link };
     },
-    storeClassMeetIfMissing: async (uuid: string, url: string) => {
+    storeClassMeetLink: async (uuid: string, url: string) => {
       assert.deepEqual([uuid,url],[run.id,link]); calls.push('store');
     },
     syncExistingCalendarCourseInfo: async () => {

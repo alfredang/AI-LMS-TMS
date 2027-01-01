@@ -20,6 +20,9 @@ function violations(file, source) {
   if (/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?(?:admin_calendar_status_queue|admin_calendar_applied)\b/i.test(code)
       && file !== 'database/migrations/admin_calendar_status_queue.sql')
     errors.push('Only the status trigger and writer may manage the queue');
+  if (/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?admin_calendar_recheck\b/i.test(code)
+      && file !== 'lib/calendar/calendarRecheck.ts')
+    errors.push('Only a staff request for one class may ask for a re-check');
   if (/\bevents\s*\.\s*(?:createEvent|applyPatch|removeEvent)\b/.test(code)
       && !['lib/calendar/ensureClassCalendarEvent.ts', 'lib/calendar/basicClassCalendar.ts',
         'lib/calendar/manualStatusCalendar.ts', 'lib/storefrontClass/storefrontClassStore.ts',

@@ -41,6 +41,7 @@ import {
 } from '@components/calendar/ClassCalendarKit';
 import { type TaggedTrainer } from '@/lib/trainers/taggedTrainers';
 import CalendarAttendeesPanel from './CalendarAttendeesPanel';
+import { CalendarCheckPanel } from './CalendarCheckPanel';
 import ProcessingOverlay from '../ui/ProcessingOverlay';
 
 import { assignedTrainersOf, type ClassDayEvent } from '@/lib/class/adminClassDisplay';
@@ -1381,6 +1382,9 @@ const InAppCalendar: React.FC = () => {
 
                   {/* Google Calendar attendees — view + confirmation-gated adjust */}
                   {!eventModal.cancelledBooking && <div className="pt-2 border-t border-default">
+                    {/^[0-9a-f-]{36}$/i.test(eventModal.run.courseRunUuid) && (
+                      <CalendarCheckPanel courseRunUuid={eventModal.run.courseRunUuid} ended={eventModal.run.classEnded || eventModal.run.classStatus === 'Cancelled'} />
+                    )}
                     <CalendarAttendeesPanel
                       courseRunId={eventModal.run.courseRunId}
                       onChanged={() => { void refreshModalDetails(); if (range) void fetchRange(range.start, range.end); }}

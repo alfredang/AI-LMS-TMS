@@ -16,6 +16,7 @@ test('funded identity ignores storefront hours/end date and local TMS hours; Cal
     if(sql.includes('to_jsonb(cr) meta'))return {rows:[run]};
     if(sql.includes('SELECT c.id'))return {rows:[{id:'fixture-course'}]};
     if(sql.includes('course_session'))throw new Error('Funded Calendar must not read local session timing');
+    if(sql.includes("to_regclass('public.course_code_history')"))return{rows:[{kept:false}]};
     throw new Error('Unexpected fixture query');
   }};
   const reads:{runId:string;code:string}[]=[];
