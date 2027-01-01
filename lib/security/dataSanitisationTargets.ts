@@ -17,7 +17,9 @@
  * A row with no date at all is never masked.
  *
  * Never masked: trainers, assessors and staff (trainer_profile, the trainer's NRIC on an ASR, staff
- * profiles), and company contacts (employer phone numbers): the rule is for learners.
+ * profiles), and the contacts of companies that enrolled learners (employer phone numbers). A lead's phone
+ * number is masked like a learner's (user request, 2027-01-01): tentative_class_booking here, every enquiry
+ * form on the storefront (ai-mms MMD_WorkflowGuides_Model_DataSanitisation).
  *
  * `aged` is SQL over alias `t`, with $1 = the cutoff date (YYYY-MM-DD, Singapore).
  */
@@ -102,6 +104,9 @@ const LEARNER_GUARD_TABLES = ['trainer_profile', 'enrollment', 'course_run', 'ap
 /** A DD/MM/YYYY text date (the SkillsFuture Credit import's course start), else NULL. */
 const ddmmyyyy = (col: string) => `(CASE WHEN ${col} ~ '^\\d{2}/\\d{2}/\\d{4}$' THEN to_date(${col}, 'DD/MM/YYYY') END)`;
 
+/** A YYYY-MM-DD date kept as text (in a saved JSON copy), else NULL. */
+const isoDate = (col: string) => `(CASE WHEN ${col} ~ '^\\d{4}-\\d{2}-\\d{2}$' THEN to_date(${col}, 'YYYY-MM-DD') END)`;
+
 export const SANITISE_TARGETS: SanitiseTarget[] = [
   { table: 'enrollment', label: 'Class enrolments', key: 'id', keyType: 'uuid',
     columns: [{ name: 'nric', kind: 'nric' }, { name: 'raw_data', kind: 'json' }],
@@ -121,6 +126,12 @@ export const SANITISE_TARGETS: SanitiseTarget[] = [
   { table: 'da_application', label: 'Direct Applications', key: 'id', keyType: 'uuid',
     columns: [{ name: 'trainee_id', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'date_of_birth', kind: 'dobDate' }],
     aged: agedSql('t.course_end_date', 'COALESCE(t.course_start_date, t.created_at)', 't.created_at') },
+  // The saved copy of each Direct Application email: the phone number in its field and again in the email text.
+  { table: 'direct_application_email_ingest_log', label: 'Direct Application emails received', key: 'id', keyType: 'uuid',
+    columns: [{ name: 'payload', kind: 'json' }], aged: agedSql(isoDate("t.payload->>'courseEndDate'"), 't.created_at', 't.created_at') },
+  // A lead: a company that asked to hold places in a class (user request, 2027-01-01: leads follow the same rule).
+  { table: 'tentative_class_booking', label: 'Company enquiries for a class (tentative bookings)', key: 'id', keyType: 'uuid',
+    columns: [{ name: 'contact_phone', kind: 'phone' }], join: RUN_BY_ID_JOIN('t.course_run_uuid'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'company_application', label: 'Company applications', key: 'id', keyType: 'uuid',
     columns: [{ name: 'trainee_nric', kind: 'nric' }, { name: 'trainee_phone', kind: 'phone' }, { name: 'date_of_birth', kind: 'dob' }, { name: 'ca_cancellation_snapshot', kind: 'json' }],
     join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
@@ -163,6 +174,9 @@ export const SANITISE_TARGETS: SanitiseTarget[] = [
   { table: 'enrolment_sync_log', label: 'Enrolment sync log', key: 'id', keyType: 'int4',
     columns: [{ name: 'nric', kind: 'nric' }], join: RUN_END_JOIN('t.course_run_id'), aged: agedSql('cre.end_date', 't.created_at', 't.created_at') },
   { table: 'sfc_import_rows', label: 'SkillsFuture Credit import rows', key: 'id', keyType: 'int4',
+    columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'validation_errors', kind: 'json' }],
+    aged: agedSql(null, `COALESCE(${ddmmyyyy('t.course_start_date')}, t.created_at::date)`, 't.created_at') },
+  { table: 'sfc_cancelled_cleanup_rows', label: 'Cancelled SkillsFuture Credit import rows', key: 'id', keyType: 'int4',
     columns: [{ name: 'individual_nric', kind: 'nric' }, { name: 'validation_errors', kind: 'json' }],
     aged: agedSql(null, `COALESCE(${ddmmyyyy('t.course_start_date')}, t.created_at::date)`, 't.created_at') },
   // A grant is paid after the class has ended, so a batch uploaded before the cutoff is of classes that ended before it.

@@ -79,6 +79,26 @@ test('saved JSON copies: NRICs anywhere, phone numbers under phone keys, nothing
   assert.deepEqual(maskJsonPii(['a', 1, null]), { value: ['a', 1, null], changed: false });
 });
 
+test('a saved Direct Application email: the phone number in its field and in the email text', () => {
+  const email = { traineePhone: '91234567', traineePhoneCountryCode: '65', courseRunId: '1234567', applicationId: 'CA-2612-001234',
+    dateOfBirth: '', rawText: 'Phone\n\n+65 91234567\n\nClaim 1234567890\nSession 1 Jan 2027 (1234567)\nsee https://example.com/91234567' };
+  const out = maskJsonPii(email);
+  const v = out.value as typeof email;
+  assert.equal(v.traineePhone, '****4567');
+  assert.equal(v.rawText, 'Phone\n\n****4567\n\nClaim 1234567890\nSession 1 Jan 2027 (1234567)\nsee https://example.com/91234567');
+  assert.equal(v.courseRunId, '1234567');
+  assert.equal(v.applicationId, 'CA-2612-001234');
+  assert.equal(maskJsonPii(out.value).changed, false);
+  assert.equal((maskJsonPii({ notes: 'Call 91234567' }).value as { notes: string }).notes, 'Call 91234567');   // other text is not searched
+});
+
+test('leads follow the same rule (user request, 2027-01-01)', () => {
+  const swept = new Map(SANITISE_TARGETS.map((t) => [t.table, t]));
+  for (const t of ['tentative_class_booking', 'direct_application_email_ingest_log', 'sfc_cancelled_cleanup_rows']) {
+    assert.match(swept.get(t)?.aged ?? '', /t\.created_at\)?::date < \$1::date/, `${t}: nothing made in the last 6 months`);
+  }
+});
+
 test('the SQL predicates escape their regex once', () => {
   assert.match(textNeedsMaskSql('t.nric'), /!~ '\^\\\*\+\[\^\*\]\{0,4\}\$'/);
   assert.match(jsonNeedsMaskSql('t.raw_data'), /\\s\*:\\s\*/);

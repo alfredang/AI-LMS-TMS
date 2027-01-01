@@ -84,6 +84,10 @@ export const withExtraStar = (masked: string): string => `*${masked}`;
 
 /** A Singapore NRIC or FIN inside any text: S1234567D, F1234567N, T…, G…, M…. */
 export const NRIC_IN_TEXT = /\b[STFGM]\d{7}[A-Z]\b/gi;
+/** JSON keys that hold a whole email or message: phone numbers inside the text are masked too. */
+export const TEXT_KEY = /^raw_?text$/i;
+/** A Singapore phone number inside text, with +65 or as 8 digits standing alone (not in a link, a reference or a longer number). */
+export const PHONE_IN_TEXT = /(?<![\w.@/#*-])(?:\+?65[ -]?)?[3689]\d{3}[ -]?\d{4}(?![\w@/-]|\.\w)/g;
 /** JSON keys that hold an ID number or a phone number, whatever their value looks like. */
 export const ID_KEY = /nric/i;
 /** JSON keys that hold a date of birth. */
@@ -92,7 +96,8 @@ export const PHONE_KEY = /(phone|mobile|contact_?(number|no)$|^tel$|telephone)/i
 
 /**
  * The same masks inside a saved JSON copy (an SSG enrolment's raw_data, an imported grant row): every NRIC or
- * FIN found in any string, every value under an NRIC key, every phone number under a phone key. Keys, numbers
+ * FIN found in any string, every value under an NRIC key, every phone number under a phone key or in the text of
+ * a saved email (TEXT_KEY). Keys, numbers
  * that are not phone numbers (a course run ID, an amount) and everything else stay as they are.
  */
 export function maskJsonPii(value: unknown): { value: unknown; changed: boolean } {
@@ -109,6 +114,7 @@ export function maskJsonPii(value: unknown): { value: unknown; changed: boolean 
       if (typeof v === 'string' && DOB_KEY.test(key)) next = maskDob(v);
       else if (PHONE_KEY.test(key)) next = maskPhone(v);
       else if (typeof v === 'string' && ID_KEY.test(key)) next = maskNric(v);
+      if (typeof next === 'string' && TEXT_KEY.test(key)) next = next.replace(PHONE_IN_TEXT, (m) => String(maskPhone(m)));
       if (typeof next === 'string') next = next.replace(NRIC_IN_TEXT, (m) => String(maskNric(m.toUpperCase())));
       if (next !== v && String(next) !== String(v)) { changed = true; return next; }
       return v;
@@ -137,7 +143,8 @@ export const textNeedsMaskSql = (col: string): string =>
 export const jsonNeedsMaskSql = (col: string): string =>
   `(${col} IS NOT NULL AND (${col}::text ~* '[STFGM][0-9]{7}[A-Z]'`
   + ` OR ${col}::text ~* '"[A-Za-z_]*(phone|mobile|contactnumber|contact_number|contact_no|tel|telephone)"\\s*:\\s*"?\\+?[0-9][0-9 ()-]{6,}'`
-  + ` OR ${col}::text ~* '"(dob|date_?of_?birth|birth_?date)"\\s*:\\s*"[^"]{5,}"'))`;
+  + ` OR ${col}::text ~* '"(dob|date_?of_?birth|birth_?date)"\\s*:\\s*"[^"]{5,}"'`
+  + ` OR ${col}::text ~* '"raw_?text"\\s*:\\s*"[^"]*[+]65[ -]?[0-9]{4}[ -]?[0-9]{4}'))`;
 
 /** A text date of birth that is more than its year. */
 export const dobTextNeedsMaskSql = (col: string): string =>
