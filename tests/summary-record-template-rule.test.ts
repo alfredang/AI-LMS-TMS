@@ -93,7 +93,7 @@ test('staff get one alert, Cc the Operations team, listed with the workflow emai
   assert.ok(SOP_EMAILS['lesson-delivery'].some((e) => /cannot be made/.test(e.name)));
   const chart = src('components/training-provider/TrainingDeliveryFlowChart.tsx');
   for (const id of ['a-asr-template', 'a-asr-make', 'a-asr-made']) assert.ok(chart.includes(`id: '${id}'`), id);
-  assert.match(src('lib/sop/workflowExecutions.ts'), /'lesson-delivery': \[summaryRecords\]/);
+  assert.match(src('lib/sop/workflowExecutions.ts'), /'lesson-delivery': \[summaryRecords\b/);
 });
 
 test('a missing template never blocks signing: the signature is saved and the PDF made later', () => {

@@ -84,7 +84,7 @@ test('Execution tab: a day from before the TMS kept track is not a failure, and 
 test('the job records what the Execution tab shows, and a class stopped there is left alone', () => {
   const code = src('lib/google-drive/classRecordings.ts');
   for (const call of ['logRoomCheck(', 'logRecording(', 'logFiledRecordings(', 'isStopped(']) assert.ok(code.includes(call), call);
-  assert.match(src('lib/sop/workflowExecutions.ts'), /'lesson-delivery': \[after\(recordingTables, classRecordings\)\]/);
+  assert.match(src('lib/sop/workflowExecutions.ts'), /'lesson-delivery': \[[^\n]*after\(recordingTables, classRecordings\)[^\n]*\]/);
 });
 
 test('recordings are moved, never deleted, and nothing from Google Calendar is written to a class', () => {
