@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Icon, IconName } from './ui/Icon';
-import { installerFileName, type SoftwareItem } from '../lib/course/softwareDownloadRule';
+import { installerFileName, shownVersion, type SoftwareView } from '../lib/course/softwareDownloadRule';
+import { LAHLAH_POST_HOST, isLahLahPost } from '../lib/lahlahPost/lahlahPostRule';
 
 /**
  * Class page → Software Download (learner, trainer and staff, after WhatsApp Group): the software
@@ -8,7 +9,8 @@ import { installerFileName, type SoftwareItem } from '../lib/course/softwareDown
  * Staff fill it in the course editor (developer/CourseSoftwareDownloadSetting.tsx).
  */
 export function SoftwareDownloadPanel({ courseId, canEdit = false }: { courseId: string; canEdit?: boolean }) {
-  const [software, setSoftware] = useState<SoftwareItem[] | null>(null);
+  const [software, setSoftware] = useState<SoftwareView[] | null>(null);
+  const [lahlahPostReady, setLahlahPostReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -20,7 +22,9 @@ export function SoftwareDownloadPanel({ courseId, canEdit = false }: { courseId:
       .then(async r => {
         const j = await r.json();
         if (!r.ok || !j.success) throw new Error(j.error);
-        if (!cancelled) setSoftware(j.software || []);
+        if (cancelled) return;
+        setLahlahPostReady(j.lahlahPostReady === true);
+        setSoftware(j.software || []);
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
@@ -42,7 +46,10 @@ export function SoftwareDownloadPanel({ courseId, canEdit = false }: { courseId:
       {software.map(item => (
         <div key={item.name} className="rounded-md border border-default bg-surface-elevated">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
-            <p className="font-semibold text-on-surface">{item.name}</p>
+            <p className="font-semibold text-on-surface">
+              {item.name}
+              {shownVersion(item) && <span className="ml-2 text-sm font-normal text-on-surface-secondary">Version {shownVersion(item)}</span>}
+            </p>
             {item.website && (
               <a href={item.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
                 About this software
@@ -50,6 +57,7 @@ export function SoftwareDownloadPanel({ courseId, canEdit = false }: { courseId:
               </a>
             )}
           </div>
+          {isLahLahPost(item) && <LahLahPostNote ready={lahlahPostReady} />}
           {item.installers.length > 0 && (
             <ul className="border-t border-default">
               {item.installers.map(row => (
@@ -76,5 +84,21 @@ export function SoftwareDownloadPanel({ courseId, canEdit = false }: { courseId:
         </div>
       ))}
     </div>
+  );
+}
+
+/** The reader's own LahLah Post account (registered by job register_lahlahpost_learners), or how to get one. */
+function LahLahPostNote({ ready }: { ready: boolean }) {
+  const link = (
+    <a href={`https://${LAHLAH_POST_HOST}`} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+      {LAHLAH_POST_HOST}
+    </a>
+  );
+  return (
+    <p className="border-t border-default px-4 py-3 text-sm text-on-surface-secondary">
+      {ready
+        ? <>Your free account is ready, under the email you enrolled with. Sign in at {link} with a code sent to that email. You do not need a password.</>
+        : <>You can sign up for a free account at {link}.</>}
+    </p>
   );
 }

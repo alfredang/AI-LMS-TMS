@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MAX_INSTALLERS, MAX_SOFTWARE, type SoftwareInstaller, type SoftwareItem } from '../../lib/course/softwareDownloadRule';
+import { githubRepo, MAX_INSTALLERS, MAX_SOFTWARE, type SoftwareInstaller, type SoftwareItem, type SoftwareView } from '../../lib/course/softwareDownloadRule';
 
 const EMPTY_ROW: SoftwareInstaller = { platform: '', url: '', note: '' };
 const newSoftware = (): SoftwareItem => ({
   name: '',
   website: '',
+  version: '',
   installers: [{ ...EMPTY_ROW, platform: 'Mac' }, { ...EMPTY_ROW, platform: 'Windows' }],
 });
 
@@ -14,7 +15,7 @@ const newSoftware = (): SoftwareItem => ({
  * trainers after WhatsApp Group. Has its own Save button: it is not part of "Save Course".
  */
 export function CourseSoftwareDownloadSetting({ courseId }: { courseId: string }) {
-  const [items, setItems] = useState<SoftwareItem[]>([]);
+  const [items, setItems] = useState<SoftwareView[]>([]);
   const [saved, setSaved] = useState('[]');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,7 @@ export function CourseSoftwareDownloadSetting({ courseId }: { courseId: string }
 
   useEffect(() => { load(); }, [load]);
 
-  const change = (next: SoftwareItem[]) => { setItems(next); setNote(null); };
+  const change = (next: SoftwareView[]) => { setItems(next); setNote(null); };
   const setItem = (i: number, patch: Partial<SoftwareItem>) =>
     change(items.map((item, n) => (n === i ? { ...item, ...patch } : item)));
   const setRow = (i: number, r: number, patch: Partial<SoftwareInstaller>) =>
@@ -86,7 +87,7 @@ export function CourseSoftwareDownloadSetting({ courseId }: { courseId: string }
         <div className="mt-3 space-y-3">
           {items.map((item, i) => (
             <div key={i} className="space-y-3 rounded-md border border-default bg-surface p-3">
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-[2fr_2fr_1fr]">
                 <label className="block text-xs text-on-surface-secondary">
                   Software name
                   <input value={item.name} onChange={e => setItem(i, { name: e.target.value })} className="input mt-1 w-full" />
@@ -95,7 +96,16 @@ export function CourseSoftwareDownloadSetting({ courseId }: { courseId: string }
                   Website (optional)
                   <input type="url" value={item.website} onChange={e => setItem(i, { website: e.target.value })} placeholder="https://" className="input mt-1 w-full" />
                 </label>
+                <label className="block text-xs text-on-surface-secondary">
+                  Version (optional)
+                  <input value={item.version} onChange={e => setItem(i, { version: e.target.value })} placeholder="1.4.1" className="input mt-1 w-full" />
+                </label>
               </div>
+              {githubRepo(item.website) && (
+                <p className="text-xs text-muted">
+                  The class page shows the latest GitHub release{item.latestVersion ? ` (now ${item.latestVersion})` : ''}. The version you type shows only when GitHub cannot be read.
+                </p>
+              )}
               {item.installers.map((row, r) => (
                 <div key={r} className="grid gap-2 border-t border-default pt-3 sm:grid-cols-[1fr_2fr_2fr_auto] sm:items-end">
                   <label className="block text-xs text-on-surface-secondary">

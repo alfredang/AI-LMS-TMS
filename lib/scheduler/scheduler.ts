@@ -540,6 +540,13 @@ async function seedDefaults() {
             api_endpoint: '/api/external/sync-leads-to-reach',
         },
         {
+            id: 'register_lahlahpost_learners',
+            name: 'Register Learners on LahLah Post',
+            description: 'Four times a day: gives the learners of current and upcoming classes a free LahLah Post account, for courses whose Software Download list has LahLah Post only. Sends their name and email, nothing else, and no email goes to the learner; each address is sent once (lahlahpost_registration). The class page then tells that learner the account is ready. Key under Company Settings → Integrations → LahLah Post; tenants without it do nothing. Rule: lib/lahlahPost/lahlahPostRule.ts.',
+            cron_expression: '20 8,12,16,20 * * *', // 8:20 AM, 12:20 PM, 4:20 PM and 8:20 PM SGT
+            api_endpoint: '/api/external/register-lahlahpost-learners',
+        },
+        {
             id: 'check_invoice_payments',
             name: 'Check Invoice Payments and Send Receipts',
             description: 'Hourly, 8 AM to 9 PM: reads the payments QuickBooks changed in the last 7 days. Each payment applied to a learner\'s invoice gets QuickBooks\' own receipt PDF emailed to the learner once (template Payment Receipt to Learner in Training Provider → Templates → Order Enrolment Emails, Cc the Finance team) and added to the learner\'s Billing History. It never records a payment and never changes QuickBooks. Only payments dated on or after the day the job first ran are receipted by the job; for an older payment, or one not yet in QuickBooks, staff press Paid on Finance → Invoices → Receipt. Rule: lib/finance/paymentReceiptRule.ts.',
@@ -795,6 +802,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         directHandlers.set('sync_learners_to_mailerlite', async () => {
             const { runAutomation } = await import('../../pages/api/external/sync-learners-to-mailerlite');
             return runAutomation();
+        });
+        directHandlers.set('register_lahlahpost_learners', async () => {
+            const { registerLahLahPostClassLearners } = await import('../lahlahPost/registerLearners');
+            return registerLahLahPostClassLearners({ dryRun: false });
         });
         directHandlers.set('sync_leads_to_reach', async () => {
             const { syncLeadsToReach } = await import('../marketing/reachLeadSync');

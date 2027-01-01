@@ -6,7 +6,7 @@ import { readSoftwareDownloads, type SoftwareItem } from './softwareDownloadRule
 
 let ensured: Promise<void> | null = null;
 /** Migrations don't run on deploy: add course.software_downloads on first use. */
-function ensureSoftwareDownloadsColumn(): Promise<void> {
+export function ensureSoftwareDownloadsColumn(): Promise<void> {
   if (!ensured) {
     ensured = ensureColumns(pool, 'course', { software_downloads: 'jsonb' })
       .then(() => undefined)

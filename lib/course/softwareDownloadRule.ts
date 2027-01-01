@@ -16,13 +16,21 @@ export interface SoftwareItem {
   name: string;
   /** The software's own page (website or GitHub), or ''. */
   website: string;
+  /** The version staff typed, e.g. "1.4.1", or ''. A GitHub website shows its latest release instead (SoftwareView). */
+  version: string;
   installers: SoftwareInstaller[];
+}
+
+/** What the class page gets: the stored item, and the version looked up just now. The looked-up one is never saved. */
+export interface SoftwareView extends SoftwareItem {
+  latestVersion?: string;
 }
 
 export const MAX_SOFTWARE = 20;
 export const MAX_INSTALLERS = 10;
 const MAX_TEXT = 200;
 const MAX_URL = 1000;
+const MAX_VERSION = 40;
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '');
 
@@ -36,6 +44,32 @@ export function httpsLink(raw: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/** "v1.4.1" and "Version 1.4.1" are both "1.4.1": the page writes "Version" itself. */
+const tidyVersion = (v: unknown): string => text(v).replace(/^(?:version\s*|v\.?\s*)(?=\d)/i, '');
+
+/** The version to show: the latest GitHub release when it is known, else what staff typed. */
+export const shownVersion = (item: SoftwareView): string => item.latestVersion || item.version || '';
+
+/** The repo of a github.com/<owner>/<repo> website (its Releases page counts too), or null. */
+export function githubRepo(website: string): { owner: string; repo: string } | null {
+  const link = httpsLink(website);
+  if (!link) return null;
+  const url = new URL(link);
+  if (!/^(www\.)?github\.com$/.test(url.hostname)) return null;
+  const [owner, name, page] = url.pathname.split('/').filter(Boolean);
+  if (!owner || !name || (page && page !== 'releases')) return null;
+  const repo = name.replace(/\.git$/, '');
+  const safe = /^[A-Za-z0-9._-]{1,100}$/;
+  return safe.test(owner) && safe.test(repo) && !/^\.+$/.test(owner) && !/^\.*$/.test(repo) ? { owner, repo } : null;
+}
+
+/** The version in a release tag: "v1.4.1" and "app-v1.4.1" are "1.4.1". A tag with no version in it is ''. */
+export function versionFromTag(tag: unknown): string {
+  const t = text(tag);
+  const found = /(?:^|[-_/@ ])v?(\d+(?:\.\d+)+(?:[-+]?[0-9A-Za-z.+-]+)?)$/i.exec(t)?.[1] ?? /^v?(\d+)$/i.exec(t)?.[1] ?? '';
+  return found.length <= MAX_VERSION ? found : '';
 }
 
 /** The file a link downloads ("LahLahVideo_x64.dmg"), or the site's name when the link has no file name. */
@@ -70,6 +104,10 @@ export function validateSoftwareDownloads(
       website = link;
     }
 
+    const version = tidyVersion(entry?.version);
+    if (version.length > MAX_VERSION) return fail(`${name}: the version is too long`);
+    if (version && !/^[0-9A-Za-z][0-9A-Za-z .+_()-]*$/.test(version)) return fail(`${name}: enter a version such as 1.4.1`);
+
     const rows: unknown[] = Array.isArray(entry?.installers) ? entry.installers : [];
     if (rows.length > MAX_INSTALLERS) return fail(`${name}: at most ${MAX_INSTALLERS} downloads`);
     const installers: SoftwareInstaller[] = [];
@@ -84,7 +122,7 @@ export function validateSoftwareDownloads(
       installers.push({ platform, url, note });
     }
     if (!installers.length && !website) return fail(`${name}: add at least one download link or the website`);
-    software.push({ name, website, installers });
+    software.push({ name, website, version, installers });
   }
   return { ok: true, software };
 }

@@ -305,6 +305,8 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
     const [isMailerliteIntegrationOpen, setIsMailerliteIntegrationOpen] = useState(false);
     const [isReachIntegrationOpen, setIsReachIntegrationOpen] = useState(false);
     const [isAiExamIntegrationOpen, setIsAiExamIntegrationOpen] = useState(false);
+    const [isLahLahPostIntegrationOpen, setIsLahLahPostIntegrationOpen] = useState(false);
+    const [lahlahPostTest, setLahlahPostTest] = useState<{ kind: 'idle' | 'testing' | 'ok' | 'error'; message?: string }>({ kind: 'idle' });
     const [isR2IntegrationOpen, setIsR2IntegrationOpen] = useState(false);
     const [isSmtpIntegrationOpen, setIsSmtpIntegrationOpen] = useState(false);
     const [isSmtpHowToOpen, setIsSmtpHowToOpen] = useState(false);
@@ -2936,6 +2938,79 @@ export const TrainingProviderProfileCard: React.FC<TrainingProviderProfileCardPr
                                                 {helpText && <p className="text-[10px] text-on-surface-secondary mt-1">{helpText}</p>}
                                             </div>
                                         ))}
+                                    </div>
+                                </div>
+                            </div>
+                    )}
+                    </div>
+
+                            {/* LahLah Post Configuration */}
+                    <div>
+                    {renderIntegrationPanelHeader('LahLah Post', isLahLahPostIntegrationOpen, () => setIsLahLahPostIntegrationOpen(prev => !prev))}
+                    {isLahLahPostIntegrationOpen && (
+                            <div className="p-4 bg-surface-elevated rounded-b-md border border-t-0 border-default">
+                                <div className="p-3 bg-surface rounded-md border border-default">
+                                    <div className="space-y-3">
+                                        {[
+                                            { key: 'lahlahPostApiUrl' as const, label: 'LahLah Post Site URL', placeholder: 'https://lahlahpost.tertiaryinfotech.com', secret: false, helpText: 'Leave blank for the default.' },
+                                            { key: 'lahlahPostApiKey' as const, label: 'API Key', placeholder: 'up_...', secret: true, helpText: 'The API key of a LahLah Post admin account. Learners of current and upcoming classes then get a free LahLah Post account, for courses that list LahLah Post under Software Download. Only their name and email are sent, and no email goes to them.' },
+                                        ].map(({ key, label, placeholder, secret, helpText }) => (
+                                            <div key={key}>
+                                                <label className="block text-sm font-medium text-on-surface-secondary mb-1">{label}</label>
+                                                {isEditing ? (
+                                                    <input
+                                                        type={secret ? 'password' : 'text'}
+                                                        autoComplete="off"
+                                                        value={(formData.integrations as any)[key] || ''}
+                                                        onChange={(e) =>
+                                                            setFormData((prev) => ({
+                                                                ...prev,
+                                                                integrations: {
+                                                                    ...prev.integrations,
+                                                                    [key]: e.target.value,
+                                                                },
+                                                            }))
+                                                        }
+                                                        className={inputClasses}
+                                                        placeholder={placeholder}
+                                                    />
+                                                ) : (
+                                                    <p className="text-sm text-on-surface truncate">
+                                                        {(formData.integrations as any)[key]
+                                                            ? (secret ? '••••••••' + String((formData.integrations as any)[key]).slice(-4) : (formData.integrations as any)[key])
+                                                            : 'Not Set'}
+                                                    </p>
+                                                )}
+                                                {helpText && <p className="text-[10px] text-on-surface-secondary mt-1">{helpText}</p>}
+                                            </div>
+                                        ))}
+                                        <div className="pt-3 border-t border-default">
+                                            <button
+                                                type="button"
+                                                disabled={lahlahPostTest.kind === 'testing'}
+                                                onClick={async () => {
+                                                    setLahlahPostTest({ kind: 'testing' });
+                                                    try {
+                                                        const integ = formData.integrations as any;
+                                                        const resp = await fetch('/api/integrations/lahlahpost/test', {
+                                                            method: 'POST',
+                                                            headers: { 'Content-Type': 'application/json' },
+                                                            body: JSON.stringify(isEditing ? { config: { baseUrl: integ.lahlahPostApiUrl || '', apiKey: integ.lahlahPostApiKey || '' } } : {}),
+                                                        });
+                                                        const data = await resp.json();
+                                                        setLahlahPostTest(data.ok ? { kind: 'ok', message: 'Connected. Nobody was registered.' } : { kind: 'error', message: data.error || 'Could not connect' });
+                                                    } catch (err: any) {
+                                                        setLahlahPostTest({ kind: 'error', message: err?.message || String(err) });
+                                                    }
+                                                }}
+                                                className="px-4 py-2 text-sm rounded border border-default bg-surface hover:bg-surface-elevated whitespace-nowrap disabled:opacity-50"
+                                            >
+                                                {lahlahPostTest.kind === 'testing' ? 'Testing…' : 'Test connection'}
+                                            </button>
+                                            {lahlahPostTest.message && (
+                                                <p className={`text-xs mt-2 ${lahlahPostTest.kind === 'ok' ? 'text-success' : 'text-danger'}`} role="status">{lahlahPostTest.message}</p>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             </div>

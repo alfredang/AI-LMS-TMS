@@ -300,6 +300,8 @@ export interface TrainingProviderProfile extends BaseProfile {
     reachSubscriberApiKey?: string;
     examsApiUrl?: string;
     examsApiToken?: string;
+    lahlahPostApiUrl?: string;
+    lahlahPostApiKey?: string;
     whatsappChatUrl?: string;
     trainerWhatsappChatUrl?: string;
     openClawMode?: 'live' | 'local';

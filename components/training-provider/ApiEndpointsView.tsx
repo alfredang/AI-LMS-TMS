@@ -879,6 +879,18 @@ const sections: EndpointSection[] = [
         exampleResponse: `{ "success": true, "enabled": true, "dryRun": true, "days": 30, "since": "2026-12-18T14:50:00.000Z", "candidates": 3, "bySource": { "da": 2, "enrolment": 1 }, "added": 0, "skipped": 0, "rejected": 0, "retryLater": 0, "stoppedReason": null, "preview": [ { "email": "learner@example.com", "source": "da", "skip": null } ], "message": null }`,
       },
       {
+        method: 'POST',
+        path: '/api/external/register-lahlahpost-learners',
+        title: 'Register: Learners on LahLah Post',
+        description: 'Scheduler job register_lahlahpost_learners (8:20 AM, 12:20 PM, 4:20 PM, 8:20 PM). Free LahLah Post accounts for the learners of current and upcoming classes of courses whose Software Download list has LahLah Post. Sends name and email only, at most 200 a call (POST <LahLah Post>/api/partner/learners, Bearer key from Company Settings → Integrations → LahLah Post); no email goes to learners. Each address is sent once (lahlahpost_registration). Does nothing without a key. dryRun defaults to true. Rule: lib/lahlahPost/lahlahPostRule.ts.',
+        headers: [
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
+        ],
+        exampleRequest: `curl -X POST "__BASE_URL__/api/external/register-lahlahpost-learners" \\
+  -H "x-api-key: YOUR_API_KEY" -H "Content-Type: application/json" -d '{"dryRun": true}'`,
+        exampleResponse: `{ "success": true, "enabled": true, "dryRun": true, "courses": 1, "candidates": 12, "created": 0, "existing": 0, "invalid": 0, "message": null }`,
+      },
+      {
         method: 'GET',
         path: '/api/external/sync-run-trainers-from-tpg',
         title: 'Sync: Trainers from TPGateway (Nightly Pull)',

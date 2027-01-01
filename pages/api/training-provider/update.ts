@@ -2,6 +2,7 @@ import { companyUploadPath } from '../../../lib/uploads/uploadPathRule';
 import { withAuth } from '@lib/auth/withAuth';
 import { HalfTypedSecretError, restoreCompanySecrets, storedCompanySecrets } from '@lib/security/companySecrets';
 import { invalidateExamsConfigCache } from '../../../lib/practiceExam/examsApi';
+import { invalidateLahLahPostConfigCache } from '../../../lib/lahlahPost/lahlahPostApi';
 import pool from '../../../lib/db';
 import { IncomingForm, File, Fields, Files } from 'formidable';
 import fs from 'fs';
@@ -773,6 +774,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           { name: 'exams_api_token', value: String(profileData.integrations?.examsApiToken ?? '').trim() || null },
         ]);
         invalidateExamsConfigCache();
+      }
+      // LahLah Post (free accounts for learners): only when the form carries the fields, as above.
+      if (profileData.integrations?.lahlahPostApiKey !== undefined || profileData.integrations?.lahlahPostApiUrl !== undefined) {
+        await autoCreateAndUpdate([
+          { name: 'lahlahpost_api_url', value: String(profileData.integrations?.lahlahPostApiUrl ?? '').trim() || null },
+          { name: 'lahlahpost_api_key', value: String(profileData.integrations?.lahlahPostApiKey ?? '').trim() || null },
+        ]);
+        invalidateLahLahPostConfigCache();
       }
       // AI Agent (WhatsApp support widgets — admin ops group + trainer group)
       await autoCreateAndUpdate([

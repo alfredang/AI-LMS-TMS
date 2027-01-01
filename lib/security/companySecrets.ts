@@ -22,6 +22,7 @@ const INTEGRATION_FIELDS: Record<string, string> = {
   mailerliteApiKey: 'mailerlite_api_key',
   reachSubscriberApiKey: 'reach_subscriber_api_key',
   examsApiToken: 'exams_api_token',
+  lahlahPostApiKey: 'lahlahpost_api_key',
   r2SecretAccessKey: 'r2_secret_access_key',
   smtpPassword: 'smtp_password',
 };

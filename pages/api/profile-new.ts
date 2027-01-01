@@ -662,6 +662,11 @@ async function getTrainingProviderProfile(userId: string) {
     const r = await pool.query(`SELECT exams_api_url, exams_api_token FROM training_provider WHERE id = $1`, [profileData.provider_id]);
     if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
   } catch (e) { /* columns don't exist */ }
+  // LahLah Post (free accounts for learners)
+  try {
+    const r = await pool.query(`SELECT lahlahpost_api_url, lahlahpost_api_key FROM training_provider WHERE id = $1`, [profileData.provider_id]);
+    if (r.rows.length > 0) refLinks = { ...refLinks, ...r.rows[0] };
+  } catch (e) { /* columns don't exist */ }
   // AI Agent (WhatsApp support widget)
   try {
     const r = await pool.query(`SELECT whatsapp_chat_url FROM training_provider WHERE id = $1`, [profileData.provider_id]);
@@ -823,6 +828,8 @@ async function getTrainingProviderProfile(userId: string) {
       reachSubscriberApiKey: refLinks.reach_subscriber_api_key || '',
       examsApiUrl: refLinks.exams_api_url || '',
       examsApiToken: refLinks.exams_api_token || '',
+      lahlahPostApiUrl: refLinks.lahlahpost_api_url || '',
+      lahlahPostApiKey: refLinks.lahlahpost_api_key || '',
       whatsappChatUrl: refLinks.whatsapp_chat_url || '',
       trainerWhatsappChatUrl: refLinks.trainer_whatsapp_chat_url || '',
       r2Endpoint: refLinks.r2_endpoint || '',
