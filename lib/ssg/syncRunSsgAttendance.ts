@@ -5,6 +5,7 @@ import { createSSGAttendanceAPI, SSGAttendanceAPI } from './api/attendance-api';
 import { getSSGCredentialsService, SSGCredentials } from './services/credentials-service';
 import { extractRecordsFromViewAttendance, normalizeAttendanceRecord } from './utils/attendance-decrypt';
 import { upsertSsgAttendanceRecord } from './utils/upsertSsgAttendance';
+import type { MarkClaims } from '../attendance/maskedMark';
 import { loadLiveAttendanceForRun, mergeLiveAttendance } from './liveAttendance';
 import { isTrainerAttendee, sessionHasStarted, sgtTodayYmd } from '../attendance/ssgTickRule';
 
@@ -135,8 +136,9 @@ export async function syncRunSsgAttendance(
           if (n?.isPresent && n.nric) present.add(String(n.nric).trim().toUpperCase());
         }
         result.ssgPresentBySession[localSessionUuid] = [...present];
+        const claims: MarkClaims = new Map();
         for (const att of records) {
-          if (await upsertSsgAttendanceRecord(run.uuid, localSessionUuid, att)) result.attendanceUpserted++;
+          if (await upsertSsgAttendanceRecord(run.uuid, localSessionUuid, att, claims)) result.attendanceUpserted++;
         }
       }
     } catch (attErr) {

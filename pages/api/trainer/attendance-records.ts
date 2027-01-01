@@ -4,6 +4,8 @@ import pool from '../../../lib/db';
 import { foldUidPlaceholders } from '../../../lib/attendance/foldPlaceholders';
 import { resolveSsgAttendee } from '../../../lib/attendance/linkSsgAttendee';
 import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../../lib/attendance/markSource';
+import { sessionIsPastMasking, ssgMarkKey, type MarkClaims } from '../../../lib/attendance/maskedMark';
+import { isMaskedValue } from '../../../lib/security/piiMaskRule';
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   // Who set each mark (manual check-in / trainer vs the automated SSG tick): lib/attendance/markSource.ts
@@ -61,9 +63,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         return res.status(400).json({ success: false, error: 'sessionId and records array are required' });
       }
 
+      const classIsOld = await sessionIsPastMasking(client, sessionId);
       await client.query('BEGIN');
       let saved = 0;
       let skipped = 0;
+      const claims: MarkClaims = new Map();
 
       for (const r of records) {
         if (!r.nric) {
@@ -75,7 +79,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         let userId: string | null = null;
         if (r.nric.startsWith('_uid_')) {
           userId = r.nric.slice(5);
-        } else {
+        } else if (!isMaskedValue(r.nric)) { // a mask is not an ID: others can share its last 4, and the row knows its learner
           const lookup = await client.query(
             `SELECT user_id FROM learner_profile WHERE nric = $1 LIMIT 1`,
             [r.nric]
@@ -88,8 +92,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           }
         }
 
+        // A full NRIC from SSG on an old class belongs to the learner's masked row (lib/attendance/maskedMark.ts)
+        const key = r.nric.startsWith('_uid_') || isMaskedValue(r.nric)
+          ? r.nric
+          : await ssgMarkKey(client, sessionId, r.nric, userId, claims, classIsOld);
+
         if (source === 'ssg') {
-          await client.query(SSG_MARK_UPSERT_SQL, [sessionId, userId, r.nric, !!r.isPresent]);
+          await client.query(SSG_MARK_UPSERT_SQL, [sessionId, userId, key, !!r.isPresent]);
         } else {
           await client.query(
             `INSERT INTO course_attendance (session_id, nric, user_id, is_present, reason_of_absence, marked_via, updated_at)
@@ -100,7 +109,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                            marked_via = 'trainer',
                            user_id = COALESCE(EXCLUDED.user_id, course_attendance.user_id),
                            updated_at = NOW()`,
-            [sessionId, r.nric, userId, r.isPresent, r.isPresent ? null : (r.reasonOfAbsence || null)]
+            [sessionId, key, userId, r.isPresent, r.isPresent ? null : (r.reasonOfAbsence || null)]
           );
         }
         saved++;

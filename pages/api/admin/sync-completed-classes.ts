@@ -9,6 +9,7 @@ import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
 import { COURSE_ID_BY_ANY_CODE_SQL, RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
 import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../../lib/attendance/markSource';
+import { sessionIsPastMasking, ssgMarkKey, type MarkClaims } from '../../../lib/attendance/maskedMark';
 
 /**
  * POST /api/admin/sync-completed-classes
@@ -520,6 +521,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
               }
               result.attendanceFetched += records.length;
 
+              const claims: MarkClaims = new Map();
               for (const att of records) {
                 const normalized = normalizeAttendanceRecord(att);
                 if (!normalized) continue;
@@ -540,7 +542,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
                   // Automated tick: never changes a manual mark (lib/attendance/markSource.ts)
                   await ensureMarkedViaColumn();
-                  await pool.query(SSG_MARK_UPSERT_SQL, [localSession.rows[0].id, userId, traineeId, isPresent]);
+                  // An old class has masked NRICs: update the learner's masked row (lib/attendance/maskedMark.ts)
+                  const key = await ssgMarkKey(pool, localSession.rows[0].id, traineeId, userId, claims,
+                    await sessionIsPastMasking(pool, localSession.rows[0].id));
+                  await pool.query(SSG_MARK_UPSERT_SQL, [localSession.rows[0].id, userId, key, isPresent]);
                 }
               }
             }

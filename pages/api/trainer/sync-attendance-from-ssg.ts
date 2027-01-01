@@ -7,6 +7,7 @@ import { createSSGAttendanceAPI } from '../../../lib/ssg/api/attendance-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { extractRecordsFromViewAttendance } from '../../../lib/ssg/utils/attendance-decrypt';
 import { upsertSsgAttendanceRecord } from '../../../lib/ssg/utils/upsertSsgAttendance';
+import type { MarkClaims } from '../../../lib/attendance/maskedMark';
 import { loadLiveAttendanceForRun, mergeLiveAttendance } from '../../../lib/ssg/liveAttendance';
 
 /**
@@ -143,8 +144,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           const localSessionUuid = localSession.rows[0]?.id;
           if (!localSessionUuid) continue;
 
+          const claims: MarkClaims = new Map();
           for (const att of records) {
-            if (await upsertSsgAttendanceRecord(crUuid, localSessionUuid, att)) {
+            if (await upsertSsgAttendanceRecord(crUuid, localSessionUuid, att, claims)) {
               result.attendanceUpserted++;
             }
           }
