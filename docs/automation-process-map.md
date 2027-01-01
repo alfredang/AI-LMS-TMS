@@ -24,6 +24,7 @@ point to them, including Google Apps Script and n8n.
 | Registration intake and enrolment | `lib/directApplicationAutomation.ts`, `lib/autoEnrolDirectApplications.ts`, `lib/autoEnrolCompanyApplications.ts`, `lib/mmsSync/`, `lib/registration/` | Auto Create Enrolment; Enrolment; Direct Applications Email Automation; `UrlFetchApp`, `SpreadsheetApp` |
 | Grants and invoice instructions | relevant TPG/finance routes, scheduler configuration and business email templates | Actions Required for Grant Application; Grant Application; QuickBooks; `sendEmail`, `UrlFetchApp` |
 | Enquiries and follow-up emails | relevant enquiry routes, email templates and scheduler configuration | AutoReplyEmailCourseLink; Google Forms Contact Us; Thank You Email |
+| Certificate Request form (Singapore, 1 January 2027; replaces the certificate-links page of 29 December 2026) | ai-mms `MMD_Certificate_RequestController`, `MMD_Certificate_Model_RequestService` → TMS `pages/api/external/certificate-request.ts`, `lib/certificates/certificateRequests.ts` | n8n only links to the form in its certificate auto-reply. TGS courses are answered by the TMS, C codes by ai-mms. |
 
 For each investigated process, record:
 
