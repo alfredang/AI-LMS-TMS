@@ -30,7 +30,7 @@ interface Overview {
   orders: Order[];
 }
 
-const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'withdrawal_sfc_cancelled', 'enrolment_cancelled_finance', 'payment_receipt_learner', 'certificate_request_review', 'learner_cancellation'];
+const KEYS: OrderEmailKey[] = ['swda_form_request', 'company_form_request', 'ibf_form_request', 'ibf_company_form_request', 'staff_form_data', 'order_enrolment_result', 'order_review_alert', 'order_sfc_proforma', 'order_invoice_learner', 'order_invoice_finance', 'da_swda_form_request', 'da_escalation_alert', 'da_flow_stopped', 'da_cancellation_finance', 'da_invoice_learner', 'da_invoice_finance', 'da_enrolment_result', 'workflow_stopped', 'ca_sfec_apply_guide', 'ca_sfec_claim_staff', 'ca_sfec_invoice_company', 'ca_sfec_invoice_finance', 'withdrawal_sfc_cancelled', 'enrolment_cancelled_finance', 'payment_receipt_learner', 'certificate_request_review', 'learner_cancellation', 'learner_withdrawal'];
 const GROUPS: { id: 'order' | 'da' | 'all'; title: string }[] = [
   { id: 'order', title: 'Website order flow' },
   { id: 'da', title: 'Direct Application flow' },
@@ -46,6 +46,7 @@ const TAB_LABEL: Record<OrderEmailKey, string> = {
   withdrawal_sfc_cancelled: 'Withdrawal: SFC Claim Cancelled',
   enrolment_cancelled_finance: 'Enrolment Cancelled to Finance',
   learner_cancellation: 'Cancellation to the Learner',
+  learner_withdrawal: 'Withdrawal to the Learner',
   payment_receipt_learner: 'Payment Receipt to Learner',
   attendance_tally_followup: 'Attendance Does Not Tally: Trainer Follow-up',
   asr_signature_reminder: 'ASR Not Signed: Reminder to Trainer',
@@ -77,6 +78,12 @@ const LEARNER_CANCELLATION_SAMPLE: Record<string, string> = {
   CANCELLED_ITEMS: '<p><em>[A table: the course run ID, enrolment ID, SkillsFuture Credit claim ID, grant ID and each invoice number that was cancelled]</em></p>',
   NEW_DATES: '<ul><li>Mon, 8 Mar 2027</li><li>Sat, 20 Mar 2027</li></ul>',
   COURSE_LINK: '<p><em>[A "Choose a new date" button to the course page on the website]</em></p>',
+};
+const LEARNER_WITHDRAWAL_SAMPLE: Record<string, string> = {
+  ENROLMENT_ID: 'ENR-2701-000001', CANCELLED_ITEMS: LEARNER_CANCELLATION_SAMPLE.CANCELLED_ITEMS,
+  CLAIM_NOTE: '<p><em>[Only when a SkillsFuture Credit claim was cancelled: a new claim is needed for another class]</em></p>',
+  REFUND_DETAILS: '<p><em>[A table: order number, nett amount paid, SkillsFuture Credit claimed and the refund requested, as given on the form]</em></p>',
+  OTHER_DATES: '<p><em>[The next dates of the course and a button to its page on the website; left out when there are none]</em></p>',
 };
 const CERTIFICATE_REQUEST_SAMPLE: Record<string, string> = {
   LEARNER_EMAIL: 'learner@example.com', REASON: 'Minimum attendance not met (50% recorded, 60% required).',
@@ -169,6 +176,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
   const preview = renderOrderEmail({ subject: t.subject, body: t.body }, tab === 'order_review_alert' ? { ...SAMPLE, ...REVIEW_SAMPLE } : tab === 'da_cancellation_finance' ? { ...SAMPLE, ...FINANCE_SAMPLE }
     : tab === 'enrolment_cancelled_finance' ? { ...SAMPLE, ...CANCELLED_SAMPLE }
     : tab === 'learner_cancellation' ? { ...SAMPLE, ...LEARNER_CANCELLATION_SAMPLE }
+    : tab === 'learner_withdrawal' ? { ...SAMPLE, ...LEARNER_WITHDRAWAL_SAMPLE }
     : tab === 'payment_receipt_learner' ? { ...SAMPLE, ...RECEIPT_SAMPLE }
     : tab === 'certificate_request_review' ? { ...SAMPLE, ...CERTIFICATE_REQUEST_SAMPLE }
     : ['da_invoice_learner', 'da_invoice_finance', 'order_invoice_learner', 'order_invoice_finance'].includes(tab) ? { ...SAMPLE, ...INVOICE_SAMPLE } : SAMPLE);
@@ -278,7 +286,7 @@ const OrderEnrolmentSettingsView: React.FC = () => {
           <div>
             <label htmlFor="oe-cc" className="mb-1 block text-sm font-semibold text-on-surface">Cc list <span className="font-normal text-muted">(optional)</span></label>
             <input id="oe-cc" className="input w-full font-mono text-sm" placeholder="name@company.com, name2@company.com" value={t.cc} onChange={(e) => setT('cc', e.target.value)} />
-            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'learner_cancellation' ? 'the learner; the Operations team is added to the Cc. While this Cc list is empty no cancellation email is sent' : tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : tab === 'order_invoice_learner' ? 'the learner on the SWDA Personal form; the Finance team is added to the Cc' : 'the person who placed the order'}.</p>}
+            {!staff && <p className="mt-1 text-xs text-on-surface-secondary">The To address is {tab === 'learner_cancellation' ? 'the learner; the Operations team is added to the Cc. While this Cc list is empty no cancellation email is sent' : tab === 'learner_withdrawal' ? 'the learner; the Finance and Operations teams are added to the Cc. While this Cc list is empty, the list of Cancellation to the Learner is used' : tab === 'ca_sfec_invoice_company' ? 'the company contact of the application' : data.groups[tab] === 'da' ? 'the learner of the application' : tab === 'order_invoice_learner' ? 'the learner on the SWDA Personal form; the Finance team is added to the Cc' : 'the person who placed the order'}.</p>}
           </div>
           <div>
             <label htmlFor="oe-subject" className="mb-1 block text-sm font-semibold text-on-surface">Subject</label>

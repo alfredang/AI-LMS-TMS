@@ -106,7 +106,7 @@ test('the runner: Cc list first, clean-up before the email, never without dates,
   const run = src.slice(src.indexOf('export async function runLearnerCancellations'));
   assert.ok(run.indexOf('Cc list of the learner cancellation email is empty') < run.indexOf('readTpgateway('));
   const one = src.slice(src.indexOf('async function processOne'), src.indexOf('/* ---------- One run'));
-  const order = ['websiteRequest(', 'presentSessionsOnRun(', 'tpgAnswer(', 'cleanUp(', 'findNewDates(', "status: 'sending'", 'sendViaGmailOAuth('].map((s) => one.indexOf(s));
+  const order = ['websiteRequest(', 'presentSessionsOnRun(', 'tpgAnswer(', 'cleanUpCancelledEnrolment(', 'findNewDates(', "status: 'sending'", 'sendViaGmailOAuth('].map((s) => one.indexOf(s));
   assert.ok(order.every((n, i) => n > 0 && (!i || n > order[i - 1])), String(order));
   assert.match(one, /if \(!dates\.dates\.length\) return \{ status: 'held'/);
   assert.match(one, /if \(!dates\.link\) return \{ status: 'held'/);

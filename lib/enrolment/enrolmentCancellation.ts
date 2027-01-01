@@ -39,7 +39,7 @@ export function ensureEnrolmentCancellationTable(): Promise<void> {
   return ready;
 }
 
-export type CancellationSource = 'Upcoming Enrolment' | 'Company Application' | 'Class cancelled' | 'Enrolment cancelled';
+export type CancellationSource = 'Upcoming Enrolment' | 'Company Application' | 'Class cancelled' | 'Enrolment cancelled' | 'Withdrawal Form';
 export interface CancellationContext {
   recordId: string | null;
   source: CancellationSource;

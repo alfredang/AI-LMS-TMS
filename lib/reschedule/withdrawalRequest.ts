@@ -7,6 +7,7 @@ import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner
 import { loadRunFacts } from './rescheduleRequest';
 import { shouldCancelOldClass } from './rescheduleRequestRule';
 import { withdrawalBlocker, type WithdrawalOutcome } from './withdrawalRequestRule';
+import type { WithdrawalFollowUp } from './withdrawalFollowUpRule';
 import { cancelWithdrawnLearnerSfcClaims } from './withdrawalSfcClaim';
 
 /**
@@ -20,7 +21,9 @@ const INACTIVE = `('admin removed', 'cancelled', 'withdrawn')`;
 
 export type WithdrawalResult =
   | { ok: false; blockers: string[] }
-  | { ok: true; outcome: WithdrawalOutcome; startDate: string | null; endDate: string | null };
+  | { ok: true; outcome: WithdrawalOutcome; startDate: string | null; endDate: string | null;
+      /** For ./withdrawalFollowUp.ts; null when the learner was already off the class. */
+      followUp: WithdrawalFollowUp | null };
 
 /**
  * Take the learner off a class that has not started: their TPGateway enrolment is cancelled (user
@@ -30,14 +33,15 @@ export type WithdrawalResult =
  * nobody). A learner marked present is never removed (lib/enrolment/attendedCancelRule.ts).
  * Then the learner's SkillsFuture Credit claim, when the TMS holds its claim ID, is cancelled on SSG
  * and the learner is emailed that it was (user rule 2026-12-21; ./withdrawalSfcClaim.ts).
+ * `tmsEmailsLearner`: that email is left out, because ./withdrawalFollowUp.ts tells the learner everything in one.
  * Safe to repeat: a learner already off the class answers alreadyRemoved.
  */
 export async function withdrawLearner(
-  courseRunId: string, email: string, form: { learnerName?: string | null; sfcClaimed?: string | null } = {},
+  courseRunId: string, email: string, form: { learnerName?: string | null; sfcClaimed?: string | null; tmsEmailsLearner?: boolean } = {},
 ): Promise<WithdrawalResult> {
   const run = await loadRunFacts(courseRunId);
   const rows = run ? (await pool.query(
-    `SELECT e.id::text AS id, e.user_id::text AS user_id,
+    `SELECT e.id::text AS id, e.user_id::text AS user_id, NULLIF(TRIM(e.enrolment_id), '') AS ref,
             (LOWER(COALESCE(e.enrolment_status, '')) NOT IN ${INACTIVE}) AS active
        FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id
       WHERE e.course_run_id = $1 AND ${MATCH}`,
@@ -50,6 +54,7 @@ export async function withdrawLearner(
 
   const outcome: WithdrawalOutcome = { runId: courseRunId, alreadyRemoved: active.length === 0, tpg: null, calendarGuest: null, classHasLearners: true, classCancelled: false, classCalendar: null };
 
+  let enrolmentRef: string | null = null;
   if (active.length > 0) {
     const attended = await guardAttendedLearner({ run: run.uuid, userId: active[0].user_id, email }, { what: 'remove', who: email });
     if (attended.blocked) return { ok: false, blockers: [attended.message || 'The learner attended the class'] };
@@ -58,6 +63,7 @@ export async function withdrawLearner(
     // the withdrawal, it is reported (summary + the website's alert) for staff to finish by hand.
     const tpg = await cancelEnrolmentForLearnerOnRun(run.uuid, { userId: active[0].user_id, email });
     outcome.tpg = { status: tpg.status, message: tpg.message };
+    enrolmentRef = tpg.enrolmentRef || active.map((r) => r.ref).find(Boolean) || null;
 
     await pool.query(
       `UPDATE enrollment SET enrolment_status = 'Admin Removed', updated_at = NOW() WHERE id::text = ANY($1::text[])`,
@@ -111,6 +117,11 @@ export async function withdrawLearner(
   outcome.sfc = await cancelWithdrawnLearnerSfcClaims({
     runUuid: run.uuid, courseRunId, email, userId: rows.find((r) => r.user_id)?.user_id ?? null,
     learnerName: form.learnerName, startDate: run.startDate, endDate: run.endDate, formSfcClaimed: form.sfcClaimed,
-  }, active.length > 0);
-  return { ok: true, outcome, startDate: run.startDate, endDate: run.endDate };
+  }, active.length > 0, { notifyLearner: !form.tmsEmailsLearner });
+  return {
+    ok: true, outcome, startDate: run.startDate, endDate: run.endDate,
+    followUp: active.length > 0 ? {
+      runUuid: run.uuid, enrollmentIds: active.map((r) => r.id), enrolmentRef, tpgStatus: outcome.tpg?.status || 'error', classCancelled: outcome.classCancelled,
+    } : null,
+  };
 }

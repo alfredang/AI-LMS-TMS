@@ -198,7 +198,8 @@ async function notifyLearner(l: WithdrawnLearner, claimId: string, course: { tit
 export async function cancelWithdrawnLearnerSfcClaims(
   l: WithdrawnLearner, removedNow: boolean, options: { notifyLearner?: boolean } = {},
 ): Promise<WithdrawalSfcResult | null> {
-  const result: WithdrawalSfcResult = { outcomes: [], sfec: [], notices: {}, formSaysClaimed: formSaysSfcClaimed(l.formSfcClaimed) };
+  const result: WithdrawalSfcResult = { outcomes: [], sfec: [], notices: {}, formSaysClaimed: formSaysSfcClaimed(l.formSfcClaimed),
+    ...(options.notifyLearner === false ? { toldByWithdrawalEmail: true } : {}) };
   try {
     await ensureWithdrawalSfcCancelTable();
     const found = await findLearnerSfcClaims(l);

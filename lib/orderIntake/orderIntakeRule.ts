@@ -639,7 +639,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
   | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'asr_signature_reminder' | 'order_sfc_proforma'
-  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation';
+  | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner' | 'certificate_request_review' | 'learner_cancellation' | 'learner_withdrawal';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
 export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = {
@@ -656,6 +656,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   payment_receipt_learner: 'all',
   certificate_request_review: 'all',
   learner_cancellation: 'all',
+  learner_withdrawal: 'all',
 };
 
 /** Emails that go to staff: their To list is the template's (the others go To the learner or buyer). */
@@ -674,6 +675,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   da_flow_stopped: { name: 'REASON', why: 'or the email does not say why the flow stopped' },
   da_cancellation_finance: { name: 'ITEMS', why: 'or the email does not list the invoices' },
   enrolment_cancelled_finance: { name: 'ITEMS', why: 'or the email does not list what was cancelled' },
+  learner_withdrawal: { name: 'CANCELLED_ITEMS', why: 'or the learner is not told what was cancelled and its numbers' },
   learner_cancellation: { name: 'NEW_DATES', why: 'or the email does not suggest other dates to the learner' },
   certificate_request_review: { name: 'ITEMS', why: 'or the email does not show the request and why it was not sent' },
   da_invoice_learner: { name: 'INVOICE_DETAILS', why: 'or the email does not show the invoice number, the SSG IDs and the net fee' },
@@ -766,6 +768,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     title: 'Enrolment cancelled, to Finance',
     sentTo: 'The To address below; when it is empty, the Finance team of Company Setting → Teams. Always Cc the Operations team and the Cc addresses below',
     when: 'Each time staff cancel a learner\'s enrolment on Upcoming Enrolment or Company Applications: one email per learner, also when several are cancelled together. The learner is told by the Learner Cancellation email',
+  },
+  learner_withdrawal: {
+    title: 'Withdrawal Form: withdrawn, to the learner',
+    sentTo: 'The learner (the email on the Withdrawal Form). Always Cc the Finance and Operations teams of Company Setting → Teams and the Cc addresses below; while that Cc list is empty, the Cc list of Cancellation to the Learner is used',
+    when: 'A few minutes after a learner of a funded class is withdrawn by the website\'s Withdrawal Form, once the claim and the invoices are settled: one email with everything that was cancelled and its number, the refund asked, other dates and the course link. It replaces the website\'s short confirmation',
   },
   learner_cancellation: {
     title: 'Class or enrolment cancelled, to the learner',
@@ -877,6 +884,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_enrolment_result: ['SUMMARY', 'RESULT', 'LEARNER_NAME', 'APPLICATION_ID', 'ENROLMENT_ID', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_apply_guide: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFEC_STEPS', 'SFEC_FORM_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_claim_staff: ['EMPLOYER_NAME', 'UEN', 'CONTACT_NAME', 'CONTACT_EMAIL', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'ITEMS', 'SCREENSHOT', 'NEXT_STEP', 'CLAIMS_LINK', 'COMPANY_NAME'],
+  learner_withdrawal: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ENROLMENT_ID', 'CANCELLED_ITEMS', 'CLAIM_NOTE', 'REFUND_DETAILS', 'OTHER_DATES', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   learner_cancellation: ['LEARNER_NAME', 'WHAT_CANCELLED', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ENROLMENT_ID', 'CANCELLED_ITEMS', 'NEW_DATES', 'COURSE_LINK', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   withdrawal_sfc_cancelled: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'SFC_CLAIM_ID', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
 };
@@ -1376,6 +1384,26 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     to: '',
     cc: '',
   },
+  learner_withdrawal: {
+    subject: 'Your withdrawal is done: {COURSE_TITLE} ({COURSE_DATES})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {LEARNER_NAME},</p>',
+      '<p>As you asked on the Withdrawal Form, you have been withdrawn from the class below.</p>',
+      '<p><strong>Course:</strong> {COURSE_TITLE}<br><strong>Course code:</strong> {COURSE_CODE}<br><strong>Course Run ID:</strong> {COURSE_RUN_ID}<br><strong>Class dates:</strong> {COURSE_DATES}</p>',
+      '<p><strong>What has been cancelled</strong></p>',
+      '{CANCELLED_ITEMS}',
+      '{CLAIM_NOTE}',
+      '<p><strong>Your payment</strong></p>',
+      '{REFUND_DETAILS}',
+      '{OTHER_DATES}',
+      '<p>If this is not what you asked for, or you have a question, reply to this email or contact us at {COMPANY_EMAIL} or {COMPANY_PHONE} and we will help you.</p>',
+      '<p>Regards,<br>{COMPANY_NAME}</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
   withdrawal_sfc_cancelled: {
     subject: 'Your SkillsFuture Credit claim {SFC_CLAIM_ID} has been cancelled: {COURSE_TITLE}',
     body: [
@@ -1404,7 +1432,7 @@ export const escapeHtml = (v: unknown) => String(v ?? '')
 const HTML_VARIABLES = new Set([
   'FORM_DATA', 'DRIVE_FOLDER_LINK', 'DOWNLOAD_ALL_LINK', 'FORM_QR', 'ITEMS', 'INVOICE_DETAILS',
   'RESULT', 'SFC_STEPS', 'SFEC_STEPS', 'SCREENSHOT', 'RECEIPT_DETAILS',
-  'CANCELLED_ITEMS', 'NEW_DATES', 'COURSE_LINK',
+  'CANCELLED_ITEMS', 'NEW_DATES', 'COURSE_LINK', 'CLAIM_NOTE', 'REFUND_DETAILS', 'OTHER_DATES',
 ]);
 
 /** Fill {VARIABLES}. An unknown variable is left as typed, so a typo is visible in the preview. */

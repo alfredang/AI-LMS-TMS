@@ -114,6 +114,8 @@ export interface WithdrawalSfcResult {
   sfec: string[];
   /** Per cancelled claim, what happened to the learner's email ("emailed", "already emailed", "NOT emailed (…)"). */
   notices: Record<string, string>;
+  /** The one withdrawal email (./withdrawalFollowUp.ts) tells the learner, so no email per claim. */
+  toldByWithdrawalEmail?: boolean;
   /** The withdrawal form says SkillsFuture Credit was claimed. */
   formSaysClaimed?: boolean;
 }
@@ -122,7 +124,7 @@ export interface WithdrawalSfcResult {
 export function sfcLine(result: WithdrawalSfcResult | null | undefined): string {
   if (!result) return '';
   const parts = result.outcomes.map((o) => {
-    if (o.status === 'cancelled') return `SkillsFuture Credit claim ${o.claimId} cancelled on SSG; learner ${result.notices[o.claimId] || 'NOT emailed'}.`;
+    if (o.status === 'cancelled') return `SkillsFuture Credit claim ${o.claimId} cancelled on SSG; learner ${result.toldByWithdrawalEmail ? 'told in the withdrawal email' : result.notices[o.claimId] || 'NOT emailed'}.`;
     if (o.status === 'already_cancelled') return `SkillsFuture Credit claim ${o.claimId}: ${o.message}, nothing to cancel.`;
     if (o.status === 'not_found') return `SkillsFuture Credit claim ${o.claimId}: ${o.message}; Finance to check on TPGateway.`;
     return `SkillsFuture Credit claim ${o.claimId} NOT cancelled (${o.message}): Finance to cancel it on TPGateway.`;

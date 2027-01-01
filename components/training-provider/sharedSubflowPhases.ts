@@ -306,13 +306,25 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
       'The withdrawal stands; What happened carries SSG\'s answer',
       'The same request sent again tries this claim once more',
     ] } },
-    { id: 'w-sfc-mail', kind: 'step', who: 'Learner', title: 'Learner emailed: SkillsFuture Credit claim cancelled', lines: [
-      'From the TMS, To the email on the Withdrawal Form, Cc the Finance team; once per claim',
-      'It gives the claim ID and says a new claim is needed for another class',
-    ] },
     { id: 'w-done', kind: 'store', who: 'TMS', title: 'Request recorded as Completed', lines: [
       'With one line saying what was done (What happened): the class, TPGateway and the SkillsFuture Credit claim',
+      'The website gets its answer here; the rest follows by itself within minutes, also after a restart',
       'A repeated request for a learner already off the class changes nothing new; it only finishes a claim it had started on',
+    ] },
+  ] },
+  { id: 'invoices', title: 'Cancel the invoices and tell the learner', hint: 'One email with every detail', nodes: [
+    { id: 'w-tpg-off', kind: 'decision', who: 'SSG TPGateway', title: 'Enrolment cancelled on TPGateway?', lines: [], no: { escalate: true, title: 'Invoices kept: staff cancel the enrolment first', lines: [
+      'TPGateway refused or could not be read: the learner\'s email says the team is still working on it',
+      'Never enrolled on TPGateway: there is no invoice to cancel, and the learner is emailed as below',
+    ] } },
+    { id: 'w-invoices', kind: 'step', who: 'QuickBooks', title: 'Net fee, grant and SkillsFuture Credit invoices cancelled', lines: [
+      'The SSG grant is read back, and Finance is emailed each item with its number and result, Cc Operations',
+      'An invoice with a payment, or one that bills other learners, is kept for Finance',
+    ] },
+    { id: 'w-mail', kind: 'end', who: 'Learner', title: 'Withdrawal email to the learner', lines: [
+      'Course, Course Run ID and dates; the enrolment ID, each invoice number, the grant ID and the SkillsFuture Credit claim ID that were cancelled; the refund asked; other dates and the course link',
+      'To the email on the form, Cc the Finance and Operations teams and the template\'s Cc list; sent once',
+      'Not sent by Gmail: tried again, up to 5 times; then it shows in red on the Execution tab',
     ] },
   ] },
   { id: 'refund', title: 'Refund', hint: 'Decided by Finance, never by the form', nodes: [
@@ -321,10 +333,7 @@ export const CLASS_WITHDRAWAL_PHASES: FlowPhase[] = [
       'Refund needed or not, the amount to refund, the net amount paid, SkillsFuture Credit claimed, the order and its payment option, the class and its dates, and what was done',
     ] },
     { id: 'w-refund', kind: 'step', who: 'Finance', title: 'Finance pays any refund', lines: [
-      'Outside the TMS; no invoice or order is changed by the form',
-    ] },
-    { id: 'w-end', kind: 'end', who: 'Website', title: 'Class Withdrawal Confirmation emailed to the learner', lines: [
-      'Sent by the website once the learner is off the class',
+      'Outside the TMS; no refund is paid and no website order is changed by the form',
     ] },
   ] },
 ];

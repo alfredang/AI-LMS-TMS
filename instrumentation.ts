@@ -46,6 +46,14 @@ export async function register() {
             } catch (err) {
                 console.error('[trainers] Failed to start the new-class invitation watcher:', err);
             }
+            // A withdrawal from the website's form is always finished, also after a restart: invoices and
+            // the learner's one email (user request, 2027-01-02).
+            try {
+                const { startWithdrawalFollowUps } = await import('./lib/reschedule/withdrawalFollowUp');
+                startWithdrawalFollowUps();
+            } catch (err) {
+                console.error('[withdrawal] Failed to start the follow-up watcher:', err);
+            }
         } else {
             console.log('[Scheduler] Startup scheduler disabled for this process');
         }

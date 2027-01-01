@@ -30,3 +30,12 @@ CREATE TABLE IF NOT EXISTS storefront_class_change (
 CREATE INDEX IF NOT EXISTS storefront_class_change_received_idx ON storefront_class_change (received_at DESC);
 ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS original_date TEXT;
 ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS requested_date TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up JSONB;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up_steps JSONB;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up_tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up_started_at TIMESTAMPTZ;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up_cleaned_at TIMESTAMPTZ;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS follow_up_error TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS learner_email_to TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS learner_email_cc TEXT;
+ALTER TABLE storefront_class_change ADD COLUMN IF NOT EXISTS learner_emailed_at TIMESTAMPTZ;

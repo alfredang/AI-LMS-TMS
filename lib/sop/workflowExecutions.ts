@@ -20,6 +20,7 @@ import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { recordingSteps } from '../google-drive/classRecordingTrackRule';
 import { runHasLearnersSql } from '../class/confirmedClassRule';
 import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
+import { FOLLOW_UP_MAX_TRIES } from '../reschedule/withdrawalFollowUpRule';
 import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
 import { lateSignedAsrSql } from '../assessment/summaryRecordTemplateRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
@@ -295,8 +296,22 @@ async function companyForms(): Promise<WorkflowExecution[]> {
     ], r.invoiced_at));
 }
 
+/** What follows a withdrawal: each item cancelled with its number, then the learner's email. */
+function withdrawalFollowUpSteps(r: Row): StepFact[] {
+  const steps: CancelStep[] = Array.isArray(r.follow_up_steps) ? r.follow_up_steps : [];
+  const gaveUp = !r.learner_emailed_at && Number(r.follow_up_tries) >= FOLLOW_UP_MAX_TRIES ? text(r.follow_up_error) || 'Not finished' : '';
+  return [
+    ...(r.follow_up_cleaned_at ? steps.filter((s) => s.key !== 'class').map((s) => ({
+      name: join(s.label, s.ref), done: s.result === 'done' && r.follow_up_cleaned_at, skipped: s.result === 'none' && s.detail, failed: s.result === 'check' && s.detail, detail: s.detail,
+    })) : [{ name: 'Claim, grant and invoices cancelled', done: false, failed: gaveUp, detail: text(r.follow_up_error) }]),
+    { name: 'Learner emailed', done: r.learner_emailed_at, failed: r.follow_up_cleaned_at ? gaveUp : '',
+      detail: r.learner_emailed_at ? join(`To ${text(r.learner_email_to)}`, r.learner_email_cc && `Cc ${text(r.learner_email_cc)}`) : text(r.follow_up_error) },
+  ];
+}
+
 async function classChanges(kind: 'reschedule' | 'withdrawal'): Promise<WorkflowExecution[]> {
-  const { rows } = await pool.query(`SELECT id::text, 'change:' || id::text AS stop_key, learner_name, course_title, current_run_id, target_run_id, original_date, requested_date, status, result_note, received_at AS started_at, updated_at
+  const { rows } = await pool.query(`SELECT id::text, 'change:' || id::text AS stop_key, learner_name, course_title, current_run_id, target_run_id, original_date, requested_date, status, result_note, received_at AS started_at, updated_at,
+      follow_up IS NOT NULL AS follows, follow_up_steps, follow_up_cleaned_at, follow_up_tries, follow_up_error, learner_email_to, learner_email_cc, learner_emailed_at
     FROM storefront_class_change WHERE kind = $1 ORDER BY received_at DESC LIMIT ${LIMIT}`, [kind]);
   return rows.map((r: Row) => {
     const failed = /fail|not|error|reject/i.test(text(r.status)) ? text(r.result_note) || text(r.status) : '';
@@ -304,7 +319,7 @@ async function classChanges(kind: 'reschedule' | 'withdrawal'): Promise<Workflow
       { name: 'Request received', done: r.started_at },
       ...(kind === 'reschedule' ? [{ name: 'Moved to the new class', done: r.status === 'completed' && r.updated_at, failed,
         detail: text(r.result_note) || join(r.target_run_id && `To run ${r.target_run_id}`, r.requested_date) }]
-        : [{ name: 'Taken off the class', done: r.status === 'completed' && r.updated_at, failed, detail: r.result_note }]),
+        : [{ name: 'Taken off the class', done: r.status === 'completed' && (r.follow_up_cleaned_at || r.updated_at), failed, detail: r.result_note }, ...(r.follows ? withdrawalFollowUpSteps(r) : [])]),
     ], r.updated_at);
   });
 }

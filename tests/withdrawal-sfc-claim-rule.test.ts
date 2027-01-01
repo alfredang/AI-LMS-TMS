@@ -135,8 +135,9 @@ test('the flow, its chart and its emails list say the same thing', () => {
   assert.match(ssg, /withCertificate\(/);
 
   const ids = CLASS_WITHDRAWAL_PHASES.flatMap((p) => p.nodes.map((n) => n.id));
-  for (const id of ['w-sfc', 'w-sfc-open', 'w-sfc-cancel', 'w-sfc-mail']) assert.ok(ids.includes(id), id);
-  assert.ok(ids.indexOf('w-sfc') > ids.indexOf('w-class') && ids.indexOf('w-sfc-mail') < ids.indexOf('w-done'));
+  // Since 2027-01-02 the claim is in the learner's one withdrawal email (w-mail), not in an email of its own.
+  for (const id of ['w-sfc', 'w-sfc-open', 'w-sfc-cancel', 'w-mail']) assert.ok(ids.includes(id), id);
+  assert.ok(ids.indexOf('w-sfc') > ids.indexOf('w-class') && ids.indexOf('w-sfc-cancel') < ids.indexOf('w-done'));
   const nodes = CLASS_WITHDRAWAL_PHASES.flatMap((p) => p.nodes);
   assert.equal(nodes.find((n) => n.id === 'w-sfc-cancel')?.no?.escalate, true);
   assert.ok(SOP_EMAILS['class-withdrawal'].some((e) => (e.cc as any)?.template === 'withdrawal_sfc_cancelled'));

@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { withServiceAuth } from '@lib/auth/withAuth';
 import { classChangeStopped, saveClassChange, saveClassChangeSafely } from '@lib/reschedule/storefrontClassChange';
 import { recordedHere, withdrawalRecord } from '@lib/reschedule/storefrontClassChangeRule';
+import { queueWithdrawalFollowUp, tmsEmailsWithdrawal } from '@lib/reschedule/withdrawalFollowUp';
 import { withdrawLearner } from '@lib/reschedule/withdrawalRequest';
 import { withdrawalSummary } from '@lib/reschedule/withdrawalRequestRule';
 import { STOPPED_REASON } from '@lib/sop/workflowStop';
@@ -12,11 +13,15 @@ import { STOPPED_REASON } from '@lib/sop/workflowStop';
  * TRIGGER: the storefront (ai-mms MMD_Refund_Model_Service) calls this the moment a learner submits
  * the Withdrawal Form for a WSQ (TGS-) class, and again every hour while it has had no answer.
  * ai-mms emails the Finance and Operations teams (refund needed, refund amount, class details) and
- * the learner's confirmation, and draws the flow (Agentic Workflows → Training → Withdrawal).
- * The one email from here goes to the learner, when their SkillsFuture Credit claim was cancelled.
+ * draws the flow (Agentic Workflows → Training → Withdrawal).
+ * With `tmsEmailsLearner` the learner's one email comes from here, with everything that was cancelled and
+ * its number (user request, 2027-01-02); without it ai-mms sends its own short confirmation, and the only
+ * email from here is the one for a cancelled SkillsFuture Credit claim.
  *
  * POST /api/external/withdrawal-request   (x-api-key: the TMS service key)
  *   Body: dryRun   default true: check the request and save or change nothing
+ *         tmsEmailsLearner   true: the website leaves the learner's email to the TMS when the answer says
+ *                  learnerEmail 'tms'
  *         request  { sourceSite, sourceId, learnerName, learnerEmail, learnerPhone, nric,
  *                    courseTitle, courseCode, currentRunId? (SSG course run ID), orderRef,
  *                    netAmountPaid, skillsfutureClaimed, refundAmount, reason, submittedAt }
@@ -36,6 +41,9 @@ import { STOPPED_REASON } from '@lib/sop/workflowStop';
  *            still open, cancelled there; the learner is then emailed that it was cancelled
  *            (template withdrawal_sfc_cancelled, once per claim, Cc the Finance team). A claim SSG
  *            did not cancel is said in the summary for Finance (lib/reschedule/withdrawalSfcClaim.ts).
+ *         5. with tmsEmailsLearner, after the answer: the net fee, grant and SkillsFuture Credit invoices
+ *            are cancelled (one with a payment is kept for Finance), Finance is emailed the result, and the
+ *            learner gets one email (template learner_withdrawal; lib/reschedule/withdrawalFollowUp.ts).
  *         No refund is paid here (ai-mms alerts Finance). A learner marked present, or a class
  *         that has started, is never changed (422).
  *   Answer: 200 { success, recorded: true, removed: true, summary, class: { courseRunId, startDate, endDate }, … }
@@ -57,6 +65,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     const body = req.body || {};
     const dryRun = body.dryRun !== false;
+    const tmsEmailsLearner = body.tmsEmailsLearner === true;
     const { record, errors } = withdrawalRecord(body.request || {});
     if (errors.length) return res.status(400).json({ success: false, error: errors[0], errors });
     if (!recordedHere(record.courseCode)) {
@@ -74,7 +83,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
 
     const result = await withdrawLearner(record.currentRunId, record.learnerEmail as string,
-      { learnerName: record.learnerName, sfcClaimed: record.sfcClaimed });
+      { learnerName: record.learnerName, sfcClaimed: record.sfcClaimed, tmsEmailsLearner });
     if (!result.ok) {
       const why = result.blockers.join('; ');
       await saveClassChangeSafely(record, 'failed', `Not withdrawn: ${why}`);
@@ -82,8 +91,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     const summary = withdrawalSummary(result.outcome);
     await saveClassChangeSafely(record, 'completed', summary);
+    // After the record says Completed: the website answers the learner now, the rest follows.
+    const byTms = tmsEmailsLearner && (result.followUp ? await queueWithdrawalFollowUp(saved.id, result.followUp) : await tmsEmailsWithdrawal(saved.id));
     return res.status(200).json({
-      success: true, dryRun: false, recorded: true, removed: true, ...saved, ...result.outcome, summary,
+      success: true, dryRun: false, recorded: true, removed: true, ...saved, ...result.outcome, summary, learnerEmail: byTms ? 'tms' : 'website',
       class: { courseRunId: record.currentRunId, startDate: result.startDate, endDate: result.endDate },
     });
   } catch (err: any) {

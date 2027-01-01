@@ -85,6 +85,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   enrolment_cancelled_finance: ['operations'],
   // The apology to a learner whose class or enrolment is cancelled (user request, 2027-01-02); the other names are the template's Cc.
   learner_cancellation: ['operations'],
+  // The withdrawn learner's one email, which also names the claim Finance holds on the invoice (user request, 2027-01-02).
+  learner_withdrawal: ['finance', 'operations'],
   // The payment receipt emailed to a learner is copied to Finance, who recorded or check the payment (user request, 2026-12-29).
   payment_receipt_learner: ['finance'],
   // A certificate request the TMS could not answer by itself (user request, 2026-12-29).

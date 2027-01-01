@@ -19,7 +19,7 @@ import { ccWithTeams } from '../staffTeams/staffTeamRule';
 import { sgtToday } from '../wsqScheduleSync';
 import { presentSessionsOnRun } from './attendedCancelGuard';
 import { followCancelledEnrolment } from './cancelEnrolmentWithCleanup';
-import { ensureEnrolmentCancellationTable, finishCancellation, googleGuestStep, prepareCancellation, startCancellation } from './enrolmentCancellation';
+import { ensureEnrolmentCancellationTable, finishCancellation, googleGuestStep, prepareCancellation, startCancellation, type CancellationSource } from './enrolmentCancellation';
 import type { CancelStep } from './enrolmentCancellationRule';
 import { loadEnrolmentRecords } from './enrolmentTicks';
 import type { FoundInvoice } from './enrolmentTicksRule';
@@ -202,7 +202,7 @@ async function websiteRequest(found: FoundCancellation, runId: string): Promise<
       WHERE current_run_id = $1 AND LOWER(TRIM(learner_email)) = ANY($2::text[]) AND (kind = 'withdrawal' OR status <> 'failed')
       ORDER BY received_at DESC LIMIT 1`, [runId, found.emails])).rows[0];
   if (!r) return null;
-  if (r.kind === 'withdrawal') return { status: 'skipped', reason: 'The learner asked to withdraw on the website: the Withdrawal Subflow cancels and emails them.' };
+  if (r.kind === 'withdrawal') return { status: 'skipped', reason: 'The learner asked to withdraw on the website: the Withdrawal Subflow cancels the enrolment, the claim and the invoices, and emails them.' };
   // A move that fails later leaves the learner without a class, so a request still open is waited for.
   return r.status === 'completed' ? { status: 'skipped', reason: 'The learner asked for another date on the website: the Reschedule Subflow moved and emailed them.' }
     : { status: 'waiting', reason: 'The learner asked for another date on the website: waiting for the Reschedule Subflow.' };
@@ -225,15 +225,17 @@ async function staffCancellation(found: FoundCancellation): Promise<{ steps: Can
 }
 
 /** The enrolment is cancelled on TPGateway: the TMS records, calendars, claim, invoices and the email to Finance. */
-async function cleanUp(found: FoundCancellation, ref: string): Promise<CancelStep[]> {
+export async function cleanUpCancelledEnrolment(
+  found: FoundCancellation, ref: string, by?: { source: CancellationSource; cancelledBy: string; classCancelled: boolean },
+): Promise<CancelStep[]> {
   const nric = found.nric || '';
   const company = (await hasTable('company_application'))
     && !!(await pool.query(`SELECT 1 FROM company_application WHERE UPPER(TRIM(enrolment_id)) = UPPER($1) AND ca_cancelled_at IS NULL LIMIT 1`, [ref])).rowCount;
   const noted = (await pool.query<{ invoices: FoundInvoice[] }>(`SELECT invoices FROM enrolment_invoice_snapshot WHERE enrolment_ref = UPPER($1)`, [ref])).rows[0]?.invoices || [];
   // Read before the clean-up forgets the invoices.
   const ctx = await prepareCancellation({
-    source: found.cause === 'class' ? 'Class cancelled' : 'Enrolment cancelled',
-    cancelledBy: `the Learner Cancellation flow, after a cancellation ${found.where === 'TMS' ? 'in the TMS' : 'on TPGateway'}`,
+    source: by?.source ?? (found.cause === 'class' ? 'Class cancelled' : 'Enrolment cancelled'),
+    cancelledBy: by?.cancelledBy ?? `the Learner Cancellation flow, after a cancellation ${found.where === 'TMS' ? 'in the TMS' : 'on TPGateway'}`,
     found: { runUuid: found.runUuid, ref, userId: found.userId, name: found.name, email: found.emails[0] || '', nric: found.nric, company, invoices: noted },
   });
   if (!ctx) return [{ key: 'tpg', label: 'TPGateway enrolment', ref, result: 'check', detail: 'The class is not in the TMS: check the invoices and the claim by hand' }];
@@ -262,7 +264,7 @@ async function cleanUp(found: FoundCancellation, ref: string): Promise<CancelSte
     [found.runUuid, ref, found.enrollmentIds, nric]);
   steps.push({ key: 'class', label: 'Class and Admin Calendar', ref: found.runId, result: 'done',
     detail: found.cause === 'class' ? 'The class is cancelled on the TMS Admin Calendar' : 'Learner removed from the class and the TMS Admin Calendar' });
-  steps.push(await googleGuestStep(found.runUuid, found.emails, found.cause === 'class'));
+  steps.push(await googleGuestStep(found.runUuid, found.emails, found.cause === 'class' || by?.classCancelled));
   return (await finishCancellation(ctx, { before: steps, removedGrantInvoices, invoiceWarnings })).steps;
 }
 
@@ -309,7 +311,7 @@ async function processOne(row: NoticeRow, found: FoundCancellation, readClass: (
         return { status: 'waiting', reason: `TPGateway shows enrolment ${answer.ref} as still enrolled: read again on the next run.` };
       }
       if (answer.state === 'cancelled') {
-        steps = await cleanUp(found, answer.ref!);
+        steps = await cleanUpCancelledEnrolment(found, answer.ref!);
         await save(row.id, { enrolment_ref: answer.ref, steps: JSON.stringify(steps), cleaned_at: new Date() });
       } else {
         // Cancelling on TPGateway, and a claim or invoice behind a live enrolment, are staff's to decide.
