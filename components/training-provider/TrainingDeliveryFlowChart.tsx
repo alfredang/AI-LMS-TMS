@@ -146,13 +146,14 @@ const PHASES: FlowPhase[] = [
       'The trainer merges the accounts of the same person on the grading roster (Merge, or Auto Merge with the trainer confirming each pair), so the submissions, Course Feedback and ASR show on one row',
       'The hourly merge job (auto_merge_duplicate_learners) does it by itself only where the tenant has switched it on (off on Tertiary)',
     ] },
-    { id: 'a-asr', kind: 'step', who: 'Learner', title: 'Sign the Assessment Summary Record', lines: [
-      'After submitting, the trainer asks each learner to sign the ASR',
-      'The trainer countersigns as assessor',
+    // Who signs, and the last-day check, are their own subflow (user request, 2027-01-01).
+    { id: 'a-asr', kind: 'step', who: 'Learner', title: 'ASR Signing Subflow: learner and assessor sign, checked before the class ends', opens: { id: 'asr-signing', label: 'Open the ASR Signing Subflow' }, lines: [
+      'After submitting, each learner signs the Assessment Summary Record (ASR) and the trainer signs as assessor',
+      'On the last day, before the class ends, the trainer is emailed the names of anyone who has not signed',
     ] },
     { id: 'a-asr-make', kind: 'step', who: 'TMS', title: 'Make the signed Assessment Summary Record', lines: [
       'After each signature the TMS puts the signatures on the course\'s template, ticks COMPETENT and saves the PDF in the class\'s Assessment Summary Records folder on Google Drive',
-      'The Execution tab keeps one execution per class: learners signed, trainer signed, PDFs made, emailed to the trainer',
+      'The Execution tab keeps one execution per class: learners signed, trainer signed, signature check, PDFs made, emailed to the trainer',
     ] },
     { id: 'a-asr-made', kind: 'decision', who: 'TMS', title: 'Every signed record made?', lines: [], no: ASR_NOT_MADE },
   ] },
@@ -274,6 +275,55 @@ export const CERTIFICATE_SUBFLOW_PHASES: FlowPhase[] = [
     ] } },
     { id: 's-end', kind: 'end', who: 'Learner', title: 'Learner has the certificate', lines: [
       'In the email, and to download in the TMS',
+    ] },
+  ] },
+];
+
+/**
+ * Agentic Workflows → Class Delivery → Assessment Summary Record Signing Subflow (user request, 2027-01-01:
+ * "add the daily check to the TMS, show the agentic workflow and execution on the TMS"), called by Delivery
+ * and Assessment. It draws job asr_signature_check: lib/assessment/asrSignatureRule.ts (rule) and
+ * asrSignatureCheck.ts. The PDF and the 7 PM email stay on Delivery and Assessment. Change it with the process.
+ */
+export const ASR_SIGNING_SUBFLOW_PHASES: FlowPhase[] = [
+  { id: 'sign', title: 'Signing', hint: 'After the assessment', nodes: [
+    { id: 'g-start', kind: 'start', who: 'Trainer', title: 'Called by Delivery and Assessment Agentic Flow', opens: { id: 'lesson-delivery', label: 'Open Delivery and Assessment Agentic Flow' }, lines: [
+      'The learner has submitted the assessment',
+    ] },
+    { id: 'g-learner', kind: 'step', who: 'Learner', title: 'Learner signs their own record', lines: [
+      'The trainer shows the Learner QR (class page → Assessment Summary Record); the learner signs in with their email code and signs on their phone',
+      'Learners can also sign on their course page; online learners use the same link',
+    ] },
+    { id: 'g-trainer', kind: 'step', who: 'Trainer', title: 'Trainer signs as assessor', lines: [
+      'Sign beside each learner they assessed, Sign All, or Sign on Phone',
+      'Nobody signs for somebody else, and the TMS never places a signature by itself',
+    ] },
+  ] },
+  { id: 'check', title: 'Daily signature check', hint: '5 PM; 9 PM for an evening class', nodes: [
+    { id: 'g-class', kind: 'decision', who: 'TMS', title: 'Funded class on its last day?', lines: [], no: {
+      title: 'Not checked today', lines: [
+        'Each class is checked once, at the first run within 90 minutes of its last session\'s end: 5 PM for a day class, 9 PM for an evening class',
+        'A Cancelled class, or one nobody attended, is not checked',
+      ] } },
+    { id: 'g-signed', kind: 'decision', who: 'TMS', title: 'Every attendee\'s record signed by learner and assessor?', lines: [], no: {
+      escalate: true, title: 'Reminder to the trainer before the class ends', lines: [
+        'Names each learner whose record is not complete, and which signature is missing; with the link for online learners',
+        'To the class trainer(s), Cc the Operations team (Company Setting → Teams); a class with no trainer goes To the Operations team',
+        'Once per class per day. Template: Order Enrolment Emails → ASR Not Signed: Reminder to Trainer',
+      ] } },
+    { id: 'g-sent', kind: 'decision', who: 'TMS', title: 'Reminder sent?', lines: [], no: { ...DELIVERY_JOB_FAILED, lines: [
+      'The run on the Execution tab shows the class and the error on the step Remind the trainers',
+      ...DELIVERY_JOB_FAILED.lines,
+    ] } },
+  ] },
+  { id: 'after', title: 'After the class', hint: 'Tracked until every record is signed', nodes: [
+    { id: 'g-complete', kind: 'decision', who: 'TMS', title: 'All signed when the class is over?', lines: [], no: {
+      title: 'The class is flagged Failed on the Execution tab', lines: [
+        'With the names still missing under Learners sign or Trainer signs as assessor; a class nobody signed in is listed too',
+        'Both can still sign on the class page; the class turns Completed once everybody has signed',
+      ] } },
+    { id: 'g-end', kind: 'end', who: 'Google Drive', title: 'Signed records made, saved and emailed', opens: { id: 'lesson-delivery', label: 'Back to Delivery and Assessment Agentic Flow' }, lines: [
+      'Each signature makes the PDF in the class\'s Assessment Summary Records folder; the 7 PM email sends them to the trainer, also when signed later',
     ] },
   ] },
 ];

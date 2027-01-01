@@ -8,6 +8,7 @@
  * `stop_key` names the record a Stop is kept on (./workflowStop.ts), the same key in every workflow that shows it.
  */
 import pool from '@/lib/db';
+import { queryWithoutJit } from '../dbSchemaGuard';
 import {
   CUT_OFF_REASON, applyStop, buildExecution, daRunSteps, executionCutOff, executionJobs, newestFirst, settleSteps, stopKindOf,
   sanitisedSummary, sanitiseLogSteps, type SanitiseLogRow,
@@ -452,29 +453,63 @@ async function certificates(): Promise<WorkflowExecution[]> {
   ], r.finished_at));
 }
 
-/** One execution per class with a signed Assessment Summary Record: signed, PDFs made, emailed (rule: asrExecutionRule.ts; user request, 2026-12-30). */
+/** A class that ended this long ago with attendance, and nobody signed, is still listed. */
+const UNSIGNED_CLASS_DAYS = 90;
+
+/**
+ * One execution per class: who signed the Assessment Summary Records, the last-day reminder, PDFs made, emailed
+ * (rule: asrExecutionRule.ts; user requests, 2026-12-30 and 2027-01-01). Two ways onto the list: a signed record,
+ * or a funded class that ended, or was reminded, with learners who attended and no signature at all.
+ */
 async function summaryRecords(): Promise<WorkflowExecution[]> {
   await (await import('../assessment/summaryRecordBundle')).ensureSummaryBundleTable();
+  const { loadAsrLearners } = await import('../assessment/asrSignatures');
   const today = `(NOW() AT TIME ZONE 'Asia/Singapore')::date`;
   const stale = '(a.file_id IS NULL OR a.generated_at IS NULL OR a.generated_at < GREATEST(a.learner_signed_at, a.trainer_signed_at))';
-  const { rows } = await pool.query(`
-    SELECT 'asr:' || cr.id::text AS id, cr.course_run_id AS run, c.title, c.assessment_summary_record_url AS template,
-           a.*, cr.end_date < ${today} AS ended,
-           (cr.end_date < ${today} OR (cr.end_date = ${today} AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'Asia/Singapore') >= 20)) AS email_due_passed,
-           ${lateSignedAsrSql('cr')} AS late_email_due,
+  const hasLog = (await pool.query(`SELECT to_regclass('public.da_escalation_log') AS t`)).rows[0]?.t;
+  const reminded = hasLog ? `(SELECT MAX(l.sent_at) FROM da_escalation_log l WHERE l.issue_key = 'asr_unsigned:' || cr.id::text)` : 'NULL::timestamptz';
+  const { rows } = await queryWithoutJit(pool, `
+    WITH signed AS (
+      SELECT a.course_run_id, COUNT(*)::int AS records, COUNT(a.learner_signed_at)::int AS learner_signed, COUNT(a.trainer_signed_at)::int AS trainer_signed,
+             MIN(LEAST(a.learner_signed_at, a.trainer_signed_at)) AS first_signed_at, MAX(GREATEST(a.learner_signed_at, a.trainer_signed_at)) AS last_signed_at,
+             COUNT(*) FILTER (WHERE ${stale})::int AS missing, string_agg(COALESCE(u.full_name, a.learner_name), ', ') FILTER (WHERE ${stale}) AS missing_names,
+             string_agg(DISTINCT to_jsonb(a)->>'generation_error', '; ') FILTER (WHERE ${stale}) AS errors, MAX(a.generated_at) AS last_made_at
+        FROM assessment_summary_record a LEFT JOIN app_user u ON u.id = a.learner_user_id
+       WHERE a.learner_signed_at IS NOT NULL OR a.trainer_signed_at IS NOT NULL
+       GROUP BY a.course_run_id
+    ), classes AS (
+      SELECT cr.id, cr.course_run_id, cr.course_id, cr.end_date, ${reminded} AS reminded_at,
+             (SELECT MAX(cs.end_time) FROM course_session cs WHERE cs.course_run_id = cr.id AND cs.deleted IS NOT TRUE
+                 AND regexp_replace(cs.start_date, '\\D', '', 'g') LIKE to_char(cr.end_date, 'YYYYMMDD') || '%') AS last_end
+        FROM course_run cr JOIN course c ON c.id = cr.course_id
+       WHERE cr.is_deleted IS NOT TRUE
+         AND (EXISTS (SELECT 1 FROM signed s WHERE s.course_run_id = cr.id)
+              OR (cr.end_date BETWEEN ${today} - ${UNSIGNED_CLASS_DAYS} AND ${today}
+                  AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+                  AND COALESCE(NULLIF(c.new_course_code, ''), c.course_code) LIKE 'TGS-%'
+                  AND EXISTS (SELECT 1 FROM course_session cs JOIN course_attendance ca ON ca.session_id = cs.id
+                               WHERE cs.course_run_id = cr.id AND cs.deleted IS NOT TRUE AND ca.is_present)))
+    )
+    SELECT 'asr:' || k.id::text AS id, k.id::text AS run_uuid, k.course_run_id AS run, c.title, c.assessment_summary_record_url AS template,
+           COALESCE(s.records, 0) AS records, COALESCE(s.learner_signed, 0) AS learner_signed, COALESCE(s.trainer_signed, 0) AS trainer_signed,
+           s.last_signed_at, COALESCE(s.missing, 0) AS missing, s.missing_names, s.errors, s.last_made_at, k.reminded_at,
+           COALESCE(s.first_signed_at, k.reminded_at,
+             CASE WHEN k.last_end ~ '^\\d{1,2}:\\d{2}' THEN (k.end_date::text || ' ' || substring(k.last_end from '^\\d{1,2}:\\d{2}'))::timestamp AT TIME ZONE 'Asia/Singapore' END) AS started_at,
+           k.end_date < ${today} AS ended,
+           (k.end_date < ${today} OR (k.end_date = ${today} AND EXTRACT(HOUR FROM NOW() AT TIME ZONE 'Asia/Singapore') >= 20)) AS email_due_passed,
+           ${lateSignedAsrSql('k')} AS late_email_due,
            b.emailed_at, b.email_error
-      FROM (SELECT a.course_run_id, COUNT(*)::int AS records, COUNT(a.learner_signed_at)::int AS learner_signed, COUNT(a.trainer_signed_at)::int AS trainer_signed,
-                   MIN(LEAST(a.learner_signed_at, a.trainer_signed_at)) AS started_at, MAX(GREATEST(a.learner_signed_at, a.trainer_signed_at)) AS last_signed_at,
-                   COUNT(*) FILTER (WHERE ${stale})::int AS missing, string_agg(COALESCE(u.full_name, a.learner_name), ', ') FILTER (WHERE ${stale}) AS missing_names,
-                   string_agg(DISTINCT to_jsonb(a)->>'generation_error', '; ') FILTER (WHERE ${stale}) AS errors, MAX(a.generated_at) AS last_made_at
-              FROM assessment_summary_record a LEFT JOIN app_user u ON u.id = a.learner_user_id
-             WHERE a.learner_signed_at IS NOT NULL OR a.trainer_signed_at IS NOT NULL
-             GROUP BY a.course_run_id ORDER BY 5 DESC LIMIT ${LIMIT}) a
-      JOIN course_run cr ON cr.id = a.course_run_id JOIN course c ON c.id = cr.course_id
-      LEFT JOIN assessment_summary_record_bundle b ON b.course_run_id = cr.id
-     WHERE COALESCE(cr.is_deleted, false) = false`);
-  return rows.map((r: Row) => item(r, 'First signature on a record', `Assessment Summary Records: run ${r.run}`, text(r.title),
-    asrClassFacts(r as AsrClassRow), latest(r.last_made_at, r.emailed_at)));
+      FROM classes k JOIN course c ON c.id = k.course_id
+      LEFT JOIN signed s ON s.course_run_id = k.id
+      LEFT JOIN assessment_summary_record_bundle b ON b.course_run_id = k.id
+     WHERE s.records > 0 OR k.end_date < ${today} OR k.reminded_at IS NOT NULL
+     ORDER BY started_at DESC NULLS LAST LIMIT ${LIMIT}`);
+  const learners = await loadAsrLearners(rows.map((r: Row) => r.run_uuid));
+  return rows.map((r: Row) => ({ ...r, learners: learners.get(r.run_uuid) ?? [] } as Row))
+    // Attendance only by people who are no longer members of the class: nobody to sign.
+    .filter((r) => r.records > 0 || r.learners.length)
+    .map((r) => item(r, r.records ? 'First signature on a record' : 'Class ended with no signature', `Assessment Summary Records: run ${r.run}`, text(r.title),
+      asrClassFacts(r as unknown as AsrClassRow), latest(r.last_made_at, r.emailed_at, r.reminded_at)));
 }
 
 /* ---------- Finance ---------- */
@@ -606,7 +641,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
-  'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords], certificate: [certificates],
+  'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords], 'asr-signing': [summaryRecords], certificate: [certificates],
   'cert-request': [certificateRequestExecutions],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],

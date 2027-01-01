@@ -244,6 +244,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'asr_signature_check',
+            name: 'Assessment Summary Record Signature Check',
+            description: 'Daily at 5 PM SGT, and at 9 PM for evening classes: for every funded (TGS) class on its last day, checks that each learner who attended and the assessor have signed the Assessment Summary Record. When somebody has not, emails the class trainer(s) the names before the class ends, Cc the Operations team (Company Setting → Teams) and the template\'s Cc; a class with no trainer goes To the Operations team. Once per class per day. It reminds only: it never signs for anybody. Template: Order Enrolment Emails → Assessment Summary Record not signed. Off by default; enable per tenant.',
+            cron_expression: '0 17,21 * * *',
+            api_endpoint: '/api/external/asr-signature-check',
+            // Tenant opt-in: it emails trainers (user request for Tertiary, 2027-01-01).
+            default_enabled: false,
+        },
+        {
             id: 'da_flow_status_check',
             name: 'Direct Application Flow Status Check',
             description: 'Every hour: checks whether the Direct Application flow (Fetch & Enrol Direct Applications) is Active, Inactive or Stopped. Stopped = the last run failed, TPGateway could not be read, a run has hung for over an hour, or no run has finished for 26 hours. When it is Stopped, one alert email goes to the To and Cc lists of Training Provider → Templates → Order Enrolment Emails → Flow stopped alert (while that To list is empty: the Escalation Recipients of Fetch & Enrol Direct Applications), once a day for the same cause. The same status shows on Agentic Workflows → Admin → Direct Application Workflow. Reports only; it changes nothing. Off by default; enable per tenant.',
@@ -636,6 +645,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('attendance_tally_followup', async () => {
             const { runAutomation } = await import('../../pages/api/external/attendance-tally-followup');
+            return runAutomation();
+        });
+        directHandlers.set('asr_signature_check', async () => {
+            const { runAutomation } = await import('../../pages/api/external/asr-signature-check');
             return runAutomation();
         });
         directHandlers.set('da_flow_status_check', async () => {

@@ -638,7 +638,7 @@ export type OrderEmailKey = 'swda_form_request' | 'company_form_request' | 'ibf_
   | 'da_swda_form_request' | 'da_escalation_alert' | 'da_flow_stopped' | 'da_cancellation_finance'
   | 'da_invoice_learner' | 'da_invoice_finance' | 'workflow_stopped'
   | 'ca_sfec_invoice_company' | 'ca_sfec_invoice_finance' | 'order_invoice_learner' | 'order_invoice_finance'
-  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'order_sfc_proforma'
+  | 'da_enrolment_result' | 'ca_sfec_apply_guide' | 'ca_sfec_claim_staff' | 'attendance_tally_followup' | 'asr_signature_reminder' | 'order_sfc_proforma'
   | 'withdrawal_sfc_cancelled' | 'enrolment_cancelled_finance' | 'payment_receipt_learner';
 
 /** Which flow an email belongs to: the website order flow, the Direct Application flow, or every SOP workflow. */
@@ -650,6 +650,7 @@ export const ORDER_EMAIL_GROUP: Record<OrderEmailKey, 'order' | 'da' | 'all'> = 
   order_invoice_learner: 'order', order_invoice_finance: 'order', order_sfc_proforma: 'order',
   da_enrolment_result: 'da', ca_sfec_apply_guide: 'order', ca_sfec_claim_staff: 'order',
   attendance_tally_followup: 'all',
+  asr_signature_reminder: 'all',
   withdrawal_sfc_cancelled: 'order',
   enrolment_cancelled_finance: 'all',
   payment_receipt_learner: 'all',
@@ -683,6 +684,7 @@ export const ORDER_EMAIL_REQUIRED_VARIABLE: Partial<Record<OrderEmailKey, { name
   ca_sfec_apply_guide: { name: 'SFEC_STEPS', why: 'or the email does not show the company how to claim the Enhanced SFEC' },
   ca_sfec_claim_staff: { name: 'ITEMS', why: 'or the email does not show the claim ID and each learner\'s amount' },
   attendance_tally_followup: { name: 'ITEMS', why: 'or the email does not show the three attendance figures' },
+  asr_signature_reminder: { name: 'ITEMS', why: 'or the email does not show who has not signed' },
   withdrawal_sfc_cancelled: { name: 'SFC_CLAIM_ID', why: 'or the learner is not told which SkillsFuture Credit claim was cancelled' },
   payment_receipt_learner: { name: 'RECEIPT_DETAILS', why: 'or the email does not show the receipt, the invoice it pays and the amount received' },
 };
@@ -776,6 +778,11 @@ export const ORDER_EMAIL_LABELS: Record<OrderEmailKey, { title: string; sentTo: 
     sentTo: 'The class trainer(s), Cc the Operations team of Company Setting → Teams and the Cc addresses below; a class with no trainer goes To the Operations team',
     when: 'Daily at 11 AM, for a funded class whose sessions started today: when SSG enrolment, SSG e-attendance and manual attendance do not match. Once per class per day',
   },
+  asr_signature_reminder: {
+    title: 'Assessment Summary Record not signed: reminder to the trainer',
+    sentTo: 'The class trainer(s), Cc the Operations team of Company Setting → Teams and the Cc addresses below; a class with no trainer goes To the Operations team',
+    when: 'On the last day of a funded class, at 5 PM (9 PM for an evening class): when a learner who attended, or the assessor for them, has not signed the Assessment Summary Record. Once per class per day',
+  },
   workflow_stopped: {
     title: 'Workflow stopped alert (every agentic workflow)',
     sentTo: 'The To and Cc addresses below; when To is empty, the Escalation Recipients of the Direct Application job in Scheduler',
@@ -846,6 +853,7 @@ export const ORDER_EMAIL_VARIABLES: Record<OrderEmailKey, string[]> = {
   da_invoice_finance: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'APPLICATION_ID', 'ENROLMENT_ID', 'LEARNER_INVOICE_NUMBER', 'NET_FEE', 'PAYMENT_NOTE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   workflow_stopped: ['WORKFLOW', 'REASON', 'LAST_RUN', 'FLOW_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   attendance_tally_followup: ['TRAINER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
+  asr_signature_reminder: ['TRAINER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SIGNED_SUMMARY', 'ITEMS', 'LEARNER_LINK', 'SITE_LINK', 'COMPANY_NAME'],
   ca_sfec_invoice_company: ['CONTACT_NAME', 'EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'INVOICE_NUMBER', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'GST_AMOUNT', 'NET_FEE', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
   ca_sfec_invoice_finance: ['EMPLOYER_NAME', 'LEARNER_NAMES', 'COURSE_TITLE', 'COURSE_RUN_ID', 'COURSE_DATES', 'SFEC_CLAIM_ID', 'SFEC_AMOUNT', 'COMPANY_INVOICE_NUMBER', 'NET_FEE', 'ITEMS', 'SITE_LINK', 'COMPANY_NAME'],
   order_invoice_learner: ['LEARNER_NAME', 'COURSE_TITLE', 'COURSE_CODE', 'COURSE_DATES', 'COURSE_RUN_ID', 'ORDER_NUMBER', 'INVOICE_NUMBER', 'ENROLMENT_ID', 'GRANT_ID', 'SFC_CLAIM_ID', 'NET_FEE', 'PAYMENT_NOTE', 'INVOICE_DETAILS', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'],
@@ -1158,6 +1166,23 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<li>Ask every learner who has not checked in to scan the Manual Attendance QR and sign.</li>',
       '<li>A learner who is not on the SSG enrolment, or SSG e-attendance that is not working: tell the Operations team (copied here).</li></ul>',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS at 11 AM when SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day.</p>',
+      '</div>',
+    ].join('\n'),
+    to: '',
+    cc: '',
+  },
+  asr_signature_reminder: {
+    subject: 'Before the class ends: Assessment Summary Records not signed for {COURSE_TITLE} ({COURSE_RUN_ID})',
+    body: [
+      '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
+      '<p>Dear {TRAINER_NAME},</p>',
+      '<p>Today is the last day of <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), course run {COURSE_RUN_ID}, {COURSE_DATES}. {SIGNED_SUMMARY}. These are not complete yet:</p>',
+      '{ITEMS}',
+      '<p><strong>Please get them signed before the learners leave:</strong></p>',
+      '<ol><li>Learners: open the class page on the <a href="{SITE_LINK}">TMS</a>, Assessment Summary Record section, and show the Learner QR. Learners online can sign at <a href="{LEARNER_LINK}">this link</a>. Each learner signs their own record after the assessment.</li>',
+      '<li>Assessor: in the same section, press Sign beside each learner you assessed.</li></ol>',
+      '<p>A learner who did not take the assessment does not sign: reply to this email and tell us who.</p>',
+      '<p style="color:#6b7280;font-size:12px;">Sent by the TMS once, on the last day of the class, when a record is not signed by both the learner and the assessor.</p>',
       '</div>',
     ].join('\n'),
     to: '',

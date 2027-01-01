@@ -32,7 +32,7 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],
   // auto_create_trainer_folders (2 PM): the class's Assessment Records folder on its first day.
   'lesson-delivery': ['auto_create_trainer_folders', 'sync_ssg_attendance_live', 'attendance_tally_followup', 'auto_sync_attendance', 'sync_attendance_sheets',
-    'save_class_recordings', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'auto_create_certificates'],
+    'save_class_recordings', 'asr_signature_check', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'auto_create_certificates'],
   // Trainer Assignment Agentic Flow (its two triggers and what follows) and its subflow (user rule, 2026-12-17).
   // sync_trainer_to_tpg (3 AM): pushes each class's TMS trainer to TPGateway.
   'trainer-invitation': ['auto_send_trainer_invitations', 'setup_class_trainers', 'daily_trainer_gap_reminder', 'sync_trainer_to_tpg'],
@@ -41,6 +41,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'trainer-ranking-subflow': [],
   // Class Evaluation Subflow, called by Delivery and Assessment (user request, 2026-12-18).
   'class-evaluation': ['auto_send_class_evaluation'],
+  // ASR Signing Subflow, called by Delivery and Assessment (user request, 2027-01-01): the last-day signature check.
+  'asr-signing': ['asr_signature_check'],
   certificate: ['auto_create_certificates'],
   'cert-request': [], // MMS submits the form directly. No scheduled job.
   // Proforma Invoice Subflow: the SkillsFuture Credit step of the Personal form is its only trigger, so it is

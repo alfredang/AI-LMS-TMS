@@ -46,6 +46,8 @@ const TAB_LABEL: Record<OrderEmailKey, string> = {
   withdrawal_sfc_cancelled: 'Withdrawal: SFC Claim Cancelled',
   enrolment_cancelled_finance: 'Enrolment Cancelled to Finance',
   payment_receipt_learner: 'Payment Receipt to Learner',
+  attendance_tally_followup: 'Attendance Does Not Tally: Trainer Follow-up',
+  asr_signature_reminder: 'ASR Not Signed: Reminder to Trainer',
 };
 const STATE: Record<string, { label: string; chip: string }> = {
   received: { label: 'Received', chip: 'bg-info-bg text-info' },

@@ -41,16 +41,16 @@ test('a record signed after the class email is emailed at the next 7 PM run (202
   assert.match(lateSignedAsrSql('cr'), /COALESCE\(sent\.emailed_at, \(cr\.end_date::date \+ TIME '19:00'\) AT TIME ZONE 'Asia\/Singapore'\)/);
   assert.ok(src('pages/api/external/auto-send-asr-to-assessor.ts').includes("OR ${lateSignedAsrSql('cr')}"), 'an emailed class signed later is sent again');
   const waiting = run({ ended: true, email_due_passed: true, late_email_due: true });
-  assert.equal(waiting.s[3].status, 'processing');
-  assert.match(waiting.s[3].detail!, /sent at the next 7 PM run/);
-  assert.equal(run({ emailed_at: '2026-12-30T11:00:00Z', late_email_due: true }).s[3].status, 'processing');
+  assert.equal(waiting.s[4].status, 'processing');
+  assert.match(waiting.s[4].detail!, /sent at the next 7 PM run/);
+  assert.equal(run({ emailed_at: '2026-12-30T11:00:00Z', late_email_due: true }).s[4].status, 'processing');
   const input = { courseTitle: 'Course', runCode: '1', noTrainer: false };
   assert.match(assessorEmailSubject('TIA', { ...input, updated: true }), /^\[TIA\] Updated: Assessment Summary Records/);
   assert.doesNotMatch(assessorEmailSubject('TIA', input), /Updated/);
 });
 
 const row = (o: Partial<AsrClassRow>): AsrClassRow => ({
-  template: DOC, records: 5, learner_signed: 5, trainer_signed: 5, last_signed_at: '2026-12-30T08:00:00Z', missing: 0, missing_names: null, errors: null,
+  learners: [], reminded_at: null, template: DOC, records: 5, learner_signed: 5, trainer_signed: 5, last_signed_at: '2026-12-30T08:00:00Z', missing: 0, missing_names: null, errors: null,
   last_made_at: '2026-12-30T08:01:00Z', ended: false, email_due_passed: false, emailed_at: null, email_error: null, ...o,
 });
 const NOW = new Date('2026-12-30T10:00:00Z');
@@ -59,10 +59,10 @@ const run = (o: Partial<AsrClassRow>, now = NOW) => { const s = settleSteps(asrC
 test('the Execution tab flags a class whose signed records were not made, with who and why', () => {
   const bad = run({ template: 'N/A', missing: 5, missing_names: 'Learner One, Learner Two' });
   assert.equal(bad.status, 'failed');
-  assert.equal(bad.s[2].status, 'failed');
-  assert.match(bad.s[2].detail!, /5 of 5 not made \(Learner One, Learner Two\)/);
-  assert.ok(bad.s[2].detail!.includes(NO_TEMPLATE_REASON));
-  assert.match(run({ missing: 1, errors: 'Drive quota' }).s[2].detail!, /Drive quota/);
+  assert.equal(bad.s[3].status, 'failed');
+  assert.match(bad.s[3].detail!, /5 of 5 not made \(Learner One, Learner Two\)/);
+  assert.ok(bad.s[3].detail!.includes(NO_TEMPLATE_REASON));
+  assert.match(run({ missing: 1, errors: 'Drive quota' }).s[3].detail!, /Drive quota/);
   // Somebody signed a moment ago: the PDF is being made, not missing.
   assert.equal(run({ missing: 1 }, new Date('2026-12-30T08:02:00Z')).status, 'processing');
 });
@@ -73,7 +73,7 @@ test('a class that is signed, made and emailed is Completed; a failed email is F
   assert.equal(run({ email_error: 'Gmail refused' }).status, 'failed');
   assert.equal(run({ ended: true, email_due_passed: true }).status, 'completed');
   const held = run({ missing: 5, email_error: `${HELD_ASR_PREFIX}x` });
-  assert.deepEqual(held.s.map((x) => x.status), ['completed', 'completed', 'failed', 'waiting']);
+  assert.deepEqual(held.s.map((x) => x.status), ['completed', 'completed', 'skipped', 'failed', 'waiting']);
 });
 
 test('each problem of the 7 PM run is on the step it belongs to', () => {

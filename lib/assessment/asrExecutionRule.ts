@@ -3,12 +3,15 @@
  * Agentic Flow (user request, 2026-12-30: "add this step to the agentic workflow so
  * that we can keep track of the ASR generation and flag any error in the execution").
  * Two views, both pure (no database):
- *   asrClassFacts   one class: signed, signed PDFs made, emailed to the trainer
+ *   asrClassFacts   one class: who signed, the last-day reminder, signed PDFs made, emailed to the trainer
  *                   (loaded by summaryRecords in lib/sop/workflowExecutions.ts);
  *   asrJobSteps     one run of the 7 PM job: its own steps, a problem on the step it belongs to.
- * A signed record with no PDF is always a failed step with its reason, never a quiet gap.
+ * A signed record with no PDF is always a failed step with its reason, never a quiet gap. Since 2027-01-01 a
+ * class that ended with a signature missing is Failed too, with the names, and so is a class nobody signed in
+ * (it has no record, so it used to show nowhere); it turns Completed once everybody has signed.
  */
 import type { ExecutionStep, StepFact } from '../sop/workflowExecutionRule';
+import { unsignedLearners, type AsrLearner } from './asrSignatureRule';
 import { HELD_ASR_PREFIX, NO_TEMPLATE_REASON, summaryTemplateUrl, type HeldClass, type TemplateProblem } from './summaryRecordTemplateRule';
 
 /** A PDF is made in the seconds after somebody signs; for this long a missing one is still being made. */
@@ -16,6 +19,10 @@ export const ASR_MAKING_MINUTES = 15;
 
 export interface AsrClassRow {
   template: string | null;
+  /** The learners who attended, each with who signed (asrSignatures.ts). */
+  learners: AsrLearner[];
+  /** When the trainer was reminded on the last day (asrSignatureCheck.ts). */
+  reminded_at: unknown;
   /** Records with at least one signature, and how many each party signed. */
   records: number;
   learner_signed: number;
@@ -38,26 +45,38 @@ export interface AsrClassRow {
 
 export function asrClassFacts(r: AsrClassRow, now = new Date()): StepFact[] {
   const signed = (n: number) => `${n} of ${r.records} record${r.records === 1 ? '' : 's'}`;
-  const party = (name: string, n: number, who: string): StepFact => ({
-    name, done: n >= r.records || (r.ended && n > 0), skipped: r.ended && n === 0 ? `Not signed by ${who} before the class ended` : '', detail: signed(n),
-  });
+  // Everybody who attended signs; a class with no attendance on record is measured on its records alone.
+  const all = r.learners.length;
+  const party = (name: string, signedBy: (l: AsrLearner) => boolean, onRecords: number): StepFact => {
+    if (!all) return { name, done: onRecords >= r.records, failed: r.ended && onRecords < r.records ? `${r.records - onRecords} of ${r.records} not signed` : '', detail: signed(onRecords) };
+    const open = r.learners.filter((l) => !signedBy(l)).map((l) => l.name);
+    const count = `${all - open.length} of ${all} signed`;
+    return { name, done: !open.length, failed: open.length && r.ended ? `${count}. Not signed for: ${open.join(', ')}` : '', detail: open.length ? `${count}. Still to sign: ${open.join(', ')}` : count };
+  };
+  const unsigned = unsignedLearners(r.learners).length;
   const last = r.last_signed_at ? new Date(r.last_signed_at as string).getTime() : 0;
   const making = r.missing > 0 && now.getTime() - last < ASR_MAKING_MINUTES * 60_000 && !r.errors;
   const reason = r.errors || (summaryTemplateUrl(r.template) ? 'The signed PDF was not made. It is tried again at the next 7 PM run, or press Generate PDFs on the class page' : NO_TEMPLATE_REASON);
   const held = String(r.email_error || '').startsWith(HELD_ASR_PREFIX);
   return [
-    party('Learners sign', r.learner_signed, 'a learner'),
-    party('Trainer signs as assessor', r.trainer_signed, 'the trainer'),
+    party('Learners sign', (l) => l.learnerSigned, r.learner_signed),
+    party('Trainer signs as assessor', (l) => l.assessorSigned, r.trainer_signed),
     {
-      name: 'Signed PDFs made and saved in the class folder', done: r.missing === 0 && (r.last_made_at || true),
+      name: 'Signature check before the class ends (5 PM, 9 PM for an evening class)', done: r.reminded_at,
+      skipped: r.reminded_at ? '' : !unsigned ? 'Everybody had signed: no reminder needed' : r.ended ? 'No reminder on record for this class' : '',
+      detail: r.reminded_at ? 'The trainer was emailed the names, Cc the Operations team' : 'On the last day, the trainer is emailed the names still missing',
+    },
+    {
+      name: 'Signed PDFs made and saved in the class folder', done: r.records > 0 && r.missing === 0 && (r.last_made_at || true),
       failed: r.missing > 0 && !making ? `${r.missing} of ${r.records} not made${r.missing_names ? ` (${r.missing_names})` : ''}: ${reason}` : '',
-      detail: signed(r.records - r.missing),
+      skipped: !r.records && r.ended ? 'Nobody signed, so there is no record to make' : '',
+      detail: r.records ? signed(r.records - r.missing) : 'Made when the first signature is given',
     },
     {
       name: 'Emailed to the trainer (7 PM on the last day, or the next evening when signed later)', done: r.late_email_due ? false : r.emailed_at,
       // A held class is the failure of the step before; the email itself failed only when the send did.
       failed: !r.emailed_at && r.email_error && !held ? `Not sent: ${r.email_error}` : '',
-      skipped: !r.emailed_at && !held && !r.late_email_due && r.email_due_passed && r.missing === 0 ? 'No email on record for this class: the records are in its Assessment Summary Records folder' : '',
+      skipped: r.emailed_at || held || r.late_email_due || r.missing ? '' : !r.records && r.ended ? 'No signed record to email' : r.records && r.email_due_passed ? 'No email on record for this class: the records are in its Assessment Summary Records folder' : '',
       detail: held ? 'Sent at the next 7 PM run once the records are made'
         : r.late_email_due ? `Signed after ${r.emailed_at ? 'the email went out: an updated one is' : 'the last day\'s 7 PM run:'} sent at the next 7 PM run` : '',
     },

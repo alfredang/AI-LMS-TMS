@@ -4,7 +4,7 @@ import DirectApplicationFlowChart, { DaFlowStatusChip } from './DirectApplicatio
 import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
 import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
 import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
-import TrainingDeliveryFlowChart, { CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
+import TrainingDeliveryFlowChart, { ASR_SIGNING_SUBFLOW_PHASES, CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import { CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
@@ -64,7 +64,7 @@ const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
   'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
   // Class Delivery (id training)
-  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'class-evaluation', 'certificate',
+  'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'class-evaluation', 'certificate',
   'cert-request',
   // Finance
   'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
@@ -223,6 +223,28 @@ const WORKFLOWS: Workflow[] = [
       { name: 'course', description: 'trainers_list (approved trainers), favorite_trainers (starred), default_trainer_id' },
       { name: 'course_run / course_run_trainer', description: 'The classes each trainer conducted for the course' },
       { name: 'feedback_form_response', description: 'The Course Feedback ratings the average score is taken from' },
+    ],
+  },
+  {
+    id: 'asr-signing',
+    category: 'training',
+    title: 'Assessment Summary Record Signing Subflow',
+    icon: '✍️',
+    color: 'border-warning bg-warning-bg',
+    description: 'Called by Delivery and Assessment Agentic Flow: each learner and the assessor sign the Assessment Summary Record. On the last day of every funded class, before it ends, the TMS checks who has not signed and emails the trainer the names, Cc the Operations team. The Execution tab shows each class as Failed, with the names, until all its records are signed.',
+    flowChart: 'phases',
+    phases: ASR_SIGNING_SUBFLOW_PHASES,
+    chartNote: 'The time is the job\'s schedule in Scheduler (Assessment Summary Record Signature Check, 5 PM and 9 PM); the wording and the Cc list are Training Provider → Templates → Order Enrolment Emails → Every workflow; the Operations team is Company Setting → Teams.',
+    updated: '1 Jan 2027',
+    steps: [
+      { title: 'Each learner signs their own record after the assessment', detail: '', type: 'action' },
+      { title: 'The trainer signs as assessor', detail: '', type: 'action' },
+      { title: 'Last day, 5 PM (9 PM for an evening class): who has not signed?', detail: '', type: 'logic' },
+      { title: 'Names emailed to the trainer, Cc the Operations team', detail: '', type: 'email' },
+      { title: 'The class stays Failed on the Execution tab until every record is signed', detail: '', type: 'success' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/asr-signature-check', description: 'The daily job (x-api-key): dryRun (default true) lists who has not signed and sends nothing; courseRunId, previewTo' },
     ],
   },
   {

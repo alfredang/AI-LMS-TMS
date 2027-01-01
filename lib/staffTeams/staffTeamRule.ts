@@ -74,6 +74,8 @@ export const EMAIL_TEAM_CC: Record<string, StaffTeamId[]> = {
   certificate: ['operations'],
   // The 11 AM follow-up to the trainer when the attendance does not tally is copied to the Operations team (user rule, 2026-12-17).
   attendance_tally_followup: ['operations'],
+  // The last-day reminder to the trainer that Assessment Summary Records are not signed (user request, 2027-01-01).
+  asr_signature_reminder: ['operations'],
   // The 7 PM email of the combined signed ASR and the signed attendance sheet to the trainer is copied to
   // the Finance and the Operations teams (user rule, 2026-12-17).
   asr_assessor: ['finance', 'operations'],
@@ -216,6 +218,8 @@ export const SOP_STOPPED_TEAM_CC: Record<string, StaffTeamId[]> = {
   'lesson-delivery': ['operations'],
   // The Class Evaluation Subflow, called by Delivery and Assessment like the Certificate Subflow (2026-12-18).
   'class-evaluation': ['operations'],
+  // The ASR Signing Subflow, called by Delivery and Assessment (2027-01-01).
+  'asr-signing': ['operations'],
   certificate: ['operations'],
 };
 

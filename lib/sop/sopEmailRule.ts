@@ -50,6 +50,13 @@ const CLASS_EVALUATION: SopEmailDef = {
   note: 'The learners\' Course Feedback, anonymised as Learner 1, Learner 2 …; each response is also posted to the storefront website as a course review',
   configure: 'Scheduler → Auto Send Class Evaluation to Trainers → CC Recipients (blank = the Feedback Email CC)',
 };
+/** The ASR Signing Subflow's reminder, also listed on Delivery and Assessment, which calls it (user request, 2027-01-01). */
+const ASR_SIGNATURE_REMINDER: SopEmailDef = {
+  name: 'Assessment Summary Record not signed (trainer reminder)', kind: 'alert',
+  when: 'On the last day of a funded class, at 5 PM (9 PM for an evening class), when a learner who attended, or the assessor, has not signed; once per class per day',
+  to: { text: 'The class trainer(s); a class with no trainer goes to the Operations team' }, cc: { template: 'asr_signature_reminder', field: 'cc' },
+  note: 'The Operations team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES,
+};
 const TRAINER_REMINDER: SopEmailDef = {
   name: 'Daily trainer reminder', kind: 'alert',
   when: 'Monday to Friday, 9:30 AM: classes with learners and no trainer, and trainers on two classes at the same time',
@@ -210,6 +217,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       when: 'Daily at 11 AM, for a funded class whose sessions started today: SSG enrolment, SSG e-attendance and manual attendance do not match; once per class per day',
       to: { text: 'The class trainer(s); a class with no trainer goes to the Operations team' }, cc: { template: 'attendance_tally_followup', field: 'cc' },
       note: 'The Operations team (Company Setting → Teams) is always added to the Cc', configure: ORDER_TEMPLATES },
+    ASR_SIGNATURE_REMINDER,
     // Moved from Pre Class Info (user request, 2026-12-17): the last-day emails and the certificate.
     CLASS_EVALUATION,
     { name: 'Assessment Summary Records (trainer)', kind: 'email', when: 'Daily at 7 PM, for classes whose last day is today with a signed record',
@@ -248,6 +256,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   // Trainer Ranking Subflow: a rule the invitation uses; it sends nothing itself.
   'trainer-ranking-subflow': [],
   'class-evaluation': [CLASS_EVALUATION],
+  'asr-signing': [ASR_SIGNATURE_REMINDER],
   certificate: [CERTIFICATE],
   'cert-request': [
     { name: 'WSQ funded certificate links', kind: 'email', when: 'The requested PDFs pass the final enrolment and address checks',
