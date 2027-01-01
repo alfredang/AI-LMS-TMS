@@ -76,6 +76,16 @@ export function sameNric(a: string, b: string): boolean {
   return a === b;
 }
 
+/**
+ * An account's NRIC that cannot be this learner's. A profile NRIC is masked six months after a class
+ * (****567D), so a returning learner is compared on the last 4 characters, never on the whole value.
+ */
+export function nricClashes(accountNric: unknown, learnerNric: unknown): boolean {
+  const a = cleanNric(accountNric);
+  const b = cleanNric(learnerNric);
+  return !!a && !!b && !sameNric(a, b);
+}
+
 function fullNrics(acc: LearnerAccount): string[] {
   return Array.from(new Set(acc.nrics.map(cleanNric).filter((n): n is string => !!n)));
 }

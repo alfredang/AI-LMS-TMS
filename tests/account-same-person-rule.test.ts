@@ -82,3 +82,17 @@ test('manual merge: refused for different people, allowed for a shared name or e
   assert.match(manualMergeRefusal([others[0], others[1]]) || '', /different NRICs/);
   assert.match(manualMergeRefusal([acc('a', 'Nadia', 'a@x.com'), acc('b', 'Ramesh Kumar', 'b@y.com')]) || '', /do not look like the same learner/);
 });
+
+test('a returning learner with a masked profile NRIC is the same person, not another learner', async () => {
+  const { nricClashes } = await import('../lib/account/samePersonRule');
+  const { isMaskedValue } = await import('../lib/security/piiMaskRule');
+  for (const masked of ['****567D', 'Sxxxx567D', 'SXXXX567D', 'xxxxx567D']) {
+    assert.equal(nricClashes(masked, 'S1234567D'), false, masked);
+    assert.equal(nricClashes(masked, 'S1234568A'), true, masked);
+    assert.equal(isMaskedValue(masked), true, masked);
+  }
+  assert.equal(nricClashes('S1234567D', 'S1234567D'), false);
+  assert.equal(nricClashes('S7654567D', 'S1234567D'), true);
+  assert.equal(nricClashes(null, 'S1234567D'), false);
+  assert.equal(isMaskedValue('S1234567D'), false);
+});

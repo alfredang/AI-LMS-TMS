@@ -102,7 +102,7 @@ test('leads follow the same rule (user request, 2027-01-01)', () => {
 test('the SQL predicates escape their regex once', () => {
   assert.match(textNeedsMaskSql('t.nric'), /!~ '\^\\\*\+\[\^\*\]\{0,4\}\$'/);
   assert.match(jsonNeedsMaskSql('t.raw_data'), /\\s\*:\\s\*/);
-  assert.equal(maskedValueSql('lp.nric'), `(lp.nric ~ '[*]|x{4}')`);
+  assert.equal(maskedValueSql('lp.nric'), `(lp.nric ~ '[*]|[xX]{4}')`);
 });
 
 test('every learner table with an NRIC or phone column is swept or exempt on purpose', () => {

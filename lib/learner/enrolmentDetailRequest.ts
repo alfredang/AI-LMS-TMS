@@ -4,6 +4,7 @@ import { classEndedSql, selfRegistrationWindowSql } from '../class/selfRegistrat
 import { enrolLearner } from './selfEnrolment';
 import { isIbfCourseType } from '../forms/ibfFormRule';
 import { maskedValueSql } from '../security/piiMaskRule';
+import { nricClashes } from '../account/samePersonRule';
 import {
   cleanEmployerDetails, employerDetailErrors, missingEmployerDetails, NRIC_PATTERN, SFC_MAX_CLAIM, validateEnrolmentDetails,
   type EmployerDetails, type EnrolmentDetailsInput, type SponsorshipChoice,
@@ -305,7 +306,8 @@ export async function resolveLocalEnrolment(
         WHERE LOWER(au.email) = $1 OR LOWER(au.secondary_email) = $1 LIMIT 1`,
       [email]
     )).rows[0];
-    if (clash?.nric && clash.nric.toUpperCase() !== reqRow.nric) {
+    // A returning learner's profile NRIC may be masked: the same last 4 on their own email is the same person.
+    if (nricClashes(clash?.nric, reqRow.nric)) {
       return { ok: false, error: `The email ${reqRow.email} already belongs to another learner (different NRIC). Ask the learner for their own email, or enrol on the TPGateway portal and use Enter Ref.` };
     }
     const run = await getEnrolmentRunContext(reqRow.course_run_uuid);

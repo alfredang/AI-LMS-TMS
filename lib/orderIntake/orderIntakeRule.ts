@@ -1071,7 +1071,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
     body: [
       '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937;line-height:1.5;">',
       '<p>Hello,</p>',
-      '<p>The website order flow could not finish the orders below by itself. Each one is waiting at <strong>Needs attention</strong>, and its buyer is not enrolled yet.</p>',
+      '<p>The website order flow could not finish the orders below by itself. Each one is waiting at <strong>Needs attention</strong> for the reason in the last column. A reason that starts with "QuickBooks invoice" means the learner is enrolled and only the invoice is waiting; for any other reason the buyer may not be enrolled yet.</p>',
       '{ITEMS}',
       '<p style="margin-top:18px;"><strong>What to do:</strong> fix the cause, then open Training Provider, Templates, Order Enrolment Emails, Recent orders and press <strong>Retry</strong> on the order: <a href="{ORDERS_LINK}">{ORDERS_LINK}</a></p>',
       '<p style="color:#6b7280;font-size:12px;">Sent by the TMS after the order flow runs. Each order is sent at most once a day until it leaves Needs attention.</p>',

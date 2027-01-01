@@ -26,10 +26,10 @@ export const MASK_FRONT = '****';
 /** Already in the final shape: one or more stars, then at most the last 4 characters. */
 const FINAL_SHAPE = /^\*+[^*]{0,4}$/;
 
-/** True when the value carries a mask: stars, or the old lowercase `xxxx` mask. Real IDs are upper case. */
+/** True when the value carries a mask: stars, or the old `xxxx` mask, which some writers saved in capitals (SXXXX567D). */
 export function isMaskedValue(value: unknown): boolean {
   const s = String(value ?? '');
-  return s.includes('*') || /x{4}/.test(s);
+  return s.includes('*') || /x{4}/i.test(s);
 }
 
 /** NRIC, FIN or another ID number: four stars, then the last 4 characters. */
@@ -128,10 +128,10 @@ export function maskJsonPii(value: unknown): { value: unknown; changed: boolean 
 /* ---------- SQL ---------- */
 
 /**
- * SQL: the value is a mask (stars, or the old lowercase xxxx). A profile writer that fills only an empty NRIC or
+ * SQL: the value is a mask (stars, or the old xxxx, in either case). A profile writer that fills only an empty NRIC or
  * phone number treats a masked one as empty, so a returning learner's new form puts the real one back.
  */
-export const maskedValueSql = (col: string): string => `(${col} ~ '[*]|x{4}')`;
+export const maskedValueSql = (col: string): string => `(${col} ~ '[*]|[xX]{4}')`;
 
 /* SQL predicates: rows that may still need a mask (the JS above decides). */
 

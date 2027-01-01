@@ -41,7 +41,7 @@ import {
 import {
   ORDER_BILLING_GATE_TEXT, ORDER_INVOICE_BATCH_ID, REQUEST_BILLING_GATE_TEXT, invoiceErrorKind, isInvoiceId,
   orderBillingGate, orderInvoiceAmounts, orderInvoiceFollowUpDelayMs, orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice,
-  requestBillingGate, sfcDeductionMatchesClaim, sfcDeductionOnInvoice, waitedTooLong, type OrderBillingGate,
+  requestBillingGate, resumesByItselfSql, sfcDeductionMatchesClaim, sfcDeductionOnInvoice, waitedTooLong, type OrderBillingGate,
 } from './orderInvoiceRule';
 import { notStoppedSql } from '../sop/workflowStop';
 
@@ -72,7 +72,7 @@ interface RequestRow {
   invoiced_at: string | null;
   course_run_id: string | null; start_date: string | null; end_date: string | null; course_title: string | null;
   course_reference: string | null; course_fees_exclude_gst: string | null; course_fee: string | null; tax_percent: string | null;
-  enrol_user_id: string | null; claim_id: string | null; claim_amount: string | null; da_exists: boolean;
+  enrol_user_id: string | null; claim_id: string | null; claim_amount: string | null; da_exists: boolean; enrolment_cancelled: boolean;
   job_id: string | null; job_status: string | null; job_invoice_id: string | null; job_doc_number: string | null; job_batch: string | null;
   learner_logged: boolean; finance_logged: string[] | null;
 }
@@ -92,7 +92,7 @@ async function loadRequests(orderId: string): Promise<RequestRow[]> {
             COALESCE(NULLIF(TRIM(se.course_reference), ''), NULLIF(TRIM(e.course_reference), ''),
                      NULLIF(TRIM(c.new_course_code), ''), c.course_code) AS course_reference,
             c.course_fees_exclude_gst, c.course_fee::text, c.tax_percent::text,
-            e.user_id::text AS enrol_user_id, cl.claim_id, cl.claim_amount::text,
+            e.user_id::text AS enrol_user_id, COALESCE(e.inactive, FALSE) AS enrolment_cancelled, cl.claim_id, cl.claim_amount::text,
             EXISTS (
               SELECT 1 FROM da_application da
                WHERE COALESCE(da.application_id, '') NOT ILIKE 'MANUAL-%'
@@ -106,11 +106,17 @@ async function loadRequests(orderId: string): Promise<RequestRow[]> {
             EXISTS (SELECT 1 FROM order_invoice_email_log l WHERE l.request_id = r.id AND l.kind = 'learner' AND l.invoice_id = r.invoice_id) AS learner_logged,
             (SELECT array_agg(l.invoice_id) FROM order_invoice_email_log l WHERE l.request_id = r.id AND l.kind = 'finance') AS finance_logged
        FROM enrolment_detail_request r
-       JOIN course_run cr ON cr.id = r.course_run_uuid
+       -- The TMS enrolment carrying the enrolment ID: an active one first, then the form's own.
+       LEFT JOIN LATERAL (SELECT en.user_id, en.course_reference, en.course_run_id,
+                                 LOWER(COALESCE(en.enrolment_status, '')) IN ('admin removed', 'withdrawn', 'cancelled') AS inactive
+                            FROM enrollment en
+                           WHERE UPPER(TRIM(COALESCE(en.enrolment_id, ''))) = UPPER(TRIM(r.enrolment_ref))
+                           ORDER BY (LOWER(COALESCE(en.enrolment_status, '')) IN ('admin removed', 'withdrawn', 'cancelled')),
+                                    (en.id = r.enrollment_uuid) DESC NULLS LAST LIMIT 1) e ON TRUE
+       -- The class the learner is on now: a rescheduled learner is billed for the new class, not the one on the form.
+       JOIN course_run cr ON cr.id = COALESCE(e.course_run_id, r.course_run_uuid)
        JOIN course c ON c.id = cr.course_id
        LEFT JOIN LATERAL (SELECT course_reference FROM ssg_enrolments WHERE enrolment_id = UPPER(TRIM(r.enrolment_ref)) LIMIT 1) se ON TRUE
-       LEFT JOIN LATERAL (SELECT user_id, course_reference FROM enrollment
-                           WHERE UPPER(TRIM(COALESCE(enrolment_id, ''))) = UPPER(TRIM(r.enrolment_ref)) LIMIT 1) e ON TRUE
        -- The SkillsFuture Credit claim reaches the TMS through Finance's SFC claim import (ssg_claims), by enrolment ID.
        LEFT JOIN LATERAL (SELECT TRIM(claim_id) AS claim_id, claim_amount FROM ssg_claims
                            WHERE LOWER(TRIM(COALESCE(enrollment_id, ''))) = LOWER(TRIM(r.enrolment_ref))
@@ -170,6 +176,11 @@ async function billLearner(
   const enrolmentId = String(r.enrolment_ref || '').trim().toUpperCase();
   const gate = requestBillingGate({ ...r, daApplicationExists: r.da_exists });
   if (gate === 'not_self_sponsored' || gate === 'not_enrolled') return null;
+  // Not marked finished: an enrolment put back is billed again.
+  if (gate === 'enrolment_cancelled') {
+    if (!r.invoiced_at) steps.push(`${who}: not billed, ${REQUEST_BILLING_GATE_TEXT[gate]}`);
+    return null;
+  }
   if (gate !== 'bill') {
     steps.push(`${who}: no invoice here, ${REQUEST_BILLING_GATE_TEXT[gate]}`);
     if (!dryRun && !r.invoiced_at) await saveRequest(r.id, { invoice_error: `skipped: ${REQUEST_BILLING_GATE_TEXT[gate]}`, invoiced_at: new Date() });
@@ -516,7 +527,7 @@ export async function billStorefrontOrders(options: { dryRun?: boolean; intakeId
   const rows = (await pool.query<OrderForBilling & { state: string }>(
     `SELECT oi.id::text, oi.order_number, oi.course_code, oi.form_kind, oi.cancelled_at, oi.created_at, oi.state
        FROM order_intake oi
-      WHERE ${ordersToBillSql('$3')}
+      WHERE ((${ordersToBillSql('$3')}) OR (${STOPPED_BILLING_SQL}))
         AND ${await notStoppedSql(`'order:' || oi.id::text`)}
         AND ($1::uuid IS NULL OR oi.id = $1::uuid)
       ORDER BY oi.created_at LIMIT $2`, [options.intakeId || null, limit, settings.orderInvoiceFrom])).rows;
@@ -530,9 +541,17 @@ export async function billStorefrontOrders(options: { dryRun?: boolean; intakeId
     }
     let state = row.state;
     if (result.reviewReason && !dryRun) {
-      await pool.query(`UPDATE order_intake SET state = 'review', last_error = $2, updated_at = NOW() WHERE id = $1 AND cancelled_at IS NULL`,
+      await pool.query(`UPDATE order_intake SET state = 'review', last_error = $2, updated_at = NOW() WHERE id = $1 AND cancelled_at IS NULL
+          AND (state <> 'review' OR last_error IS DISTINCT FROM $2)`,
         [row.id, result.reviewReason]);
       state = 'review';
+    } else if (row.state === 'review' && !dryRun) {
+      // What the order waited for is in (or its enrolment is cancelled): it leaves Needs attention.
+      const left = (await pool.query<{ state: string }>(
+        `UPDATE order_intake oi SET state = CASE WHEN oi.enrolled_at IS NOT NULL THEN 'enrolled' ELSE 'form_submitted' END,
+                last_error = NULL, updated_at = NOW()
+          WHERE oi.id = $1 AND ${STOPPED_BILLING_SQL} RETURNING oi.state`, [row.id])).rows[0];
+      if (left) { state = left.state; result.steps.push('No longer at Needs attention'); }
     }
     report.orders.push({ id: row.id, orderNumber: row.order_number, state, steps: result.steps, reviewReason: result.reviewReason, waiting: result.waiting });
   }
@@ -594,3 +613,7 @@ export const ordersToBillSql = (fromParam: string) => `oi.cancelled_at IS NULL A
         AND EXISTS (SELECT 1 FROM enrolment_detail_request r
                      WHERE r.order_intake_id = oi.id AND r.status = 'enrolled' AND r.sponsorship_type = 'Individual'
                        AND r.invoiced_at IS NULL)`;
+
+/** Orders billing stopped for a missing fact (resumesByItself), looked at again by every scheduled billing run. */
+const STOPPED_BILLING_SQL = `oi.cancelled_at IS NULL AND NOT oi.historical_calendar_only
+        AND COALESCE(oi.form_kind, '') <> 'company' AND ${resumesByItselfSql}`;

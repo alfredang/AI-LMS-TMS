@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   ORDER_INVOICE_REASON_PREFIX, gstRateOf, invoiceErrorKind, isSkillsFutureCreditLine, orderBillingGate, orderInvoiceAmounts, ORDER_INVOICE_FOLLOW_UP_MINUTES, orderInvoiceFollowUpDelayMs,
-  orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice, requestBillingGate, sfcDeductionMatchesClaim,
+  orderInvoiceNext, orderInvoiceReviewReason, orderRequestForInvoice, requestBillingGate, resumesByItself, resumesByItselfSql, sfcDeductionMatchesClaim,
   sfcDeductionOnInvoice, waitedTooLong,
 } from '../lib/orderIntake/orderInvoiceRule';
 import { DEFAULT_ORDER_EMAIL_TEMPLATES, ORDER_EMAIL_REQUIRED_VARIABLE, ORDER_EMAIL_STAFF_KEYS } from '../lib/orderIntake/orderIntakeRule';
@@ -177,4 +177,33 @@ test('the grant and SkillsFuture Credit invoices of a website order are due from
     assert.match(call, /courseEndDate: r\.end_date/, maker);
     assert.match(readFileSync(`lib/quickbooks/${maker}.ts`, 'utf8'), /dueAfterCourseEnd\(input\.courseEndDate \|\| await daCourseEndDate\(/, maker);
   }
+});
+
+// 2027-01-02: 20 website orders sat at Needs attention, among them invoices that could go on and a cancelled enrolment.
+test('a cancelled enrolment is not billed, and a restored one is billed again', () => {
+  const r = { sponsorship_type: 'Individual', status: 'enrolled', enrolment_ref: 'ENR-2612-000001' };
+  assert.equal(requestBillingGate({ ...r, enrolment_cancelled: true }), 'enrolment_cancelled');
+  assert.equal(requestBillingGate({ ...r, enrolment_cancelled: false }), 'bill');
+});
+
+test('an order waiting for a grant, a claim ID or a course fee resumes by itself; a failure waits for staff', () => {
+  const d = { learner: 'Tan', enrolmentId: 'ENR-1', error: 'x', invoiceNumber: 'TC26-1', claimId: '9', claimAmount: 100, invoiceSfc: 90, courseCode: 'TGS-1' };
+  for (const kind of ['grant_wait', 'claim_wait', 'no_fee'] as const) assert.equal(resumesByItself(orderInvoiceReviewReason(kind, d)), true, kind);
+  for (const kind of ['failed', 'claim_mismatch', 'email_failed', 'no_email'] as const) assert.equal(resumesByItself(orderInvoiceReviewReason(kind, d)), false, kind);
+  assert.equal(resumesByItself('TPGateway did not enrol Tan'), false);
+  assert.equal(resumesByItself(null), false);
+  assert.match(resumesByItselfSql, /QuickBooks invoice waiting: %/);
+  const src = readFileSync('lib/orderIntake/orderInvoice.ts', 'utf8');
+  assert.match(src, /OR \(\$\{STOPPED_BILLING_SQL\}\)/);
+});
+
+test('a rescheduled learner is billed for the class they are on now', () => {
+  const src = readFileSync('lib/orderIntake/orderInvoice.ts', 'utf8');
+  assert.match(src, /JOIN course_run cr ON cr\.id = COALESCE\(e\.course_run_id, r\.course_run_uuid\)/);
+});
+
+test('the Needs Attention email does not say every buyer is not enrolled, and Retry enrols a refused learner again', () => {
+  assert.doesNotMatch(DEFAULT_ORDER_EMAIL_TEMPLATES.order_review_alert.body, /its buyer is not enrolled yet/);
+  const retry = readFileSync('pages/api/training-provider/order-enrolment-settings.ts', 'utf8');
+  assert.match(retry, /SET status = 'submitted'[\s\S]*r\.status = 'failed'[\s\S]*IS DISTINCT FROM 'Cancelled'/);
 });

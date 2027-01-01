@@ -61,14 +61,18 @@ export const ORDER_BILLING_GATE_TEXT: Record<OrderBillingGate, string> = {
   cancelled: 'the order is cancelled',
 };
 
-export type RequestBillingGate = 'bill' | 'not_self_sponsored' | 'not_enrolled' | 'direct_application';
+export type RequestBillingGate = 'bill' | 'not_self_sponsored' | 'not_enrolled' | 'enrolment_cancelled' | 'direct_application';
 
 /** Is this learner (one SWDA Personal form of the order) billed here? */
 export function requestBillingGate(r: {
   sponsorship_type?: string | null; status?: string | null; enrolment_ref?: string | null; daApplicationExists?: boolean;
+  /** The TMS enrolment that carries the enrolment ID is Cancelled, Withdrawn or Admin Removed. */
+  enrolment_cancelled?: boolean | null;
 }): RequestBillingGate {
   if (r.sponsorship_type !== 'Individual') return 'not_self_sponsored';
   if (r.status !== 'enrolled' || !/^ENR-/i.test(String(r.enrolment_ref || '').trim())) return 'not_enrolled';
+  // Cancelled after the enrolment: nothing more is billed or waited for. Not final: a restored enrolment is billed again.
+  if (r.enrolment_cancelled) return 'enrolment_cancelled';
   // A genuine MySkillsFuture Direct Application for the same learner and class is billed by the
   // Direct Application flow: billing it here too would invoice the learner twice.
   if (r.daApplicationExists) return 'direct_application';
@@ -79,6 +83,7 @@ export const REQUEST_BILLING_GATE_TEXT: Record<RequestBillingGate, string> = {
   bill: 'billed',
   not_self_sponsored: 'company sponsored on the form: billed by the Company Application pipeline',
   not_enrolled: 'not enrolled on TPGateway yet',
+  enrolment_cancelled: 'the enrolment is cancelled or the learner was taken off the class',
   direct_application: 'a Direct Application covers this learner and class: the Direct Application flow bills it',
 };
 
@@ -236,21 +241,33 @@ export function orderInvoiceReviewReason(kind: OrderInvoiceReviewKind, d: {
   const sgd = (n: number | undefined) => `S$${money(n).toFixed(2)}`;
   switch (kind) {
     case 'grant_wait':
-      return `${ORDER_INVOICE_REASON_PREFIX} waiting: SSG has not issued the grant for ${who} ${ORDER_INVOICE_WAIT_DAYS} days after enrolment, so no invoice was made. Check the grant on TPGateway, then press Retry.`;
+      return `${ORDER_INVOICE_REASON_PREFIX} waiting: SSG has not issued the grant for ${who} ${ORDER_INVOICE_WAIT_DAYS} days after enrolment, so no invoice was made. Check the grant on TPGateway; once it is in, the TMS carries on by itself, or press Retry.`;
     case 'claim_wait':
-      return `${ORDER_INVOICE_REASON_PREFIX} waiting: no SkillsFuture Credit claim ID for ${who} ${ORDER_INVOICE_WAIT_DAYS} days after enrolment, so the SkillsFuture Credit invoice and the invoice emails wait. Import the SFC claims (Finance), then press Retry.`;
+      return `${ORDER_INVOICE_REASON_PREFIX} waiting: no SkillsFuture Credit claim ID for ${who} ${ORDER_INVOICE_WAIT_DAYS} days after enrolment, so the SkillsFuture Credit invoice and the invoice emails wait. Import the SFC claims (Finance); the TMS then carries on by itself, or press Retry.`;
     case 'claim_mismatch':
       return `${ORDER_INVOICE_REASON_PREFIX} ${d.invoiceNumber || ''} deducts ${sgd(d.invoiceSfc)} SkillsFuture Credit but claim ${d.claimId || ''} is ${sgd(d.claimAmount)} (${who}). Correct the invoice in QuickBooks, then press Retry; it is not emailed until they agree.`.replace(/\s+/g, ' ');
     case 'email_failed':
       return `${ORDER_INVOICE_REASON_PREFIX} email failed for ${who}: ${d.error || 'Gmail did not send it'}. Press Retry.`;
     case 'no_fee':
-      return `${ORDER_INVOICE_REASON_PREFIX} failed for ${who}: the course ${d.courseCode || ''} has no course fee before GST. Set the fee on the course, then press Retry.`.replace(/\s+/g, ' ');
+      return `${ORDER_INVOICE_REASON_PREFIX} failed for ${who}: the course ${d.courseCode || ''} has no course fee before GST. Set the fee on the course; the TMS then carries on by itself, or press Retry.`.replace(/\s+/g, ' ');
     case 'no_email':
       return `${ORDER_INVOICE_REASON_PREFIX} email failed for ${who}: the form has no valid email address. Correct it, then press Retry.`;
     default:
       return `${ORDER_INVOICE_REASON_PREFIX} failed for ${who}: ${d.error || 'QuickBooks did not make the invoice'}. Fix it, then press Retry.`;
   }
 }
+
+/**
+ * A billing stop that ends when a missing fact arrives (SSG's grant, the claim ID from Finance's import, the
+ * course fee). These orders are billed again with every scheduled billing run and leave Needs attention once
+ * nothing is missing. A failure, a mismatch or an email that did not go still waits for staff and Retry.
+ */
+export const resumesByItself = (reason: string | null | undefined): boolean =>
+  /^QuickBooks invoice (waiting: |failed for .* has no course fee before GST)/.test(String(reason ?? ''));
+
+/** The same rule in SQL. Table alias `oi`. */
+export const resumesByItselfSql = `(oi.state = 'review' AND (oi.last_error LIKE '${ORDER_INVOICE_REASON_PREFIX} waiting: %'
+          OR oi.last_error LIKE '${ORDER_INVOICE_REASON_PREFIX} failed for % has no course fee before GST%'))`;
 
 /**
  * The SkillsFuture Credit the learner invoice deducts (its SkillsFuture line, a negative amount)

@@ -187,6 +187,7 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         'The invoice never waits for a trainer: it is made as soon as the learner is enrolled, with the class Pending or Confirmed',
         'On the learner\'s invoice: the enrolment ID on the course line, the grant ID on the subsidy line and, when there is one, the SkillsFuture Credit claim ID on the credit line',
         'A wait (SSG grant not issued yet, or no claim ID) is tried again by the TMS itself: 5, 15 and 45 minutes after the enrolment, then with every Direct Application run (9 AM, noon, 3 PM, 6 PM); also on the next website order, Retry on the order, or POST /api/external/order-invoices',
+        'An order already at Needs attention for a missing grant, claim ID or course fee is tried again with the same Direct Application runs and leaves Needs attention once it is in; a cancelled enrolment is not billed, and a rescheduled learner is billed for the new class',
       ] },
       { id: 's-reach', kind: 'process', system: 'TMS', title: 'Upload Reach Subscribers Subflow', opens: REACH_SUBFLOW, lines: [
         'The buyer\'s and the learner\'s emails are added to the newsletter list on Hostinger Reach within the hour of the order and the form',

@@ -111,6 +111,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         await pool.query(`UPDATE order_intake SET state = CASE WHEN form_submitted_at IS NOT NULL THEN 'form_submitted'
                                  WHEN form_email_sent_at IS NOT NULL THEN 'form_sent' ELSE 'received' END,
                                  last_error = NULL, updated_at = NOW() WHERE id = $1 AND state = 'review'`, [intakeId]);
+        // A learner TPGateway or the TMS refused is enrolled again, once staff have fixed the cause: only on a
+        // class that has not started and is not cancelled, and never one that already has an enrolment ID.
+        await pool.query(`UPDATE enrolment_detail_request r SET status = 'submitted', updated_at = NOW()
+          FROM course_run cr
+         WHERE r.order_intake_id = $1 AND r.status = 'failed' AND r.sponsorship_type = 'Individual'
+           AND NULLIF(TRIM(COALESCE(r.enrolment_ref, '')), '') IS NULL
+           AND cr.id = r.course_run_uuid AND cr.is_deleted IS NOT TRUE AND cr.class_status::text IS DISTINCT FROM 'Cancelled'
+           AND cr.start_date::date > (NOW() AT TIME ZONE 'Asia/Singapore')::date
+           AND EXISTS (SELECT 1 FROM order_intake oi WHERE oi.id = $1 AND oi.cancelled_at IS NULL)`, [intakeId]);
         const report = await runOrderIntake({ dryRun: false, intakeId, pull: false });
         return res.status(200).json({ success: true, report, ...(await overview()) });
       }
