@@ -1,4 +1,5 @@
 import pool from '../db';
+import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { createSSGCourseAPI, SSGCourseAPI } from './api/course-api';
 import { createSSGAttendanceAPI, SSGAttendanceAPI } from './api/attendance-api';
 import { getSSGCredentialsService, SSGCredentials } from './services/credentials-service';
@@ -17,6 +18,10 @@ import { isTrainerAttendee, sessionHasStarted, sgtTodayYmd } from '../attendance
 export interface SsgRunRef {
   uuid: string;
   ssgRunId: string;
+  /**
+   * The run's code on SSG (RUN_COURSE_CODE_SQL), never bare c.course_code: for a renewed course SSG
+   * answers the retired code with 404 "Not Found" and the whole class is skipped (2026-12-31, run 1460107).
+   */
   courseCode: string;
   digitalAttendanceId?: string | null;
   /** Merge SSG's live E-Attendance List (ahead of the TPG API) for the session running now. */
@@ -158,7 +163,7 @@ export async function refreshRunSsgAttendanceForSheet(courseRunUuid: string, tim
 
 async function refreshRun(courseRunUuid: string, timeoutMs: number): Promise<void> {
   const q = await pool.query(
-    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id,
+    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, ${RUN_COURSE_CODE_SQL} AS course_code, cr.digital_attendance_id,
             (cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS in_progress
        FROM course_run cr JOIN course c ON c.id = cr.course_id
       WHERE cr.id = $1

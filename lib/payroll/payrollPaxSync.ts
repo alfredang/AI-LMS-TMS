@@ -6,6 +6,7 @@
  * pax recalculation (lib/payroll/payrollPaxRule.ts).
  */
 import pool from '../db';
+import { RUN_COURSE_CODE_SQL } from '../courseCode';
 import { createSsgSyncClients, syncRunSsgAttendance, SsgSyncClients } from '../ssg/syncRunSsgAttendance';
 
 export interface PayrollAttendanceSync {
@@ -19,7 +20,7 @@ export async function syncClassAttendanceForPayroll(
 ): Promise<PayrollAttendanceSync> {
   try {
     const q = await pool.query(
-      `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id,
+      `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, ${RUN_COURSE_CODE_SQL} AS course_code, cr.digital_attendance_id,
               (cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS in_progress
          FROM course_run cr JOIN course c ON c.id = cr.course_id
         WHERE cr.id = $1 AND cr.course_run_id IS NOT NULL AND c.course_code IS NOT NULL`,

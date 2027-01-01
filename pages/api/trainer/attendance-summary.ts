@@ -4,7 +4,7 @@ import pool from '../../../lib/db';
 
 // GET ?courseRunId=xxx
 // Returns:
-//   totalSessions      — total session count for the run
+//   totalSessions      — session count for the run (sessions SSG deleted are left out)
 //   sessions           — list of sessions in display order (id, number, title, dates)
 //   data               — per-learner attendance: attendedCount + per-session presence map
 async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -23,7 +23,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       client.query(
         `SELECT id, session_number, title, start_date, end_date, ssg_session_id
          FROM course_session
-         WHERE course_run_id = $1
+         WHERE course_run_id = $1 AND COALESCE(deleted, false) = false
          ORDER BY CAST(NULLIF(regexp_replace(COALESCE(session_number, ''), '[^0-9]', '', 'g'), '') AS integer) ASC NULLS LAST,
                   start_date ASC NULLS LAST`,
         [courseRunId]
@@ -32,7 +32,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         `SELECT ca.session_id, ca.nric, ca.user_id, ca.is_present
          FROM course_attendance ca
          WHERE ca.session_id IN (
-           SELECT id FROM course_session WHERE course_run_id = $1
+           SELECT id FROM course_session WHERE course_run_id = $1 AND COALESCE(deleted, false) = false
          )`,
         [courseRunId]
       ),

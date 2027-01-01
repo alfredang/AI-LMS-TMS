@@ -7,7 +7,7 @@ import { extractRecordsFromViewAttendance, normalizeAttendanceRecord } from '../
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { getTrainingPartnerIdentifiers } from '../../../lib/trainingPartnerIdentifiers';
-import { COURSE_ID_BY_ANY_CODE_SQL } from '../../../lib/courseCode';
+import { COURSE_ID_BY_ANY_CODE_SQL, RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
 import { ensureMarkedViaColumn, SSG_MARK_UPSERT_SQL } from '../../../lib/attendance/markSource';
 
 /**
@@ -295,7 +295,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
          cr.id AS uuid,
          cr.course_run_id AS ssg_run_id,
          c.title AS course_title,
-         c.course_code,
+         ${RUN_COURSE_CODE_SQL} AS course_code,
          c.id AS course_uuid,
          cr.start_date,
          cr.end_date,
@@ -306,7 +306,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
        LEFT JOIN enrollment e ON e.course_run_id = cr.id AND e.enrolment_status != 'Admin Removed'
        WHERE cr.end_date >= $1::date
          AND cr.end_date <= $2::date
-       GROUP BY cr.id, cr.course_run_id, c.title, c.course_code, c.id, cr.start_date, cr.end_date, cr.class_status
+       GROUP BY cr.id, cr.course_run_id, c.title, c.id, cr.start_date, cr.end_date, cr.class_status
        HAVING COUNT(e.id) > 0
        ORDER BY cr.end_date ASC
        LIMIT $3`,

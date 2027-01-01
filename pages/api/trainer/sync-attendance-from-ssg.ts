@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
+import { RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
 import { createSSGAttendanceAPI } from '../../../lib/ssg/api/attendance-api';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
@@ -33,7 +34,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
   // Look up SSG run code and course code
   const lookup = await pool.query(
-    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id
+    `SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, ${RUN_COURSE_CODE_SQL} AS course_code, cr.digital_attendance_id
      FROM course_run cr
      JOIN course c ON c.id = cr.course_id
      WHERE cr.id = $1

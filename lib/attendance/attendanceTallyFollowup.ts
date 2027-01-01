@@ -1,4 +1,5 @@
 import pool from '@/lib/db';
+import { RUN_COURSE_CODE_SQL } from '@/lib/courseCode';
 import { classTrainerEmailsSql } from '@/lib/email/fundedClassEmailRule';
 import { loadOrderEmailTemplates } from '@/lib/orderIntake/orderIntakeSettings';
 import { courseDatesLabel, htmlRowTable, renderOrderEmail, splitAddresses } from '@/lib/orderIntake/orderIntakeRule';
@@ -44,7 +45,7 @@ export async function runAttendanceTallyFollowup(
   // Funded classes, not Cancelled or deleted, with a session today.
   const { rows: runs } = await pool.query(`
     SELECT cr.id, cr.course_run_id, cr.digital_attendance_id, c.title AS course_title,
-           COALESCE(NULLIF(c.new_course_code, ''), c.course_code) AS course_code,
+           ${RUN_COURSE_CODE_SQL} AS course_code,
            cr.start_date::text AS start_date, cr.end_date::text AS end_date,
            (SELECT COUNT(DISTINCT COALESCE(NULLIF(upper(btrim(se.trainee_nric)), ''), se.enrolment_id, se.id::text))::int
               FROM ssg_enrolments se

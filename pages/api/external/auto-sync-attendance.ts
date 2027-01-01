@@ -2,6 +2,7 @@ import { isServiceRequest } from '@lib/auth/serviceKey';
 import { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { createSsgSyncClients, syncRunSsgAttendance } from '../../../lib/ssg/syncRunSsgAttendance';
+import { RUN_COURSE_CODE_SQL } from '../../../lib/courseCode';
 import { runStopRequested } from '../../../lib/sop/workflowStop';
 
 // Fail closed: accept server-side secrets only. NEXT_PUBLIC_* values are baked
@@ -45,7 +46,7 @@ export async function runAutomation(mode: 'daily' | 'live' = 'daily') {
 
         // A multi-day class is synced while it runs, not only after its last day (2026-12-09).
         const runsQuery = await pool.query(`
-            SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, c.course_code, cr.digital_attendance_id,
+            SELECT cr.id AS uuid, cr.course_run_id AS ssg_run_id, ${RUN_COURSE_CODE_SQL} AS course_code, cr.digital_attendance_id,
                    (cr.end_date >= (NOW() AT TIME ZONE 'Asia/Singapore')::date) AS in_progress
             FROM course_run cr
             JOIN course c ON c.id = cr.course_id
