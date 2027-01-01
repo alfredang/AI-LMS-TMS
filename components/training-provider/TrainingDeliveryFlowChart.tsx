@@ -83,6 +83,7 @@ const PHASES: FlowPhase[] = [
     // User request, 2026-12-30: every class is recorded, Physical too, and the recording kept in the class folder.
     { id: 'd-recording', kind: 'step', who: 'TMS', title: 'Google Meet records the class by itself', lines: [
       'Every hour the TMS turns auto-recording on for the Meet room of each class that is on now or starts within 2 weeks: Physical, Virtual and Hybrid',
+      'It also opens the room, so anyone with the link joins without asking to be let in',
       'The recording starts by itself when the trainer or a co-host joins the class\'s Google Meet with their co-host account; nobody presses Record. A class whose Meet they do not open has no recording',
       'A meeting already running when auto-recording is turned on may not start by itself: the trainer presses Record once',
     ] },

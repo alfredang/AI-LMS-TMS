@@ -42,10 +42,26 @@ export type AutoRecordingStatus =
   | 'not_found'
   | 'error';
 
+/**
+ * Rule (user, 2026-12-31): anyone with a class's Google Meet link joins without asking.
+ * Google's default (TRUSTED) lets in only the accounts on the calendar event, so a learner
+ * signed in with another email, or with no Google account, waited for a host to admit them.
+ */
+export type MeetAccessStatus = 'open' | 'opened' | 'would_open' | 'failed';
+
 export interface AutoRecordingResult {
+  /** Auto-recording only; open access is reported apart, so neither hides the other. */
   status: AutoRecordingStatus;
   meetLink: string;
   message?: string;
+  /** Not set when the room could not be read at all. */
+  access?: MeetAccessStatus;
+  accessMessage?: string;
+}
+
+/** True when anyone with the link joins the room without asking (`config.accessType`). */
+export function isOpenAccess(space: unknown): boolean {
+  return (space as { config?: { accessType?: string } } | null)?.config?.accessType === 'OPEN';
 }
 
 /** True when the outcome leaves the room recording automatically. */
@@ -97,7 +113,7 @@ export function classifyMeetApiError(httpStatus: number, body: unknown): { statu
   if (httpStatus === 403) {
     return {
       status: 'not_owner',
-      message: `Only the room's owner can turn on auto-recording, and the app's Google account does not own this room (${text}).`,
+      message: `Only the room's owner can change its settings, and the app's Google account does not own this room (${text}).`,
     };
   }
   return { status: 'error', message: text };

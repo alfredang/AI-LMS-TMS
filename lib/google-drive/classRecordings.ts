@@ -2,7 +2,7 @@
  * Records every class on Google Meet and files the recording in its class folder
  * (rules: ../calendar/meetRecordingRule.ts and ./classRecordingRule.ts). Hourly job `save_class_recordings`:
  *
- *   1. Auto-recording is turned ON for the Meet room of every class that is on now or starts within two weeks.
+ *   1. Auto-recording is turned ON, and joining opened to anyone with the link, for the Meet room of every class that is on now or starts within two weeks.
  *   2. Each finished recording in the app account's Drive is moved to <class folder> / Class Recordings.
  *
  * It reads Google Calendar only to learn which class a recording belongs to, and copies nothing from it into
@@ -46,6 +46,8 @@ export interface ClassRecordingSummary {
   stopped: boolean;
   roomsChecked: number;
   turnedOn: number;
+  /** Rooms opened to anyone with the link. */
+  opened: number;
   found: number;
   saved: number;
   failures: { id: string; error: string }[];
@@ -54,7 +56,7 @@ export interface ClassRecordingSummary {
 }
 
 async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string): Promise<void> {
-  const step = 'Turn on auto-recording for every class';
+  const step = 'Turn on auto-recording and open the Google Meet to anyone with the link, for every class';
   const { rows } = await pool.query(
     `SELECT cr.id::text AS id, cr.course_run_id, cr.class_type, cr.virtual_meeting_link
        FROM course_run cr
@@ -75,12 +77,15 @@ async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string)
   const token = rooms.size ? await meetAccessToken() : null;
   const problems: string[] = [];
   const turned: string[] = [];
+  const opened: string[] = [];
   for (const [room, { run, ids }] of rooms) {
     if (await runStopRequested()) { out.stopped = true; break; }
     if (await isStopped(...ids.map(recordingStopKey))) continue;
     const r = await ensureMeetAutoRecording(room, { dryRun: out.dryRun, token: token || undefined });
     out.roomsChecked++;
     if (!out.dryRun) for (const id of ids) await logRoomCheck(id, autoRecordingOk(r.status), r.message || r.status);
+    if (r.access === 'opened' || r.access === 'would_open') { out.opened++; opened.push(run); }
+    else if (r.access === 'failed') problems.push(`Run ${run}: learners may have to ask to join (${r.accessMessage})`);
     if (r.status === 'turned_on' || r.status === 'would_turn_on') { out.turnedOn++; turned.push(run); }
     else if (!autoRecordingOk(r.status)) {
       problems.push(`Run ${run}: ${r.message || r.status}`);
@@ -91,7 +96,8 @@ async function turnOnRecording(out: ClassRecordingSummary, courseRunId?: string)
   const verb = out.dryRun ? 'would be turned on' : 'turned on';
   out.executionSteps.push({
     name: step, status: problems.length ? 'failed' : 'completed',
-    detail: [`${out.roomsChecked} Google Meet room(s) checked, ${out.turnedOn} ${verb}${turned.length ? ` (runs ${turned.join(', ')})` : ''}`, ...problems].join('\n'),
+    detail: [`${out.roomsChecked} Google Meet room(s) checked, ${out.turnedOn} ${verb}${turned.length ? ` (runs ${turned.join(', ')})` : ''}`,
+      `${out.opened} ${out.dryRun ? 'would be opened' : 'opened'} to anyone with the link${opened.length ? ` (runs ${opened.join(', ')})` : ''}`, ...problems].join('\n'),
   });
 }
 
@@ -285,7 +291,7 @@ async function saveRecordings(out: ClassRecordingSummary, options: ClassRecordin
 export async function saveClassRecordings(options: ClassRecordingOptions = {}): Promise<ClassRecordingSummary> {
   const out: ClassRecordingSummary = {
     success: true, dryRun: !!options.dryRun || !calendarWritesAllowed(), stopped: false,   // a dev machine holds the live Google sign-in
-    roomsChecked: 0, turnedOn: 0, found: 0, saved: 0, failures: [], recordings: [], executionSteps: [],
+    roomsChecked: 0, turnedOn: 0, opened: 0, found: 0, saved: 0, failures: [], recordings: [], executionSteps: [],
   };
   // One part failing never stops the other: a finished recording is saved even when Meet cannot be reached.
   for (const [name, part] of [
