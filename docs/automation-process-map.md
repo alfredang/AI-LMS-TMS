@@ -24,7 +24,6 @@ point to them, including Google Apps Script and n8n.
 | Registration intake and enrolment | `lib/directApplicationAutomation.ts`, `lib/autoEnrolDirectApplications.ts`, `lib/autoEnrolCompanyApplications.ts`, `lib/mmsSync/`, `lib/registration/` | Auto Create Enrolment; Enrolment; Direct Applications Email Automation; `UrlFetchApp`, `SpreadsheetApp` |
 | Grants and invoice instructions | relevant TPG/finance routes, scheduler configuration and business email templates | Actions Required for Grant Application; Grant Application; QuickBooks; `sendEmail`, `UrlFetchApp` |
 | Enquiries and follow-up emails | relevant enquiry routes, email templates and scheduler configuration | AutoReplyEmailCourseLink; Google Forms Contact Us; Thank You Email |
-| Singapore storefront Certificate Request (prepared 29 December 2026) | MMS `MMD_Courses_CertificateController`, `MMD_Certificate_Helper_Request` → TMS `pages/api/external/certificates/request.ts`, `lib/services/certificateRequest.ts` | Learner-initiated link emails. Separate from the daily PDF jobs and Orion's staff issue endpoint. |
 
 For each investigated process, record:
 
@@ -214,94 +213,6 @@ Local PostgreSQL and browser tests used simulated SSG and Google responses
 to check the class form, booking saves, repeated requests, shared Meet links
 and conversion of a provisional event to verified teaching days. The manual
 repair of the original booking preceded these tests.
-
-### Singapore Certificate Request
-
-#### Learner Support → Cert request
-
-**Source.** MMS records each storefront request in its own execution history.
-For WSQ and combined requests, the TMS service endpoint records the funded
-work in `workflow_execution` through `lib/sop/certificateRequestExecution.ts`.
-The trigger is the form submission. No scheduler, n8n workflow or daily
-certificate job starts this process. The two systems report their own work.
-MMS sees acceptance before TMS finishes preparing PDFs and sending email.
-The TMS Execution tab shows eligible record counts, reuse, recovery, creation,
-skips, failures and Gmail acceptance. It retains no learner details or links.
-History is read-only, with the latest 200 runs from the last 90 days.
-
-**Observed 30 December 2026, Singapore time.** MMS commit `eeb7d3b0`
-completed its production rollout at 18:38. The storefront responded with 200,
-both protected workflow URLs showed the admin login, and the execution table
-was present. The TMS daily certificate job last succeeded at 18:30. The new
-TMS monitor was tested locally with isolated Postgres and simulated mail and
-Drive responses. No live learner requests were submitted during verification.
-
-#### Storefront routing
-
-**30 December 2026 change, prepared locally.** The Singapore storefront
-(`MMD_Courses_CertificateController`) routes a TGS code to TMS and a C code
-to MMS. The form accepts C123 or C-123. With no code, each selected system
-handles its own course type. A non-funded-only request runs without TMS.
-For both types, TMS coordinates the single no-record reply and the existing
-ambiguity checks. Each sender uses its own registered address and login URL.
-
-TMS `certificateRequestRules.ts` excludes historical C enrolments even for
-dual requests. Only funded certificates use TMS recovery, generation and Drive.
-MMS `MMD_Certificate_Helper_Request` reuses C-course tokens and checks ended
-classes with positive attendance through `getEligibleLearners` before creating
-a missing PDF. It stores the PDF in MMS and sends one link email without a
-second attachment email. Bookings alone do not qualify. SG migration 2053
-upgrades the transactional template and adds local request limits. Deploy TMS
-first for compatibility with the previous form. The daily jobs are unchanged.
-
-**Observed on 30 December 2026 before release.** The live SG page showed
-the earlier button and TMS returned the previous request subject. The TMS
-certificate scheduler last succeeded on 29 December at 18:41 SGT. The
-29 December release record identifies TMS `9dcb473e` and MMS `3b612e13`.
-Local tests used isolated PostgreSQL 17 and MySQL 5.7 with sample data,
-simulated Google and mail services, and a mocked browser submission.
-
-#### Previous release
-
-Source reviewed 29 December 2026. TMS `af02585e` and MMS `06bf1d84` with
-local changes, prepared for release on TMS `1446a9e9` and MMS `3694c090`. Deploy TMS
-first. MMS migration `2050-sg-certificate-request.sql` adds the Singapore
-CMS page and the Enquiries → Learner Support link. Verify the normal storefront
-catalog_url and catalog_category_flat reindex after deployment. The form
-uses the existing MMS-to-TMS HTTPS service connection for every request,
-including historical non-funded courses. Both checkboxes start selected.
-
-TMS coordinates the reply, limits repeat submissions and requires
-one account match before filtering by course code. It sends links only to the
-active account's primary email. Competent or Passed results qualify, excluding
-cancelled, withdrawn, removed and deleted records. New PDFs also require the
-standard attendance check. A Drive failure for one enrolment leaves the other
-links available. A process interruption after acceptance requires resubmission.
-Edit the separate Certificate Request message in Congratulations and Certificate
-Email. No change to Orion, n8n, Calendar or the daily certificate schedules.
-
-Selecting Non-funded Courses also checks the MMS roster and issued C-course
-certificates. MMS migration `2051-sg-certificate-request-emails.sql` adds
-the transactional templates Certificate Request - Non-funded Courses and
-Certificate Request - No Competent Record. MMS sends its own token links,
-never TMS links. Both systems can send positive replies. When neither finds a
-matching result, TMS sends one status email, or delegates it to MMS for an
-MMS-only learner. Unknown or ambiguous identities receive no email. A failed
-lookup or a missing Drive file does not establish a missing competency result.
-
-Execution evidence on 29 December 2026. The live SG site reported a 28 December
-build and showed Learner Support without this request. TMS reported version
-29-12-2026. Its daily 18:30 SGT certificate job last succeeded on 28 December
-at 18:33 SGT. Local MariaDB tested the SG migration twice and a non-SG no-op.
-Local PostgreSQL tested 21 enrolments with simulated Google services, including
-three regenerated files and a recovered upload. Additional tests verified
-historical C courses, both senders, no-record routing, MMS template rendering,
-checkbox validation and the generic browser receipt. PHP and browser fixtures
-used sample data. The release check used isolated MySQL 5.7 and Magento.
-Both migrations passed through apply.php. The CMS page rendered its own layout
-with both checkboxes, without changing CMS permissions. The Magento helper
-matched the sample C course by email and name and rendered both templates.
-Local checks made no live Google writes and sent no learner messages.
 
 ### Read-only checks on 31 December 2026 (Singapore time)
 

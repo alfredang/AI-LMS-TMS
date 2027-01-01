@@ -24,7 +24,7 @@ function jobSql(name: 'main' | 'orphans'): string {
   const nricMatchSql = new Function('a', 'b', `return ${nricBody}`);
   const text = name === 'main'
     ? grab(/const \{ rows \} = await pool\.query\(`([\s\S]*?)`, \[day\]\);/)
-    : grab(/const CLASS_MEMBERS_WITHOUT_ENROLMENT_SQL = `([\s\S]*?)`;\r?\n/);
+    : grab(/const CLASS_MEMBERS_WITHOUT_ENROLMENT_SQL = `([\s\S]*?)`;\n/);
   const fill = new Function('CERTIFICATE_RUNS_CTE', 'nricMatchSql', 'REGISTERED_LEARNER_JOIN_SQL', 'classMemberSql', `return \`${text}\`;`);
   return fill(runs, nricMatchSql, REGISTERED_LEARNER_JOIN_SQL, classMemberSql);
 }

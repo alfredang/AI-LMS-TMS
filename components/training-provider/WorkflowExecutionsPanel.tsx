@@ -119,13 +119,13 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
     <div className="space-y-3">
       {problem && <p className="rounded-lg border border-danger px-3 py-1.5 text-xs text-danger" role="alert">{problem}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {FILTERS.filter(f => workflowId !== 'cert-request' || f !== 'stopped').map((f) => (
+        {FILTERS.map((f) => (
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setShown(PAGE); }}
             className={`rounded-full border px-3 py-1 text-xs font-semibold ${filter === f ? 'border-primary bg-primary text-on-primary' : 'border-default bg-surface text-on-surface-secondary hover:bg-surface-hover'}`}>
             {f === 'all' ? 'All' : EXECUTION_STATUS_LABELS[f]} ({counts[f]})
           </button>
         ))}
-        <input type="search" className="input ml-auto w-full sm:w-64" placeholder={workflowId === 'cert-request' ? 'Search code, route or result' : 'Search name, ID or class'} aria-label="Search the executions" value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} />
+        <input type="search" className="input ml-auto w-full sm:w-64" placeholder="Search name, ID or class" aria-label="Search the executions" value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} />
         <button type="button" className="btn btn-outline" disabled={loading} onClick={() => load()}>{loading ? 'Refreshing…' : 'Refresh'}</button>
       </div>
       {!rows.length ? (
@@ -147,7 +147,7 @@ const WorkflowExecutionsPanel: React.FC<{ workflowId: string }> = ({ workflowId 
                     <tr className="cursor-pointer align-top hover:bg-surface-hover" onClick={() => setOpen(isOpen ? null : e.id)}>
                       <td className={`border-l-4 ${STATUS_STYLE[e.status].row}`}>
                         <StatusPill status={e.status} />
-                        {workflowId !== 'cert-request' && (e.status === 'processing' || (e.status === 'stopped' && e.kind === 'item')) && (
+                        {(e.status === 'processing' || (e.status === 'stopped' && e.kind === 'item')) && (
                           <button type="button" className={`btn btn-outline mt-1.5 block px-2.5 py-0.5 text-xs ${e.status === 'processing' ? 'text-danger' : ''}`} disabled={changing !== null}
                             aria-label={`${e.status === 'processing' ? 'Stop' : 'Resume'} ${e.title}`}
                             onClick={(ev) => { ev.stopPropagation(); change(e, e.status === 'processing' ? 'stop' : 'resume'); }}>

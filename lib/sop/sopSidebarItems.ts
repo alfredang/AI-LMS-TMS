@@ -14,7 +14,7 @@ export interface SopSidebarItem {
   icon: string;
 }
 
-export type SopSidebarCategory = 'admin' | 'training' | 'learner-support' | 'finance' | 'marketing' | 'general' | 'security';
+export type SopSidebarCategory = 'admin' | 'training' | 'finance' | 'marketing' | 'general' | 'security';
 
 /**
  * The Agentic Workflows categories, in sidebar and landing-page order, with the names they show
@@ -25,7 +25,6 @@ export type SopSidebarCategory = 'admin' | 'training' | 'learner-support' | 'fin
 export const SOP_SIDEBAR_CATEGORIES: { id: SopSidebarCategory; title: string }[] = [
   { id: 'admin', title: 'Enrollment & Grant' },
   { id: 'training', title: 'Class Delivery' },
-  { id: 'learner-support', title: 'Learner Support' },
   { id: 'finance', title: 'Finance' },
   // User request, 2026-12-21: the newsletter list on Hostinger Reach.
   { id: 'marketing', title: 'Marketing' },
@@ -60,9 +59,6 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'course-feedback', label: 'Course Feedback', title: 'Course Feedback Agentic Flow', icon: '💬' },
     { id: 'class-evaluation', label: 'Evaluation Subflow', title: 'Class Evaluation Subflow', icon: '📝' },
     { id: 'certificate', label: 'Certificate Subflow', title: 'Certificate Subflow', icon: '🎓' },
-  ],
-  'learner-support': [
-    { id: 'cert-request', label: 'Cert request', title: 'Certificate Request Agentic Flow', icon: '📩' },
   ],
   finance: [
     // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS,

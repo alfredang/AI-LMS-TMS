@@ -23,7 +23,6 @@ import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { asrClassFacts, type AsrClassRow } from '../assessment/asrExecutionRule';
 import { lateSignedAsrSql } from '../assessment/summaryRecordTemplateRule';
 import { ensureWorkflowExecutionTable } from './workflowExecutionLog';
-import { certificateRequestExecutions } from './certificateRequestExecution';
 import { companyStopKeySql, loadStops } from './workflowStop';
 import { companyOrderOnAdminCalendarSql } from '../orderIntake/companyOrderCalendarRule';
 import { evaluationClassRanSql, EVALUATION_LATE_DAYS } from '../feedback/classEvaluationRule';
@@ -706,7 +705,6 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
   'course-feedback': [after(feedbackColumns, courseFeedback)],
   'class-processes': [classEmailRuns], 'lesson-delivery': [summaryRecords, after(recordingTables, classRecordings)], 'asr-signing': [summaryRecords], certificate: [certificates],
-  'cert-request': [certificateRequestExecutions],
   'swda-personal-form': [after(formTables, personalForms)], 'swda-company-form': [after(formTables, companyForms)],
   'proforma-invoice': [proformas], 'personal-invoice': [invoices(false)], 'company-invoice': [companyInvoices], 'billing-history': [invoices(true)], receipt: [receipts],
   payroll: [payrollRows], 'support-ticketing': [supportTickets], 'data-sanitisation': [sanitiseHistory],
@@ -737,8 +735,6 @@ export async function loadExecutionsWithKeys(workflowId: string): Promise<{ exec
   })));
   // Each source keeps its own newest, so the many runs of an hourly job never hide the classes and applications.
   const executions = lists.flat().sort(newestFirst);
-  // A storefront HTTP request runs once. There is no queued task to stop or resume.
-  if (workflowId === 'cert-request') return { executions, unread };
   return { executions: await withStops(workflowId, executions).catch((e) => {
     unread += 1;
     console.error(`[workflow-executions] stops of ${workflowId}:`, e instanceof Error ? e.message : e);

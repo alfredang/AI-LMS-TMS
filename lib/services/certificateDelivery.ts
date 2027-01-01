@@ -229,11 +229,7 @@ export async function resolveCertificateCandidates(
   });
 }
 
-export async function claimGeneration(
-  target: Pick<CertificateCandidate, 'enrollmentId' | 'learnerName' | 'certificateUrl'>,
-  db: Pool,
-  request?: { missingUrl: string | null },
-): Promise<{ url: string; generated: boolean }> {
+async function claimGeneration(target: CertificateCandidate, db: Pool): Promise<{ url: string; generated: boolean }> {
   if (target.certificateUrl) return { url: target.certificateUrl, generated: false };
 
   const claim = await db.query(
@@ -243,14 +239,13 @@ export async function claimGeneration(
         AND (
           certificate IS NULL
           OR BTRIM(certificate) = ''
-          OR (certificate = $4 AND certificate <> $2)
           OR (
             certificate = $2
             AND COALESCE(updated_at, to_timestamp(0)) <= now() - ($3::text || ' minutes')::interval
           )
         )
       RETURNING id`,
-    [target.enrollmentId, GENERATING_MARKER, DELIVERY_CLAIM_TTL_MINUTES, request?.missingUrl ?? null],
+    [target.enrollmentId, GENERATING_MARKER, DELIVERY_CLAIM_TTL_MINUTES],
   );
 
   if (claim.rowCount === 0) {
@@ -268,13 +263,13 @@ export async function claimGeneration(
   }
 
   try {
-    const url = await generateAndUploadCertificate(target.enrollmentId, db, target.learnerName, !!request);
+    const url = await generateAndUploadCertificate(target.enrollmentId, db, target.learnerName);
     return { url, generated: true };
   } catch (error) {
     await db.query(
-      `UPDATE enrollment SET certificate = $3, updated_at = now()
+      `UPDATE enrollment SET certificate = NULL, updated_at = now()
         WHERE id = $1 AND certificate = $2`,
-      [target.enrollmentId, GENERATING_MARKER, request?.missingUrl ?? null],
+      [target.enrollmentId, GENERATING_MARKER],
     ).catch(() => {});
     if (error instanceof CertificateIssueError) throw error;
     throw new CertificateIssueError(
