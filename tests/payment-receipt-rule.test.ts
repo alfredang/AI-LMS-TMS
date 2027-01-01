@@ -123,6 +123,8 @@ test('the workflow has its job, its executions and a chart that draws both trigg
   const job = scheduler.slice(scheduler.indexOf("id: 'check_invoice_payments'"), scheduler.indexOf("id: 'sync_course_availability'"));
   assert.match(job, /default_enabled: false/, 'tenant opt-in: it emails learners');
   assert.match(job, /api_endpoint: '\/api\/external\/payment-receipts'/);
+  // The check runs at night only, 1 AM to 6 AM SGT (user request, 2027-01-01).
+  assert.match(job, /cron_expression: '0 1-6 \* \* \*'/);
   const titles = RECEIPT_PHASES.flatMap((p) => p.nodes.map((n) => n.title)).join(' | ');
   assert.match(titles, /check the payments in QuickBooks/);
   assert.match(titles, /press Paid on the invoice/);

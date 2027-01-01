@@ -235,7 +235,7 @@ export const RECEIPT_PHASES: FlowPhase[] = [
       'The grant and SkillsFuture Credit invoices are billed to SWDA: SFC Payment Sync and Bulk Grant Payment Sync record those payments, and no receipt is emailed',
     ] },
     { id: 'r-check', kind: 'step', who: 'TMS', title: 'Trigger 1: check the payments in QuickBooks', lines: [
-      'Job Check Invoice Payments and Send Receipts, every hour from 8 AM to 9 PM (Scheduler; off until a tenant switches it on)',
+      'Job Check Invoice Payments and Send Receipts, every night, hourly from 1 AM to 6 AM (Scheduler; off until a tenant switches it on)',
       'Reads the payments QuickBooks changed in the last 7 days and keeps those applied to a learner\'s invoice',
       'It never records a payment and never changes QuickBooks',
       'Only payments dated on or after the day the job first ran: switching it on emails nobody about an old payment',
@@ -258,7 +258,7 @@ export const RECEIPT_PHASES: FlowPhase[] = [
     { id: 'r-pdf', kind: 'store', who: 'QuickBooks', title: 'Get the receipt PDF from QuickBooks', lines: [
       'QuickBooks\' PDF of the payment; no PDF is drawn in the TMS',
       'Kept with the payment (payment_receipt), one receipt per payment and invoice',
-      'QuickBooks cannot give the PDF: nothing is emailed, the hourly check tries again, and the Execution tab shows the reason',
+      'QuickBooks cannot give the PDF: nothing is emailed, the next nightly check tries again, and the Execution tab shows the reason',
     ] },
     { id: 'r-send', kind: 'step', who: 'Learner', title: 'Email the receipt to the learner', lines: [
       'To the learner\'s email on the invoice, the receipt PDF attached; Cc the template\'s Cc and the Finance team',

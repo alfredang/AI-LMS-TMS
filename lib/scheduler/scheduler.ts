@@ -549,8 +549,8 @@ async function seedDefaults() {
         {
             id: 'check_invoice_payments',
             name: 'Check Invoice Payments and Send Receipts',
-            description: 'Hourly, 8 AM to 9 PM: reads the payments QuickBooks changed in the last 7 days. Each payment applied to a learner\'s invoice gets QuickBooks\' own receipt PDF emailed to the learner once (template Payment Receipt to Learner in Training Provider → Templates → Order Enrolment Emails, Cc the Finance team) and added to the learner\'s Billing History. It never records a payment and never changes QuickBooks. Only payments dated on or after the day the job first ran are receipted by the job; for an older payment, or one not yet in QuickBooks, staff press Paid on Finance → Invoices → Receipt. Rule: lib/finance/paymentReceiptRule.ts.',
-            cron_expression: '50 8-21 * * *', // :50 every hour, 8 AM to 9 PM SGT
+            description: 'Every night, hourly from 1 AM to 6 AM: reads the payments QuickBooks changed in the last 7 days. Each payment applied to a learner\'s invoice gets QuickBooks\' own receipt PDF emailed to the learner once (template Payment Receipt to Learner in Training Provider → Templates → Order Enrolment Emails, Cc the Finance team) and added to the learner\'s Billing History. It never records a payment and never changes QuickBooks. Only payments dated on or after the day the job first ran are receipted by the job; for an older payment, or one not yet in QuickBooks, staff press Paid on Finance → Invoices → Receipt. Rule: lib/finance/paymentReceiptRule.ts.',
+            cron_expression: '0 1-6 * * *', // every night, on the hour from 1 AM to 6 AM SGT (user request, 2027-01-01)
             api_endpoint: '/api/external/payment-receipts',
             // Tenant opt-in: it emails learners (user request for Tertiary, 2026-12-29).
             default_enabled: false,

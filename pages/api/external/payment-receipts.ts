@@ -7,7 +7,7 @@ import { checkQuickBooksPayments } from '../../../lib/finance/paymentReceipts';
  * Reads the Payments QuickBooks changed lately; each one applied to a learner's invoice gets its QuickBooks
  * receipt PDF emailed to the learner once (template payment_receipt_learner, Cc the Finance team) and added to
  * the learner's Billing History. Never records a payment and never changes QuickBooks.
- * Scheduler job check_invoice_payments runs it hourly (tenant opt-in).
+ * Scheduler job check_invoice_payments runs it every night, hourly from 1 AM to 6 AM SGT (tenant opt-in).
  *
  * POST /api/external/payment-receipts
  * Headers: x-api-key: <EXTERNAL_API_KEY_FOR_CLAWDBOT>
