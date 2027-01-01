@@ -1195,6 +1195,22 @@ const sections: EndpointSection[] = [
         exampleResponse: `{ "success": true, "checked": 40, "cancelledFound": 2, "updated": 2, "errors": 0 }`,
       },
       {
+        method: 'POST',
+        path: '/api/external/learner-cancellation',
+        title: 'Learner Cancellation',
+        description: 'Finds learners whose class or enrolment was cancelled, in the TMS or on TPGateway; cleans up the calendars, SkillsFuture Credit claim and invoices, and emails each learner an apology with what was cancelled, other dates and the course link. The Scheduler runs it every 15 minutes. By default it only previews.',
+        headers: [
+          { name: 'x-api-key', value: '<API_KEY>', description: 'EXTERNAL_API_KEY_FOR_CLAWDBOT' },
+          { name: 'Content-Type', value: 'application/json' },
+        ],
+        bodyFields: [
+          { name: 'dryRun', type: 'boolean', required: false, description: 'Default true: cancels and sends nothing. false runs the flow' },
+        ],
+        exampleRequest: `curl -X POST "__BASE_URL__/api/external/learner-cancellation" \\
+  -H "x-api-key: YOUR_API_KEY" -H "Content-Type: application/json" -d '{"dryRun": true}'`,
+        exampleResponse: `{ "success": true, "dryRun": true, "found": 1, "sent": 0, "preview": [{ "run": "1234567", "cause": "class", "where": "TMS", "dates": ["Mon, 8 Mar 2027"] }] }`,
+      },
+      {
         method: 'GET',
         path: '/api/external/trainers-export',
         title: 'Export Trainers (for AI-MMS Import)',

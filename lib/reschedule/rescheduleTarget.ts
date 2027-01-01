@@ -63,7 +63,7 @@ export type TargetRun =
   | { status: 'staff'; reason: string };
 
 /** The storefront's dates for the course, whichever of its codes the storefront lists it under. */
-async function storefrontSchedules(courseId: string, courseCode: string): Promise<{ code: string; schedules: StorefrontSchedule[] } | null> {
+export async function storefrontSchedules(courseId: string, courseCode: string): Promise<{ code: string; schedules: StorefrontSchedule[] } | null> {
   const codes = (await pool.query<{ course_code: string | null; new_course_code: string | null }>(
     `SELECT course_code, new_course_code FROM course WHERE id = $1`, [courseId])).rows[0];
   const mine = new Set([courseCode, codes?.course_code, codes?.new_course_code].map((c) => String(c ?? '').trim().toUpperCase()).filter(Boolean));

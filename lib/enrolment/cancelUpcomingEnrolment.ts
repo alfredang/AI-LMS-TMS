@@ -1,12 +1,11 @@
 import pool from '../db';
-import { patchRunAttendee } from '../calendar/runAttendees';
 import { isStorefrontCourseCode } from '../calendar/myCalendarRule';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
 import { ensureEnrolmentDetailRequestTable } from '../learner/enrolmentDetailRequest';
 import { cancelEnrolmentForLearnerOnRun } from '../ssg/mutateEnrolmentForLearner';
 import { guardAttendedLearner } from './attendedCancelGuard';
 import { cancelEnrolmentWithCleanup } from './cancelEnrolmentWithCleanup';
-import { finishCancellation, prepareCancellation, startCancellation } from './enrolmentCancellation';
+import { finishCancellation, googleGuestStep, prepareCancellation, startCancellation } from './enrolmentCancellation';
 import type { CancelStep } from './enrolmentCancellationRule';
 import { loadEnrolmentRecords } from './enrolmentTicks';
 import { distinctInvoices } from './enrolmentTicksRule';
@@ -181,22 +180,12 @@ export async function cancelUpcomingEnrolment(input: { enrollmentId: string; all
 
   // 3. Google Calendar follows (no email from Google). A miss never undoes the cancellation.
   // The TPGateway clean-up above updates the event too, so the learner can already be off it here.
-  let calendar = takenOffGoogle ? REMOVED_BOTH : 'Removed from the TMS Admin Calendar.';
-  const google: CancelStep = { key: 'google', label: 'Google Calendar', ref: null, ...(takenOffGoogle
-    ? { result: 'done' as const, detail: REMOVED_GOOGLE }
-    : { result: 'none' as const, detail: 'The learner was not a guest of the class event' }) };
-  for (const email of emails) {
-    const guest = await patchRunAttendee(row.run_uuid, email, 'remove')
-      .catch((e) => ({ status: 'skipped' as const, noEvents: false, changed: 0, reason: e instanceof Error ? e.message : String(e) }));
-    if (guest.status === 'ok' && guest.changed) {
-      calendar = REMOVED_BOTH;
-      Object.assign(google, { result: 'done', detail: REMOVED_GOOGLE });
-    } else if (guest.status !== 'ok' && !guest.noEvents) {
-      warnings.push(`Google Calendar was not updated (${guest.reason || guest.status}).`);
-      Object.assign(google, { result: 'check', detail: `Not updated: ${guest.reason || guest.status}` });
-      break;
-    }
-  }
+  // The shared writer makes the change; the event is then read back to say what it shows.
+  const google: CancelStep = takenOffGoogle
+    ? { key: 'google', label: 'Google Calendar', ref: null, result: 'done', detail: REMOVED_GOOGLE }
+    : await googleGuestStep(row.run_uuid, emails);
+  const calendar = google.result === 'done' ? REMOVED_BOTH : 'Removed from the TMS Admin Calendar.';
+  if (google.result === 'check') warnings.push(`Google Calendar: ${google.detail}.`);
   steps.push(google);
 
   // 4. SkillsFuture Credit claim, invoices and grant, then the email to Finance.

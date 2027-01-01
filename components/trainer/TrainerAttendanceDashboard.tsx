@@ -1015,6 +1015,9 @@ const TrainerAttendanceDashboard: React.FC<{ isAdminMode?: boolean }> =({ isAdmi
   const handleDeleteLearnerFromClass = async () => {
     const course = selectedCourse;
     if (!deleteLearnerNric || !course?.courseRunId) return;
+    // Every enrolment cancellation is confirmed first (user rule, 2027-01-02).
+    const name = extraAttendees.find(r => r.nric === deleteLearnerNric)?.fullName || 'this learner';
+    if (!window.confirm(`Remove ${name} from this class?\n\nTheir enrolment and their attendance for all sessions are removed.`)) return;
     setIsDeletingFromClass(true);
     setDeleteLearnerError(null);
     try {

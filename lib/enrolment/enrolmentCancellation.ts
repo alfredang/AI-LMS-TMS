@@ -1,4 +1,6 @@
 import pool from '../db';
+import { readRunGuests } from '../calendar/runAttendees';
+import { syncClassCalendarNow } from '../calendar/triggerClassCalendarSync';
 import { formatClassVenue, getTenantDefaultClassVenue } from '../class/classVenue';
 import { sendViaGmailOAuth } from '../gmailOauthSend';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
@@ -26,7 +28,8 @@ import {
  * record, and `finishCancellation` after it: SkillsFuture Credit claim, SSG grant, QuickBooks invoices, and
  * one email per learner To the Finance team, Cc the Operations team. Nothing here undoes a cancellation or
  * throws: what could not be done is said in the email, in the Cancel dialog and on the Execution tab.
- * The learner is sent nothing. The chart ENROLMENT_CANCELLATION_PHASES draws these steps: change both.
+ * The learner is sent nothing from here: the Learner Cancellation Agentic Flow (./learnerCancellation.ts) finds
+ * the cancellation, emails them what these steps cancelled, and calls this itself for one made elsewhere. The chart ENROLMENT_CANCELLATION_PHASES draws these steps: change both.
  */
 let ready: Promise<void> | null = null;
 export function ensureEnrolmentCancellationTable(): Promise<void> {
@@ -36,7 +39,7 @@ export function ensureEnrolmentCancellationTable(): Promise<void> {
   return ready;
 }
 
-export type CancellationSource = 'Upcoming Enrolment' | 'Company Application';
+export type CancellationSource = 'Upcoming Enrolment' | 'Company Application' | 'Class cancelled' | 'Enrolment cancelled';
 export interface CancellationContext {
   recordId: string | null;
   source: CancellationSource;
@@ -57,6 +60,8 @@ export interface CancellationContext {
   trainers: string;
   sponsorship: string;
   invoices: FoundInvoice[];
+  /** Found already cancelled and enrolled by their company: the Company Application settles the company's invoice. */
+  leaveCompanyInvoice?: boolean;
 }
 
 const text = (v: unknown): string => String(v ?? '').trim();
@@ -72,8 +77,13 @@ export async function cancelActor(user: { id?: string; email?: string } | null |
 /** Everything the flow needs, read while the enrolment is still live. Null when the class is not in the TMS. */
 export async function prepareCancellation(input: {
   source: CancellationSource; cancelledBy: string; enrollmentId?: string | null; companyApplicationId?: string | null;
+  /** A learner found already cancelled (learnerCancellation.ts), with the invoices last seen on the enrolment. */
+  found?: { runUuid: string; ref: string; userId: string | null; name: string; email: string; nric: string | null; company: boolean; invoices: FoundInvoice[] };
 }): Promise<CancellationContext | null> {
-  const from = input.enrollmentId
+  const f = input.found;
+  const from = f
+    ? `SELECT $1::uuid AS run, $2::text AS ref, $3::text AS user_id, $4::text AS name, $5::text AS email, $6::text AS nric, $7::text AS sponsorship, NULL AS employer`
+    : input.enrollmentId
     ? `SELECT e.course_run_id AS run, NULLIF(TRIM(e.enrolment_id), '') AS ref, e.user_id::text AS user_id, u.full_name AS name,
               COALESCE(u.email, e.email) AS email, COALESCE(NULLIF(TRIM(e.nric), ''), lp.nric) AS nric, e.course_sponsorship::text AS sponsorship, NULL AS employer
          FROM enrollment e LEFT JOIN app_user u ON u.id = e.user_id LEFT JOIN learner_profile lp ON lp.user_id = e.user_id
@@ -90,7 +100,7 @@ export async function prepareCancellation(input: {
             COALESCE((SELECT string_agg(DISTINCT t.trainer_name, ', ') FROM course_run_trainer t WHERE t.course_run_id = cr.id),
                      NULLIF(TRIM(cr.assigned_trainer_name), ''), NULLIF(TRIM(cr.tpg_assigned_trainer_name), '')) AS trainers
        FROM (${from}) l JOIN course_run cr ON cr.id = l.run JOIN course c ON c.id = cr.course_id LIMIT 1`,
-    [input.enrollmentId || input.companyApplicationId]);
+    f ? [f.runUuid, f.ref, f.userId, f.name, f.email, f.nric, f.company ? 'Employer' : 'Individual'] : [input.enrollmentId || input.companyApplicationId]);
   if (!r) return null;
   const records = r.ref ? (await loadEnrolmentRecords([r.ref])).get(String(r.ref).toUpperCase()) : undefined;
   const ctx: CancellationContext = {
@@ -101,7 +111,8 @@ export async function prepareCancellation(input: {
     venue: /virtual/i.test(r.mode) ? 'Online' : formatClassVenue(r, await getTenantDefaultClassVenue()) || 'Not recorded',
     trainers: text(r.trainers) || 'No trainer assigned',
     sponsorship: records?.billedBy === 'company' || /employer/i.test(text(r.sponsorship)) ? `Company-sponsored${r.employer ? ` (${r.employer})` : ''}` : 'Self-sponsored',
-    invoices: distinctInvoices(records?.invoices || []),
+    invoices: distinctInvoices([...(records?.invoices || []), ...(f?.invoices || [])]),
+    ...(f?.company ? { leaveCompanyInvoice: true } : {}),
   };
   return ctx;
 }
@@ -145,6 +156,9 @@ async function alsoBills(invoiceId: string, ref: string | null): Promise<string[
 /** One invoice cancelled in QuickBooks; one the TPGateway clean-up already removed answers "gone" and is done. */
 async function settleInvoice(invoice: FoundInvoice, ctx: CancellationContext): Promise<CancelStep> {
   if (invoice.source === 'sfec') return invoiceStep(invoice, 'it is the company\'s Enhanced SFEC invoice, which can cover several learners. Finance adjusts it.');
+  if (ctx.leaveCompanyInvoice) {
+    return invoiceStep(invoice, 'the learner was enrolled by their company. Cancel them on Company Applications, which voids the invoice or reissues it for the other learners.');
+  }
   if (invoice.id) {
     const others = await alsoBills(invoice.id, ctx.enrolmentRef);
     if (others.length) return invoiceStep(invoice, `it also bills ${others.join(', ')}.`);
@@ -202,6 +216,21 @@ async function emailFinance(ctx: CancellationContext, steps: CancelStep[]): Prom
     return sent.ok ? { ...out, sent: true } : { ...out, error: sent.error || 'the email did not go' };
   } catch (e) {
     return { ...out, error: errorText(e) };
+  }
+}
+
+/** Google Calendar follows the saved change; the event is read back to say what it shows. */
+export async function googleGuestStep(runUuid: string, emails: string[], classCancelled = false): Promise<CancelStep> {
+  const step = (result: CancelStep['result'], detail: string): CancelStep => ({ key: 'google', label: 'Google Calendar', ref: null, result, detail });
+  try {
+    await syncClassCalendarNow(runUuid);
+    const live = await readRunGuests(runUuid);
+    if (!live) return step('check', 'The class event could not be read');
+    const on = live.events.some((ev) => ev.emails.some((e) => emails.includes(e)));
+    if (on) return step('check', 'The learner is still a guest of the class event. It is updated from the Admin Calendar: check it there');
+    return step('done', classCancelled && !live.events.length ? 'The class event is removed. Google sent no email' : 'Not a guest of the class event. Google sent no email');
+  } catch (e) {
+    return step('check', `The class event could not be read: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

@@ -25,7 +25,7 @@ test('an application still open is cancelled as an application', () => {
 test('TPGateway is cancelled before the TMS, and Google Calendar follows last', () => {
   const src = readFileSync('lib/enrolment/cancelUpcomingEnrolment.ts', 'utf8');
   const body = src.slice(src.indexOf('export async function'));
-  const order = ['upcomingCancelBlocker(', 'guardAttendedLearner(', 'cancelEnrolmentWithCleanup(', "SET enrolment_status = 'Admin Removed'", 'patchRunAttendee('].map((s) => body.indexOf(s));
+  const order = ['upcomingCancelBlocker(', 'guardAttendedLearner(', 'cancelEnrolmentWithCleanup(', "SET enrolment_status = 'Admin Removed'", 'googleGuestStep('].map((s) => body.indexOf(s));
   assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), order.join());
 });
 

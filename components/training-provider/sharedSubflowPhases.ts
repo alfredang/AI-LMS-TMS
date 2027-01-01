@@ -381,10 +381,84 @@ export const ENROLMENT_CANCELLATION_PHASES: FlowPhase[] = [
     { id: 'x-mail', kind: 'step', who: 'Finance', title: 'Email To Finance, Cc Operations', lines: [
       'The learner, the course and class details, and each item with its number and result',
       'One email per learner, also when several are cancelled together',
-      'The learner is not emailed',
     ] },
+    { id: 'x-learner', kind: 'step', who: 'Learner', title: 'The learner is emailed', lines: [
+      'By the Learner Cancellation Agentic Flow, about 15 to 30 minutes later: apology, what was cancelled, other dates and the course link',
+      'Not when the learner was moved to another class of the course in the meantime',
+    ], opens: { id: 'learner-cancellation', label: 'Open Learner Cancellation' } },
     { id: 'x-end', kind: 'end', who: 'TMS', title: 'Cancellation recorded', lines: [
       'Every step is kept on the Execution tab; anything left to check is shown there in red',
+    ] },
+  ] },
+];
+
+/**
+ * Enrollment & Grant (user requests, 2027-01-02): a class or an enrolment cancelled anywhere, cleaned up and told
+ * to the learner. Code: lib/enrolment/learnerCancellation.ts (+ Rule, Dates), job learner_cancellation_notice.
+ */
+export const LEARNER_CANCELLATION_PHASES: FlowPhase[] = [
+  { id: 'find', title: 'A cancellation is found', hint: 'Every 15 minutes, 7 AM to 9:45 PM', nodes: [
+    { id: 'lc-start', kind: 'start', who: 'TMS', title: 'Class or enrolment cancelled', lines: [
+      'In the TMS: staff cancel the class or the enrolment, on any screen',
+      'On TPGateway: the course run or the enrolment is cancelled there. 20 classes are read in each run, the ones read longest ago first',
+      'Funded classes that have not started. Cancelled before the job was switched on: recorded, nothing done, no email',
+    ] },
+    { id: 'lc-wait', kind: 'decision', who: 'TMS', title: 'Still cancelled after 15 minutes?', lines: [
+      'Staff cancel an enrolment to move the learner or enrol them again, so the flow waits first',
+    ], no: { title: 'Nothing is done, no email', lines: [
+      'The learner is back on the class, enrolled again, or on another class of the course',
+    ] } },
+    { id: 'lc-other', kind: 'decision', who: 'TMS', title: 'Ours to handle?', lines: [], no: { title: 'Nothing is done, no email', lines: [
+      'A withdrawal or a reschedule asked for on the website: that subflow does it and emails the learner',
+      'The learner is marked present in this class',
+    ] } },
+  ] },
+  { id: 'clean', title: 'Clean up', hint: 'Skipped when staff\'s cancellation already did it', nodes: [
+    { id: 'lc-done', kind: 'check', who: 'TMS', title: 'Steps already done are read back', lines: [
+      'A cancellation on Upcoming Enrolment or Company Applications has done all of this: its results go in the email',
+    ] },
+    { id: 'lc-tpg', kind: 'decision', who: 'SSG TPGateway', title: 'Enrolment cancelled on TPGateway?', lines: [
+      'Read from TPGateway again, because a cancelled claim cannot be restored',
+    ], no: { escalate: true, title: 'Claim and invoices are left as they are', lines: [
+      'Still enrolled there: staff cancel it on TPGateway, and a later run then does the clean-up. The learner is emailed now',
+      'TPGateway cannot be read: tried again for 6 hours, then the learner is emailed and staff check by hand',
+    ] } },
+    { id: 'lc-admin', kind: 'step', who: 'TMS', title: 'Off the Admin Calendar', lines: [
+      'The enrolment is cancelled in the TMS and a registration form still open is closed',
+      'The class status is never changed here',
+    ] },
+    { id: 'lc-google', kind: 'decision', who: 'TMS', title: 'Off the Google Calendar event?', lines: [
+      'Google Calendar follows the Admin Calendar, and the event is read back. Google sends no email',
+    ], no: { escalate: true, title: 'Left for staff to check', lines: ['Shown in red on the Execution tab; the flow carries on'] } },
+    { id: 'lc-sfc', kind: 'decision', who: 'SSG TPGateway', title: 'SkillsFuture Credit claim cancelled?', lines: [
+      'Read first, then cancelled when it is the learner\'s, for this course and still open; no claim: nothing to cancel',
+    ], no: { escalate: true, title: 'Left for Finance to check', lines: ['Paid out, for another course, or SSG could not be read or refused'] } },
+    { id: 'lc-invoices', kind: 'decision', who: 'QuickBooks', title: 'All 3 invoices cancelled?', lines: [
+      'Net fee, grant and SkillsFuture Credit, whichever were made',
+    ], no: { escalate: true, title: 'Left for Finance to check', lines: [
+      'An invoice with a payment is kept',
+      'A learner enrolled by their company: the invoice is cancelled through Company Applications',
+    ] } },
+    { id: 'lc-finance', kind: 'step', who: 'Finance', title: 'Email To Finance, Cc Operations', lines: [
+      'The SSG grant, which SSG cancels with the enrolment, is read back first',
+      'Each item with its number and result, one email per learner',
+    ] },
+  ] },
+  { id: 'tell', title: 'Tell the learner', hint: 'One email, never sent twice', nodes: [
+    { id: 'lc-dates', kind: 'decision', who: 'Website', title: 'Other dates and the course link found?', lines: [
+      'Up to 6 open dates from the website, weekend for weekend and weekday for weekday first; else the TMS\'s own classes',
+    ], no: { escalate: true, title: 'The email waits', lines: [
+      'Never sent without dates and the link. Tried again every run; add a date for the course',
+    ] } },
+    { id: 'lc-mail', kind: 'decision', who: 'Learner', title: 'Email sent to the learner?', lines: [
+      'Cancelled due to unforeseen circumstances, our apology, what was cancelled with its number (enrolment ID, invoices, claim ID), other dates and the course link',
+      'Cc the template\'s Cc list and the Operations team. An empty Cc list stops the whole flow',
+    ], no: { escalate: true, title: 'Shown in red on the Execution tab', lines: [
+      'No email address on record, or the email did not go: tried again on the next run',
+      'The app stopped while sending: not sent again, staff check the Sent folder',
+    ] } },
+    { id: 'lc-end', kind: 'end', who: 'TMS', title: 'Recorded on the Execution tab', lines: [
+      'One execution per learner, with every step, number and date',
     ] },
   ] },
 ];

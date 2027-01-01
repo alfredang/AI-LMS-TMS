@@ -329,6 +329,29 @@ async function enrolmentCancellations(): Promise<WorkflowExecution[]> {
   });
 }
 
+/** Learner Cancellation: one execution per learner. What was cancelled before the workflow watched is not listed. */
+async function learnerCancellations(): Promise<WorkflowExecution[]> {
+  const { rows } = await pool.query(`
+    SELECT id::text AS id, 'notice:' || id::text AS stop_key, course_run_id, course_title, learner_name, enrolment_ref, cause, cancelled_in, status, reason, steps,
+           new_dates, course_link, email_to, email_cc, email_sent_at, created_at AS started_at, finished_at
+      FROM learner_cancellation WHERE status <> 'baseline' ORDER BY created_at DESC LIMIT ${LIMIT}`);
+  return rows.map((r: Row) => {
+    const steps: CancelStep[] = Array.isArray(r.steps) ? r.steps : [];
+    const dates: string[] = Array.isArray(r.new_dates) ? r.new_dates : [];
+    const skipped = r.status === 'skipped' ? text(r.reason) || 'Not needed' : '';
+    const stuck = ['held', 'failed'].includes(r.status) ? text(r.reason) || 'Not sent' : '';
+    const noDates = stuck && (!dates.length || !r.course_link) && steps.length > 0;
+    return item(r, `${r.cause === 'class' ? 'Class' : 'Enrolment'} cancelled ${r.cancelled_in === 'TMS' ? 'in the TMS' : 'on TPGateway'}`, r.learner_name || 'Learner',
+      join(r.enrolment_ref, r.course_title, r.course_run_id && `Run ${r.course_run_id}`), [
+        { name: 'Cancellation found', done: r.started_at },
+        ...(steps.length ? steps.map((s) => ({ name: join(s.label, s.ref), done: s.result === 'done', detail: s.detail, failed: s.result === 'check' && s.detail, skipped: s.result === 'none' && s.detail }))
+          : [{ name: 'Calendars, claim and invoices', skipped, detail: text(r.reason) || 'Starts 15 minutes after the cancellation is found' }]),
+        { name: 'Other dates and course link', done: dates.length > 0 && !!r.course_link, skipped, failed: noDates && stuck, detail: join(...dates) },
+        { name: 'Learner emailed', done: r.email_sent_at, skipped, failed: !noDates && stuck, detail: join(r.email_to && `To ${r.email_to}`, r.email_cc && `Cc ${r.email_cc}`) },
+      ], r.finished_at);
+  });
+}
+
 async function enhancedSfec(): Promise<WorkflowExecution[]> {
   const { rows } = await pool.query(`
     SELECT 's' || s.id::text AS id, 'order:' || s.order_intake_id::text AS stop_key, s.company_name, s.submitted_at AS started_at, s.sfec_guide_sent_at, s.sfec_claim_id AS claim_id, s.sfec_claim_at AS claim_at, k.sfec_invoice_doc_number, k.sfec_invoice_at, k.company_emailed_at, k.finance_emailed_at
@@ -722,6 +745,7 @@ export const EXECUTION_SOURCES: Record<string, Source[]> = {
   'tpg-enrolment': [tpgEnrolments], 'enhanced-sfec': [after(sfecTables, enhancedSfec)],
   'class-reschedule': [after(changeTable, () => classChanges('reschedule'))], 'class-withdrawal': [after(changeTable, () => classChanges('withdrawal'))],
   'enrolment-cancellation': [after(cancellationTable, enrolmentCancellations)],
+  'learner-cancellation': [after(async () => (await import('../enrolment/learnerCancellation')).ensureLearnerCancellationTables(), learnerCancellations)],
   'class-creation': [classCreations],
   'trainer-assignment-subflow': [trainerAssignments], 'trainer-ranking-subflow': [trainerRankings],
   'course-feedback': [after(feedbackColumns, courseFeedback)],

@@ -179,7 +179,15 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'enrolment-cancellation': [
     { name: 'Enrolment cancelled (to Finance)', kind: 'alert', when: 'Each time staff cancel a learner\'s enrolment on Upcoming Enrolment or Company Applications; one email per learner, also when several are cancelled together',
       to: { template: 'enrolment_cancelled_finance', field: 'to' }, cc: { template: 'enrolment_cancelled_finance', field: 'cc' },
-      note: 'While To is empty: the Finance team. The Operations team is always added to the Cc (Company Setting → Teams). It gives the course and class details and what was cancelled: SkillsFuture Credit claim, grant and invoices. The learner is not emailed', configure: ORDER_TEMPLATES },
+      note: 'While To is empty: the Finance team. The Operations team is always added to the Cc (Company Setting → Teams). It gives the course and class details and what was cancelled: SkillsFuture Credit claim, grant and invoices. The learner is told by the Learner Cancellation Agentic Flow', configure: ORDER_TEMPLATES },
+  ],
+  'learner-cancellation': [
+    { name: 'Class or enrolment cancelled (to the learner)', kind: 'email', when: 'About 15 to 30 minutes after a class or an enrolment is cancelled, in the TMS or on TPGateway; once per learner and cancellation',
+      to: { text: 'The learner (their registered email)' }, cc: { template: 'learner_cancellation', field: 'cc' },
+      note: 'The Operations team (Company Setting → Teams) is always added to the Cc. No email goes while the template\'s Cc list is empty, and none without other dates to suggest', configure: ORDER_TEMPLATES },
+    { name: 'Enrolment cancelled (to Finance)', kind: 'alert', when: 'When the flow did the clean-up itself: the claim, the grant and each invoice with its number and result',
+      to: { template: 'enrolment_cancelled_finance', field: 'to' }, cc: { template: 'enrolment_cancelled_finance', field: 'cc' },
+      note: 'While To is empty: the Finance team. The Operations team is always added to the Cc', configure: ORDER_TEMPLATES },
   ],
   'class-withdrawal': [
     { name: 'Withdrawal alert (refund and class details)', kind: 'alert', when: 'Sent by the storefront for every withdrawal request, whether or not the learner was taken off the class',

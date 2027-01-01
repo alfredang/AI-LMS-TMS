@@ -60,7 +60,7 @@ test('several learners are cancelled one by one, each through the route that ema
 test('claim, invoices and grant are settled after TPGateway, the class and Google Calendar', () => {
   const src = readFileSync('lib/enrolment/cancelUpcomingEnrolment.ts', 'utf8');
   const body = src.slice(src.indexOf('export async function'));
-  const order = ['prepareCancellation(', 'cancelEnrolmentWithCleanup(', "SET enrolment_status = 'Admin Removed'", 'patchRunAttendee(', 'finishCancellation('].map((s) => body.indexOf(s));
+  const order = ['prepareCancellation(', 'cancelEnrolmentWithCleanup(', "SET enrolment_status = 'Admin Removed'", 'googleGuestStep(', 'finishCancellation('].map((s) => body.indexOf(s));
   assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1])), order.join());
   assert.match(readFileSync('pages/api/admin/ca-delete.ts', 'utf8'), /finishCancellation\(/);
   // The learner is sent nothing.

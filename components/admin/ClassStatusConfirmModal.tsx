@@ -49,6 +49,7 @@ export default function ClassStatusConfirmModal({ run, status, releaseTrainer, c
             <p>The storefront order and SSG enrolments stay unchanged. No guest notifications will be sent.</p>
           </> : cancelling ? <>
             <p>TMS will mark the whole class Cancelled on the Admin Calendar and remove its Google Calendar events. The SSG course run and sessions will stay in place.</p>
+            <p>About 15 minutes later the Learner Cancellation workflow, while it is on, emails each learner an apology with other dates and the course link. Claims and invoices are cancelled once the enrolment is cancelled on TPGateway.</p>
             <label className="flex items-start gap-2 border-t border-default pt-3">
               <input type="checkbox" className="mt-1" checked={cancelTpg} onChange={e => setCancelTpg(e.target.checked)} />
               <span>Also cancel learner enrolments on TPGateway
@@ -58,7 +59,8 @@ export default function ClassStatusConfirmModal({ run, status, releaseTrainer, c
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={notify} disabled={!run.courseRunId}
                 onChange={e => { setNotify(e.target.checked); setPayload(null); }} />
-              Notify attendees by email
+              Notify attendees by email yourself
+              <span className="text-xs text-muted">(learners then get two emails while the workflow is on)</span>
             </label>
             {notify && <NotifyComposer courseRunId={run.courseRunId} changeType="class_cancel"
               summary={`The class “${run.courseTitle}” (run ${run.courseRunId}) has been cancelled.`} onChange={setPayload} />}

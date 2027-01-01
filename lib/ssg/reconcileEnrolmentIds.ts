@@ -32,7 +32,7 @@ export interface ReconcileRunResult {
   skipped?: string; // reason this run was not reconciled (search failed / no creds / not found)
 }
 
-interface SsgRunEnrolment { ref: string; nric: string; status: string; }
+export interface SsgRunEnrolment { ref: string; nric: string; status: string; }
 
 /**
  * List ALL of a run's SSG enrolments (paged). Returns null on ANY error so the caller can
@@ -85,6 +85,18 @@ async function searchRunEnrolments(
     if (arr.length < 100) break;  // last page
   }
   return out;
+}
+
+/** Every enrolment TPGateway holds for one course run, with its status. Null when it could not be read. Reads only. */
+export async function readRunEnrolments(courseRunUuid: string): Promise<SsgRunEnrolment[] | null> {
+  const run = (await pool.query<{ ssg_run_id: string | null; course_ref: string }>(
+    `SELECT cr.course_run_id AS ssg_run_id, ${RUN_COURSE_CODE_SQL} AS course_ref
+       FROM course_run cr JOIN course c ON c.id = cr.course_id WHERE cr.id = $1`, [courseRunUuid])).rows[0];
+  const creds = run?.ssg_run_id ? await getSSGCredentialsService().getSSGCredentials() : null;
+  if (!run?.ssg_run_id || !creds) return null;
+  const tp = await getTrainingPartnerIdentifiers();
+  const baseUrl = (creds as any).ssgApiBaseUrl || process.env.SSG_API_URL || process.env.SSG_API_BASE_URL || 'https://api.ssg-wsg.sg';
+  return searchRunEnrolments(run.ssg_run_id, run.course_ref, { uen: tp.uen, code: tp.code }, creds as any, baseUrl);
 }
 
 /** Reconcile one run's local enrolment_ids against SSG. enrolment_id ONLY. */

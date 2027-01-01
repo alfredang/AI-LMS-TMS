@@ -101,7 +101,7 @@ export const CancelUpcomingEnrolmentDialog: React.FC<Props> = ({ row, onClose, o
             <li>Its SkillsFuture Credit claim is cancelled with SSG. This cannot be undone.</li>
             <li>Its QuickBooks invoices (net fee, grant and SFC) are cancelled. An invoice with a payment is kept.</li>
             <li>SSG cancels the grant with the enrolment.</li>
-            <li>The Finance team is emailed, copied to the Operations team. The learner is not emailed.</li>
+            <li>The Finance team is emailed, copied to the Operations team. The learner is emailed by the Learner Cancellation workflow while it is on: an apology, what was cancelled, other dates and the course link. If you are moving the learner, enrol them on the new class within 15 minutes and no email goes.</li>
           </ul>
         )}
         {step.kind === 'attended' && <p className="rounded-md bg-warning-bg text-warning p-3">{step.message}</p>}

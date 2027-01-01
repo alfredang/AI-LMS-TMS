@@ -209,6 +209,15 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'learner_cancellation_notice',
+            name: 'Learner Cancellation: Clean Up and Email the Learner',
+            description: 'Every 15 minutes, 7 AM to 9:45 PM SGT: finds every learner whose class or enrolment was cancelled, in the TMS or on TPGateway. After 15 minutes (staff may be moving the learner) it takes them off the Admin Calendar, and so off Google Calendar, cancels the SkillsFuture Credit claim and the net fee, grant and SkillsFuture Credit invoices once TPGateway shows the enrolment cancelled, then emails the learner: an apology, what was cancelled, other dates and the course link. Cc the template\'s list and the Operations team; with an empty Cc list the job fails and sends nothing. What was cancelled before the job was switched on is never emailed. Off by default; enable per tenant.',
+            cron_expression: '*/15 7-21 * * *',
+            api_endpoint: '/api/external/learner-cancellation',
+            // Tenant opt-in: it cancels claims and invoices and emails learners (user request for Tertiary, 2027-01-02).
+            default_enabled: false,
+        },
+        {
             id: 'payroll_sanity_check',
             name: 'Payroll Sanity Check: Every Completed Class Is in Payroll',
             description: 'Daily at 11:45 PM SGT. Trainer payroll records are made when a class completes: a WSQ, CASL or IBF class by the TMS when its last session ends, a non-WSQ class when the storefront tells the TMS it is done. This job checks that none was missed: it looks at every class that completed in the last 7 days, of both kinds, and adds a pending Trainer Payout row for each one that is not in payroll yet. It never changes a row that already exists. A WSQ class where nobody took e-attendance gets no row and is looked at again the next day. Non-WSQ classes are read from the storefront (needs AI_MMS_COMPLETED_CLASSES_KEY and AI_MMS_COURSE_PRICE_KEY; without them that half is skipped). Does nothing while payroll is switched off (Company Settings).',
@@ -640,6 +649,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('auto_cancel_empty_classes', async () => {
             const { runAutomation } = await import('../../pages/api/external/auto-cancel-empty-classes');
+            return runAutomation();
+        });
+        directHandlers.set('learner_cancellation_notice', async () => {
+            const { runAutomation } = await import('../../pages/api/external/learner-cancellation');
             return runAutomation();
         });
         directHandlers.set('setup_class_trainers', async () => {

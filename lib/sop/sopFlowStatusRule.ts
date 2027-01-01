@@ -27,6 +27,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   'class-reschedule': [], 'class-withdrawal': [],
   // Enrollment Cancellation: staff press Cancel, no job (user request, 2026-12-25).
   'enrolment-cancellation': [],
+  // Learner Cancellation: a class or an enrolment cancelled anywhere, every 15 minutes (user request, 2027-01-02).
+  'learner-cancellation': ['learner_cancellation_notice'],
   // Pre Class Info: the emails before the class only (user request, 2026-12-17); the after-class jobs are Delivery's.
   'class-processes': ['auto_send_funded_class_confirmation', 'auto_send_funded_class_trainer_confirmation',
     'auto_send_funded_class_welcome', 'auto_send_funded_class_trainer_welcome'],

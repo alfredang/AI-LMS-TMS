@@ -47,6 +47,7 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
     { id: 'class-withdrawal', label: 'Withdrawal', title: 'Withdrawal Subflow', icon: '↩️' },
     { id: 'enrolment-cancellation', label: 'Cancellation', title: 'Enrollment Cancellation Agentic Flow', icon: '🚫' },
+    { id: 'learner-cancellation', label: 'Learner Cancellation', title: 'Learner Cancellation Agentic Flow', icon: '💌' },
   ],
   training: [
     { id: 'class-creation', label: 'Class Creation', title: 'Class Creation Subflow', icon: '🗓️' },

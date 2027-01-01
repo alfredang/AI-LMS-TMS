@@ -5247,6 +5247,12 @@ export const AssignStudentView: React.FC = () => {
         }
     };
 
+    // Every enrolment cancellation is confirmed first (user rule, 2027-01-02).
+    const confirmUnassign = (learner: any, run: any) => {
+        if (!window.confirm(`Cancel the enrolment of ${learner.full_name || learner.email}?\n\nClass: ${run.courseTitle}${run.courseRunId ? ` (run ${run.courseRunId})` : ''}\n\nThe learner is taken off the class and the calendars, and their enrolment on TPGateway is cancelled.`)) return;
+        void handleUnassign(learner, run);
+    };
+
     const handleUnassign = async (learner: any, run: any, allowAttended = false) => {
         setMessage(null);
         setUnassigning(learner.user_id);
@@ -5645,7 +5651,7 @@ export const AssignStudentView: React.FC = () => {
                                                                                 </div>
                                                                                 <Button
                                                                                     variant="ghost"
-                                                                                    onClick={() => handleUnassign(learner, run)}
+                                                                                    onClick={() => confirmUnassign(learner, run)}
                                                                                     disabled={unassigning === learner.user_id}
                                                                                     className="text-danger hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 text-xs"
                                                                                 >

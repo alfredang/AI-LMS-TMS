@@ -6,7 +6,7 @@ import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
 import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { ASR_SIGNING_SUBFLOW_PHASES, CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
 import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
-import { CERTIFICATE_REQUEST_PHASES, CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
+import { CERTIFICATE_REQUEST_PHASES, CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, LEARNER_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
 import { COURSE_FEEDBACK_PHASES } from './courseFeedbackPhases';
 import { DATA_SANITISATION_PHASES } from './securityFlowPhases';
@@ -61,7 +61,7 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation', 'learner-cancellation',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate', 'certificate-request',
   // Finance
@@ -1030,6 +1030,37 @@ const WORKFLOWS: Workflow[] = [
     dbTables: [
       { name: 'certificate_request', description: 'Each request, where it stopped and why' },
       { name: 'certificate_delivery_log', description: 'Each certificate email' },
+    ],
+  },
+  {
+    id: 'learner-cancellation',
+    category: 'admin',
+    title: 'Learner Cancellation Agentic Flow',
+    icon: '💌',
+    color: 'border-rose-500 bg-rose-50 dark:bg-rose-900/10',
+    description: 'A class or an enrolment is cancelled, in the TMS or on TPGateway: learner off the Admin Calendar and Google Calendar → SkillsFuture Credit claim and the net fee, grant and SkillsFuture Credit invoices cancelled → the learner is emailed an apology, what was cancelled, other dates and the course link.',
+    flowChart: 'phases',
+    phases: LEARNER_CANCELLATION_PHASES,
+    chartNote: 'Switched on in Scheduler (Learner Cancellation). Wording and Cc list: Training Provider → Templates → Order Enrolment Emails → Cancellation to the Learner. Red boxes are left for staff and shown in red on the Execution tab.',
+    updated: '2 Jan 2027',
+    steps: [
+      { title: 'A class or an enrolment is cancelled in the TMS or on TPGateway', detail: '', type: 'action' },
+      { title: 'Still cancelled after 15 minutes, and not a website withdrawal or reschedule?', detail: '', type: 'logic' },
+      { title: 'Enrolment confirmed as cancelled on TPGateway', detail: '', type: 'logic' },
+      { title: 'Learner off the Admin Calendar, then off the Google Calendar event (no Google email)', detail: '', type: 'action' },
+      { title: 'SkillsFuture Credit claim, net fee, grant and SkillsFuture Credit invoices cancelled; Finance emailed', detail: '', type: 'action' },
+      { title: 'Other dates and the course link read from the website', detail: '', type: 'action' },
+      { title: 'Learner emailed: apology, what was cancelled, other dates, course link', detail: '', type: 'email' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/learner-cancellation', description: 'The run (x-api-key); dryRun (the default) lists who would be told and the dates, and changes nothing' },
+      { method: 'GET', url: '/courses/api_schedule', service: 'Website', description: 'The course page and its open dates' },
+      { method: 'POST', url: '/skillsFutureCredits/claims/{claimId}', service: 'SSG', description: 'Cancel Claim, after the claim was read' },
+    ],
+    dbTables: [
+      { name: 'learner_cancellation', description: 'One row per learner and cancellation: each step, the dates and the email' },
+      { name: 'learner_cancellation_scan', description: 'When each class was last read on TPGateway' },
+      { name: 'enrolment_invoice_snapshot', description: 'The invoice numbers of live enrolments, so they can be named after the invoice is gone' },
     ],
   },
   {

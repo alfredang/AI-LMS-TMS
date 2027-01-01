@@ -326,63 +326,79 @@ export async function cancelEnrolmentWithCleanup(input: CancelEnrolmentInput): P
         return { status: Number(parsed?.status) || 400, body: { success: false, error: parsed?.error ?? cancelResult.message } };
       }
 
-      await pool.query(
-        `UPDATE enrollment SET enrolment_status = 'Cancelled', updated_at = NOW() WHERE enrolment_id = $1`,
-        [enrolmentRef]
-      );
-
-      try {
-        await upsertSsgEnrolmentFromLocalEnrollment(enrolmentRef);
-      } catch (e) {
-        console.warn('[enrolment/cancel] ssg_enrolments sync:', e);
-      }
-
-      let qbResult: { qbDeleted: boolean; warnings: string[]; deletedGrantInvoices?: string[] } = { qbDeleted: false, warnings: [] };
-      try {
-        qbResult = await cancelInvoiceJobOnEnrolmentCancelled(enrolmentRef);
-      } catch (e: unknown) {
-        console.warn('[enrolment/cancel] invoice job cancel:', e instanceof Error ? e.message : e);
-      }
-
-      // Drop the cancelled learner from the live Google Calendar event's attendee list.
-      // syncClassAttendees compares Confirmed enrolments (desired) against everyone ever
-      // associated with the run (known) — now that the status flip above has taken effect,
-      // this learner is known-but-no-longer-desired and gets removed. sendUpdates:'none',
-      // best-effort — never fails the cancellation itself.
-      let calendarResult: AttendeeSyncResult | { status: 'error' } = { status: 'skipped', added: 0, removed: 0, errors: 0 };
-      try {
-        calendarResult = await syncClassAttendees(courseRunId);
-      } catch (e: unknown) {
-        console.warn('[enrolment/cancel] calendar attendee sync:', e instanceof Error ? e.message : e);
-        calendarResult = { status: 'error' };
-      }
-
-      // Awaited (not fire-and-forget) so the admin sees what was and wasn't removed from QuickBooks.
-      let daResult: { found: boolean; warnings: string[] } = { found: false, warnings: [] };
-      try {
-        daResult = await cleanupDaInvoicesForEnrolment(enrolmentRef, { alertFinance: input.alertFinance });
-        if (daResult.warnings.length > 0) {
-          console.warn(`[enrolment/cancel] ${enrolmentRef}: DA QB delete warnings: ${daResult.warnings.join('; ')}`);
-        }
-      } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.warn('[enrolment/cancel] DA invoice cleanup:', msg);
-        daResult = { found: true, warnings: [`Direct Application clean-up failed: ${msg}`] };
-      }
-
-      const qbWarnings = [...qbResult.warnings, ...daResult.warnings];
-      return { status: 200, body: {
-        success: true,
-        data: parsed?.data ?? parsed,
-        qbInvoiceDeleted: qbWarnings.length === 0 && (qbResult.qbDeleted || daResult.found),
-        qbWarnings,
-        deletedGrantInvoices: qbResult.deletedGrantInvoices || [],
-        directApplication: daResult.found,
-        calendarAttendeeRemoved: calendarResult,
-      } };
+      const followed = await followCancelledEnrolment(enrolmentRef, courseRunId, { alertFinance: input.alertFinance });
+      return { status: 200, body: { success: true, data: parsed?.data ?? parsed, ...followed } };
     }
   } catch (error) {
     console.error('❌ Cancel enrolment error:', error);
     return { status: 500, body: { success: false, error: error instanceof Error ? error.message : 'Internal server error' } };
   }
+}
+
+export interface FollowedCancellation {
+  qbInvoiceDeleted: boolean; qbWarnings: string[]; deletedGrantInvoices: string[]; directApplication: boolean;
+  calendarAttendeeRemoved: AttendeeSyncResult | { status: 'error' };
+}
+
+/**
+ * The TMS side of an enrolment that is cancelled on TPGateway: the enrolment and its SSG record become
+ * Cancelled, its QuickBooks invoices are removed (one with a payment is kept and reported) and its Direct
+ * Application is closed. It sends nothing to TPGateway. Used after a cancel from the TMS, and for an
+ * enrolment that was cancelled on TPGateway itself (lib/enrolment/learnerCancellation.ts).
+ */
+export async function followCancelledEnrolment(
+  enrolmentRef: string, courseRunId: string, options: { alertFinance?: boolean } = {},
+): Promise<FollowedCancellation> {
+  await pool.query(
+    `UPDATE enrollment SET enrolment_status = 'Cancelled', updated_at = NOW() WHERE enrolment_id = $1`,
+    [enrolmentRef]
+  );
+
+  try {
+    await upsertSsgEnrolmentFromLocalEnrollment(enrolmentRef);
+  } catch (e) {
+    console.warn('[enrolment/cancel] ssg_enrolments sync:', e);
+  }
+
+  let qbResult: { qbDeleted: boolean; warnings: string[]; deletedGrantInvoices?: string[] } = { qbDeleted: false, warnings: [] };
+  try {
+    qbResult = await cancelInvoiceJobOnEnrolmentCancelled(enrolmentRef);
+  } catch (e: unknown) {
+    console.warn('[enrolment/cancel] invoice job cancel:', e instanceof Error ? e.message : e);
+  }
+
+  // Drop the cancelled learner from the live Google Calendar event's attendee list.
+  // syncClassAttendees compares Confirmed enrolments (desired) against everyone ever
+  // associated with the run (known) — now that the status flip above has taken effect,
+  // this learner is known-but-no-longer-desired and gets removed. sendUpdates:'none',
+  // best-effort — never fails the cancellation itself.
+  let calendarResult: AttendeeSyncResult | { status: 'error' } = { status: 'skipped', added: 0, removed: 0, errors: 0 };
+  try {
+    calendarResult = await syncClassAttendees(courseRunId);
+  } catch (e: unknown) {
+    console.warn('[enrolment/cancel] calendar attendee sync:', e instanceof Error ? e.message : e);
+    calendarResult = { status: 'error' };
+  }
+
+  // Awaited (not fire-and-forget) so the admin sees what was and wasn't removed from QuickBooks.
+  let daResult: { found: boolean; warnings: string[] } = { found: false, warnings: [] };
+  try {
+    daResult = await cleanupDaInvoicesForEnrolment(enrolmentRef, { alertFinance: options.alertFinance });
+    if (daResult.warnings.length > 0) {
+      console.warn(`[enrolment/cancel] ${enrolmentRef}: DA QB delete warnings: ${daResult.warnings.join('; ')}`);
+    }
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.warn('[enrolment/cancel] DA invoice cleanup:', msg);
+    daResult = { found: true, warnings: [`Direct Application clean-up failed: ${msg}`] };
+  }
+
+  const qbWarnings = [...qbResult.warnings, ...daResult.warnings];
+  return {
+    qbInvoiceDeleted: qbWarnings.length === 0 && (qbResult.qbDeleted || daResult.found),
+    qbWarnings,
+    deletedGrantInvoices: qbResult.deletedGrantInvoices || [],
+    directApplication: daResult.found,
+    calendarAttendeeRemoved: calendarResult,
+  };
 }

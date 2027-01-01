@@ -112,7 +112,7 @@ export const CancelManyEnrolmentsDialog: React.FC<Props> = ({ rows: given, onClo
             <li>Their SkillsFuture Credit claims are cancelled with SSG.</li>
             <li>Their QuickBooks invoices (net fee, grant and SFC) are cancelled. An invoice with a payment is kept.</li>
             <li>SSG cancels each grant with its enrolment.</li>
-            <li>The Finance team gets one email for each learner, copied to the Operations team. The learners are not emailed.</li>
+            <li>The Finance team gets one email for each learner, copied to the Operations team. Each learner is emailed by the Learner Cancellation workflow while it is on: an apology, what was cancelled, other dates and the course link.</li>
           </ul>
         )}
         {phase === 'running' && <p className="text-on-surface-secondary">One learner at a time. Keep this page open until it finishes.</p>}
