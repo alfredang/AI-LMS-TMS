@@ -24,7 +24,7 @@ Each **course** has a list of **Approved Trainers**. When a class with learners 
 
 The default trainer and the default last trainer are not counted in the ranks. To invite a backup trainer, pick them under **Next Trainer** in Upcoming Classes, press **Send Invite** and confirm. **Next in order** in that list invites the next stage.
 
-**When invitations go out.** As soon as a learner joins a class with no confirmed trainer (a new class with its first learner), however far ahead the class is. Every Monday at 10 AM a check catches the classes starting in the next 14 days that still have no confirmed trainer. Staff can also send or resend an invitation to one trainer by hand.
+**When invitations go out.** As soon as a learner joins a class with no confirmed trainer (a new class with its first learner), however far ahead the class is. Every 5 minutes the TMS also looks for a new class with a confirmed learner that has no invitation yet and sends it. Every Monday at 10 AM a check catches the classes starting in the next 14 days that still have no confirmed trainer. Staff can also send or resend an invitation to one trainer by hand.
 
 A trainer who teaches another class at the same time is not invited.
 

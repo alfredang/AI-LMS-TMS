@@ -89,3 +89,9 @@ test('every part of the flow uses the role', () => {
   assert.match(chart, /default last trainer/);
   assert.match(fs.readFileSync('components/CourseEditor.tsx', 'utf8'), /\/api\/course\/last-trainer/);
 });
+
+// User rule, 2026-12-30: the video courses have a default and starred trainers only, no default last trainer.
+test('a course whose own last trainer is its default trainer has no last stage', () => {
+  const src = fs.readFileSync('lib/trainers/courseLastTrainer.ts', 'utf8');
+  assert.match(src, /CASE WHEN \$\{c\}\.last_trainer_id IS NOT NULL AND \$\{c\}\.last_trainer_id::text = \(to_jsonb\(\$\{c\}\) ->> 'default_trainer_id'\) THEN NULL/);
+});

@@ -57,6 +57,7 @@ const TRIGGERS: Array<TaNode & { badge: string }> = [
     'A new class is created (Direct Application, website order, a class imported from TPGateway): the trainer invitation goes out with its first learner, as a class with no learner gets no trainer; the first invitation goes to the course\'s default trainer',
     'A learner is added to an existing class on the Admin Calendar that has no confirmed trainer: SWDA form, company application, Assign Student, bulk enrolment, SSG enrolment, a learner moved in',
     'Invited at once, however far ahead the class is, while Auto Send Trainer Invitations is switched on: no waiting for Monday',
+    'Nothing is missed: every 5 minutes the TMS looks for a class with a new confirmed learner, no trainer and no invitation yet (a class imported after its learner enrolled, an enrolment from another system) and invites for it',
     'No confirmed trainer means no trainer on the TMS and none on TPGateway (the database\'s course_run_has_trainer, as on the Admin Calendar)',
   ] },
   { id: 'schedule', kind: 'trigger', system: 'Scheduler', badge: 'Schedule trigger', title: 'Every Monday, 10 AM', lines: [
