@@ -65,6 +65,27 @@ interface Row {
   ssg_enrolments: number;
 }
 
+/**
+ * The one automatic write that cancels an empty class, recorded so a learner who joins later puts it back.
+ * False when somebody changed the status, or a registration came in, since it was read.
+ */
+async function cancelEmptyRun(runUuid: string, statusRead: string | null, pendingSql: string): Promise<boolean> {
+  const upd = await pool.query(
+    `UPDATE course_run cr SET class_status = 'Cancelled', updated_at = NOW()
+      WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2 AND NOT ${pendingSql}`,
+    [runUuid, statusRead]
+  );
+  if (!upd.rowCount) return false;
+  await pool.query(
+    `INSERT INTO class_auto_cancel (course_run_id, previous_status, cancelled_at, reinstated_at)
+     VALUES ($1, $2, NOW(), NULL)
+     ON CONFLICT (course_run_id) DO UPDATE
+       SET previous_status = EXCLUDED.previous_status, cancelled_at = NOW(), reinstated_at = NULL`,
+    [runUuid, statusRead]
+  );
+  return true;
+}
+
 export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): Promise<AutoCancelSummary> {
   const dryRun = !!opts.dryRun;
   await ensureClassMembershipTables();
@@ -93,20 +114,7 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
       if (action === 'cancel') {
         const change: EmptyClassChange = { ...base, to: 'Cancelled' };
         if (!dryRun) {
-          // Only if nobody changed the status since it was read.
-          const upd = await pool.query(
-            `UPDATE course_run cr SET class_status = 'Cancelled', updated_at = NOW()
-              WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2 AND NOT ${pending}`,
-            [r.id, r.class_status]
-          );
-          if (!upd.rowCount) continue;
-          await pool.query(
-            `INSERT INTO class_auto_cancel (course_run_id, previous_status, cancelled_at, reinstated_at)
-             VALUES ($1, $2, NOW(), NULL)
-             ON CONFLICT (course_run_id) DO UPDATE
-               SET previous_status = EXCLUDED.previous_status, cancelled_at = NOW(), reinstated_at = NULL`,
-            [r.id, r.class_status]
-          );
+          if (!(await cancelEmptyRun(r.id, r.class_status, pending))) continue;
           change.calendar = (await flushCalendarStatus(r.id)).status;
         }
         summary.cancelled.push(change);
@@ -152,14 +160,7 @@ export async function cancelClassIfEmpty(courseRunUuid: string): Promise<CancelS
   const people = { classStatus: r.class_status, startsToday: true, autoCancelled: false, members: r.members, presentMarks: r.present_marks,
     pendingRequests: r.pending_requests, ssgEnrolments: r.ssg_enrolments };
   if (hasPeople(people)) return null;
-  const upd = await pool.query(
-    `UPDATE course_run cr SET class_status = 'Cancelled', updated_at = NOW()
-      WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2 AND NOT ${pending}`, [r.id, r.class_status]);
-  if (!upd.rowCount) return null;
-  await pool.query(
-    `INSERT INTO class_auto_cancel (course_run_id, previous_status, cancelled_at, reinstated_at) VALUES ($1, $2, NOW(), NULL)
-     ON CONFLICT (course_run_id) DO UPDATE SET previous_status = EXCLUDED.previous_status, cancelled_at = NOW(), reinstated_at = NULL`,
-    [r.id, r.class_status]);
+  if (!(await cancelEmptyRun(r.id, r.class_status, pending))) return null;
   const calendar = await flushCalendarStatus(r.id);
   const failed = !!calendar.reason;
   return { key: 'class', label: 'Empty class', ref: r.course_run_id, result: failed ? 'check' : 'done',
