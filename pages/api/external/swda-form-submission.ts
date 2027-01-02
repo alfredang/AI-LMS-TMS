@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { withServiceAuth } from '@lib/auth/withAuth';
 import type { UploadedDoc } from '@lib/orderIntake/companySubmission';
-import { SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES, supportingDocAllowed } from '@lib/orderIntake/orderIntakeRule';
+import { SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES, SUPPORTING_DOC_FORMATS, supportingDocAllowed } from '@lib/orderIntake/orderIntakeRule';
 import { submitSwdaCompanyForm, submitSwdaFormClaim, submitSwdaPersonalForm } from '@lib/orderIntake/swdaFormSubmission';
 
 export const config = { api: { bodyParser: false } };
@@ -75,7 +75,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         temp.push(file.filepath);
         const filename = file.originalFilename || 'document';
         if (!/^doc(\[\d+\])?(:[A-Za-z0-9]{5,20})?$/.test(field) || !file.size) continue;
-        if (!supportingDocAllowed(filename)) { fileErrors.push(`${filename}: this file type is not accepted`); continue; }
+        if (!supportingDocAllowed(filename)) { fileErrors.push(`${filename}: this file type is not accepted. Upload ${SUPPORTING_DOC_FORMATS}`); continue; }
         docs.push({
           path: file.filepath, filename, mimeType: file.mimetype || 'application/octet-stream', size: file.size,
           learnerNric: field.includes(':') ? field.split(':')[1].toUpperCase() : undefined,

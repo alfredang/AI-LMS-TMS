@@ -22,7 +22,8 @@ export const SOP_FLOW_JOBS: Record<string, string[]> = {
   // Reusable subflows with no job of their own: they run inside the flow that calls them.
   'tpg-enrolment': [], 'class-creation': [],
   // SWDA Personal / Company Form Submission: the website posts each form the moment it is submitted, no job (user request, 2026-12-21).
-  'swda-personal-form': [], 'swda-company-form': [],
+  // The company form's one job keeps every company's documents folder open to its link (user rule, 2027-01-02).
+  'swda-personal-form': [], 'swda-company-form': ['check_company_docs_folders'],
   // Reschedule and Withdrawal Subflows: the website calls the TMS when its form is submitted, no job (user request, 2026-12-21).
   'class-reschedule': [], 'class-withdrawal': [],
   // Enrollment Cancellation: staff press Cancel, no job (user request, 2026-12-25).

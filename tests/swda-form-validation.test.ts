@@ -98,5 +98,6 @@ test('a company whose network blocks uploads may send the form without a file', 
   for (const name of ['a.pdf', 'a.DOCX', 'a.xlsx', 'a.jpg', 'a.jpeg', 'a.png', 'a.webp', 'a.gif', 'a.bmp', 'a.tif', 'a.tiff', 'a.heic', 'a.heif']) {
     assert.equal(supportingDocAllowed(name), true, name); // every format the website's form accepts
   }
-  assert.equal(supportingDocAllowed('a.exe'), false);
+  // PDF, DOCX, XLSX and images only (user rule, 2027-01-02).
+  for (const name of ['a.exe', 'a.zip', 'a.csv', 'a.doc', 'a.xls', 'a.pptx', 'a.svg', 'a.pdf.html', 'pdf']) assert.equal(supportingDocAllowed(name), name === 'pdf', name);
 });

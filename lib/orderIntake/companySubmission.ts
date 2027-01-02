@@ -304,7 +304,7 @@ export async function submitCompanyForm(
         ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
         ['Consent to SSG terms', 'Yes'], ['Declaration', 'Yes'], ['Documents cover every learner (declared)', data.declarationDocuments ? 'Yes' : 'No'],
         ['Supporting documents', stored.length ? `${stored.length} file(s)` : docsToCome ? 'To come: the company adds them to its Google Drive folder or emails them' : 'None uploaded'],
-        ['Google Drive folder', folder ? `${folder.name}${folder.shared ? ' (anyone with the link can edit)' : ' (not shared: Google refused the link sharing)'}` : 'Not made'],
+        ['Google Drive folder', folder ? `${folder.name}${folder.shared ? ' (anyone with the link can edit)' : ' (not open to the company yet: Google refused the link sharing. The LMS tries again every hour; then send the company the folder link)'}` : 'Not made'],
         ['Kind of supporting document (ticked)', supportingDocTypeLabels(data.documentTypes)],
         ['Company name, trainee name and last 4 of NRIC visible (declared)', data.declarationVisible ? 'Yes' : 'No'],
         ['Marketing consent', data.consentMarketing ? 'Yes' : 'No'],

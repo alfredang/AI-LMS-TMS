@@ -430,7 +430,10 @@ export function staffEmailAttachmentGroups<T extends { content: { length: number
   }
   return groups;
 }
-const DOC_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'zip'];
+/** PDF, DOCX, XLSX and images only (user rule, 2027-01-02), the same list as the website's form (ai-mms MMD_SwdaForm Helper_Data). */
+const DOC_EXTENSIONS = ['pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif'];
+export const SUPPORTING_DOC_FORMATS = 'PDF, DOCX, XLSX or images (JPG, PNG, HEIC)';
+export const SUPPORTING_DOC_ACCEPT = '.pdf,.docx,.xlsx,image/*,.heic,.heif';
 
 export function supportingDocAllowed(filename: string): boolean {
   const ext = String(filename || '').toLowerCase().split('.').pop() || '';
@@ -1075,7 +1078,7 @@ export const DEFAULT_ORDER_EMAIL_TEMPLATES: Record<OrderEmailKey, OrderEmailTemp
       '<p>Dear {CONTACT_NAME},</p>',
       '<p>Thank you. We have received the enrolment form of {EMPLOYER_NAME} for <strong>{COURSE_TITLE}</strong> ({COURSE_CODE}), Course Run ID {COURSE_RUN_ID}, {COURSE_DATES}: {LEARNER_NAMES}.</p>',
       '<p>To apply for the training grant we still need a supporting document for every learner: a company CPF90 report, the learner\'s CPF contribution report (best), a payslip, or a letter of employment. Mask sensitive information, but keep the company name, the learner\'s name as per NRIC and the last 4 characters of the NRIC clearly visible.</p>',
-      '<p><strong>Option 1: add them to your Google Drive folder</strong><br><a href="{FOLDER_LINK}">{FOLDER_LINK}</a><br>Folder: {FOLDER_NAME}. Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.</p>',
+      '<p><strong>Option 1: add them to your Google Drive folder</strong><br><a href="{FOLDER_LINK}">{FOLDER_LINK}</a><br>Folder: {FOLDER_NAME}. Accepted files: PDF, DOCX, XLSX or images (JPG, PNG, HEIC). Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.</p>',
       '<p><strong>Option 2: email them</strong><br>Reply to this email with the documents attached. Use this if your company network blocks uploads.</p>',
       '<p>If you use the folder, please reply to this email when the documents are in, so that we check them and enrol your learners.</p>',
       '<p>Questions? Reply to this email or call {COMPANY_PHONE}.</p>',

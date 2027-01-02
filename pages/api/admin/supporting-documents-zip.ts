@@ -60,6 +60,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         },
         learners: review.learners.map((l) => ({ ...l, state: learnerEnrolState(l) })),
         documents: review.documents.map((d) => ({ name: d.name, bytes: d.bytes, forLearner: d.forLearner })),
+        otherFiles: review.otherFiles,
       });
     }
 

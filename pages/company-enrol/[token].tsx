@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { COMPANY_FORM_CLASS_PENDING_TEXT, companyDocumentsError, SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
+import { COMPANY_FORM_CLASS_PENDING_TEXT, companyDocumentsError, SUPPORTING_DOC_ACCEPT, SUPPORTING_DOC_FORMATS, SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, supportingDocAllowed, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
 import { enrolmentFormName, formRouteRedirect, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
@@ -113,6 +113,8 @@ export default function CompanyEnrolmentPage() {
   const addCompanyDocs = (files: FileList | null) => {
     if (!files || !info) return;
     const picked = Array.from(files);
+    const wrongType = picked.find((f) => !supportingDocAllowed(f.name));
+    if (wrongType) { setErrors((e) => ({ ...e, documents: `${wrongType.name} cannot be used. Upload ${SUPPORTING_DOC_FORMATS}` })); return; }
     const tooBig = picked.find((f) => f.size > info.options.maxFileBytes);
     if (tooBig) { setErrors((e) => ({ ...e, documents: `${tooBig.name} is larger than ${fmtSize(info.options.maxFileBytes)}` })); return; }
     setCompanyDocs((d) => [...d, ...picked].slice(0, info.options.maxFiles));
@@ -181,7 +183,7 @@ export default function CompanyEnrolmentPage() {
             <p className="font-semibold">{done.byEmail ? 'Your supporting documents folder' : 'To add another document later, use your folder'}</p>
             <p className="mt-1 break-words"><a className="text-primary underline" href={done.folder.url} target="_blank" rel="noreferrer">{done.folder.name}</a></p>
             <p className="mt-1 text-on-surface-secondary">
-              Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.
+              Accepted files: {SUPPORTING_DOC_FORMATS}. Sign in to any Google account to add files. Anyone who has this link can open and change the folder, so share it only with colleagues who need it.
               {done.folder.emailed ? ' We have also emailed you the link.' : ' Keep this link: you can copy it now.'}
             </p>
           </div>
@@ -301,7 +303,7 @@ export default function CompanyEnrolmentPage() {
           <h2 className="text-lg font-bold text-on-surface">3. Supporting documents</h2>
           <p className="text-sm text-on-surface-secondary">
             Upload the documents for all the learners here, in one place. You can choose several files, or one file that covers every learner.
-            PDF, images, Word, Excel or ZIP, up to {fmtSize(o.maxFileBytes)} each.
+            Accepted files: {SUPPORTING_DOC_FORMATS}, up to {fmtSize(o.maxFileBytes)} each.
           </p>
           <div className="rounded-lg border border-default bg-surface-elevated p-3 text-sm text-on-surface">
             <p className="font-semibold">We require a supporting document for the grant application, for every learner.</p>
@@ -323,7 +325,7 @@ export default function CompanyEnrolmentPage() {
           </fieldset>
           {!company.documentsByEmail && (
             <>
-              <input id="company-docs" type="file" multiple aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
+              <input id="company-docs" type="file" multiple accept={SUPPORTING_DOC_ACCEPT} aria-label="Supporting documents" className="block w-full text-sm text-on-surface-secondary"
                 aria-describedby={errors.documents ? 'docs-err' : undefined}
                 onChange={(e) => { addCompanyDocs(e.target.files); e.target.value = ''; }} />
               {companyDocs.length > 0 && (

@@ -11,7 +11,7 @@ import { pendingClassFor } from '../../../lib/orderIntake/heldCompanyForm';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from '../../../lib/orderIntake/companySubmission';
 import {
   CLASS_PENDING_TEXT, COMPANY_FORM_MAX_LEARNERS, CONTACT_DESIGNATIONS, QUALIFICATIONS, SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES,
-  TRAINEE_IDENTITY_TYPES, TRAINEE_ID_TYPES, companyDocumentsError, supportingDocAllowed, validateCompanySubmission,
+  TRAINEE_IDENTITY_TYPES, TRAINEE_ID_TYPES, companyDocumentsError, SUPPORTING_DOC_FORMATS, supportingDocAllowed, validateCompanySubmission,
 } from '../../../lib/orderIntake/orderIntakeRule';
 
 export const config = { api: { bodyParser: false } };
@@ -119,7 +119,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         const filename = file.originalFilename || 'document';
         if (!/^doc(:[A-Za-z0-9]{5,20})?$/.test(field)) continue;
         if (!file.size) continue;
-        if (!supportingDocAllowed(filename)) { fileErrors.push(`${filename}: this file type is not accepted`); continue; }
+        if (!supportingDocAllowed(filename)) { fileErrors.push(`${filename}: this file type is not accepted. Upload ${SUPPORTING_DOC_FORMATS}`); continue; }
         docs.push({
           path: file.filepath, filename, mimeType: file.mimetype || 'application/octet-stream', size: file.size,
           learnerNric: field.includes(':') ? field.split(':')[1].toUpperCase() : undefined,

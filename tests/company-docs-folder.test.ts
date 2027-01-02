@@ -1,14 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { staffEmailAttachmentGroups } from '../lib/orderIntake/orderIntakeRule';
-import { companyDocsFolder, listFolderDocuments } from '../lib/orderIntake/companyDocsFolder';
+import pool from '../lib/db';
+import { companyDocsFolder, listFolderDocuments, openForLinkEditing } from '../lib/orderIntake/companyDocsFolder';
+import { checkCompanyDocsFolders } from '../lib/orderIntake/companyDocsFolderCheck';
 
 /**
  * The company's supporting documents folder (user rule, 2027-01-02): "<Course Run ID>_<Company Name>", anyone
  * with the link can edit. The form is public, so a folder is never handed out by its name alone.
  */
-function fakeDrive(folders: Array<{ id: string; name: string; parent: string; trashed?: boolean }>, options: { refuseSharing?: boolean } = {}) {
+function fakeDrive(folders: Array<{ id: string; name: string; parent: string; trashed?: boolean }>, options: { refuseSharing?: boolean; refuseTimes?: number; ignoreSharing?: boolean; links?: Record<string, string> } = {}) {
   const shared: Array<{ fileId: string; role: string; type: string }> = [];
+  const links: Record<string, string> = { ...options.links };
+  let refusals = options.refuseTimes ?? 0;
   const drive: any = {
     files: {
       list: async ({ q }: { q: string }) => {
@@ -23,19 +27,23 @@ function fakeDrive(folders: Array<{ id: string; name: string; parent: string; tr
       },
       get: async ({ fileId }: any) => {
         const f = folders.find((x) => x.id === fileId);
-        if (!f) throw new Error('File not found');
+        if (!f) throw Object.assign(new Error('File not found'), { code: 404 });
         return { data: f };
       },
     },
     permissions: {
       create: async ({ fileId, requestBody }: any) => {
-        if (options.refuseSharing) throw new Error('sharing is not allowed');
+        if (options.refuseSharing || refusals-- > 0) throw new Error('sharing is not allowed');
         shared.push({ fileId, role: requestBody.role, type: requestBody.type });
+        if (!options.ignoreSharing) links[fileId] = requestBody.role;
         return { data: {} };
       },
+      update: async ({ fileId, requestBody }: any) => { links[fileId] = requestBody.role; return { data: {} }; },
+      list: async ({ fileId }: any) => ({ data: { permissions: [
+        { id: 'owner', type: 'user', role: 'owner' }, ...(links[fileId] ? [{ id: 'anyoneWithLink', type: 'anyone', role: links[fileId] }] : [])] } }),
     },
   };
-  return { drive, shared, folders };
+  return { drive, shared, folders, links };
 }
 const input = { companyName: 'Acme Pte Ltd', courseRunId: '1361797', courseCode: 'TGS-1', ibf: false };
 
@@ -72,11 +80,43 @@ test('a binned folder is replaced by a new one; refused sharing is reported, not
   assert.equal(f.shared, false);
 });
 
-test('files the company added are listed; Google Docs and other file types are left to the folder', async () => {
+test('files the company added are listed; Google Docs and other file types are named to staff, not read', async () => {
   const drive: any = { files: { list: async () => ({ data: { files: [
     { id: '1', name: 'cpf.pdf', mimeType: 'application/pdf', size: '12' }, { id: '2', name: 'notes', mimeType: 'application/vnd.google-apps.document' },
-    { id: '3', name: 'setup.exe', mimeType: 'application/x-msdownload', size: '9' }] } }) } };
-  assert.deepEqual((await listFolderDocuments(drive, 'f')).map((f) => f.name), ['cpf.pdf']);
+    { id: '3', name: 'payslips.zip', mimeType: 'application/zip', size: '9' }, { id: '4', name: 'photo.JPG', mimeType: 'image/jpeg', size: '9' }] } }) } };
+  const found = await listFolderDocuments(drive, 'f');
+  assert.deepEqual(found.files.map((f) => f.name), ['cpf.pdf', 'photo.JPG']);
+  assert.deepEqual(found.others, ['notes', 'payslips.zip']);
+});
+
+test('sharing is tried again, a view-only link becomes edit, and only what Google reads back counts', async () => {
+  const again = fakeDrive([], { refuseTimes: 2 });
+  assert.deepEqual(await openForLinkEditing(again.drive, 'x', [0, 0]), { open: true, restored: true, error: null });
+  const viewOnly = fakeDrive([], { links: { x: 'reader' } });
+  assert.equal((await openForLinkEditing(viewOnly.drive, 'x', [0, 0])).restored, true);
+  assert.equal(viewOnly.links.x, 'writer');
+  const open = fakeDrive([], { links: { x: 'writer' } });
+  assert.deepEqual(await openForLinkEditing(open.drive, 'x', [0, 0]), { open: true, restored: false, error: null });
+  assert.equal(open.shared.length, 0);
+  assert.equal((await openForLinkEditing(fakeDrive([], { ignoreSharing: true }).drive, 'x', [0, 0])).open, false);
+});
+
+test('the hourly check opens closed folders again, leaves deleted ones, and fails on one Google refuses', async (t) => {
+  let since: unknown;
+  const rows = [{ folder_id: 'ok', company_name: 'Open Co' }, { folder_id: 'closed', company_name: 'Closed Co' }, { folder_id: 'binned', company_name: 'Binned Co' }, { folder_id: 'gone', company_name: 'Gone Co' }];
+  t.mock.method(pool, 'query', async (sql: string, params?: unknown[]) => {
+    if (!/SELECT drive_folder_id AS folder_id/.test(String(sql))) return { rows: [], rowCount: 0 };
+    since = params?.[0];
+    return { rows, rowCount: rows.length };
+  });
+  const folders = () => [{ id: 'ok', name: 'a', parent: 'r' }, { id: 'closed', name: 'b', parent: 'r' }, { id: 'binned', name: 'c', parent: 'r', trashed: true }];
+  const good = fakeDrive(folders(), { links: { ok: 'writer' } });
+  assert.deepEqual(await checkCompanyDocsFolders({ drive: good.drive, waits: [0, 0] }), { checked: 2, reopened: ['Closed Co'], removed: 2, errors: [] });
+  assert.equal(good.links.closed, 'writer');
+  assert.ok(!('r' in good.links), 'the folder above is never shared');
+  assert.equal(since, '2027-01-02T11:41:00+08:00', 'the private folders of older forms are never opened');
+  const refused = await checkCompanyDocsFolders({ drive: fakeDrive(folders(), { links: { ok: 'writer' }, refuseSharing: true }).drive, waits: [0, 0] });
+  assert.deepEqual(refused.errors, ['Closed Co: sharing is not allowed']);
 });
 
 test('every document is attached to the staff email: a large set is spread over several emails, none left out', () => {

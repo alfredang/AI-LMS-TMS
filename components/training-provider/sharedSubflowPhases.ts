@@ -585,6 +585,8 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
   { id: 'documents', title: 'Supporting documents', hint: 'Checked before anyone is enrolled', nodes: [
     { id: 'sc-drive', kind: 'store', who: 'Google Drive', title: 'Documents saved to the company\'s own folder', lines: [
       '<Course Run ID>_<Company Name>: anyone with the link can edit, so the company and staff can add and download documents',
+      'Accepted files: PDF, DOCX, XLSX or images. Another type put in the folder is shown to staff on the review page, never read or zipped',
+      'Checked every hour: a folder that was closed or set to view only is opened again; if Google refuses, staff are alerted',
       'The form carries on as Website Registration - Company: no form request is emailed',
       'No document yet, or not for every learner: the company is emailed the folder link to add them',
     ], opens: { id: 'storefront-order-company', label: 'Website Registration - Company Subflow' } },

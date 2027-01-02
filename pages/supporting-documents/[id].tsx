@@ -21,6 +21,8 @@ interface Info {
     state: LearnerState; enrolmentId: string | null; autoEnrolError: string | null;
   }>;
   documents: Array<{ name: string; bytes: number; forLearner: boolean }>;
+  /** In the company's folder, but not PDF, DOCX, XLSX or an image. */
+  otherFiles?: string[];
 }
 
 const API = '/api/admin/supporting-documents-zip';
@@ -186,6 +188,12 @@ export default function SupportingDocumentsPage() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {!!info.otherFiles?.length && (
+                  <p className="rounded-lg border border-warning bg-warning-bg p-3 text-sm text-on-surface" role="status">
+                    Also in the folder, but not an accepted type (PDF, DOCX, XLSX or images), so not listed above and not in the ZIP: {info.otherFiles.join(', ')}.
+                    Open the folder to look at them, or ask the company for the right type.
+                  </p>
                 )}
                 <button type="button" className="btn btn-outline w-full py-3" onClick={download} disabled={!!busy}>
                   {busy === 'download' ? 'Preparing the ZIP…' : 'Download the completed form and all documents (ZIP)'}

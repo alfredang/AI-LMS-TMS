@@ -27,6 +27,8 @@ export interface SubmissionReview {
   courseCode: string | null;
   learners: ReviewLearner[];
   documents: Array<{ driveFileId: string; name: string; mimeType: string | null; bytes: number; forLearner: boolean }>;
+  /** Files in the company's folder that are not an accepted type: shown to staff, never recorded or zipped. */
+  otherFiles: string[];
 }
 
 /** True when the signed-in account's own login email is a Finance or Operations team member (added addresses do not count). */
@@ -47,8 +49,8 @@ export async function isStaffTeamMember(userId: string): Promise<boolean> {
  * recorded, and a waiting learner with no document gets the first one, for Check Supporting Document.
  * Two forms of the same company share a folder, so a file an earlier form recorded is listed on both.
  */
-async function syncFolderDocuments(submissionId: string, folderId: string, applicationIds: string[]): Promise<void> {
-  const files = await listFolderDocuments(await getDriveClient(), folderId);
+async function syncFolderDocuments(submissionId: string, folderId: string, applicationIds: string[]): Promise<string[]> {
+  const { files, others } = await listFolderDocuments(await getDriveClient(), folderId);
   let added: { id: string; link: string | null } | null = null;
   for (const f of files) {
     const saved = await pool.query(
@@ -65,6 +67,7 @@ async function syncFolderDocuments(submissionId: string, folderId: string, appli
         WHERE id = ANY($1::uuid[]) AND NULLIF(supporting_doc_drive_file_id, '') IS NULL AND auto_enrol_status = 'awaiting_verification'`,
       [applicationIds, added.id, added.link]);
   }
+  return others;
 }
 
 export async function loadSubmissionReview(id: string): Promise<SubmissionReview | null> {
@@ -76,9 +79,10 @@ export async function loadSubmissionReview(id: string): Promise<SubmissionReview
       WHERE s.id = $1`, [id])).rows[0];
   if (!s) return null;
   await ensureCompanyApplicationsTable();
+  let otherFiles: string[] = [];
   if (s.drive_folder_id) {
-    await syncFolderDocuments(id, s.drive_folder_id, s.application_ids || [])
-      .catch((e) => console.error('[company form review] Drive folder not read:', e?.message));
+    otherFiles = await syncFolderDocuments(id, s.drive_folder_id, s.application_ids || [])
+      .catch((e): string[] => { console.error('[company form review] Drive folder not read:', e?.message); return []; });
   }
   const learners = (await pool.query(
     `SELECT id, trainee_full_name, trainee_nric, date_of_birth, trainee_email, trainee_phone, trainee_highest_qualification,
@@ -101,6 +105,7 @@ export async function loadSubmissionReview(id: string): Promise<SubmissionReview
     documents: documents.map((d: any) => ({
       driveFileId: d.drive_file_id, name: d.file_name, mimeType: d.mime_type, bytes: Number(d.bytes || 0), forLearner: !!d.learner_nric,
     })),
+    otherFiles,
   };
 }
 

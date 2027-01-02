@@ -28,17 +28,33 @@ export interface CompanyDocsFolder {
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 export const folderLink = (id: string): string => `https://drive.google.com/drive/folders/${id}`;
 
-/** Anyone with the link can edit. Returns whether it is so. */
-export async function shareForAnyoneToEdit(drive: drive_v3.Drive, fileId: string): Promise<boolean> {
-  try {
-    await drive.permissions.create({
-      fileId, supportsAllDrives: true, requestBody: { role: 'writer', type: 'anyone', allowFileDiscovery: false }, fields: 'id, role, type',
-    });
-    return true;
-  } catch (e: any) {
-    console.error(`[company docs] folder ${fileId} could not be shared by link:`, e?.message);
-    return false;
+/** open: Google itself says anyone with the link can edit. restored: it was not so, and this call put it right. */
+export interface LinkSharing { open: boolean; restored: boolean; error: string | null }
+const SHARE_WAITS_MS = [1000, 3000];
+
+/**
+ * Makes sure anyone with the link can edit, and believes only what Google reads back (user rule, 2027-01-02:
+ * "always anyone can access with the link and they can upload the files"). Three tries; never throws.
+ */
+export async function openForLinkEditing(drive: drive_v3.Drive, fileId: string, waits: number[] = SHARE_WAITS_MS): Promise<LinkSharing> {
+  const linkPermission = async () => (await drive.permissions.list({
+    fileId, supportsAllDrives: true, pageSize: 100, fields: 'permissions(id, type, role)',
+  })).data.permissions?.find((p) => p.type === 'anyone');
+  let restored = false;
+  let error = 'Google did not keep the link sharing';
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, waits[attempt - 1]));
+    try {
+      const now = await linkPermission();
+      if (now?.role === 'writer') return { open: true, restored, error: null };
+      if (now?.id) await drive.permissions.update({ fileId, permissionId: now.id, supportsAllDrives: true, requestBody: { role: 'writer' } });
+      else await drive.permissions.create({ fileId, supportsAllDrives: true, requestBody: { role: 'writer', type: 'anyone', allowFileDiscovery: false }, fields: 'id' });
+      restored = true;
+      if ((await linkPermission())?.role === 'writer') return { open: true, restored, error: null };
+    } catch (e: any) { error = e?.message || String(e); }
   }
+  console.error(`[company docs] folder ${fileId} could not be shared by link:`, error);
+  return { open: false, restored: false, error };
 }
 
 /** The name, or "<name> (2)", "(3)" … when another submission already has it. */
@@ -62,7 +78,7 @@ export async function companyDocsFolder(drive: drive_v3.Drive, input: {
   if (input.reuseId) {
     const old = await drive.files.get({ fileId: input.reuseId, fields: 'id, name, trashed', supportsAllDrives: true }).catch(() => null);
     if (old?.data.id && !old.data.trashed) {
-      return { id: old.data.id, link: folderLink(old.data.id), name: old.data.name || '', created: false, shared: await shareForAnyoneToEdit(drive, old.data.id) };
+      return { id: old.data.id, link: folderLink(old.data.id), name: old.data.name || '', created: false, shared: (await openForLinkEditing(drive, old.data.id)).open };
     }
   }
   const rootName = supportingDocsFolderNameFor(input.ibf);
@@ -72,18 +88,19 @@ export async function companyDocsFolder(drive: drive_v3.Drive, input: {
     requestBody: { name, mimeType: FOLDER_MIME, parents: [root] }, fields: 'id', supportsAllDrives: true,
   });
   const id = made.data.id!;
-  return { id, link: folderLink(id), name, created: true, shared: await shareForAnyoneToEdit(drive, id) };
+  return { id, link: folderLink(id), name, created: true, shared: (await openForLinkEditing(drive, id)).open };
 }
 
 export interface FolderFile { id: string; name: string; mimeType: string; bytes: number; link: string | null }
 
 /**
- * The documents in the folder now, the ones the company added itself included. A Google Docs file (it
- * cannot be downloaded as it is) and a file type the form does not take are left out: staff open those in
- * the folder.
+ * The documents in the folder now, the ones the company added itself included. Google Drive takes any file, so
+ * the accepted types (PDF, DOCX, XLSX, images) are applied here: a Google Docs file, a folder or another type is
+ * never read as a document, and its name is in `others` so that staff see it and ask for the right type.
  */
-export async function listFolderDocuments(drive: drive_v3.Drive, folderId: string): Promise<FolderFile[]> {
+export async function listFolderDocuments(drive: drive_v3.Drive, folderId: string): Promise<{ files: FolderFile[]; others: string[] }> {
   const files: FolderFile[] = [];
+  const others: string[] = [];
   let pageToken: string | undefined;
   do {
     const page: { data: drive_v3.Schema$FileList } = await drive.files.list({
@@ -91,10 +108,11 @@ export async function listFolderDocuments(drive: drive_v3.Drive, folderId: strin
       pageSize: 200, pageToken, supportsAllDrives: true, includeItemsFromAllDrives: true,
     });
     for (const f of page.data.files || []) {
-      if (!f.id || !f.name || (f.mimeType || '').startsWith('application/vnd.google-apps.') || !supportingDocAllowed(f.name)) continue;
+      if (!f.id || !f.name) continue;
+      if ((f.mimeType || '').startsWith('application/vnd.google-apps.') || !supportingDocAllowed(f.name)) { others.push(f.name); continue; }
       files.push({ id: f.id, name: f.name, mimeType: f.mimeType || 'application/octet-stream', bytes: Number(f.size || 0), link: f.webViewLink ?? null });
     }
     pageToken = page.data.nextPageToken || undefined;
   } while (pageToken && files.length < 500);
-  return files;
+  return { files, others };
 }

@@ -218,6 +218,13 @@ async function seedDefaults() {
             default_enabled: false,
         },
         {
+            id: 'check_company_docs_folders',
+            name: 'Keep Company Document Folders Open',
+            description: 'Hourly: checks that anyone with the link can still open and add files to each company\'s supporting documents folder on Google Drive (<Course Run ID>_<Company Name>), and opens a folder again when somebody closed it or set it to view only. A folder Google will not open fails the run, and staff get the workflow stopped alert. Only the folders of company forms sent since 2 January 2027; the folder above them is never shared, and a folder staff deleted is left alone.',
+            cron_expression: '35 * * * *', // hourly at :35
+            api_endpoint: '/api/external/check-company-docs-folders',
+        },
+        {
             id: 'payroll_sanity_check',
             name: 'Payroll Sanity Check: Every Completed Class Is in Payroll',
             description: 'Daily at 11:45 PM SGT. Trainer payroll records are made when a class completes: a WSQ, CASL or IBF class by the TMS when its last session ends, a non-WSQ class when the storefront tells the TMS it is done. This job checks that none was missed: it looks at every class that completed in the last 7 days, of both kinds, and adds a pending Trainer Payout row for each one that is not in payroll yet. It never changes a row that already exists. A WSQ class where nobody took e-attendance gets no row and is looked at again the next day. Non-WSQ classes are read from the storefront (needs AI_MMS_COMPLETED_CLASSES_KEY and AI_MMS_COURSE_PRICE_KEY; without them that half is skipped). Does nothing while payroll is switched off (Company Settings).',
@@ -662,6 +669,10 @@ function getDirectHandler(taskId: string): TaskHandler | undefined {
         });
         directHandlers.set('learner_cancellation_notice', async () => {
             const { runAutomation } = await import('../../pages/api/external/learner-cancellation');
+            return runAutomation();
+        });
+        directHandlers.set('check_company_docs_folders', async () => {
+            const { runAutomation } = await import('../../pages/api/external/check-company-docs-folders');
             return runAutomation();
         });
         directHandlers.set('setup_class_trainers', async () => {
