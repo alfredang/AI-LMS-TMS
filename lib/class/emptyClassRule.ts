@@ -73,7 +73,7 @@ export function pendingRegistrationSql(hasOrders: boolean, hasCompany: boolean):
 }
 
 /** Today's open runs and recent automatic cancellations with their learner counts. */
-export function emptyClassCandidatesSql(hasSsgRecords: boolean, pendingRegistration = 'false'): string {
+export function emptyClassCandidatesSql(hasSsgRecords: boolean, pendingRegistration = 'false', oneRun = false): string {
   const ssgCount = hasSsgRecords
     ? `(SELECT COUNT(*) FROM ssg_enrolment_record s
          WHERE s.course_run_id = cr.course_run_id
@@ -106,12 +106,14 @@ export function emptyClassCandidatesSql(hasSsgRecords: boolean, pendingRegistrat
       CROSS JOIN today
       LEFT JOIN class_auto_cancel ac ON ac.course_run_id = cr.id
      WHERE COALESCE(cr.is_deleted, false) = false
-       AND (
+       AND ${oneRun
+         ? `cr.id::text = $1 AND COALESCE(cr.end_date, cr.start_date)::date >= today.d`
+         : `(
          (cr.start_date::date = today.d AND cr.class_status IS DISTINCT FROM 'Cancelled'
            AND NOT ${pendingRegistration})
          OR (ac.course_run_id IS NOT NULL AND ac.reinstated_at IS NULL
              AND cr.class_status = 'Cancelled'
              AND COALESCE(cr.end_date, cr.start_date)::date >= today.d - ${REINSTATE_WINDOW_DAYS})
-       )
+       )`}
      ORDER BY cr.start_date, cr.course_run_id`;
 }

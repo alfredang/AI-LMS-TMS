@@ -1,4 +1,6 @@
 import pool from '../db';
+import { cancelClassIfEmpty } from '../class/autoCancelEmptyClasses';
+import { claimNoteHtml, otherDatesHtml, paymentNoteHtml } from '../reschedule/withdrawalFollowUpRule';
 import { isStorefrontCourseCode } from '../calendar/myCalendarRule';
 import { sendViaGmailOAuth } from '../gmailOauthSend';
 import { currentCourseCodeSql } from '../google-drive/classFolderRule';
@@ -27,7 +29,7 @@ import { findNewDates, type NewDates } from './learnerCancellationDates';
 import {
   CANCELLATION_WAIT_MINUTES, LEARNER_CANCELLATION_SCHEMA_SQL, TPG_CLASSES_PER_SCAN, TPG_GIVE_UP_HOURS, courseLinkHtml, dateLabel, datesHtml,
   findCancellations, isOffStatus, isOldNews, learnerItemsHtml, tpgAnswer, usableEmails,
-  type ClassPerson, type FoundCancellation, type TpgEnrolment,
+  type CancellationCause, type ClassPerson, type FoundCancellation, type TpgEnrolment,
 } from './learnerCancellationRule';
 
 /**
@@ -43,7 +45,8 @@ import {
  *   4. Emails the learner: sorry, what was cancelled with its number, other dates and the course link. Cc the
  *      template's list and the Operations team. Never without other dates, never without a Cc list, never twice.
  *
- * It never cancels an enrolment on TPGateway and never changes a class's status: both are staff's to decide.
+ * It never cancels an enrolment on TPGateway. A class the cancellation leaves with nobody in it is cancelled
+ * (cancelClassIfEmpty); no other class status is changed.
  * The chart LEARNER_CANCELLATION_PHASES draws these steps: change both.
  */
 const KEY = 'learner_cancellation';
@@ -64,9 +67,10 @@ const hasTable = async (name: string): Promise<boolean> =>
 
 /* ---------- Who is on which class ---------- */
 
-/** Learners of every funded class that has not started, and of the same courses' classes of the last year. */
+/** Learners of every funded class that has not ended, and of the same courses' classes of the last year. */
 export async function loadClassPeople(today: string): Promise<ClassPerson[]> {
   const run = `cr.id::text AS run_uuid, cr.course_run_id::text AS run_id, cr.course_id::text AS course_id, TO_CHAR(cr.start_date, 'YYYY-MM-DD') AS start_ymd,
+    TO_CHAR(COALESCE(cr.end_date, cr.start_date), 'YYYY-MM-DD') AS end_ymd,
     COALESCE(cr.class_status::text, '') AS class_status, COALESCE(s.run_cancelled_seen, 0) >= 2 AS tpg_cancelled, ${currentCourseCodeSql('c')} AS code`;
   const classes = `JOIN course c ON c.id = cr.course_id LEFT JOIN learner_cancellation_scan s ON s.scope = cr.id::text
     WHERE NOT COALESCE(cr.is_deleted, FALSE) AND cr.start_date::date >= $1::date - 365`;
@@ -90,7 +94,7 @@ export async function loadClassPeople(today: string): Promise<ClassPerson[]> {
     for (const r of (await pool.query(sql, [today])).rows) {
       if (isStorefrontCourseCode(r.code)) continue; // A non-WSQ class is the website's (ai-mms).
       out.push({
-        source, rowId: r.row_id, userId: r.user_id, runUuid: r.run_uuid, runId: text(r.run_id), courseId: r.course_id, startDate: r.start_ymd,
+        source, rowId: r.row_id, userId: r.user_id, runUuid: r.run_uuid, runId: text(r.run_id), courseId: r.course_id, startDate: r.start_ymd, endDate: r.end_ymd,
         classStatus: r.class_status, tpgRunCancelled: r.tpg_cancelled === true, name: text(r.name), emails: usableEmails(r.emails || []),
         nric: text(r.nric) || null, ref: text(r.ref) || null, status: r.status, changedAt: r.changed_at ? new Date(r.changed_at).toISOString() : null,
       });
@@ -134,7 +138,7 @@ async function readTpgateway(today: string): Promise<{ classes: number; enrolmen
   const { rows } = await pool.query<{ id: string; run_id: string }>(
     `SELECT cr.id::text AS id, cr.course_run_id::text AS run_id FROM course_run cr JOIN course c ON c.id = cr.course_id
        LEFT JOIN learner_cancellation_scan s ON s.scope = cr.id::text
-      WHERE NOT COALESCE(cr.is_deleted, FALSE) AND cr.course_run_id IS NOT NULL AND cr.start_date::date >= $1::date AND ${currentCourseCodeSql('c')} ILIKE 'TGS-%'
+      WHERE NOT COALESCE(cr.is_deleted, FALSE) AND cr.course_run_id IS NOT NULL AND COALESCE(cr.end_date, cr.start_date)::date >= $1::date AND ${currentCourseCodeSql('c')} ILIKE 'TGS-%'
         AND EXISTS (SELECT 1 FROM enrollment e WHERE e.course_run_id = cr.id AND NULLIF(TRIM(e.enrolment_id), '') IS NOT NULL
                       AND LOWER(COALESCE(e.enrolment_status, '')) NOT IN ('cancelled', 'withdrawn', 'admin removed'))
       ORDER BY s.last_scan_at ASC NULLS FIRST, cr.start_date LIMIT ${TPG_CLASSES_PER_SCAN}`, [today]);
@@ -170,7 +174,7 @@ async function readTpgateway(today: string): Promise<{ classes: number; enrolmen
 
 /** Every cancel path forgets the invoice numbers as it removes them, so they are noted here while they exist. */
 async function noteInvoices(people: ClassPerson[], today: string): Promise<void> {
-  const refs = [...new Set(people.filter((p) => p.startDate >= today && p.ref && !isOffStatus(p.status)).map((p) => p.ref!.toUpperCase()))];
+  const refs = [...new Set(people.filter((p) => (p.endDate || p.startDate) >= today && p.ref && !isOffStatus(p.status)).map((p) => p.ref!.toUpperCase()))];
   const records = await loadEnrolmentRecords(refs);
   const rows = [...records].filter(([, r]) => r.invoices.some((i) => i.id || i.docNumber)).map(([ref, r]) => ({ ref, invoices: r.invoices }));
   if (!rows.length) return;
@@ -185,7 +189,7 @@ async function noteInvoices(people: ClassPerson[], today: string): Promise<void>
 
 interface NoticeRow {
   id: string; course_run_uuid: string; course_run_id: string; course_title: string; learner_name: string; learner_emails: string[];
-  enrolment_ref: string | null; status: string; start_ymd: string; reason: string | null; steps: CancelStep[]; cleaned_at: Date | null; email_sent_at: Date | null; created_at: Date;
+  enrolment_ref: string | null; status: string; cause: CancellationCause; start_ymd: string; end_ymd?: string; reason: string | null; steps: CancelStep[]; cleaned_at: Date | null; email_sent_at: Date | null; created_at: Date;
 }
 type Finish = { status: 'sent' | 'skipped' | 'held' | 'waiting' | 'failed'; reason: string | null };
 
@@ -272,15 +276,21 @@ interface Mail { to: string[]; cc: string[]; subject: string; html: string }
 async function buildEmail(found: FoundCancellation, steps: CancelStep[], dates: NewDates): Promise<Mail> {
   const c = (await pool.query(
     `SELECT c.title, ${currentCourseCodeSql('c')} AS code, TO_CHAR(cr.end_date, 'YYYY-MM-DD') AS end_ymd FROM course_run cr JOIN course c ON c.id = cr.course_id WHERE cr.id::text = $1`, [found.runUuid])).rows[0];
-  const template = (await loadOrderEmailTemplates())[KEY];
+  // The class was called off: our apology. Only this learner's enrolment: the standard withdrawal email.
+  const templates = await loadOrderEmailTemplates();
+  const key = found.cause === 'class' ? KEY : 'learner_withdrawal';
+  const template = templates[key];
+  const own = splitAddresses(template.cc).valid;
   const to = found.emails.slice(0, 1);
-  const cc = ccWithTeams(KEY, splitAddresses(template.cc).valid, await loadStaffTeams(), to);
+  const cc = ccWithTeams(key, own.length ? own : splitAddresses(templates[KEY].cc).valid, await loadStaffTeams(), to);
   const mail = renderOrderEmail(template, {
     ...(await baseVars({ orderNumber: '', courseTitle: text(c?.title), courseCode: text(c?.code), startDate: found.startDate, endDate: c?.end_ymd || null, courseRunId: found.runId })),
     LEARNER_NAME: displayPersonName(found.name) || 'Learner', ENROLMENT_ID: found.ref || '-',
     WHAT_CANCELLED: found.cause === 'class' ? 'your class, and with it your enrolment,' : 'your enrolment',
     CANCELLED_ITEMS: learnerItemsHtml(steps, { runId: found.runId, cause: found.cause }),
     NEW_DATES: datesHtml(dates.dates), COURSE_LINK: courseLinkHtml(dates.link!),
+    HOW_WITHDRAWN: 'As requested', CLAIM_NOTE: claimNoteHtml(steps), REFUND_DETAILS: paymentNoteHtml(steps),
+    OTHER_DATES: otherDatesHtml(dates.dates, dates.link),
   });
   return { to, cc, ...mail };
 }
@@ -326,6 +336,14 @@ async function processOne(row: NoticeRow, found: FoundCancellation, readClass: (
         ];
         await save(row.id, { steps: JSON.stringify(steps), ...(answer.state === 'none' ? { cleaned_at: new Date() } : {}) });
       }
+    }
+  }
+  // Nobody left: the class is cancelled and its Google Calendar events removed (user rule, 2027-01-02).
+  if (found.cause === 'enrolment') {
+    const emptied = await cancelClassIfEmpty(found.runUuid);
+    if (emptied) {
+      steps = [...steps, emptied];
+      await save(row.id, { steps: JSON.stringify(steps) });
     }
   }
   if (row.email_sent_at) return { status: 'sent', reason: null };
@@ -383,7 +401,7 @@ export async function runLearnerCancellations(options: { dryRun?: boolean; readT
       return out;
     }
     // The four who must be copied are data. Without them nothing is recorded, so nobody is missed once they are set.
-    if (!splitAddresses(template.cc).valid.length) {
+    if (!ccWithTeams(KEY, splitAddresses(template.cc).valid, await loadStaffTeams(), []).length) {
       throw new Error('The Cc list of the learner cancellation email is empty. Set it in Training Provider → Templates → Order Enrolment Emails → Cancellation to the Learner.');
     }
 
@@ -394,13 +412,15 @@ export async function runLearnerCancellations(options: { dryRun?: boolean; readT
     out.found = found.length;
 
     // Record the new ones; close the ones whose learner is back, moved, or whose class has started.
-    const open = (await pool.query<NoticeRow>(`SELECT *, id::text AS id, TO_CHAR(start_date, 'YYYY-MM-DD') AS start_ymd FROM learner_cancellation WHERE closed_at IS NULL`)).rows;
+    const open = (await pool.query<NoticeRow>(`SELECT n.*, n.id::text AS id, TO_CHAR(n.start_date, 'YYYY-MM-DD') AS start_ymd,
+         (SELECT TO_CHAR(COALESCE(cr.end_date, cr.start_date), 'YYYY-MM-DD') FROM course_run cr WHERE cr.id::text = n.course_run_uuid) AS end_ymd
+       FROM learner_cancellation n WHERE n.closed_at IS NULL`)).rows;
     for (const row of open) {
       if (found.some((f) => sameEpisode(row, f))) continue;
       const pending = ['waiting', 'processing', 'held'].includes(row.status);
-      const late = row.start_ymd < today;
+      const late = (row.end_ymd || row.start_ymd) < today;
       await save(row.id, { closed_at: now, ...(pending ? { status: late ? 'failed' : 'skipped', finished_at: now,
-        reason: late ? `The class date passed before the learner could be emailed. ${row.reason || ''}`.trim()
+        reason: late ? `The class ended before the learner could be emailed. ${row.reason || ''}`.trim()
           : 'The learner is on this class again or on another class of the course: no email is sent.' } : {}) });
       if (pending && !late) out.skipped++;
     }
@@ -434,8 +454,10 @@ export async function runLearnerCancellations(options: { dryRun?: boolean; readT
         ORDER BY n.status = 'sent', n.updated_at LIMIT ${MAX_PER_RUN}`)).rows;
     for (const row of due) {
       if (await runStopRequested()) break;
-      const f = found.find((x) => sameEpisode(row, x));
-      if (!f) continue;
+      const seen = found.find((x) => sameEpisode(row, x));
+      if (!seen) continue;
+      // As first seen: a class this flow emptied and cancelled is still one learner's withdrawal.
+      const f = { ...seen, cause: row.cause };
       const claimed = await pool.query(`UPDATE learner_cancellation SET status = 'processing', updated_at = NOW() WHERE id = $1 AND status = $2`, [row.id, row.status]);
       if (!claimed.rowCount) continue;
       let result: Finish;

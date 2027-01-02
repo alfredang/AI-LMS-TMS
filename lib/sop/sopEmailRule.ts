@@ -192,7 +192,7 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
   'learner-cancellation': [
     { name: 'Class or enrolment cancelled (to the learner)', kind: 'email', when: 'About 15 to 30 minutes after a class or an enrolment is cancelled, in the TMS or on TPGateway; once per learner and cancellation',
       to: { text: 'The learner (their registered email)' }, cc: { template: 'learner_cancellation', field: 'cc' },
-      note: 'The Operations team (Company Setting → Teams) is always added to the Cc. No email goes while the template\'s Cc list is empty, and none without other dates to suggest', configure: ORDER_TEMPLATES },
+      note: 'For a class that is called off. The Finance and Operations teams (Company Setting → Teams) are always added to the Cc, and none goes without other dates to suggest. A learner whose enrolment alone is cancelled gets the Withdrawn email instead', configure: ORDER_TEMPLATES },
     { name: 'Enrolment cancelled (to Finance)', kind: 'alert', when: 'When the flow did the clean-up itself: the claim, the grant and each invoice with its number and result',
       to: { template: 'enrolment_cancelled_finance', field: 'to' }, cc: { template: 'enrolment_cancelled_finance', field: 'cc' },
       note: 'While To is empty: the Finance team. The Operations team is always added to the Cc', configure: ORDER_TEMPLATES },

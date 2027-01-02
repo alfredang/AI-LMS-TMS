@@ -1,4 +1,5 @@
 import pool from '../db';
+import { cancelClassIfEmpty } from '../class/autoCancelEmptyClasses';
 import { googleGuestStep } from '../enrolment/enrolmentCancellation';
 import { sfcSteps, type CancelStep } from '../enrolment/enrolmentCancellationRule';
 import { cleanUpCancelledEnrolment } from '../enrolment/learnerCancellation';
@@ -114,6 +115,7 @@ async function emailLearner(row: Row, found: FoundCancellation, steps: CancelSte
     .catch((e) => { console.warn('[withdrawal-follow-up] other dates not read:', errorText(e)); return { dates: [], link: null }; });
   const mail = renderOrderEmail(templates[KEY], {
     ...(await baseVars({ orderNumber: row.order_ref || '', courseTitle: text(c?.title), courseCode: text(c?.code), startDate: found.startDate, endDate: c?.end_ymd || null, courseRunId: found.runId })),
+    HOW_WITHDRAWN: 'As you asked on the Withdrawal Form',
     LEARNER_NAME: displayPersonName(found.name) || 'Learner', ENROLMENT_ID: found.ref || '-',
     CANCELLED_ITEMS: learnerItemsHtml(steps, { runId: found.runId, cause: 'enrolment' }), CLAIM_NOTE: claimNoteHtml(steps),
     REFUND_DETAILS: refundHtml({ orderRef: row.order_ref, netAmountPaid: row.net_amount_paid, sfcClaimed: row.sfc_claimed, refundAmount: row.refund_amount }),
@@ -153,6 +155,9 @@ export async function followUpWithdrawal(changeId: string): Promise<'done' | 'bu
     let steps = row.follow_up_steps || [];
     if (!row.follow_up_cleaned_at) {
       steps = await settle(row, found);
+      // Nobody left: the class and its calendar events go too (user rule, 2027-01-02).
+      const emptied = await cancelClassIfEmpty(found.runUuid);
+      if (emptied) steps = [...steps, emptied];
       await pool.query(`UPDATE storefront_class_change SET follow_up_steps = $2::jsonb, follow_up_cleaned_at = NOW() WHERE id::text = $1`, [row.id, JSON.stringify(steps)]);
     }
     await emailLearner(row, found, steps);

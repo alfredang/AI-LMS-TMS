@@ -417,7 +417,7 @@ export const LEARNER_CANCELLATION_PHASES: FlowPhase[] = [
     { id: 'lc-start', kind: 'start', who: 'TMS', title: 'Class or enrolment cancelled', lines: [
       'In the TMS: staff cancel the class or the enrolment, on any screen',
       'On TPGateway: the course run or the enrolment is cancelled there. 20 classes are read in each run, the ones read longest ago first',
-      'Funded classes that have not started. Cancelled before the job was switched on: recorded, nothing done, no email',
+      'Funded classes that have not ended. Cancelled before the job was switched on: recorded, nothing done, no email',
     ] },
     { id: 'lc-wait', kind: 'decision', who: 'TMS', title: 'Still cancelled after 15 minutes?', lines: [
       'Staff cancel an enrolment to move the learner or enrol them again, so the flow waits first',
@@ -441,7 +441,7 @@ export const LEARNER_CANCELLATION_PHASES: FlowPhase[] = [
     ] } },
     { id: 'lc-admin', kind: 'step', who: 'TMS', title: 'Off the Admin Calendar', lines: [
       'The enrolment is cancelled in the TMS and a registration form still open is closed',
-      'The class status is never changed here',
+      'A class left with nobody in it is set to Cancelled and its Google Calendar events are removed',
     ] },
     { id: 'lc-google', kind: 'decision', who: 'TMS', title: 'Off the Google Calendar event?', lines: [
       'Google Calendar follows the Admin Calendar, and the event is read back. Google sends no email',
@@ -467,8 +467,9 @@ export const LEARNER_CANCELLATION_PHASES: FlowPhase[] = [
       'Never sent without dates and the link. Tried again every run; add a date for the course',
     ] } },
     { id: 'lc-mail', kind: 'decision', who: 'Learner', title: 'Email sent to the learner?', lines: [
-      'Cancelled due to unforeseen circumstances, our apology, what was cancelled with its number (enrolment ID, invoices, claim ID), other dates and the course link',
-      'Cc the template\'s Cc list and the Operations team. An empty Cc list stops the whole flow',
+      'Class called off: our apology. Only this learner\'s enrolment: the standard withdrawal email',
+      'Both give what was cancelled with its number (enrolment ID, invoices, claim ID), other dates and the course link',
+      'Cc the template\'s Cc list and the Finance and Operations teams',
     ], no: { escalate: true, title: 'Shown in red on the Execution tab', lines: [
       'No email address on record, or the email did not go: tried again on the next run',
       'The app stopped while sending: not sent again, staff check the Sent folder',

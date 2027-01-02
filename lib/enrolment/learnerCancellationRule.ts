@@ -40,6 +40,8 @@ export interface ClassPerson {
   runId: string;
   courseId: string;
   startDate: string;
+  /** The class's last day; without it the start date counts. */
+  endDate?: string;
   classStatus: string;
   /** TPGateway says the course run is cancelled or deleted (read twice). */
   tpgRunCancelled: boolean;
@@ -82,15 +84,17 @@ export function samePerson(a: Pick<ClassPerson, 'nric' | 'emails' | 'name'>, b: 
 }
 
 /**
- * Every learner whose class or enrolment is cancelled, and who is on no other class of the course. `people`
- * also holds classes that have started: a learner who moved to one of them and is taking it is not told.
+ * Every learner whose class or enrolment is cancelled, and who is on no other class of the course, for classes
+ * that have not ended (2027-01-02: a withdrawal on day 2 was missed because only unstarted classes counted; a
+ * learner marked present is left alone by the runner). `people` also holds ended classes: a learner who moved
+ * to one of them is not told.
  */
 export function findCancellations(people: ClassPerson[], today: string): FoundCancellation[] {
   const classOff = (p: ClassPerson) => lower(p.classStatus) === 'cancelled' || p.tpgRunCancelled;
   const active = people.filter((p) => !isOffStatus(p.status) && !classOff(p));
   const out: FoundCancellation[] = [];
   const byRun = new Map<string, ClassPerson[]>();
-  for (const p of people.filter((x) => x.startDate >= today)) byRun.set(p.runUuid, [...(byRun.get(p.runUuid) || []), p]);
+  for (const p of people.filter((x) => (x.endDate || x.startDate) >= today)) byRun.set(p.runUuid, [...(byRun.get(p.runUuid) || []), p]);
   for (const rows of byRun.values()) {
     const groups: ClassPerson[][] = [];
     for (const p of rows) {

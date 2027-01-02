@@ -47,8 +47,14 @@ export function refundHtml(form: { orderRef: string | null; netAmountPaid: strin
 export const claimNoteHtml = (steps: CancelStep[]): string => (steps.some((s) => s.key === 'sfc' && s.result === 'done' && s.ref)
   ? '<p>Your SkillsFuture Credit claim is cancelled, so you do not need to cancel it yourself. If you join another class, please submit a new claim: a cancelled claim cannot be used again.</p>' : '');
 
+/** For a withdrawal with no Withdrawal Form: nothing is promised, and no amount is stated. */
+export const paymentNoteHtml = (steps: CancelStep[]): string => (steps.some((s) => s.key === 'invoice' && s.result !== 'none' && s.ref)
+  ? '<p>Our Finance team will check any payment you made for this class and contact you about it.</p>'
+  : '<p>If you have paid any fee for this class, our Finance team will contact you about it.</p>');
+
 /** Other dates and the course link. Unlike the apology email, this one is never held back when there are none. */
 export function otherDatesHtml(dates: StorefrontSchedule[], link: string | null): string {
   if (!link) return '';
-  return `<p><strong>If you would like to join us on another date</strong></p>${dates.length ? datesHtml(dates) : ''}${courseLinkHtml(link)}`;
+  return `<p>We are sorry you could not join us this time, and we would love to have you in class. Please do take the course again on a date that suits you.</p>`
+    + `<p><strong>Other dates</strong></p>${dates.length ? datesHtml(dates) : ''}${courseLinkHtml(link)}`;
 }

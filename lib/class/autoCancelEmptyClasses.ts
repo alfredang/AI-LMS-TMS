@@ -1,7 +1,8 @@
 import pool from '../db';
 import { ensureClassMembershipTables } from '../enrolment/classMembershipTables';
 import { flushCalendarStatus } from '../calendar/googleCalendarWriter';
-import { decideEmptyClassAction, emptyClassCandidatesSql, pendingRegistrationSql, reinstateStatus } from './emptyClassRule';
+import type { CancelStep } from '../enrolment/enrolmentCancellationRule';
+import { decideEmptyClassAction, hasPeople, isCancelled, emptyClassCandidatesSql, pendingRegistrationSql, reinstateStatus } from './emptyClassRule';
 
 /**
  * Job `auto_cancel_empty_classes`: cancels a class nobody is in on its start date,
@@ -132,4 +133,36 @@ export async function autoCancelEmptyClasses(opts: { dryRun?: boolean } = {}): P
     }
   }
   return summary;
+}
+
+/**
+ * A withdrawal or a cancelled enrolment took the last learner off a class (user rule, 2027-01-02): the class is
+ * cancelled at once, whatever its date, and its Google Calendar events are removed without emails. Recorded like
+ * the start-date cancel, so a learner who joins later puts it back. Null: the class still has somebody, has
+ * ended, or is cancelled already.
+ */
+export async function cancelClassIfEmpty(courseRunUuid: string): Promise<CancelStep | null> {
+  await ensureClassMembershipTables();
+  await ensureClassAutoCancelTable();
+  const tables = (await pool.query(`SELECT to_regclass('public.ssg_enrolment_record') AS ssg,
+    to_regclass('public.order_intake') AS orders, to_regclass('public.company_application') AS company`)).rows[0];
+  const pending = pendingRegistrationSql(!!tables.orders, !!tables.company);
+  const r = (await pool.query<Row>(emptyClassCandidatesSql(!!tables.ssg, pending, true), [courseRunUuid])).rows[0];
+  if (!r || isCancelled(r.class_status)) return null;
+  const people = { classStatus: r.class_status, startsToday: true, autoCancelled: false, members: r.members, presentMarks: r.present_marks,
+    pendingRequests: r.pending_requests, ssgEnrolments: r.ssg_enrolments };
+  if (hasPeople(people)) return null;
+  const upd = await pool.query(
+    `UPDATE course_run cr SET class_status = 'Cancelled', updated_at = NOW()
+      WHERE id = $1 AND class_status IS NOT DISTINCT FROM $2 AND NOT ${pending}`, [r.id, r.class_status]);
+  if (!upd.rowCount) return null;
+  await pool.query(
+    `INSERT INTO class_auto_cancel (course_run_id, previous_status, cancelled_at, reinstated_at) VALUES ($1, $2, NOW(), NULL)
+     ON CONFLICT (course_run_id) DO UPDATE SET previous_status = EXCLUDED.previous_status, cancelled_at = NOW(), reinstated_at = NULL`,
+    [r.id, r.class_status]);
+  const calendar = await flushCalendarStatus(r.id);
+  const failed = !!calendar.reason;
+  return { key: 'class', label: 'Empty class', ref: r.course_run_id, result: failed ? 'check' : 'done',
+    detail: failed ? `No learners left: the class is Cancelled, but Google Calendar was not updated (${calendar.reason})`
+      : 'No learners left: the class is cancelled on the TMS Admin Calendar and Google Calendar' };
 }

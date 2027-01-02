@@ -214,6 +214,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     [succeededRefs]
                 );
                 console.log(`✅ Updated ${enrolmentUpdateResult.rows.length} enrollment record(s) to Cancelled`);
+                // The SSG record is what says a funded class has a learner: left Confirmed, an emptied class never looks empty.
+                await pool.query(
+                    `UPDATE ssg_enrolment_record SET status = 'Cancelled', updated_at = NOW()
+                     WHERE enrolment_reference = ANY($1::text[])`,
+                    [succeededRefs]
+                );
                 for (const ref of succeededRefs) {
                     try {
                         await upsertSsgEnrolmentFromLocalEnrollment(String(ref));

@@ -8,6 +8,7 @@ import {
 import type { CancelStep } from '../lib/enrolment/enrolmentCancellationRule';
 import { SOP_FLOW_JOBS } from '../lib/sop/sopFlowStatusRule';
 import { SOP_SIDEBAR_CATEGORIES } from '../lib/sop/sopSidebarItems';
+import { emptyClassCandidatesSql } from '../lib/class/emptyClassRule';
 import { ccWithTeams } from '../lib/staffTeams/staffTeamRule';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -31,11 +32,12 @@ test('an enrolment cancelled in the TMS, and one cancelled on TPGateway, tell th
   assert.deepEqual([tpg.cause, tpg.where], ['enrolment', 'TPGateway']);
 });
 
-test('nobody is told who is still enrolled, moved to another class of the course, or whose class has started', () => {
+test('nobody is told who is still enrolled, moved to another class of the course, or whose class has ended', () => {
   assert.equal(findCancellations([person()], TODAY).length, 0);
   assert.equal(findCancellations([person({ status: 'Cancelled' }), person({ rowId: 'e2', ref: 'ENR-2701-000002' })], TODAY).length, 0, 'enrolled again');
   assert.equal(findCancellations([person({ classStatus: 'Cancelled' }), person({ rowId: 'e2', runUuid: 'run-b', startDate: '2027-03-01' })], TODAY).length, 0, 'moved');
-  assert.equal(findCancellations([person({ status: 'Cancelled', startDate: '2027-01-09' })], TODAY).length, 0, 'started');
+  assert.equal(findCancellations([person({ status: 'Cancelled', startDate: '2027-01-08', endDate: '2027-01-09' })], TODAY).length, 0, 'ended');
+  assert.equal(findCancellations([person({ status: 'Cancelled', startDate: '2027-01-09', endDate: '2027-01-12' })], TODAY).length, 1, 'withdrawn on day 2');
   assert.equal(findCancellations([person({ status: 'Cancelled' }), person({ rowId: 'e2', runUuid: 'run-b', courseId: 'course-2' })], TODAY).length, 1, 'another course does not count');
 });
 
@@ -101,6 +103,16 @@ test('the Cc list is the template\'s and the Operations team, each once', () => 
   assert.deepEqual(cc, ['a@example.com', 'ops@example.com', 'ops2@example.com']);
 });
 
+test('an emptied class is cancelled before the email, and an enrolment alone gets the withdrawal email', () => {
+  const src = read('lib/enrolment/learnerCancellation.ts');
+  assert.ok(src.indexOf('await cancelClassIfEmpty(') < src.indexOf("status: 'sending'"));
+  assert.match(src, /found\.cause === 'class' \? KEY : 'learner_withdrawal'/);
+  assert.match(src, /cause: row\.cause/);
+  assert.match(read('lib/reschedule/withdrawalFollowUp.ts'), /cancelClassIfEmpty\(found\.runUuid\)/);
+  assert.match(emptyClassCandidatesSql(true, 'false', true), /cr\.id::text = \$1/);
+  assert.doesNotMatch(emptyClassCandidatesSql(true), /\$1/);
+});
+
 test('the runner: Cc list first, clean-up before the email, never without dates, never twice, no class status', () => {
   const src = read('lib/enrolment/learnerCancellation.ts');
   const run = src.slice(src.indexOf('export async function runLearnerCancellations'));
@@ -129,4 +141,19 @@ test('every screen that takes a learner off a class asks first', () => {
   assert.doesNotMatch(admin, /onClick=\{\(\) => handleUnassign\(/);
   assert.match(admin, /const confirmUnassign = [\s\S]{0,300}window\.confirm\([\s\S]{0,500}handleUnassign\(learner, run\)/);
   assert.match(read('components/trainer/TrainerAttendanceDashboard.tsx'), /handleDeleteLearnerFromClass = async \(\) => \{[\s\S]{0,500}window\.confirm\([\s\S]{0,400}remove-learner-from-class/);
+});
+
+test('a learner moved to a later class is not told, although records still name the cancelled one', () => {
+  const base = { userId: null, courseId: 'c', tpgRunCancelled: false, emails: ['a@b.com'], nric: 'S1234567D', name: 'Tan A', ref: 'ENR-1' };
+  const old = { ...base, runUuid: 'old', runId: '1', startDate: '2027-01-20', classStatus: 'Cancelled' };
+  const later = { ...base, runUuid: 'new', runId: '2', startDate: '2027-01-30', classStatus: 'Confirmed' };
+  assert.deepEqual(findCancellations([
+    { ...old, source: 'application', rowId: '1', status: 'Confirmed' },
+    { ...later, source: 'enrollment', rowId: '2', status: 'Enrolled' },
+  ], '2027-01-02'), []);
+});
+
+test('cancelling a Direct Application on the screen also cancels its SSG record, so the class can be seen as empty', () => {
+  const source = readFileSync('pages/api/admin/cancel-da-applications.ts', 'utf8');
+  assert.match(source, /UPDATE ssg_enrolment_record SET status = 'Cancelled'[\s\S]{0,120}WHERE enrolment_reference = ANY/);
 });
