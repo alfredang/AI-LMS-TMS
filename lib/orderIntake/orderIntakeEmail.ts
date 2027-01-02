@@ -7,7 +7,7 @@ import { sfecApplyStepsHtml } from '../finance/sfecApplyGuideRule';
 import type { FormRequestKey } from '../forms/ibfFormRule';
 import {
   courseDatesLabel, downloadAllLinkHtml, escapeHtml, formQrHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink, withFormQrFirst,
-  STAFF_EMAIL_MAX_ATTACHMENT_BYTES,
+  staffEmailAttachmentGroups,
   type OrderEmailKey,
 } from './orderIntakeRule';
 
@@ -129,16 +129,30 @@ export async function sendStaffFormEmail(
   const cc = options.previewTo ? [] : lists.cc;
   const files = input.attachments || [];
   const dataFile = input.dataFile ? [input.dataFile] : [];
-  const total = [...files, ...dataFile].reduce((sum, f) => sum + f.content.length, 0);
-  const attach = [...dataFile, ...(total <= STAFF_EMAIL_MAX_ATTACHMENT_BYTES ? files : [])];
-  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject, attached: attach.length };
-  if (files.length && attach.length === dataFile.length) result.detail = 'Documents too large for one email: see the Drive folder link';
+  // Every document is attached (user rule, 2027-01-02): what does not fit this message follows in its own emails.
+  const [first, ...more] = staffEmailAttachmentGroups(files, dataFile.reduce((sum, f) => sum + f.content.length, 0));
+  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject: mail.subject, attached: dataFile.length + files.length };
+  if (more.length) result.detail = `Documents sent in ${more.length + 1} emails: too large for one`;
   if (options.dryRun) return result;
   if (!to.length) return { ...result, status: 'skipped', detail: 'No To address set (Training Provider → Order Enrolment Emails) and no Finance or Operations team member (Company Setting → Teams)' };
-  const html = files.length && attach.length === dataFile.length
-    ? `${mail.html}<p><em>The documents are too large to attach. Open them from the Drive folder above.</em></p>` : mail.html;
-  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html, attachments: attach });
-  return sent.ok ? { ...result, status: 'sent' } : { ...result, status: 'failed', detail: sent.error };
+  const html = more.length
+    ? `${mail.html}<p><em>The documents are too large for one email: the other ${files.length - first.length} follow in ${more.length} more email(s) with the same subject.</em></p>` : mail.html;
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html, attachments: [...dataFile, ...first] });
+  if (!sent.ok) return { ...result, status: 'failed', detail: sent.error };
+  const notSent: string[] = [];
+  for (const [i, group] of more.entries()) {
+    const part = await sendViaGmailOAuth({
+      to: to.join(', '), cc, subject: `${mail.subject} - documents ${i + 2} of ${more.length + 1}`,
+      html: `<p>More supporting documents of the form "${escapeHtml(mail.subject)}":</p><ul>${group.map((f) => `<li>${escapeHtml(f.filename)}</li>`).join('')}</ul><p>All documents are also in the Google Drive folder: ${link}</p>`,
+      attachments: group,
+    }).catch((e: any) => ({ ok: false as const, error: e?.message || String(e) }));
+    if (!part.ok) notSent.push(...group.map((f) => f.filename));
+  }
+  if (notSent.length) {
+    console.error(`[staff form email] ${notSent.length} document(s) not emailed; they are in the Drive folder`);
+    return { ...result, status: 'sent', attached: dataFile.length + files.length - notSent.length, detail: `Not attached, open them from the Drive folder: ${notSent.join(', ')}` };
+  }
+  return { ...result, status: 'sent' };
 }
 
 /**

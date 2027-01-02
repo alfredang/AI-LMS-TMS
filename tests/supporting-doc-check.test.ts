@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSupportingDocuments, docCheckHtml, documentNamesLearner, documentsCoverEveryLearner } from '../lib/orderIntake/supportingDocCheckRule';
+import { checkSupportingDocuments, docCheckHtml, docCheckLines, docCheckNextStep, documentNamesCompany, documentNamesLearner, documentsCoverEveryLearner } from '../lib/orderIntake/supportingDocCheckRule';
 
 // User rule, 2026-12-17: the system checks the company's supporting documents and declaration.
 
@@ -50,4 +50,50 @@ test('documents that come by email: nobody is enrolled before staff check them',
   const none = checkSupportingDocuments({ learners, docs: [], declarationTrue: true, declarationDocuments: true });
   assert.equal(none.status, 'incomplete');
   assert.equal(documentsCoverEveryLearner(none), false);
+});
+
+// User request, 2027-01-02: the staff email opens with a summary of the supporting document check.
+const marks = (r: ReturnType<typeof checkSupportingDocuments>) => Object.fromEntries(docCheckLines(r).map((l) => [l.label, l.mark]));
+const run = (docs: Array<{ name: string; text: string | null; learnerNric?: string }>) => checkSupportingDocuments({
+  learners, docs, company: { name: 'Example Foods Pte. Ltd.', uen: '201912345K' }, declarationTrue: true, declarationDocuments: true });
+
+test('the company is seen by its UEN or its name without "Pte Ltd"', () => {
+  assert.equal(documentNamesCompany('Employer: EXAMPLE FOODS PRIVATE LIMITED', { name: 'Example Foods Pte. Ltd.' }), true);
+  assert.equal(documentNamesCompany('UEN 201912345K', { name: 'Something Else', uen: '201912345K' }), true);
+  assert.equal(documentNamesCompany('Example Bakery', { name: 'Example Foods Pte Ltd', uen: '201912345K' }), false);
+  assert.equal(documentNamesCompany('any text', { name: 'Pte Ltd' }), false);
+});
+
+test('a full set passes every check', () => {
+  const ok = run([{ name: 'cpf.pdf', text: 'EXAMPLE FOODS PTE LTD\nTAN MEI LING S1234567D\nLIM AH KOW TXXXX456G' }]);
+  assert.deepEqual([...new Set(docCheckLines(ok).map((l) => l.mark))], ['pass']);
+  assert.match(docCheckNextStep(ok), /checks passed/);
+});
+
+test('the summary names what is missing, unread or not seen, and the next step', () => {
+  const r = run([{ name: 'S1234567D_payslip.pdf', text: 'TAN MEI LING' }]);
+  assert.equal(marks(r)['Every learner named'], 'fail');
+  assert.equal(marks(r)['Company name visible'], 'check');
+  assert.equal(marks(r)['Last 4 characters of NRIC / FIN visible'], 'check');
+  const html = docCheckHtml(r);
+  assert.match(html, /not found: Lim Ah Kow/);
+  assert.match(html, /Ask the company for a document/);
+  assert.match(html, /\*{4}567D_payslip\.pdf/);
+  assert.doesNotMatch(html, /S1234567D|T0123456G/);
+  const scan = run([{ name: 'scan.jpg', text: null }]);
+  assert.equal(marks(scan)['Files the system could read'], 'check');
+  assert.match(docCheckNextStep(scan), /by eye/);
+  assert.match(docCheckNextStep(run([])), /No document to check yet/);
+});
+
+test('a company name not seen is for staff to check: it never holds back an enrolment', () => {
+  const r = run([{ name: 'cpf.pdf', text: 'TAN MEI LING S1234567D LIM AH KOW TXXXX456G' }]);
+  assert.equal(marks(r)['Company name visible'], 'check');
+  assert.equal(r.status, 'complete');
+  assert.equal(documentsCoverEveryLearner(r), true);
+});
+
+test('a form checked before this summary still renders', () => {
+  const { docs, ...old } = run([{ name: 'cpf.pdf', text: 'TAN MEI LING' }]);
+  assert.match(docCheckHtml(old), /Supporting document check/);
 });

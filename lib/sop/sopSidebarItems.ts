@@ -42,6 +42,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'storefront-order', label: 'Web Registration', title: 'Website Course Registration Agentic Flow', icon: '🛒' },
     { id: 'storefront-order-personal', label: 'Web Reg - Personal', title: 'Website Registration - Personal Subflow', icon: '👤' },
     { id: 'storefront-order-company', label: 'Web Reg - Company', title: 'Website Registration - Company Subflow', icon: '🏢' },
+    // User request, 2027-01-02: moved here from Finance, with its supporting document checks.
+    { id: 'swda-company-form', label: 'SWDA Company Form', title: 'SWDA Company Form Submission Agentic Flow', icon: '📑' },
     { id: 'tpg-enrolment', label: 'TPG Enrollment', title: 'TPG Enrollment Subflow', icon: '🏛️' },
     { id: 'enhanced-sfec', label: 'Enhanced SFEC', title: 'Enhanced SFEC Subflow', icon: '💳' },
     { id: 'class-reschedule', label: 'Reschedule', title: 'Reschedule Subflow', icon: '🔀' },
@@ -64,10 +66,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'certificate-request', label: 'Certificate Request', title: 'Certificate Request Agentic Flow', icon: '📜' },
   ],
   finance: [
-    // User request, 2026-12-21: the website's SWDA Personal Form and SWDA Company Form, sent to the TMS,
-    // sit under Finance (they were a WSQ Processes category for a few hours): each ends in its invoice.
+    // User request, 2026-12-21: the website's SWDA Personal Form, sent to the TMS, ends in its invoice.
     { id: 'swda-personal-form', label: 'SWDA Personal Form', title: 'SWDA Personal Form Submission Agentic Flow', icon: '👤' },
-    { id: 'swda-company-form', label: 'SWDA Company Form', title: 'SWDA Company Form Submission Agentic Flow', icon: '🏢' },
     { id: 'proforma-invoice', label: 'Proforma Subflow', title: 'Proforma Invoice Subflow', icon: '🧾' },
     { id: 'personal-invoice', label: 'Invoice Subflow', title: 'Invoice Generation Subflow', icon: '📄' },
     { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Subflow', icon: '🏢' },

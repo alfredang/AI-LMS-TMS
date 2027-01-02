@@ -61,11 +61,11 @@ interface Workflow {
 /** Card order inside a category (user request, 2026-12-16); a guide not listed keeps its place after these. */
 const SOP_CARD_ORDER = [
   // Enrollment & Grant (id admin)
-  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation', 'learner-cancellation',
+  'direct-application', 'storefront-order', 'storefront-order-personal', 'storefront-order-company', 'swda-company-form', 'tpg-enrolment', 'enhanced-sfec', 'class-reschedule', 'class-withdrawal', 'enrolment-cancellation', 'learner-cancellation',
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate', 'certificate-request',
   // Finance
-  'swda-personal-form', 'swda-company-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
+  'swda-personal-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
   // Marketing
   'reach-subscriber',
   // General
@@ -910,19 +910,21 @@ const WORKFLOWS: Workflow[] = [
   },
   {
     id: 'swda-company-form',
-    category: 'finance',
+    category: 'admin',
     title: 'SWDA Company Form Submission Agentic Flow',
     icon: '🏢',
     color: 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/10',
-    description: 'A company contact submits the SWDA Company Form on the website with the learners and the supporting documents: sent to the TMS at once → the form becomes a website order → supporting documents saved and checked → learners enrolled on TPGateway (enrolment IDs) → added to the class, trainer assigned → Enhanced SFEC checked → company invoice for the net fee.',
+    description: 'A company contact submits the SWDA Company Form on the website with the learners and the supporting documents: sent to the TMS at once → the form becomes a website order → supporting documents saved, checked and emailed to Finance and Operations with the check summary → learners enrolled on TPGateway (enrolment IDs) → added to the class, trainer assigned → Enhanced SFEC checked → company invoice for the net fee.',
     flowChart: 'phases',
     phases: SWDA_COMPANY_FORM_PHASES,
     chartNote: 'It has no job of its own: the website calls it when the form is submitted, and it then runs as the Website Registration - Company Subflow. It runs only while the order flow is on and a documents folder is set (Training Provider → Templates → Order Enrolment Emails). Red boxes are escalations: staff are told.',
-    updated: '21 Dec 2026',
+    updated: '2 Jan 2027',
     steps: [
       { title: 'SWDA Company Form and documents on the website, sent to the TMS at once', detail: '', type: 'action' },
       { title: 'The form becomes a website order; class in the TMS? Else the form is kept until it is, and the website emails staff', detail: '', type: 'logic' },
-      { title: 'Supporting documents saved to Google Drive and checked for every learner', detail: '', type: 'logic' },
+      { title: 'Supporting documents saved to the company\'s own Google Drive folder', detail: '', type: 'storage' },
+      { title: 'Automatic check: documents received, declarations, readable files, every learner named, last 4 of NRIC / FIN, company name', detail: '', type: 'logic' },
+      { title: 'Form, every document and the check summary emailed to Finance, Cc Operations', detail: '', type: 'email' },
       { title: 'Learners enrolled on TPGateway, added to the class, trainer assigned', detail: '', type: 'action' },
       { title: 'Enhanced SFEC? The Enhanced SFEC Subflow', detail: '', type: 'logic' },
       { title: 'Company invoice for the net fee', detail: '', type: 'email' },

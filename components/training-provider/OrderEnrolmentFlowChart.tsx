@@ -229,15 +229,15 @@ const LANES: Record<Path, { label: string; hint: string; nodes: FlowNode[] }> = 
         ] },
       ] },
       { id: 'c-check', kind: 'process', system: 'TMS', title: 'Documents checked automatically', lines: [
-        'Each learner is looked for in the documents\' text (name, NRIC)',
+        'Documents received, declarations ticked, files readable, every learner named, last 4 of NRIC / FIN visible, company name visible',
         'Complete, Check needed, or a scanned file to check by hand',
         'Then one company application per learner is saved, waiting for verification: nobody is enrolled yet',
       ] },
       { id: 'c-staff', kind: 'email', system: 'Email', title: 'Completed form and supporting documents emailed to Finance and Operations', lines: [
         'Template: Form Data to Staff, sent at once when the company submits, before anyone is enrolled',
-        'The body summarises the company, the number of learners and how many will be enrolled now or wait for staff; every learner\'s details are in the attached Excel file (Summary and Learners sheets), with the supporting documents attached',
+        'The body summarises the company, the number of learners and how many will be enrolled now or wait for staff; every learner\'s details are in the attached Excel file (Summary and Learners sheets), with every supporting document attached (a set too large for one email follows in more emails)',
         'To the Finance team, Cc the Operations team (Company Setting → Teams), plus the template\'s own To and Cc',
-        'Carries the automatic document check and a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in)',
+        'Opens with the summary of the automatic document check and the next step for staff, and carries a link to the review page: the completed form and all the supporting documents, downloadable as one ZIP (TMS sign-in)',
       ] },
       { id: 'c-verify', kind: 'decision', system: 'TMS', title: 'All supporting documents received?', down: 'Yes', side: {
         label: 'No', title: 'Staff verify, then Enrol all learners', rejoin: true, lines: [

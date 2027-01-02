@@ -70,10 +70,12 @@ test('the endpoint is service-key only and takes the three kinds', () => {
   for (const kind of ['personal', 'company', 'claim']) assert.ok(src.includes(`'${kind}'`), kind);
 });
 
-// User request, 2026-12-21 (later the same day): the two flows sit under Finance, first in its list;
-// there is no WSQ Processes category in the TMS (the storefront keeps one).
-test('Finance holds the two flows, each with a status entry, its emails and its chart', () => {
-  assert.deepEqual(SOP_SIDEBAR_ITEMS.finance.slice(0, 2).map((i) => i.id), ['swda-personal-form', 'swda-company-form']);
+// User requests: the Personal Form flow is first under Finance (2026-12-21); the Company Form flow sits under
+// Enrollment & Grant (2027-01-02). There is no WSQ Processes category in the TMS (the storefront keeps one).
+test('each flow is in its category, with a status entry, its emails and its chart', () => {
+  assert.equal(SOP_SIDEBAR_ITEMS.finance[0].id, 'swda-personal-form');
+  assert.ok(SOP_SIDEBAR_ITEMS.admin.some((i) => i.id === 'swda-company-form'));
+  assert.ok(!SOP_SIDEBAR_ITEMS.finance.some((i) => i.id === 'swda-company-form'));
   assert.ok(!('wsq' in SOP_SIDEBAR_ITEMS), 'no WSQ Processes category');
   const view = read('components/training-provider/WorkflowGuidesView.tsx').replace(/\r\n/g, '\n');
   for (const id of ['swda-personal-form', 'swda-company-form']) {
@@ -82,8 +84,23 @@ test('Finance holds the two flows, each with a status entry, its emails and its 
     assert.ok(names.includes('Form not taken by the TMS (to staff)'), id);
     assert.ok(names.includes('Order needs attention alert (escalation to Operations)'), id);
     assert.ok(!names.some((n) => /form to the (learner|company)$/i.test(n)), `${id}: no form request email, the form is already in`);
-    assert.ok(view.includes(`    id: '${id}',\n    category: 'finance',`), `${id} is a Finance workflow`);
+    const category = id === 'swda-company-form' ? 'admin' : 'finance';
+    assert.ok(view.includes(`    id: '${id}',\n    category: '${category}',`), `${id} is under ${category}`);
   }
   assert.ok(SOP_EMAILS['swda-personal-form'].some((e) => e.name === 'Invoice to the learner (website order)'));
   assert.ok(SOP_EMAILS['swda-company-form'].some((e) => e.name === 'Invoice to the company'));
+});
+
+test('the Company Form chart draws every automatic document check the staff email reports (2027-01-02)', async () => {
+  const { checkSupportingDocuments, docCheckLines } = await import('../lib/orderIntake/supportingDocCheckRule');
+  const { SWDA_COMPANY_FORM_PHASES } = await import('../components/training-provider/sharedSubflowPhases');
+  const node: any = SWDA_COMPANY_FORM_PHASES.flatMap((p) => p.nodes).find((n: any) => n.id === 'sc-check');
+  const drawn = node.lines.join(' ').toLowerCase();
+  const result = checkSupportingDocuments({
+    learners: [{ fullName: 'Tan Mei Ling', nric: 'S1234567D' }], company: { name: 'Example Foods' },
+    docs: [{ name: 'cpf.pdf', text: 'EXAMPLE FOODS TAN MEI LING S1234567D' }], declarationTrue: true, declarationDocuments: true,
+  });
+  const lines = docCheckLines(result);
+  assert.equal(lines.length, 6);
+  for (const word of ['documents received', 'declarations ticked', 'the system could read', 'every learner named', 'visible', 'company name visible']) assert.ok(drawn.includes(word), word);
 });

@@ -278,7 +278,7 @@ async function personalForms(): Promise<WorkflowExecution[]> {
 
 async function companyForms(): Promise<WorkflowExecution[]> {
   const { rows } = await pool.query(`
-    SELECT s.id::text, 'order:' || s.order_intake_id::text AS stop_key, s.company_name, s.learner_count, s.submitted_at AS started_at, s.drive_folder_link, s.staff_email_sent_at, s.staff_email_status, s.held_form IS NOT NULL AS held, o.order_number, o.external_run_id, o.course_title, o.source,
+    SELECT s.id::text, 'order:' || s.order_intake_id::text AS stop_key, s.company_name, s.learner_count, s.submitted_at AS started_at, s.drive_folder_link, s.staff_email_sent_at, s.staff_email_status, s.held_form IS NOT NULL AS held, s.document_check->>'summary' AS check_summary, (s.document_check->>'documents')::int AS check_documents, o.order_number, o.external_run_id, o.course_title, o.source,
            a.total, a.enrolled, a.failed, a.why, a.invoice, a.invoiced_at
       FROM order_intake_company_submission s LEFT JOIN order_intake o ON o.id = s.order_intake_id
       LEFT JOIN LATERAL (SELECT COUNT(*)::int AS total, COUNT(NULLIF(TRIM(ca.enrolment_id), ''))::int AS enrolled, COUNT(*) FILTER (WHERE ca.auto_enrol_status = 'failed')::int AS failed,
@@ -289,6 +289,8 @@ async function companyForms(): Promise<WorkflowExecution[]> {
     join(r.order_number, `${r.learner_count ?? r.total ?? 0} learner(s)`, r.external_run_id && `Run ${r.external_run_id}`, r.course_title), [
       { name: 'Form submitted', done: r.started_at },
       { name: 'Documents saved to Google Drive', done: r.drive_folder_link && true },
+      // Documents that came later were checked by staff: the learners are enrolled.
+      { name: 'Supporting documents checked', done: r.check_documents > 0 || (r.total > 0 && r.enrolled === r.total), detail: text(r.check_summary) },
       { name: 'Emailed to Finance and Operations', done: r.staff_email_sent_at, failed: !r.staff_email_sent_at && /fail|error/i.test(text(r.staff_email_status)) ? r.staff_email_status : '' },
       { name: 'Learners enrolled on TPGateway', done: r.total > 0 && r.enrolled === r.total, failed: r.failed ? text(r.why) || `${r.failed} learner(s) failed` : '',
         detail: r.held ? 'Waiting for the class: the form is kept and runs when the class is in the LMS' : `${r.enrolled ?? 0} of ${r.total ?? 0}` },

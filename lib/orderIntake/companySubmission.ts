@@ -153,6 +153,7 @@ export async function submitCompanyForm(
   const texts = await Promise.all(docs.map((d) => supportingDocText(d.path, d.filename, d.mimeType)));
   const docCheck = checkSupportingDocuments({
     learners: data.learners.map((l) => ({ fullName: l.fullName, nric: l.nric })),
+    company: { name: data.companyName, uen: data.uen },
     docs: stored.length
       ? stored.map((d) => ({ name: d.name, learnerNric: d.learnerNric ?? null, text: texts[docs.findIndex((x) => x.path === d.path)] ?? null }))
       : docs.map((d, i) => ({ name: d.filename, learnerNric: d.learnerNric ?? null, text: texts[i] ?? null })),
@@ -331,7 +332,7 @@ export async function submitCompanyForm(
     const counts = formLearnerCounts(summary.learners);
     const dataFileName = formDataFileName(run.course_run_id || intake.course_code, data.companyName);
     email = await sendStaffFormEmail(ctx, {
-      sponsorship: 'Company-sponsored', formDataHtml: formSummaryHtml(summary, dataFileName) + docCheckHtml(docCheck),
+      sponsorship: 'Company-sponsored', formDataHtml: docCheckHtml(docCheck) + formSummaryHtml(summary, dataFileName),
       driveFolderLink: folder?.link,
       // Read now: the uploads are temporary files the request removes when it ends.
       attachments: stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) })),

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { staffEmailAttachmentGroups } from '../lib/orderIntake/orderIntakeRule';
 import { companyDocsFolder, listFolderDocuments } from '../lib/orderIntake/companyDocsFolder';
 
 /**
@@ -76,4 +77,15 @@ test('files the company added are listed; Google Docs and other file types are l
     { id: '1', name: 'cpf.pdf', mimeType: 'application/pdf', size: '12' }, { id: '2', name: 'notes', mimeType: 'application/vnd.google-apps.document' },
     { id: '3', name: 'setup.exe', mimeType: 'application/x-msdownload', size: '9' }] } }) } };
   assert.deepEqual((await listFolderDocuments(drive, 'f')).map((f) => f.name), ['cpf.pdf']);
+});
+
+test('every document is attached to the staff email: a large set is spread over several emails, none left out', () => {
+  const file = (name: string, size: number) => ({ name, content: { length: size } });
+  const names = (groups: Array<Array<{ name: string }>>) => groups.map((g) => g.map((f) => f.name));
+  assert.deepEqual(names(staffEmailAttachmentGroups([file('a', 5), file('b', 5)], 1, 18)), [['a', 'b']]);
+  assert.deepEqual(names(staffEmailAttachmentGroups([file('a', 15), file('b', 15), file('c', 3), file('d', 1)], 1, 18)), [['a'], ['b', 'c'], ['d']]);
+  // The Excel file leaves no room for the first document: the form's own email goes without one.
+  assert.deepEqual(names(staffEmailAttachmentGroups([file('a', 15)], 4, 18)), [[], ['a']]);
+  assert.deepEqual(names(staffEmailAttachmentGroups([file('huge', 30), file('b', 1)], 0, 18)), [[], ['huge'], ['b']]);
+  assert.deepEqual(names(staffEmailAttachmentGroups([], 2, 18)), [[]]);
 });

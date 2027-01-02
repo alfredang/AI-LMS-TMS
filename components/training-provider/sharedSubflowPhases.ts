@@ -480,7 +480,7 @@ export const LEARNER_CANCELLATION_PHASES: FlowPhase[] = [
 ];
 
 /**
- * Finance (user request, 2026-12-21; first a WSQ Processes category, moved the same day): the website's SWDA Personal Form and SWDA Company Form
+ * The website's SWDA Personal Form (Finance) and SWDA Company Form (Enrollment & Grant since 2027-01-02, user request)
  * (ai-mms /swda-personal-form/ and /swda-company-form/) are sent to the TMS the moment they are submitted
  * and run as a website order. Code: pages/api/external/swda-form-submission.ts,
  * lib/orderIntake/swdaFormSubmission.ts (+ Rule); the storefront side is ai-mms MMD_SwdaForm (Helper/Lms.php).
@@ -582,12 +582,27 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
     ] } },
   ] },
   { id: 'documents', title: 'Supporting documents', hint: 'Checked before anyone is enrolled', nodes: [
-    { id: 'sc-drive', kind: 'store', who: 'Google Drive', title: 'Documents saved to the class folder', lines: [
+    { id: 'sc-drive', kind: 'store', who: 'Google Drive', title: 'Documents saved to the company\'s own folder', lines: [
+      '<Course Run ID>_<Company Name>: anyone with the link can edit, so the company and staff can add and download documents',
       'The form carries on as Website Registration - Company: no form request is emailed',
-      'The submitted form is emailed to the Finance and Operations teams',
+      'No document yet, or not for every learner: the company is emailed the folder link to add them',
     ], opens: { id: 'storefront-order-company', label: 'Website Registration - Company Subflow' } },
+    { id: 'sc-check', kind: 'step', who: 'TMS', title: 'Automatic check of the supporting documents', lines: [
+      '1. Supporting documents received: at least one file',
+      '2. Both declarations ticked',
+      '3. Files the system could read: a scanned or picture file is marked to check by hand',
+      '4. Every learner named: by full NRIC / FIN, full name, or name with the last 4 characters',
+      '5. Last 4 characters of the NRIC / FIN visible',
+      '6. Company name visible: by name or UEN',
+      'Each check is OK, Check or Missing. Checks 3, 5 and 6 are for staff to look at and never hold back an enrolment',
+    ] },
+    { id: 'sc-staff', kind: 'step', who: 'TMS', title: 'Form, documents and check summary emailed to staff', lines: [
+      'To the Finance team, Cc the Operations team (Company Setting → Teams), before anyone is enrolled',
+      'Opens with the check summary: each check, each learner, each document, and the next step for staff',
+      'Attached: the form data as Excel and every supporting document; a set too large for one email follows in more emails',
+    ] },
     { id: 'sc-docs', kind: 'decision', who: 'TMS', title: 'Documents cover every learner?', lines: [
-      'Each learner needs a document showing the company name, the name as per NRIC and the last 4 NRIC characters',
+      'Yes when checks 1 and 2 pass and every learner is named in a document or has a scanned file: enrolled at once',
     ], no: { escalate: true, title: 'Staff verify the documents', lines: [
       'The learners wait on Company Application until staff confirm the documents or ask the company for more',
       'Once verified, the flow carries on from the next box',

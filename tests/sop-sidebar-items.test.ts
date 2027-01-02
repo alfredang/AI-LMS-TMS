@@ -50,12 +50,12 @@ test('all three sidebars loop over the shared categories and list, never their o
 test('the categories, their names, their order and their flows', () => {
   // User request, 2026-12-22: a Security category, last, with the Data Sanitisation Agentic Flow.
   assert.deepEqual(SOP_SIDEBAR_CATEGORIES.map((c) => c.title), ['Enrollment & Grant', 'Class Delivery', 'Finance', 'Marketing', 'General', 'Security']);
-  // User request, 2026-12-21: Finance opens with the website's SWDA Personal and Company Form flows.
+  // User request, 2026-12-21: Finance opens with the website's SWDA Personal Form flow; the Company Form flow moved to Enrollment & Grant on 2027-01-02.
   // User request, 2026-12-25: Enrollment & Grant ends with the Enrollment Cancellation Agentic Flow.
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
-  assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal', 'Cancellation', 'Learner Cancellation']);
+  assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'SWDA Company Form', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal', 'Cancellation', 'Learner Cancellation']);
   assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'ASR Signing Subflow', 'Course Feedback', 'Evaluation Subflow', 'Certificate Subflow', 'Certificate Request']);
-  assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'SWDA Company Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
+  assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
   // User request, 2026-12-21: a Marketing category with the Upload Reach Subscribers Subflow.
   assert.deepEqual(labels('marketing'), ['Upload Subscribers']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);

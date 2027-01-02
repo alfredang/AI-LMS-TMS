@@ -409,8 +409,27 @@ export function supportingDocsFolderNameFor(ibf: boolean): string {
 }
 export const SUPPORTING_DOC_MAX_FILES = 30;
 export const SUPPORTING_DOC_MAX_BYTES = 15 * 1024 * 1024;
-/** A staff email carries the documents only while they fit in one message. */
+/** One staff email carries at most this much; what does not fit goes in follow-up emails. */
 export const STAFF_EMAIL_MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
+
+/**
+ * Every supporting document is attached to the staff email (user rule, 2027-01-02: "Attach all the
+ * supporting document in the SWDA email to staff"). Documents too large for one message are spread over
+ * several, in their order; `reserved` is what the first email carries besides them (the Excel file). The
+ * first group belongs to the form's own email and may be empty. No document is ever left out.
+ */
+export function staffEmailAttachmentGroups<T extends { content: { length: number } }>(
+  files: T[], reserved = 0, limit = STAFF_EMAIL_MAX_ATTACHMENT_BYTES,
+): T[][] {
+  const groups: T[][] = [[]];
+  let used = reserved;
+  for (const file of files) {
+    if (used + file.content.length > limit && (groups.length === 1 || groups[groups.length - 1].length)) { groups.push([]); used = 0; }
+    groups[groups.length - 1].push(file);
+    used += file.content.length;
+  }
+  return groups;
+}
 const DOC_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'zip'];
 
 export function supportingDocAllowed(filename: string): boolean {
