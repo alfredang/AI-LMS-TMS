@@ -321,6 +321,13 @@ export const SOP_EMAILS: Record<string, SopEmailDef[]> = {
       to: { template: 'ca_sfec_invoice_finance', field: 'to' }, cc: { template: 'ca_sfec_invoice_finance', field: 'cc' },
       note: 'While To is empty: the Finance team of Company Setting → Teams', configure: ORDER_TEMPLATES },
   ],
+  'invoice-due-dates': [
+    { name: 'Invoice due dates to check (to the Finance team)', kind: 'alert',
+      when: 'Daily at 7:30 AM, when the check finds an open invoice whose due date does not follow the rules; each invoice once, and again only if its dates change',
+      to: { scheduler: 'check_invoice_due_dates', part: 'first' }, cc: { scheduler: 'check_invoice_due_dates', part: 'rest' },
+      note: 'With no Recipients set it goes to the Finance team (Company Setting → Teams). The full list is attached as Excel; no email when nothing is new',
+      configure: 'Scheduler → Check Invoice Due Dates → Recipients' },
+  ],
   receipt: [
     { name: 'Payment receipt (to the learner)', kind: 'email', when: 'When a learner\'s invoice is paid: the hourly QuickBooks payment check finds the payment, or staff press Paid on Finance → Invoices → Receipt; once per payment',
       to: { text: 'The learner (the email on the invoice)' }, cc: { template: 'payment_receipt_learner', field: 'cc' },

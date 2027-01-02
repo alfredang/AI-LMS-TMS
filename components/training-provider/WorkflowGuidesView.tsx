@@ -5,7 +5,7 @@ import OrderEnrolmentFlowChart from './OrderEnrolmentFlowChart';
 import WorkflowExecutionsPanel from './WorkflowExecutionsPanel';
 import { FlowStatusChip, useSopFacts } from './FlowStatusChip';
 import TrainingDeliveryFlowChart, { ASR_SIGNING_SUBFLOW_PHASES, CERTIFICATE_SUBFLOW_PHASES, CLASS_EVALUATION_SUBFLOW_PHASES, CLASS_PROCESS_PHASES, type FlowPhase } from './TrainingDeliveryFlowChart';
-import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
+import { BILLING_HISTORY_PHASES, COMPANY_INVOICE_PHASES, INVOICE_DUE_DATE_PHASES, PAYROLL_PHASES, INVOICE_CREATION_PHASES, PROFORMA_INVOICE_PHASES, RECEIPT_PHASES } from './financeFlowPhases';
 import { CERTIFICATE_REQUEST_PHASES, CLASS_CREATION_PHASES, CLASS_RESCHEDULE_PHASES, CLASS_WITHDRAWAL_PHASES, ENROLMENT_CANCELLATION_PHASES, LEARNER_CANCELLATION_PHASES, SWDA_COMPANY_FORM_PHASES, SWDA_PERSONAL_FORM_PHASES, REACH_SUBSCRIBER_PHASES, TPG_ENROLMENT_PHASES } from './sharedSubflowPhases';
 import { SUPPORT_TICKET_PHASES } from './supportTicketPhases';
 import { COURSE_FEEDBACK_PHASES } from './courseFeedbackPhases';
@@ -65,7 +65,7 @@ const SOP_CARD_ORDER = [
   // Class Delivery (id training)
   'class-creation', 'trainer-invitation', 'trainer-assignment-subflow', 'trainer-ranking-subflow', 'class-processes', 'lesson-delivery', 'asr-signing', 'course-feedback', 'class-evaluation', 'certificate', 'certificate-request',
   // Finance
-  'swda-personal-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'receipt', 'billing-history', 'payroll',
+  'swda-personal-form', 'proforma-invoice', 'personal-invoice', 'company-invoice', 'invoice-due-dates', 'receipt', 'billing-history', 'payroll',
   // Marketing
   'reach-subscriber',
   // General
@@ -453,6 +453,31 @@ const WORKFLOWS: Workflow[] = [
       { name: 'employer_qbo_alias', description: 'The company\'s QuickBooks customer, found by UEN' },
       { name: 'sfec_claim / sfec_claim_trainee', description: 'Enhanced SFEC claims recorded by Finance' },
       { name: 'ssg_grants', description: 'The SSG grant of each learner' },
+    ],
+  },
+  {
+    id: 'invoice-due-dates',
+    category: 'finance',
+    title: 'Invoice Due Date Check Agentic Flow',
+    icon: '📆',
+    color: 'border-teal-500 bg-success-bg',
+    description: 'Every day at 7:30 AM the TMS reads every open invoice in QuickBooks → works out its due date by the rule for its type → emails the Finance team the new ones that are wrong, with an Excel list.',
+    flowChart: 'phases',
+    phases: INVOICE_DUE_DATE_PHASES,
+    chartNote: 'The check only reports: it never changes an invoice. New invoices made by the TMS, and by the Create form in Finance → Quickbooks → Invoices, already get their due date from the same rules.',
+    updated: '2 Jan 2027',
+    steps: [
+      { title: 'Read every open invoice from QuickBooks and find its class', detail: '', type: 'action' },
+      { title: 'Compare its due date with the rule for its type', detail: '', type: 'logic' },
+      { title: 'Email the Finance team the new findings, once per invoice', detail: '', type: 'action' },
+    ],
+    endpoints: [
+      { method: 'POST', url: '/api/external/invoice-due-date-check', description: 'The same check; a preview (no email, nothing saved) unless dryRun is false' },
+      { method: 'POST', url: '/api/quickbooks/proxy', description: 'Reads the open invoices' },
+    ],
+    dbTables: [
+      { name: 'invoice_due_date_finding', description: 'Which findings Finance was already told about' },
+      { name: 'workflow_execution', description: 'Every run, for the Execution tab' },
     ],
   },
   {

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { DUE_DATE_BASIS, DUE_DATE_RULE_TEXT, dueDateFor, type InvoiceKind } from '../../lib/quickbooks/invoiceDueDateRule';
 
 type Tab = 'query' | 'read' | 'create' | 'pdf' | 'send' | 'void' | 'delete';
 
@@ -6,6 +7,15 @@ const QB_APP_OPTIONS = [
   { value: 'app1', label: 'App 1' },
   { value: 'app2', label: 'App 2' },
 ];
+
+const INVOICE_TYPES: { value: InvoiceKind; label: string }[] = [
+  { value: 'company', label: 'Company' },
+  { value: 'individual', label: 'Individual' },
+  { value: 'grant', label: 'Grant' },
+  { value: 'sfc', label: 'SkillsFuture Credit' },
+];
+/** Today in Singapore, whatever the computer's own time zone. */
+const todaySgt = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 
 export default function QBInvoiceView() {
   const [selectedApp, setSelectedApp] = useState('app1');
@@ -22,7 +32,15 @@ export default function QBInvoiceView() {
   const [qty, setQty] = useState('1');
   const [unitPrice, setUnitPrice] = useState('');
   const [description, setDescription] = useState('');
-  const [dueDate, setDueDate] = useState('');
+  // The due date is worked out by the invoice rules, never typed (user request, 2027-01-02).
+  const [invoiceType, setInvoiceType] = useState<InvoiceKind | ''>('');
+  const [invoiceDate, setInvoiceDate] = useState(todaySgt);
+  const [classDate, setClassDate] = useState('');
+  const basis = invoiceType ? DUE_DATE_BASIS[invoiceType] : null;
+  let dueDate = '';
+  if (invoiceType) {
+    try { dueDate = dueDateFor(invoiceType, { invoiceDate, classStart: classDate, classEnd: classDate }); } catch { /* the date it is counted from is not in yet */ }
+  }
 
   const [readId, setReadId] = useState('');
   const [pdfId, setPdfId] = useState('');
@@ -73,12 +91,16 @@ export default function QBInvoiceView() {
   const handleVoid = () => { if (!voidId || !voidSyncToken) { setError('ID and SyncToken are required.'); return; } callApi({ action: 'void', body: { Id: voidId, SyncToken: voidSyncToken } }); };
   const handleCreate = () => {
     if (!customerId) { setError('Customer ID is required.'); return; }
+    if (!invoiceType) { setError('Select the invoice type: the due date follows from it.'); return; }
+    if (!invoiceDate) { setError('Invoice date is required.'); return; }
+    if (!dueDate) { setError(basis === 'classStart' ? 'Class start date is required for the due date.' : 'Class end date is required for the due date.'); return; }
     const amt = parseFloat(unitPrice) * parseInt(qty);
     callApi({
       action: 'create',
       body: {
         CustomerRef: { value: customerId },
-        DueDate: dueDate || undefined,
+        TxnDate: invoiceDate,
+        DueDate: dueDate,
         Line: [{
           DetailType: 'SalesItemLineDetail', Amount: amt,
           Description: description || undefined,
@@ -145,7 +167,23 @@ export default function QBInvoiceView() {
             <Input label="Item Name" value={itemName} onChange={setItemName} placeholder="e.g. Services" />
             <Input label="Qty" value={qty} onChange={setQty} placeholder="1" />
             <Input label="Unit Price *" value={unitPrice} onChange={setUnitPrice} placeholder="e.g. 150.00" />
-            <Input label="Due Date" value={dueDate} onChange={setDueDate} placeholder="YYYY-MM-DD" />
+            <div>
+              <label htmlFor="qb-invoice-type" className="block text-sm font-medium text-on-surface-secondary mb-1">Invoice Type *</label>
+              <select id="qb-invoice-type" value={invoiceType} onChange={e => { setInvoiceType(e.target.value as InvoiceKind | ''); setClassDate(''); }}
+                className="w-full rounded-lg border border-strong bg-surface text-on-surface px-3 py-2 text-sm focus:ring-2 focus:ring-primary focus:border-primary">
+                <option value="">Select</option>
+                {INVOICE_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+            </div>
+            <Input label="Invoice Date *" type="date" value={invoiceDate} onChange={setInvoiceDate} />
+            {basis && basis !== 'invoiceDate' && (
+              <Input label={basis === 'classStart' ? 'Class Start Date *' : 'Class End Date *'} type="date" value={classDate} onChange={setClassDate} />
+            )}
+            <div>
+              <span className="block text-sm font-medium text-on-surface-secondary mb-1">Due Date</span>
+              <p className="py-2 text-sm text-on-surface" aria-live="polite">{dueDate || '—'}</p>
+              {invoiceType && <p className="text-xs text-muted">{DUE_DATE_RULE_TEXT[invoiceType]}</p>}
+            </div>
             <div className="sm:col-span-2 lg:col-span-3">
               <Input label="Description" value={description} onChange={setDescription} placeholder="Optional line item description" />
             </div>
@@ -230,11 +268,11 @@ export default function QBInvoiceView() {
   );
 }
 
-function Input({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
+function Input({ label, value, onChange, placeholder, type = 'text' }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; type?: string }) {
   return (
     <div>
       <label className="block text-sm font-medium text-on-surface-secondary mb-1">{label}</label>
-      <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+      <input type={type} aria-label={label} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
         className="w-full rounded-lg border border-strong bg-surface text-on-surface px-3 py-2 text-sm focus:ring-2 focus:ring-primary focus:border-primary" />
     </div>
   );

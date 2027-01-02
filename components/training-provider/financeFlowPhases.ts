@@ -1,3 +1,4 @@
+import { DUE_DATE_RULE_TEXT } from '../../lib/quickbooks/invoiceDueDateRule';
 import type { FlowPhase } from './TrainingDeliveryFlowChart';
 
 /**
@@ -217,6 +218,64 @@ export const COMPANY_INVOICE_PHASES: FlowPhase[] = [
     ] },
     { id: 'c-end', kind: 'end', who: 'Company', title: 'Company pays the net fee', lines: [
       'SWDA pays the grant invoices through the grant',
+    ] },
+  ] },
+];
+
+/**
+ * Invoice Due Date Check Agentic Flow (user request, 2027-01-02; rule lib/quickbooks/invoiceDueDateCheckRule.ts, runner
+ * lib/quickbooks/invoiceDueDateCheck.ts, day counts lib/quickbooks/invoiceDueDateRule.ts). Job check_invoice_due_dates
+ * reads every open QuickBooks invoice and emails Finance the due dates that do not follow the rules. It only reports.
+ * Change this chart with the code.
+ */
+export const INVOICE_DUE_DATE_PHASES: FlowPhase[] = [
+  { id: 'read', title: 'Read the open invoices', hint: 'Every day at 7:30 AM', nodes: [
+    { id: 'd-start', kind: 'start', who: 'TMS', title: 'Daily check starts', lines: [
+      'Job Check Invoice Due Dates (Scheduler; off until a tenant switches it on, Run Now starts it by hand)',
+      'Each run is on the Execution tab, with the number of invoices checked and found wrong for each type',
+    ] },
+    { id: 'd-read', kind: 'store', who: 'QuickBooks', title: 'Read every invoice with an open balance', lines: [
+      'Paid and voided invoices are left out',
+      'Nothing is ever changed in QuickBooks',
+    ] },
+    { id: 'd-class', kind: 'step', who: 'TMS', title: 'Find the class of each invoice', lines: [
+      'From its grant ID, enrolment ID, application ID or claim ID to the learner\'s course run and its dates',
+      'An older invoice with none of them: the Course Run printed on it',
+    ] },
+  ] },
+  { id: 'check', title: 'Check the due date', hint: 'One rule for each type of invoice', nodes: [
+    { id: 'd-rule', kind: 'check', who: 'TMS', title: 'Work out the due date by the rule', lines: [
+      `Company: ${DUE_DATE_RULE_TEXT.company}`,
+      `Grant: ${DUE_DATE_RULE_TEXT.grant}`,
+      `SkillsFuture Credit and Enhanced SFEC: ${DUE_DATE_RULE_TEXT.sfc}`,
+      `Individual: ${DUE_DATE_RULE_TEXT.individual}`,
+    ] },
+    { id: 'd-known', kind: 'decision', who: 'TMS', title: 'Class date known?', lines: [
+      'A learner who changed class can have two classes on record: a due date that fits either one is right',
+    ], no: {
+      title: 'Listed as could not be checked', lines: [
+        'Class date not found, or two classes on record that give different due dates: never guessed, Finance decides',
+      ] } },
+    { id: 'd-right', kind: 'decision', who: 'TMS', title: 'Due date follows the rule?', lines: [
+      'Yes: nothing to do for this invoice',
+    ], no: {
+      title: 'Listed for Finance', lines: [
+        'Too early, too late or no due date, with the date it should be',
+        'A Cancelled class is pointed out: the invoice itself may have to go',
+      ] } },
+  ] },
+  { id: 'tell', title: 'Tell Finance', hint: 'Once per invoice', nodes: [
+    { id: 'd-new', kind: 'decision', who: 'TMS', title: 'Anything new since the last email?', lines: [
+      'An invoice is new the first time it is found, and again only if its dates change',
+    ], no: {
+      title: 'No email', lines: ['The run still shows the totals on the Execution tab'] } },
+    { id: 'd-email', kind: 'step', who: 'Finance', title: 'Email the list to the Finance team', lines: [
+      'To the job\'s Recipients in Scheduler, else the Finance team (Company Setting → Teams)',
+      'Invoice, type, due date in QuickBooks, the date it should be and the open balance; the full list attached as Excel',
+    ] },
+    { id: 'd-end', kind: 'end', who: 'Finance', title: 'Finance corrects the due date in QuickBooks', lines: [
+      'The next day\'s check drops it from the list',
+      'QuickBooks refuses a change to an invoice in a closed accounting period',
     ] },
   ] },
 ];

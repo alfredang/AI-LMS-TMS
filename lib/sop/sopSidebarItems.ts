@@ -71,6 +71,8 @@ export const SOP_SIDEBAR_ITEMS: Record<SopSidebarCategory, SopSidebarItem[]> = {
     { id: 'proforma-invoice', label: 'Proforma Subflow', title: 'Proforma Invoice Subflow', icon: '🧾' },
     { id: 'personal-invoice', label: 'Invoice Subflow', title: 'Invoice Generation Subflow', icon: '📄' },
     { id: 'company-invoice', label: 'Company Invoice', title: 'Company Invoice Subflow', icon: '🏢' },
+    // User request, 2027-01-02: the daily check of every open QuickBooks invoice's due date.
+    { id: 'invoice-due-dates', label: 'Invoice Due Dates', title: 'Invoice Due Date Check Agentic Flow', icon: '📆' },
     { id: 'receipt', label: 'Receipt', title: 'Receipt Agentic Flow', icon: '🧾' },
     { id: 'billing-history', label: 'Billing History', title: 'Billing History Agentic Flow', icon: '💰' },
     { id: 'payroll', label: 'Payroll', title: 'Trainer Payroll Agentic Flow', icon: '💵' },

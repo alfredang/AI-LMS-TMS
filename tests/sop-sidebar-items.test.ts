@@ -55,7 +55,7 @@ test('the categories, their names, their order and their flows', () => {
   const labels = (id: keyof typeof SOP_SIDEBAR_ITEMS) => SOP_SIDEBAR_ITEMS[id].map((i) => i.label);
   assert.deepEqual(labels('admin'), ['Direct Application', 'Web Registration', 'Web Reg - Personal', 'Web Reg - Company', 'SWDA Company Form', 'TPG Enrollment', 'Enhanced SFEC', 'Reschedule', 'Withdrawal', 'Cancellation', 'Learner Cancellation']);
   assert.deepEqual(labels('training'), ['Class Creation', 'Trainer Assignment', 'Assignment Subflow', 'Ranking Subflow', 'Pre Class Info', 'Delivery & Assessment', 'ASR Signing Subflow', 'Course Feedback', 'Evaluation Subflow', 'Certificate Subflow', 'Certificate Request']);
-  assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Receipt', 'Billing History', 'Payroll']);
+  assert.deepEqual(labels('finance'), ['SWDA Personal Form', 'Proforma Subflow', 'Invoice Subflow', 'Company Invoice', 'Invoice Due Dates', 'Receipt', 'Billing History', 'Payroll']);
   // User request, 2026-12-21: a Marketing category with the Upload Reach Subscribers Subflow.
   assert.deepEqual(labels('marketing'), ['Upload Subscribers']);
   assert.deepEqual(labels('general'), ['Support Ticketing', 'SSG Process Steps']);

@@ -93,6 +93,7 @@ test('every job of a workflow that works through a list can be stopped between t
     setup_class_trainers: 'lib/trainers/classTrainerSetup.ts', sync_trainer_to_tpg: 'pages/api/external/sync-trainer-to-tpg.ts',
     payroll_sanity_check: 'lib/payroll/payrollSanityCheck.ts', sync_leads_to_reach: 'lib/marketing/reachLeadSync.ts',
     auto_sanitise_data: 'lib/security/dataSanitisation.ts', check_invoice_payments: 'lib/finance/paymentReceipts.ts',
+    check_invoice_due_dates: 'lib/quickbooks/invoiceDueDateCheck.ts',
     learner_cancellation_notice: 'lib/enrolment/learnerCancellation.ts',
   };
   const oneEmail = new Set(['daily_trainer_gap_reminder']);   // a single email: nothing to stop between

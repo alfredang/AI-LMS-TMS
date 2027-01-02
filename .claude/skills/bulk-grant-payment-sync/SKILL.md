@@ -152,3 +152,8 @@ safer for a given tenant, consider surfacing that toggle rather than relying on 
 3. If a change would relax any of the 9 invariants above (e.g. allowing `date_window_scan` to
    auto-apply, allowing multi-line payments, raising the balance tolerance), do not make it
    silently — flag it to the user and get explicit confirmation first.
+
+## Overdue grant / SFC lists (reporting to SWDA)
+
+Never take "overdue" from the QuickBooks `DueDate` alone. Also require the class to have ended more than 60 days ago (grant) or 30 days ago (SFC), and leave out grants that `ssg_grants` shows Cancelled or Completed and claims that `ssg_claims` shows Paid or Cancelled.
+- **Before an overdue list goes to SWDA**, check the finished file: every Enrolment ID matches `ENR-YYMM-NNNNNN` (never a placeholder such as MANUAL), the course run is the learner's current class (`ssg_enrolments` and `ssg_enrolment_record` can differ after a move), no duplicates, and no grant that SSG shows as Completed or Cancelled. Read SSG one call at a time: its rate limit is shared with the live app. Wrong due dates: `POST /api/external/invoice-due-date-check` (preview by default).

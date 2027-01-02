@@ -33,7 +33,7 @@ const DAYS_IN_ADVANCE_TASKS = ['auto_send_course_confirmation', 'auto_send_class
 const DEFAULT_DAYS: Record<string, number> = { auto_send_trainer_invitations: 21, auto_send_funded_class_confirmation: 7, auto_send_funded_class_trainer_confirmation: 7, daily_trainer_gap_reminder: 14 };
 
 // Tasks that email a configurable list of addresses (scheduler_config.alert_recipients)
-const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'daily_trainer_gap_reminder', 'auto_retrieve_enrol_direct_applications'];
+const ALERT_RECIPIENT_TASKS = ['detect_duplicate_course_runs', 'auto_send_class_evaluation', 'auto_send_asr_to_assessor', 'daily_trainer_gap_reminder', 'auto_retrieve_enrol_direct_applications', 'check_invoice_due_dates'];
 
 // Per-task wording for that list; tasks not named here use the alert wording.
 const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string; saved: string; cleared: string }> = {
@@ -60,6 +60,12 @@ const RECIPIENT_FIELD_COPY: Record<string, { label: string; placeholder: string;
         placeholder: 'First address is To, the others are Cc. Blank = no email. Separate with commas.',
         saved: 'The daily trainer reminder will go to',
         cleared: 'Recipients cleared - the daily trainer reminder is not sent',
+    },
+    check_invoice_due_dates: {
+        label: 'Recipients',
+        placeholder: 'First address is To, the others are Cc. Blank = the Finance team (Company Setting → Teams).',
+        saved: 'Invoice due date findings will go to',
+        cleared: 'Recipients cleared - invoice due date findings go to the Finance team',
     },
 };
 const DEFAULT_RECIPIENT_FIELD_COPY = {

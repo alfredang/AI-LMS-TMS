@@ -20,6 +20,8 @@
 
 /** Company main tax invoice: the QuickBooks Term whose due date QuickBooks works out. */
 export const CA_MAIN_TERM_NAME = '30 Days Term';
+/** What that Term comes to: days after the invoice date. Used where QuickBooks does not work it out (the daily check, the manual form). */
+export const CA_MAIN_DUE_DAYS_AFTER_INVOICE = 30;
 
 /** Direct Application main tax invoice: due this many days before the class start date. */
 export const DA_MAIN_DUE_DAYS_BEFORE_START = 1;
@@ -77,4 +79,30 @@ export function daMainDueDate(courseStart: string | null | undefined): string {
 /** Grant, SFEC and SkillsFuture Credit invoices: the course end date plus the given days. */
 export function dueAfterCourseEnd(courseEnd: string | null | undefined, days: number): string {
   return addDaysYmd(courseEnd, days);
+}
+
+/** The four kinds of invoice the rules are written for. SFEC follows the SkillsFuture Credit rule. */
+export type InvoiceKind = 'grant' | 'sfc' | 'individual' | 'company';
+
+/** The user's rule for each kind, in words (chart, form, email). */
+export const DUE_DATE_RULE_TEXT: Record<InvoiceKind, string> = {
+  company: `${CA_MAIN_DUE_DAYS_AFTER_INVOICE} days after the invoice date`,
+  grant: `${GRANT_DUE_DAYS_AFTER_COURSE_END} days after the class end date`,
+  sfc: `${DA_SFC_DUE_DAYS_AFTER_COURSE_END} days after the class end date`,
+  individual: 'one day before the class start date',
+};
+
+/** The date each kind is counted from. */
+export const DUE_DATE_BASIS: Record<InvoiceKind, 'invoiceDate' | 'classStart' | 'classEnd'> = {
+  company: 'invoiceDate', grant: 'classEnd', sfc: 'classEnd', individual: 'classStart',
+};
+
+/** The due date of an invoice of this kind. Throws when the date it is counted from is missing: never guessed. */
+export function dueDateFor(kind: InvoiceKind, dates: { invoiceDate?: string | null; classStart?: string | null; classEnd?: string | null }): string {
+  switch (kind) {
+    case 'company': return addDaysYmd(dates.invoiceDate, CA_MAIN_DUE_DAYS_AFTER_INVOICE);
+    case 'grant': return dueAfterCourseEnd(dates.classEnd, GRANT_DUE_DAYS_AFTER_COURSE_END);
+    case 'sfc': return dueAfterCourseEnd(dates.classEnd, DA_SFC_DUE_DAYS_AFTER_COURSE_END);
+    case 'individual': return daMainDueDate(dates.classStart);
+  }
 }
