@@ -11,7 +11,7 @@ import os
 import re
 import math
 from datetime import datetime
-from docxtpl import DocxTemplate, InlineImage
+from docform import DocxTemplate, InlineImage
 from docx.shared import Mm, Inches, Pt
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
