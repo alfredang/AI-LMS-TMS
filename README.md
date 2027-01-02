@@ -212,7 +212,7 @@ One shared style set serves every role (Admin, Training Provider, Finance, Payro
   4. Net fee invoice emailed to the learner (Cc Finance); grant and SFC invoices to Finance once the claim ID is in
   5. A website order (self-sponsored, Order invoices switch on): the invoice is made as soon as the learner is enrolled, with or without a trainer on the class. While SSG has not issued the grant yet the TMS tries again by itself, 5, 15 and 45 minutes after the enrolment and then with every scheduled Direct Application run, so the learner always ends with the net-fee invoice
 - **Company Invoice Subflow** (Finance; called by Web Registration - Company)
-  1. The company submits the SWDA or IBF Company Form; its learners are enrolled on TPGateway once the supporting documents are in. Finance (Cc Operations) get the form with every document attached and a summary of the automatic document check
+  1. The company submits the SWDA or IBF Company Form; its learners are enrolled on TPGateway once the supporting documents are in. Finance (Cc Operations) get the form with every document attached and a summary of the automatic document check. Documents the company adds to its Google Drive folder after the form are emailed to them the same way (job `email_company_folder_documents`, every 10 minutes)
   2. The invoice is held until every learner of the group has an enrolment ID and an SSG grant (or is marked grant-ineligible)
   3. QuickBooks invoices, one group = one company on one class:
      - Company invoice at the net fee: due 30 days from the invoice date (QuickBooks "30 Days Term")
