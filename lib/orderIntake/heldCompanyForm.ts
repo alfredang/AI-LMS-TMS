@@ -44,7 +44,7 @@ export async function hasHeldCompanyForm(intakeId: string): Promise<boolean> {
 /** The documents sent with the form, from Drive to temporary files. Files added to the folder later are for staff to check. */
 async function heldDocuments(submissionId: string, nrics: Set<string>, temp: string[]): Promise<UploadedDoc[]> {
   const { rows } = await pool.query<{ drive_file_id: string; file_name: string; mime_type: string | null; bytes: string | null; web_view_link: string | null; learner_nric: string | null }>(
-    `SELECT drive_file_id, file_name, mime_type, bytes::text AS bytes, web_view_link, learner_nric FROM order_intake_document WHERE submission_id = $1 ORDER BY id`, [submissionId]);
+    `SELECT drive_file_id, file_name, mime_type, bytes::text AS bytes, web_view_link, learner_nric FROM order_intake_document WHERE submission_id = $1 AND NOT from_folder ORDER BY id`, [submissionId]);
   if (!rows.length) return [];
   const drive = await getDriveClient();
   const docs: UploadedDoc[] = [];

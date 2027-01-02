@@ -4,10 +4,11 @@ import { loadOrderEmailTemplates } from './orderIntakeSettings';
 import { loadStaffTeams, type StaffTeams } from '../staffTeams/staffTeams';
 import { ccWithTeams, formDataRecipients } from '../staffTeams/staffTeamRule';
 import { sfecApplyStepsHtml } from '../finance/sfecApplyGuideRule';
+import { docCheckHtml, type DocCheckResult } from './supportingDocCheckRule';
 import type { FormRequestKey } from '../forms/ibfFormRule';
 import {
   courseDatesLabel, downloadAllLinkHtml, escapeHtml, formQrHtml, renderOrderEmail, splitAddresses, staffEmailWithDownloadLink, withFormQrFirst,
-  staffEmailAttachmentGroups,
+  staffEmailAttachmentGroups, htmlFactTable, SUPPORTING_DOC_FORMATS, supportingDocsDownloadPath,
   type OrderEmailKey,
 } from './orderIntakeRule';
 
@@ -50,6 +51,8 @@ export interface OrderEmailResult {
   subject: string;
   detail?: string;
   attached?: number;
+  /** Positions in the attachments given that Gmail did not take. */
+  notAttached?: number[];
 }
 
 /** The form link to the buyer: To the buyer, Cc the template's Cc. */
@@ -137,22 +140,65 @@ export async function sendStaffFormEmail(
   if (!to.length) return { ...result, status: 'skipped', detail: 'No To address set (Training Provider → Order Enrolment Emails) and no Finance or Operations team member (Company Setting → Teams)' };
   const html = more.length
     ? `${mail.html}<p><em>The documents are too large for one email: the other ${files.length - first.length} follow in ${more.length} more email(s) with the same subject.</em></p>` : mail.html;
-  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject: mail.subject, html, attachments: [...dataFile, ...first] });
+  return sendInParts(result, { html, link, first: [...dataFile, ...first], more, files });
+}
+
+/** The email, then the documents that do not fit it, in emails of their own. A document Gmail refuses is named, never dropped silently. */
+async function sendInParts(
+  result: OrderEmailResult, input: { html: string; link: string; first: GmailAttachment[]; more: GmailAttachment[][]; files: GmailAttachment[] },
+): Promise<OrderEmailResult> {
+  const { to, cc, subject } = result;
+  const sent = await sendViaGmailOAuth({ to: to.join(', '), cc, subject, html: input.html, attachments: input.first });
   if (!sent.ok) return { ...result, status: 'failed', detail: sent.error };
-  const notSent: string[] = [];
-  for (const [i, group] of more.entries()) {
+  const notSent: GmailAttachment[] = [];
+  for (const [i, group] of input.more.entries()) {
     const part = await sendViaGmailOAuth({
-      to: to.join(', '), cc, subject: `${mail.subject} - documents ${i + 2} of ${more.length + 1}`,
-      html: `<p>More supporting documents of the form "${escapeHtml(mail.subject)}":</p><ul>${group.map((f) => `<li>${escapeHtml(f.filename)}</li>`).join('')}</ul><p>All documents are also in the Google Drive folder: ${link}</p>`,
+      to: to.join(', '), cc, subject: `${subject} - documents ${i + 2} of ${input.more.length + 1}`,
+      html: `<p>More supporting documents of the form "${escapeHtml(subject)}":</p><ul>${group.map((f) => `<li>${escapeHtml(f.filename)}</li>`).join('')}</ul><p>All documents are also in the Google Drive folder: ${input.link}</p>`,
       attachments: group,
     }).catch((e: any) => ({ ok: false as const, error: e?.message || String(e) }));
-    if (!part.ok) notSent.push(...group.map((f) => f.filename));
+    if (!part.ok) notSent.push(...group);
   }
-  if (notSent.length) {
-    console.error(`[staff form email] ${notSent.length} document(s) not emailed; they are in the Drive folder`);
-    return { ...result, status: 'sent', attached: dataFile.length + files.length - notSent.length, detail: `Not attached, open them from the Drive folder: ${notSent.join(', ')}` };
-  }
-  return { ...result, status: 'sent' };
+  if (!notSent.length) return { ...result, status: 'sent' };
+  console.error(`[staff form email] ${notSent.length} document(s) not emailed; they are in the Drive folder`);
+  return {
+    ...result, status: 'sent', attached: (result.attached ?? 0) - notSent.length, notAttached: notSent.map((f) => input.files.indexOf(f)),
+    detail: `Not attached, open them from the Drive folder: ${notSent.map((f) => f.filename).join(', ')}`,
+  };
+}
+
+/**
+ * Documents a company added to its Drive folder after the form (companyFolderDocuments.ts, user rule
+ * 2027-01-02): the same To and Cc as the form's own email, the document check on top, every new file attached.
+ */
+export async function sendAddedDocumentsEmail(ctx: OrderEmailContext, input: {
+  companyName: string; uen: string; submissionId: string; check: DocCheckResult; attachments: GmailAttachment[]; folderLink: string;
+  tooLarge: Array<{ name: string; link: string | null }>; otherFiles: string[]; learnersWaiting: number; classPending: boolean;
+}): Promise<OrderEmailResult> {
+  const template = (await loadOrderEmailTemplates()).staff_form_data;
+  const teams = await loadStaffTeams().catch(() => ({} as Partial<StaffTeams>));
+  const { to, cc } = formDataRecipients('Company-sponsored', splitAddresses(template.to).valid, splitAddresses(template.cc).valid, teams);
+  const subject = `Supporting documents added by ${input.companyName} - ${ctx.courseTitle}${ctx.orderNumber ? ` (order ${ctx.orderNumber})` : ''}`;
+  const result: OrderEmailResult = { status: 'dry_run', to, cc, subject, attached: input.attachments.length };
+  if (!to.length) return { ...result, status: 'skipped', detail: 'No To address set (Training Provider → Order Enrolment Emails) and no Finance or Operations team member (Company Setting → Teams)' };
+  const a = (url: string, label: string) => `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`;
+  const list = (items: string[]) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
+  const review = siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(input.submissionId)}` : '';
+  const [first, ...more] = staffEmailAttachmentGroups(input.attachments);
+  const html = `<p>${escapeHtml(input.companyName)} added ${input.attachments.length + input.tooLarge.length} supporting document(s) to its Google Drive folder after its Company SWDA Form.</p>`
+    + docCheckHtml(input.check)
+    + htmlFactTable([
+      ['Company', input.companyName], ['UEN', input.uen], ['Course', `${ctx.courseTitle} (${ctx.courseCode})`], ['Course dates', courseDatesLabel(ctx.startDate, ctx.endDate)],
+      ['Course Run ID', ctx.courseRunId || 'Not in the LMS yet'], ['Order number', ctx.orderNumber || '-'],
+    ])
+    + (input.attachments.length ? `<p><strong>Attached now:</strong></p>${list(input.attachments.map((f) => escapeHtml(f.filename)))}` : '')
+    + (input.tooLarge.length ? `<p><strong>Too large to attach, open from Google Drive:</strong></p>${list(input.tooLarge.map((f) => (f.link ? a(f.link, f.name) : escapeHtml(f.name))))}` : '')
+    + (input.otherFiles.length ? `<p><strong>Not an accepted file type</strong> (${escapeHtml(SUPPORTING_DOC_FORMATS)}), not attached. Ask the company for the right type:</p>${list(input.otherFiles.map(escapeHtml))}` : '')
+    + `<p>${input.classPending ? 'The class is not in the LMS yet: the form is kept and runs by itself when the class is there.'
+      : input.learnersWaiting ? `${input.learnersWaiting} learner(s) are waiting. When the documents are in order, open the review page and press Enrol all learners.` : 'No learner on this form is waiting to be enrolled.'}</p>`
+    + `<p>${review ? `${a(review, 'Open the form and all its documents')} (staff sign-in)<br>` : ''}${a(input.folderLink, 'Open the Google Drive folder')}</p>`
+    + (more.length ? `<p><em>The documents are too large for one email: the other ${input.attachments.length - first.length} follow in ${more.length} more email(s) with the same subject.</em></p>` : '');
+  return sendInParts(result, { html, link: a(input.folderLink, input.folderLink), first, more, files: input.attachments });
 }
 
 /**

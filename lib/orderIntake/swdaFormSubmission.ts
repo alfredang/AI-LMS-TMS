@@ -327,11 +327,11 @@ export async function submitSwdaCompanyForm(body: any, docs: UploadedDoc[], file
 
   const cls = await intakeClass(intake, settings);
   if (!cls.ok) {
-    // The form and its documents are kept and run when the class is there (heldCompanyForm.ts); the website
-    // emails them to staff. An IBF class needs the IBF-STS answers, which this form does not ask for.
+    // The form and its documents are kept and run when the class is there (heldCompanyForm.ts). Staff get them from
+    // the TMS with the document check (user rule, 2027-01-02), beside the website's own email. An IBF class needs the IBF-STS answers, which this form does not ask for.
     const pending = await pendingClassFor(intake);
     if (pending && !pending.ibf) {
-      const result = await submitCompanyForm(intake, d, docs, null, { pending, staffEmail: false });
+      const result = await submitCompanyForm(intake, d, docs, null, { pending });
       if (cls.state === 'review') reviewAlert();
       return { accepted: true, reference, classFound: false, detail: `${cls.detail} The LMS keeps the form and its documents, and enrols the learners when the class is there.`,
         learners: result.learners, documents: result.documents, uploadFolder: result.uploadFolder };

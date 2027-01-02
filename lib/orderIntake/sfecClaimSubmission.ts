@@ -129,8 +129,9 @@ export async function submitSfecClaim(token: string, input: any, screenshot: Sfe
         });
         screenshotLink = created.data.webViewLink ?? null;
         await pool.query(
-          `INSERT INTO order_intake_document (submission_id, drive_file_id, file_name, mime_type, bytes, web_view_link, learner_nric)
-           VALUES ($1, $2, $3, $4, $5, $6, NULL)`,
+          // The claim's own email below carries the picture, so the folder job must not send it again.
+          `INSERT INTO order_intake_document (submission_id, drive_file_id, file_name, mime_type, bytes, web_view_link, learner_nric, emailed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NULL, now())`,
           [ctx.submission.id, created.data.id, name, attachment.contentType, screenshot.size, screenshotLink]);
       }
     } catch (e: any) {

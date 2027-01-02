@@ -89,6 +89,18 @@ test('files the company added are listed; Google Docs and other file types are n
   assert.deepEqual(found.others, ['notes', 'payslips.zip']);
 });
 
+test('a folder dragged into the company folder is read too, once', async () => {
+  const FOLDER = 'application/vnd.google-apps.folder';
+  const tree: Record<string, any[]> = {
+    top: [{ id: 'a', name: 'a.pdf', mimeType: 'application/pdf' }, { id: 'sub', name: 'CPF', mimeType: FOLDER }],
+    sub: [{ id: 'b', name: 'b.docx', mimeType: 'application/x' }, { id: 'top', name: 'loop', mimeType: FOLDER }],
+  };
+  const drive: any = { files: { list: async ({ q }: any) => ({ data: { files: tree[/'([^']+)' in parents/.exec(q)![1]] } }) } };
+  const found = await listFolderDocuments(drive, 'top');
+  assert.deepEqual(found.files.map((f) => f.name), ['a.pdf', 'b.docx']);
+  assert.deepEqual(found.others, []);
+});
+
 test('sharing is tried again, a view-only link becomes edit, and only what Google reads back counts', async () => {
   const again = fakeDrive([], { refuseTimes: 2 });
   assert.deepEqual(await openForLinkEditing(again.drive, 'x', [0, 0]), { open: true, restored: true, error: null });

@@ -576,7 +576,7 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
       'A class that is only on TPGateway is brought into the TMS first',
     ], no: { escalate: true, title: 'Form kept until the class is there', lines: [
       'The form is saved and its documents go to the company\'s own Google Drive folder; nobody is enrolled yet',
-      'The website emails the whole form to the Finance team, Cc the Operations team, with the reason',
+      'The whole form, its documents and the document check are emailed to the Finance team, Cc the Operations team, with the reason',
       'When the class is there the form runs by itself from the next box; the company sends nothing again',
       'A course not in the TMS, or a class date already past, is not kept: staff work from the email',
       'An IBF class is not taken either: the TMS emails the company its IBF Company Form',
@@ -589,6 +589,7 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
       'Checked every hour: a folder that was closed or set to view only is opened again; if Google refuses, staff are alerted',
       'The form carries on as Website Registration - Company: no form request is emailed',
       'No document yet, or not for every learner: the company is emailed the folder link to add them',
+      'Documents added to the folder later: emailed to the Finance team, Cc the Operations team, as attachments with the document check, within about 20 minutes. Staff then press Enrol all learners',
     ], opens: { id: 'storefront-order-company', label: 'Website Registration - Company Subflow' } },
     { id: 'sc-check', kind: 'step', who: 'TMS', title: 'Automatic check of the supporting documents', lines: [
       '1. Supporting documents received: at least one file',

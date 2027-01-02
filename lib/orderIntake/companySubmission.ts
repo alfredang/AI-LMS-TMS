@@ -14,6 +14,7 @@ import {
 import { supportingDocText } from './supportingDocText';
 import { loadOrderIntakeSettings } from './orderIntakeSettings';
 import { companyDocsFolder, type CompanyDocsFolder } from './companyDocsFolder';
+import { contentMd5, markDocumentsEmailed } from './companyFolderDocuments';
 import { sendCompanyDocsFolderEmail, sendStaffFormEmail, siteUrl, type OrderEmailResult } from './orderIntakeEmail';
 import type { IntakeRow } from './orderIntake';
 import {
@@ -87,8 +88,6 @@ export interface CompanyFormOptions {
   pending?: PendingClass | null;
   /** The saved row of a form kept that way: completed here instead of adding a second one. */
   heldSubmissionId?: string | null;
-  /** False: the website emails this form to staff itself. */
-  staffEmail?: boolean;
 }
 
 /** The Drive folder of an earlier form of the same order, company (UEN) and contact email, if any. */
@@ -293,7 +292,9 @@ export async function submitCompanyForm(
 
   // 3. The form data and documents to staff (summary in the body, every learner in the attached Excel file).
   let email: OrderEmailResult | null = null;
-  if (options.staffEmail !== false) try {
+  // Read now: the uploads are temporary files the request removes when it ends.
+  const attachments: GmailAttachment[] = stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) }));
+  try {
     const apps = await applicationStates(learnerApps.map((a) => a.id).filter((v): v is string => !!v));
     const summary: FormSubmissionSummary = {
       form: enrolmentFormName('company', !!run.ibf || !!ibfInfo), sponsorship: 'Company-sponsored',
@@ -334,8 +335,7 @@ export async function submitCompanyForm(
     email = await sendStaffFormEmail(ctx, {
       sponsorship: 'Company-sponsored', formDataHtml: docCheckHtml(docCheck) + formSummaryHtml(summary, dataFileName),
       driveFolderLink: folder?.link,
-      // Read now: the uploads are temporary files the request removes when it ends.
-      attachments: stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) })),
+      attachments,
       dataFile: { filename: dataFileName, contentType: XLSX_MIME, content: formDataWorkbook(summary) },
       downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
       enrolmentResult: classRun ? companyEnrolmentPlanText(counts, notReleasedReason)
@@ -347,6 +347,14 @@ export async function submitCompanyForm(
   await pool.query(
     `UPDATE order_intake_company_submission SET staff_email_status = $2, staff_email_sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END WHERE id = $1`,
     [submission.id, email?.status ?? 'skipped']).catch(() => undefined);
+
+  // A document staff did not get (the email failed, or Gmail refused the file) stays unmarked: the folder job
+  // (companyFolderDocuments.ts) emails it.
+  if (email?.status === 'sent') {
+    const missed = new Set(email.notAttached ?? []);
+    await markDocumentsEmailed(stored.map((d, i) => ({ id: d.fileId, md5: contentMd5(attachments[i].content) })).filter((_, i) => !missed.has(i)))
+      .catch((e: any) => console.error('[company form] documents not marked as emailed:', e?.message));
+  }
 
   // 4. Documents still missing: the contact gets the link of the company's own folder. Never fatal.
   let folderEmailed = false;

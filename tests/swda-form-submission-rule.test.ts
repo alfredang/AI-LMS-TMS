@@ -79,8 +79,8 @@ test('each flow is in its category, with a status entry, its emails and its char
   assert.ok(!('wsq' in SOP_SIDEBAR_ITEMS), 'no WSQ Processes category');
   const view = read('components/training-provider/WorkflowGuidesView.tsx').replace(/\r\n/g, '\n');
   for (const id of ['swda-personal-form', 'swda-company-form']) {
-    // The website calls both; the company form's one job keeps the companies' document folders open.
-    assert.deepEqual(SOP_FLOW_JOBS[id], id === 'swda-company-form' ? ['check_company_docs_folders'] : [], id);
+    // The website calls both; the company form's jobs keep the companies' document folders open and email what is added to them.
+    assert.deepEqual(SOP_FLOW_JOBS[id], id === 'swda-company-form' ? ['check_company_docs_folders', 'email_company_folder_documents'] : [], id);
     const names = SOP_EMAILS[id].map((e) => e.name);
     assert.ok(names.includes('Form not taken by the TMS (to staff)'), id);
     assert.ok(names.includes('Order needs attention alert (escalation to Operations)'), id);

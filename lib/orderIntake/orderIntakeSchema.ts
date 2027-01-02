@@ -108,6 +108,19 @@ CREATE TABLE IF NOT EXISTS order_intake_document (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS order_intake_document_submission_idx ON order_intake_document (submission_id);
+-- When the file went to the Finance team as an attachment, and which content (lib/orderIntake/companyFolderDocuments.ts,
+-- user rule 2027-01-02). Files on record before the column existed went with their form's own email.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'order_intake_document'::regclass AND attname = 'emailed_at' AND NOT attisdropped) THEN
+    ALTER TABLE order_intake_document ADD COLUMN emailed_at TIMESTAMPTZ;
+    UPDATE order_intake_document SET emailed_at = created_at;
+  END IF;
+END $$;
+ALTER TABLE order_intake_document ADD COLUMN IF NOT EXISTS emailed_md5 TEXT;
+-- The company added the file to its Drive folder itself, after the form.
+ALTER TABLE order_intake_document ADD COLUMN IF NOT EXISTS from_folder BOOLEAN NOT NULL DEFAULT FALSE;
+-- Files of a type that is not accepted, already named to staff.
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS folder_others_told TEXT[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS order_intake_email_template (
   key TEXT PRIMARY KEY CHECK (key IN ('swda_form_request', 'company_form_request', 'staff_form_data')),

@@ -91,28 +91,33 @@ export async function companyDocsFolder(drive: drive_v3.Drive, input: {
   return { id, link: folderLink(id), name, created: true, shared: (await openForLinkEditing(drive, id)).open };
 }
 
-export interface FolderFile { id: string; name: string; mimeType: string; bytes: number; link: string | null }
+export interface FolderFile { id: string; name: string; mimeType: string; bytes: number; link: string | null; md5?: string | null; created?: string | null }
 
 /**
  * The documents in the folder now, the ones the company added itself included. Google Drive takes any file, so
  * the accepted types (PDF, DOCX, XLSX, images) are applied here: a Google Docs file, a folder or another type is
  * never read as a document, and its name is in `others` so that staff see it and ask for the right type.
+ * A company may drag a whole folder in: the folders inside are read too.
  */
 export async function listFolderDocuments(drive: drive_v3.Drive, folderId: string): Promise<{ files: FolderFile[]; others: string[] }> {
   const files: FolderFile[] = [];
   const others: string[] = [];
-  let pageToken: string | undefined;
-  do {
-    const page: { data: drive_v3.Schema$FileList } = await drive.files.list({
-      q: `'${driveQueryText(folderId)}' in parents and trashed = false`, fields: 'nextPageToken, files(id, name, mimeType, size, webViewLink)',
-      pageSize: 200, pageToken, supportsAllDrives: true, includeItemsFromAllDrives: true,
-    });
-    for (const f of page.data.files || []) {
-      if (!f.id || !f.name) continue;
-      if ((f.mimeType || '').startsWith('application/vnd.google-apps.') || !supportingDocAllowed(f.name)) { others.push(f.name); continue; }
-      files.push({ id: f.id, name: f.name, mimeType: f.mimeType || 'application/octet-stream', bytes: Number(f.size || 0), link: f.webViewLink ?? null });
-    }
-    pageToken = page.data.nextPageToken || undefined;
-  } while (pageToken && files.length < 500);
+  const folders = [folderId];
+  for (let n = 0; n < folders.length && n < 50; n++) {
+    let pageToken: string | undefined;
+    do {
+      const page: { data: drive_v3.Schema$FileList } = await drive.files.list({
+        q: `'${driveQueryText(folders[n])}' in parents and trashed = false`, fields: 'nextPageToken, files(id, name, mimeType, size, webViewLink, md5Checksum, createdTime)',
+        pageSize: 200, pageToken, supportsAllDrives: true, includeItemsFromAllDrives: true,
+      });
+      for (const f of page.data.files || []) {
+        if (!f.id || !f.name) continue;
+        if (f.mimeType === FOLDER_MIME) { if (!folders.includes(f.id)) folders.push(f.id); continue; }
+        if ((f.mimeType || '').startsWith('application/vnd.google-apps.') || !supportingDocAllowed(f.name)) { others.push(f.name); continue; }
+        files.push({ id: f.id, name: f.name, mimeType: f.mimeType || 'application/octet-stream', bytes: Number(f.size || 0), link: f.webViewLink ?? null, md5: f.md5Checksum ?? null, created: f.createdTime ?? null });
+      }
+      pageToken = page.data.nextPageToken || undefined;
+    } while (pageToken && files.length < 500);
+  }
   return { files, others };
 }

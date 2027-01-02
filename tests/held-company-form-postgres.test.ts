@@ -46,7 +46,8 @@ test('a company form sent before the class is kept, and runs by itself when the 
       },
       update: async ({ fileId, requestBody }: any) => { files.get(fileId)!.name = requestBody.name; return { data: {} }; },
     },
-    permissions: { create: async ({ fileId, requestBody }: any) => { shares.push({ fileId, role: requestBody.role, type: requestBody.type }); return { data: {} }; } },
+    permissions: { create: async ({ fileId, requestBody }: any) => { shares.push({ fileId, role: requestBody.role, type: requestBody.type }); return { data: {} }; },
+      list: async ({ fileId }: any) => ({ data: { permissions: shares.filter((s) => s.fileId === fileId).map((s) => ({ id: 'anyoneWithLink', ...s })) } }) },
   };
   let driveDown = false;
   const mails: any[] = [];
@@ -109,6 +110,11 @@ test('a company form sent before the class is kept, and runs by itself when the 
   assert.equal(mails.length, 1, 'staff get the form at once');
   assert.match(mails[0].html, /Nobody is enrolled yet: the class is not in the LMS yet/);
   assert.match(mails[0].html, /Waiting for the SSG renewal/);
+
+  const marked = (await pool.query('SELECT emailed_at, emailed_md5, from_folder FROM order_intake_document')).rows;
+  assert.ok(marked.length === 1 && marked[0].emailed_at && marked[0].emailed_md5 && !marked[0].from_folder, 'the folder job must not send the form\'s own document again');
+  // The company adds a file to the folder before the class is there: staff check it, the kept form runs without it.
+  await pool.query(`INSERT INTO order_intake_document (submission_id, drive_file_id, file_name, from_folder) VALUES ($1, 'notInDrive', 'later.pdf', true)`, [sent.submissionId]);
 
   // ── Still no class: nothing happens, and the company is not emailed a second form ──
   mails.length = 0;

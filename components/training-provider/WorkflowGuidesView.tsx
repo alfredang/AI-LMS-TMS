@@ -942,7 +942,7 @@ const WORKFLOWS: Workflow[] = [
     description: 'A company contact submits the SWDA Company Form on the website with the learners and the supporting documents: sent to the TMS at once → the form becomes a website order → supporting documents saved, checked and emailed to Finance and Operations with the check summary → learners enrolled on TPGateway (enrolment IDs) → added to the class, trainer assigned → Enhanced SFEC checked → company invoice for the net fee.',
     flowChart: 'phases',
     phases: SWDA_COMPANY_FORM_PHASES,
-    chartNote: 'The website calls it when the form is submitted, and it then runs as the Website Registration - Company Subflow. Its one scheduled job checks every hour that each company\'s documents folder is still open to anyone with the link. It runs only while the order flow is on and a documents folder is set (Training Provider → Templates → Order Enrolment Emails). Red boxes are escalations: staff are told.',
+    chartNote: 'The website calls it when the form is submitted, and it then runs as the Website Registration - Company Subflow. Two scheduled jobs look after each company\'s documents folder: every hour, that it is still open to anyone with the link; every 10 minutes, that documents added to it have gone to the Finance team as attachments with the document check. It runs only while the order flow is on and a documents folder is set (Training Provider → Templates → Order Enrolment Emails). Red boxes are escalations: staff are told.',
     updated: '2 Jan 2027',
     steps: [
       { title: 'SWDA Company Form and documents on the website, sent to the TMS at once', detail: '', type: 'action' },
@@ -950,6 +950,7 @@ const WORKFLOWS: Workflow[] = [
       { title: 'Supporting documents (PDF, DOCX, XLSX or images) saved to the company\'s own Google Drive folder, kept open to anyone with the link', detail: '', type: 'storage' },
       { title: 'Automatic check: documents received, declarations, readable files, every learner named, last 4 of NRIC / FIN, company name', detail: '', type: 'logic' },
       { title: 'Form, every document and the check summary emailed to Finance, Cc Operations', detail: '', type: 'email' },
+      { title: 'Documents added to the folder later: emailed the same way, with a new check summary', detail: '', type: 'email' },
       { title: 'Learners enrolled on TPGateway, added to the class, trainer assigned', detail: '', type: 'action' },
       { title: 'Enhanced SFEC? The Enhanced SFEC Subflow', detail: '', type: 'logic' },
       { title: 'Company invoice for the net fee', detail: '', type: 'email' },
@@ -959,6 +960,7 @@ const WORKFLOWS: Workflow[] = [
       { method: 'POST', url: '/tpg/enrolments', service: 'SSG TPGateway', description: 'Create Enrolment: each learner on the TPGateway course run, employer sponsored' },
       { method: 'POST', url: 'files.create', service: 'Google Drive', description: 'The supporting documents, in the class\'s folder' },
       { method: 'POST', url: '/api/external/check-company-docs-folders', description: 'Hourly job: opens a company\'s documents folder again when it is no longer open to anyone with the link (x-api-key)' },
+      { method: 'POST', url: '/api/external/email-company-folder-documents', description: 'Every 10 minutes: documents a company added to its folder after the form go to the Finance team, Cc Operations, as attachments with the document check (x-api-key)' },
       { method: 'POST', url: '/api/training-provider/order-enrolment-settings', description: 'Retry on a form stopped at Needs attention (action: retry); its order row is under Recent orders' },
     ],
     dbTables: [

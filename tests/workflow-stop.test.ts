@@ -96,6 +96,7 @@ test('every job of a workflow that works through a list can be stopped between t
     check_invoice_due_dates: 'lib/quickbooks/invoiceDueDateCheck.ts',
     learner_cancellation_notice: 'lib/enrolment/learnerCancellation.ts',
     check_company_docs_folders: 'lib/orderIntake/companyDocsFolderCheck.ts',
+    email_company_folder_documents: 'lib/orderIntake/companyFolderDocuments.ts',
   };
   const oneEmail = new Set(['daily_trainer_gap_reminder']);   // a single email: nothing to stop between
   for (const job of new Set(Object.keys(SOP_FLOW_JOBS).flatMap(executionJobs))) {
