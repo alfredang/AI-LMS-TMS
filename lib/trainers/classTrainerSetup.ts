@@ -7,6 +7,7 @@ import {
   type CohostStatus, type TrainerSetupState,
 } from './classTrainerSetupRule';
 import { runStopRequested } from '../sop/workflowStop';
+import { mergeSameClassModes } from './sameClassMerge';
 
 /**
  * Sets a Confirmed class's assigned trainers up on it (rule: ./classTrainerSetupRule.ts):
@@ -416,6 +417,8 @@ export async function runClassTrainerSetup(opts: { dryRun?: boolean; courseRunId
  */
 export function setUpClassTrainersSoon(runUuid: string, opts: Pick<SetUpClassTrainersOptions, 'calendarDoneFor'> = {}): void {
   (async () => {
+    // Every assignment path ends here: one trainer on two runs of one class makes them Hybrid.
+    await mergeSameClassModes(runUuid).catch((e) => console.warn('[sameClassMerge] failed:', e instanceof Error ? e.message : e));
     const on = (await pool.query(`SELECT enabled FROM scheduler_config WHERE id = $1`, [CLASS_TRAINER_SETUP_TASK_ID]).catch(() => ({ rows: [] })))
       .rows[0]?.enabled === true;
     if (!on) return;

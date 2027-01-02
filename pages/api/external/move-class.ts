@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
+import { trainerClashFor } from '../../../lib/trainers/trainerClashRule';
 import { ensureClassCalendarEvent, syncClassAttendees, removeClassCalendarEvents } from '../../../lib/calendar/ensureClassCalendarEvent';
 import { pushTrainerToTpgForRun, clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { repointEnrolmentToRunForLearner, cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
@@ -122,6 +123,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const targetUuid = targetRow.id as string;
 
     console.log(`[external/move-class] ${source_run_id} → ${target_run_id}${notes ? ` (${notes})` : ''}`);
+
+    // A trainer teaches one class at a time: checked before anything moves. The run being
+    // vacated does not count.
+    const incoming = trainerEmailNorm
+      ? [{ email: trainerEmailNorm, name: trainer_name }]
+      : (await client.query(
+          `SELECT trainer_id AS id, trainer_name AS name, trainer_email AS email
+             FROM course_run_trainer WHERE course_run_id = $1 LIMIT 1`,
+          [sourceUuid]
+        )).rows;
+    const clash = await trainerClashFor(targetUuid, incoming, { ignoreRunUuids: [sourceUuid] });
+    if (clash) {
+      return res.status(409).json({ success: false, code: 'TRAINER_CLASH', error: clash });
+    }
 
     await client.query('BEGIN');
 

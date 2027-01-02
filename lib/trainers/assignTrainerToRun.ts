@@ -19,8 +19,6 @@ export interface AssignTrainerOptions {
   syncCalendar?: boolean;
   /** Free-text reason, logged only. */
   notes?: string;
-  /** Assign even when the trainer already teaches a class at the same time. Default false. */
-  allowClash?: boolean;
 }
 
 export interface AssignTrainerResult {
@@ -38,8 +36,8 @@ export interface AssignTrainerResult {
  *   3. calendar attendee add (best effort, when syncCalendar).
  * Shared by POST /api/external/assign-trainer and the course Default Trainer setting.
  * Throws when the trainer has no LMS account and no trainerName was given, and
- * TrainerClashError when the trainer already teaches a class at the same time
- * (lib/trainers/trainerClashRule.ts) unless allowClash.
+ * TrainerClashError when the trainer already teaches a different class at the same time
+ * (lib/trainers/trainerClashRule.ts). There is no override (user rule, 2027-01-02).
  */
 export async function assignTrainerToRun(opts: AssignTrainerOptions): Promise<AssignTrainerResult> {
   const { runUuid, emailNorm, trainerName, notes } = opts;
@@ -64,9 +62,7 @@ export async function assignTrainerToRun(opts: AssignTrainerOptions): Promise<As
     : undefined;
 
   // A trainer teaches one class at a time (user rule, 2026-12-14).
-  if (!opts.allowClash) {
-    await assertNoTrainerClash(runUuid, { id: trainerId, email: resolvedEmail, name: resolvedName });
-  }
+  await assertNoTrainerClash(runUuid, { id: trainerId, email: resolvedEmail, name: resolvedName });
 
   console.log(`[assignTrainerToRun] ASSIGN ${emailNorm} to run ${runUuid}${notes ? ` (${notes})` : ''}`);
 

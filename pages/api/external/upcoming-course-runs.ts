@@ -2,6 +2,7 @@ import { withServiceAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import crypto from 'crypto';
 import pool from '../../../lib/db';
+import { trainerClashFor } from '../../../lib/trainers/trainerClashRule';
 import { getSSGCredentialsService } from '../../../lib/ssg/services/credentials-service';
 import { HttpClient, HTTPRequestBuilder, HttpMethod } from '../../../lib/ssg/utils/http-utils';
 import { createSSGCourseAPI } from '../../../lib/ssg/api/course-api';
@@ -515,6 +516,15 @@ async function _runUpcomingCourseRunsInner() {
           candidates.splice(0, candidates.length, ...kept);
           if (candidates.length === 0) fromSSG = false;
         }
+
+        // Never mirror a trainer who already teaches another class at the same time.
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          const clash = await trainerClashFor(run.id, [candidates[i]]);
+          if (!clash) continue;
+          console.warn(`    ⚠️ run ${run.course_run_id}: not assigned. ${clash}`);
+          candidates.splice(i, 1);
+        }
+        if (candidates.length === 0) fromSSG = false;
 
         if (candidates.length === 0) {
           console.log(`    ℹ️ no trainer on TPGateway for run ${run.course_run_id} — left unassigned (invitations / admin assign)`);

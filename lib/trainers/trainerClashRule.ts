@@ -154,6 +154,39 @@ async function classDaySlots(runUuid: string): Promise<ClassDaySlot[]> {
   return r.rows[0]?.start_date ? wholeDaySlots(r.rows[0].start_date, r.rows[0].end_date) : [];
 }
 
+/**
+ * The other runs that are the same class as `runUuid` (user rule, 2027-01-02): the same course
+ * on the same days at the same hours, as Physical, Virtual or Hybrid. One trainer may teach them
+ * together. Two Physical or two Virtual runs are not: they still clash. Takes one parameter, the run. $1 = course_run.id.
+ */
+export const SAME_CLASS_RUNS_SQL = `
+  WITH me AS (SELECT id, course_id FROM course_run WHERE id = $1::uuid AND COALESCE(class_type::text, 'Physical') <> 'External'),
+  sig AS (
+    SELECT d.id, d.mode, string_agg(d.start_date || ' ' || d.st || '-' || d.et, ',' ORDER BY d.start_date) AS days
+      FROM (SELECT cr.id, COALESCE(cr.class_type::text, 'Physical') AS mode, s.start_date, MIN(LEFT(s.start_time, 5)) AS st, MAX(LEFT(s.end_time, 5)) AS et
+              FROM me
+              JOIN course_run cr ON cr.course_id = me.course_id
+                               AND COALESCE(cr.class_type::text, 'Physical') <> 'External'
+                               AND COALESCE(cr.is_deleted, false) = false
+                               AND COALESCE(cr.class_status::text, '') <> 'Cancelled'
+              JOIN course_session s ON s.course_run_id = cr.id AND s.deleted = false AND s.start_date ~ '^\\d{8}$'
+             GROUP BY cr.id, s.start_date) d
+     GROUP BY d.id, d.mode
+  )
+  SELECT o.id FROM me JOIN sig m ON m.id = me.id JOIN sig o ON o.days = m.days AND o.id <> m.id
+   WHERE o.mode <> m.mode OR m.mode = 'Hybrid'`;
+
+export async function sameClassRunIds(runUuid: string): Promise<Set<string>> {
+  try {
+    const r = await pool.query(SAME_CLASS_RUNS_SQL, [runUuid]);
+    return new Set<string>(r.rows.map((row: any) => String(row.id)));
+  } catch (err: any) {
+    // Not known = no exception: a clash stays a clash.
+    console.warn(`[trainerClashRule] same-class runs not read: ${err?.message || err}`);
+    return new Set<string>();
+  }
+}
+
 /** The trainer's TMS classes that clash, for one account or email (public.trainer_run_clashes). */
 async function tmsClashes(runUuid: string, who: TrainerIdentity): Promise<TrainerClash[]> {
   try {
@@ -190,6 +223,8 @@ async function tmsClashes(runUuid: string, who: TrainerIdentity): Promise<Traine
 export async function findTrainerClashes(
   runUuid: string,
   trainer: { id?: string | null; email?: string | null },
+  /** Runs the trainer is leaving in the same action (move class), so they do not count. */
+  opts: { ignoreRunUuids?: string[] } = {},
 ): Promise<TrainerClash[]> {
   if (!trainer.id && !trainer.email) return [];
   const { identities, emails } = await trainerIdentities(trainer);
@@ -201,7 +236,9 @@ export async function findTrainerClashes(
     if (!seen.has(k)) { seen.add(k); out.push(c); }
   };
 
-  for (const who of identities) (await tmsClashes(runUuid, who)).forEach(add);
+  const skip = await sameClassRunIds(runUuid);
+  for (const id of opts.ignoreRunUuids || []) skip.add(id);
+  for (const who of identities) (await tmsClashes(runUuid, who)).filter((c) => !skip.has(c.courseRunUuid)).forEach(add);
 
   if (emails.length) {
     let slots: ClassDaySlot[] | null = null;
@@ -224,4 +261,32 @@ export async function assertNoTrainerClash(
 ): Promise<void> {
   const clashes = await findTrainerClashes(runUuid, trainer);
   if (clashes.length > 0) throw new TrainerClashError(trainer.name || trainer.email || '', clashes);
+}
+
+/**
+ * The words to refuse with when any of these trainers would clash on `runUuid`, else null.
+ * A trainer given by name only is looked up by it.
+ */
+export async function trainerClashFor(
+  runUuid: string,
+  trainers: Array<{ id?: string | null; name?: string | null; email?: string | null }>,
+  opts: { ignoreRunUuids?: string[]; onDate?: string } = {},
+): Promise<string | null> {
+  for (const t of trainers) {
+    const email = (t.email || '').toLowerCase().trim();
+    const name = (t.name || '').trim();
+    let found: any = null;
+    if (!t.id) {
+      found = (await pool.query(
+        `SELECT id, email, full_name FROM app_user
+          WHERE ($1 <> '' AND lower(email) = $1) OR ($2 <> '' AND lower(full_name) = lower($2))
+          ORDER BY (lower(email) = $1) DESC LIMIT 1`,
+        [email, name]
+      )).rows[0];
+    }
+    let clashes = await findTrainerClashes(runUuid, { id: t.id || found?.id, email: email || found?.email }, opts);
+    if (opts.onDate) clashes = clashes.filter((c) => c.date === opts.onDate);
+    if (clashes.length) return trainerClashMessage(name || found?.full_name || email, clashes);
+  }
+  return null;
 }

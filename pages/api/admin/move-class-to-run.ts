@@ -2,6 +2,7 @@ import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../lib/db';
 import { setUpClassTrainersSoon } from '../../../lib/trainers/classTrainerSetup';
+import { trainerClashFor } from '../../../lib/trainers/trainerClashRule';
 import { ensureClassCalendarEvent, syncClassAttendees, removeClassCalendarEvents } from '../../../lib/calendar/ensureClassCalendarEvent';
 import { pushTrainerToTpgForRun, clearTrainerOnTpgForRun } from '../../../lib/ssg/pushTrainerToTpgForRun';
 import { repointEnrolmentToRunForLearner, cancelEnrolmentForLearnerOnRun } from '../../../lib/ssg/mutateEnrolmentForLearner';
@@ -78,6 +79,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     }
     if (source.course_id !== target.course_id) {
       return res.status(400).json({ success: false, error: 'Target run belongs to a different course' });
+    }
+
+    // A trainer teaches one class at a time: checked before anything moves. The run being
+    // vacated does not count.
+    const incoming: Array<{ name?: string; email?: string }> = Array.isArray(targetTrainers) && targetTrainers.length
+      ? targetTrainers
+      : (trainerName ? [{ name: String(trainerName) }] : []);
+    const clash = await trainerClashFor(targetRunId, incoming, { ignoreRunUuids: [sourceRunId] });
+    if (clash) {
+      return res.status(409).json({ success: false, code: 'TRAINER_CLASH', error: clash, message: clash });
     }
 
     await client.query('BEGIN');

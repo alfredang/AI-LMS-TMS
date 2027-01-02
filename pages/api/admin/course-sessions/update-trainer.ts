@@ -1,6 +1,7 @@
 import { withAuth } from '@lib/auth/withAuth';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import pool from '../../../../lib/db';
+import { trainerClashFor } from '../../../../lib/trainers/trainerClashRule';
 
 /**
  * POST /api/admin/course-sessions/update-trainer
@@ -48,6 +49,23 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
       console.log(`🗑️ Cleared per-session trainer override for session ${sessionId}`);
       return res.status(200).json({ success: true, cleared: true });
+    }
+
+    // A trainer teaches one class at a time: checked on this session's day.
+    const session = (await pool.query(
+      `SELECT course_run_id, start_date FROM course_session WHERE id = $1`,
+      [sessionId]
+    )).rows[0];
+    if (session) {
+      const day = String(session.start_date || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+      const clash = await trainerClashFor(
+        session.course_run_id,
+        [{ id: trainerId, name: trainerName, email: trainerEmail }],
+        { onDate: day }
+      );
+      if (clash) {
+        return res.status(409).json({ success: false, code: 'TRAINER_CLASH', error: clash });
+      }
     }
 
     // Set the override. Name/email are denormalised cache fields written in

@@ -17,7 +17,7 @@
  *
  * Pure module (no DB import): the query and the send are in ./trainerGapReminder.ts.
  */
-import { trainerClashes, type ClassDaySlot } from './trainerClashOverlap';
+import { sameClassOf, trainerClashes, type ClassDaySlot } from './trainerClashOverlap';
 
 export const TRAINER_GAP_REMINDER_TASK_ID = 'daily_trainer_gap_reminder';
 /** Monday to Friday, 9:30 AM SGT. */
@@ -75,7 +75,7 @@ export function trainerClashRows(classes: GapClass[]): TrainerClashRow[] {
     for (const d of c.days) {
       const key = `${c.runUuid}|${d.date}`;
       byKey.set(key, { c, d });
-      slots.push({ key, runId: c.runId, date: d.date, startTime: d.startTime, endTime: d.endTime, trainers: c.trainerKeys });
+      slots.push({ key, runId: c.runId, date: d.date, startTime: d.startTime, endTime: d.endTime, trainers: c.trainerKeys, ...sameClassOf(c) });
     }
   }
   const rows: TrainerClashRow[] = [];

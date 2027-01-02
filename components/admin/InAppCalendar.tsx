@@ -24,7 +24,7 @@ import type { EventClickArg, EventInput, DatesSetArg, SpecificViewContentArg } f
 import { AdminCalendarSchedule, SCHEDULE_DAYS, scheduleDates } from './AdminCalendarSchedule';
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
-import { trainerClashes } from '@/lib/trainers/trainerClashOverlap';
+import { sameClassOf, trainerClashes } from '@/lib/trainers/trainerClashOverlap';
 import { AdminPage } from '@app-types/index';
 import { useSessionReschedule } from '@/hooks/useSessionReschedule';
 import SessionRescheduleModal from './SessionRescheduleModal';
@@ -370,6 +370,7 @@ const InAppCalendar: React.FC = () => {
       startTime: to24h(r.startTime) || '',
       endTime: to24h(r.endTime) || '',
       trainers: assignedTrainersOf(r.taggedTrainers).map((x) => (x.email || x.name || '').trim().toLowerCase()).filter(Boolean),
+      ...sameClassOf(r),
     }))), [calendarRows]);
 
   const visibleRows = useMemo(() => {

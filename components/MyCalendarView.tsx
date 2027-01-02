@@ -36,7 +36,7 @@ import type { DatesSetArg, EventClickArg, EventInput } from '@fullcalendar/core'
 import { getApiUrl } from '@/lib/urlHelpers';
 import { useLms } from '@contexts/LmsContext';
 import { courseService } from '@lib/services/courseService';
-import { trainerClashes } from '@lib/trainers/trainerClashOverlap';
+import { sameClassOf, trainerClashes } from '@lib/trainers/trainerClashOverlap';
 import type { Course } from '@app-types/index';
 import {
   type MyClassEvent,
@@ -333,6 +333,7 @@ const MyCalendarView: React.FC<MyCalendarViewProps> = ({ role }) => {
     startTime: to24h(ev.startTime) || '',
     endTime: to24h(ev.endTime) || '',
     trainers: ['me'],
+    ...sameClassOf(ev),
   })))), [role, events]);
 
   const fcEvents = useMemo<EventInput[]>(() => events.map((ev) => {
