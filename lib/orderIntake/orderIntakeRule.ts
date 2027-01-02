@@ -81,6 +81,34 @@ export function waitingForRenewalReason(courseCode: string, startDate: string, e
 export const CLASS_PENDING_TEXT = 'We have received your registration and are getting your class ready. '
   + 'You do not need to do anything now: we will email you this form as soon as the class is ready.';
 
+/**
+ * A company order's form opens before its class is in the TMS (user request, 2027-01-02): it is kept and
+ * run when the class is there (heldCompanyForm.ts). Needs the course, and a class date not yet past.
+ * The Personal Form still waits: its address and its proforma need the class.
+ */
+export function companyFormOpensBeforeClass(o: {
+  sponsorship: string; formKind: string | null; hasClass: boolean; courseKnown: boolean; startDate: string | null; today: string;
+}): boolean {
+  const company = o.formKind ? o.formKind === 'company' : o.sponsorship === 'company';
+  return company && !o.hasClass && o.courseKnown && (!o.startDate || o.startDate.slice(0, 10) >= o.today);
+}
+
+/** What the company reads on the form, and after sending it, while its class is not ready. */
+export const COMPANY_FORM_CLASS_PENDING_TEXT = 'We are still getting this class ready. You can send the form and the documents now: '
+  + 'we keep them and enrol your learners when the class is ready. You do not need to send them again.';
+
+/**
+ * The held forms of one order, oldest first. A learner on a later form of the same company is left out of
+ * the earlier ones: the later form is the correction, and both would otherwise enrol the learner at once.
+ */
+export function heldFormsToRun<T extends { uen: string; learners: Array<{ nric: string }> }>(forms: Array<{ id: string; data: T }>): Array<{ id: string; data: T }> {
+  const key = (uen: string, nric: string) => `${uen.trim().toUpperCase()}|${nric.trim().toUpperCase()}`;
+  return forms.map((f, i) => {
+    const later = new Set(forms.slice(i + 1).flatMap((x) => x.data.learners.map((l) => key(x.data.uen, l.nric))));
+    return { id: f.id, data: { ...f.data, learners: f.data.learners.filter((l) => !later.has(key(f.data.uen, l.nric))) } };
+  });
+}
+
 /** States the sweep still works on. */
 export const OPEN_ORDER_STATES: OrderIntakeState[] = ['received', 'class_pending', 'form_sent', 'form_submitted'];
 

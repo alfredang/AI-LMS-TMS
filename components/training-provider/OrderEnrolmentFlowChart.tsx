@@ -93,6 +93,7 @@ const TRUNK: FlowNode[] = [
       'On TPGateway already: the course run is read with its sessions',
       'Not on TPGateway: the course run is created there from the website schedule',
       'The order waits; it moves on with the next order the website sends, or when staff press Retry (nothing is scheduled)',
+      'Company-sponsored: the company can already send its form and documents from the link in its registration email. They are kept, and the form runs by itself when the class is there',
       'The class itself is settled in the TMS only after the enrolment (in the subflow), so a refused enrolment leaves nothing on it',
     ],
   } },

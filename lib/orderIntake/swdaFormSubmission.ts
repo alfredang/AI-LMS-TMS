@@ -9,6 +9,7 @@ import {
   INTAKE_COLUMNS, loadIntake, onOrderLearnerAlreadyEnrolled, onOrderSwdaFormSubmitted, processOrderIntake, type IntakeRow,
 } from './orderIntake';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from './companySubmission';
+import { pendingClassFor } from './heldCompanyForm';
 import { companyDocumentsError, validateCompanySubmission, type OrderIntakeState, type Sponsorship } from './orderIntakeRule';
 import {
   ensureEnrolmentDetailRequestTable, findEnrolmentRefByNric, getEnrolmentRunContext, validateEnrolmentDetails, NRIC_PATTERN,
@@ -320,9 +321,21 @@ export async function submitSwdaCompanyForm(body: any, docs: UploadedDoc[], file
   });
   const reference = intake.order_number || undefined;
 
+  // A document attached to a learner must name a learner on the form.
+  const nrics = new Set(d.learners.map((l) => l.nric));
+  for (const doc of docs) if (doc.learnerNric && !nrics.has(doc.learnerNric)) doc.learnerNric = undefined;
+
   const cls = await intakeClass(intake, settings);
   if (!cls.ok) {
-    // The documents are not kept here without a class: the storefront emails the form and documents to staff.
+    // The form and its documents are kept and run when the class is there (heldCompanyForm.ts); the website
+    // emails them to staff. An IBF class needs the IBF-STS answers, which this form does not ask for.
+    const pending = await pendingClassFor(intake);
+    if (pending && !pending.ibf) {
+      const result = await submitCompanyForm(intake, d, docs, null, { pending, staffEmail: false });
+      if (cls.state === 'review') reviewAlert();
+      return { accepted: true, reference, classFound: false, detail: `${cls.detail} The LMS keeps the form and its documents, and enrols the learners when the class is there.`,
+        learners: result.learners, documents: result.documents, uploadFolder: result.uploadFolder };
+    }
     if (intake.ownRow) { await setState(intake.id, 'review', swdaCompanyHeldReason(d.companyName, d.learners.length, cls.detail)); reviewAlert(); }
     return { accepted: false, reference, classFound: false, reason: cls.detail };
   }
@@ -338,9 +351,6 @@ export async function submitSwdaCompanyForm(body: any, docs: UploadedDoc[], file
     return { accepted: false, reference, classFound: true, class: klass, formEmailed: true,
       reason: 'An IBF class: the LMS emails the company its IBF Company Form, which asks the IBF-STS questions.' };
   }
-  // A document attached to a learner must name a learner on the form.
-  const nrics = new Set(d.learners.map((l) => l.nric));
-  for (const doc of docs) if (doc.learnerNric && !nrics.has(doc.learnerNric)) doc.learnerNric = undefined;
   try {
     const result = await submitCompanyForm({ ...intake, course_run_uuid: cls.runUuid }, d, docs, null);
     return {

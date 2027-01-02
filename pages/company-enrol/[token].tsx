@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { companyDocumentsError, SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
+import { COMPANY_FORM_CLASS_PENDING_TEXT, companyDocumentsError, SUPPORTING_DOC_MUST_SHOW, SUPPORTING_DOC_TYPES, validateCompanySubmission } from '../../lib/orderIntake/orderIntakeRule';
 import { enrolmentFormName, formRouteRedirect, IBF_COMPANY_TYPES, IBF_DECLARATION, IBF_STS_NOTE, validateIbfCompany } from '../../lib/forms/ibfFormRule';
 
 // PUBLIC page behind the link emailed to a company for its company-sponsored storefront order
@@ -27,6 +27,8 @@ interface Company {
 interface Info {
   /** An IBF class: the page is the IBF Company Form. */
   ibf?: boolean;
+  /** The class is not in the TMS yet: the form is kept and run when it is. */
+  classPending?: boolean;
   order: { orderNumber: string | null; seats: number; submittedBefore: boolean };
   course: { title: string; code: string; courseRunId: string; startDate: string | null; endDate: string | null };
   prefill: Partial<Company>;
@@ -71,7 +73,7 @@ export default function CompanyEnrolmentPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ learners: number; documents: number; byEmail: boolean; folder: { name: string; url: string | null; emailed: boolean } | null } | null>(null);
+  const [done, setDone] = useState<{ learners: number; documents: number; byEmail: boolean; classPending: boolean; folder: { name: string; url: string | null; emailed: boolean } | null } | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -146,7 +148,7 @@ export default function CompanyEnrolmentPage() {
         setError(json.error || 'Could not submit the form.');
         return;
       }
-      setDone({ learners: json.learners, documents: json.documents, byEmail: company.documentsByEmail, folder: json.uploadFolder ?? null });
+      setDone({ learners: json.learners, documents: json.documents, byEmail: company.documentsByEmail, classPending: !!json.classPending, folder: json.uploadFolder ?? null });
       window.scrollTo({ top: 0 });
     } catch {
       setError(docs.length
@@ -166,12 +168,12 @@ export default function CompanyEnrolmentPage() {
         <p className="font-semibold text-success">Thank you. We have received your form.</p>
         <p className="mt-1 text-sm text-on-surface">
           Submitted for {info.course.title}: {done.learners} learner{done.learners === 1 ? '' : 's'}{done.byEmail ? '' : ` and ${done.documents} document${done.documents === 1 ? '' : 's'}`}.
-          {done.byEmail ? ' ' : ' We will verify the documents and enrol the learners. '}You do not need to send the Excel form.
+          {done.classPending ? ' We keep your form and enrol the learners when the class is ready. You do not need to fill it in again. ' : done.byEmail ? ' ' : ' We will verify the documents and enrol the learners. '}You do not need to send the Excel form.
         </p>
         {done.byEmail && (
           <p className="mt-2 text-sm font-semibold text-on-surface">
             One more step: {done.folder?.url ? 'add the supporting documents to your Google Drive folder below, or ' : done.folder?.emailed ? 'add the supporting documents to your Google Drive folder (we have emailed you the link), or ' : ''}
-            reply to our email that brought you to this form, with the supporting documents attached. We enrol the learners once we have checked them.
+            reply to our email that brought you to this form, with the supporting documents attached. {done.classPending ? 'We check them and enrol the learners when the class is ready.' : 'We enrol the learners once we have checked them.'}
           </p>
         )}
         {done.folder?.url && (
@@ -193,10 +195,13 @@ export default function CompanyEnrolmentPage() {
         <section className="card card-body grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2"><p className="text-xs font-semibold uppercase tracking-wide text-on-surface-secondary">Course</p><p className="font-semibold text-on-surface">{info.course.title}</p></div>
           <div><p className="text-xs text-on-surface-secondary">Course code</p><p className="text-sm text-on-surface">{info.course.code}</p></div>
-          <div><p className="text-xs text-on-surface-secondary">Course run ID</p><p className="text-sm text-on-surface">{info.course.courseRunId || '—'}</p></div>
+          <div><p className="text-xs text-on-surface-secondary">Course run ID</p><p className="text-sm text-on-surface">{info.course.courseRunId || (info.classPending ? 'To be confirmed' : '—')}</p></div>
           <div><p className="text-xs text-on-surface-secondary">Dates</p><p className="text-sm text-on-surface">{dates || '—'}</p></div>
           <div><p className="text-xs text-on-surface-secondary">Order</p><p className="text-sm text-on-surface">{info.order.orderNumber || '—'} · {info.order.seats} seat{info.order.seats === 1 ? '' : 's'}</p></div>
         </section>
+        {info.classPending && (
+          <p className="rounded-lg border border-default bg-surface-elevated p-3 text-sm text-on-surface">{COMPANY_FORM_CLASS_PENDING_TEXT}</p>
+        )}
         {info.order.submittedBefore && (
           <p className="rounded-lg border border-warning bg-warning-bg p-3 text-sm text-on-surface">
             A form was already submitted for this order. Submit again only to add learners or correct details.

@@ -73,13 +73,15 @@ export function orderFormDestination(order: {
   state: string; sponsorship: string; formKind: string | null; token: string; courseRunUuid: string | null; cancelled: boolean;
   /** The class is an IBF course: the IBF Personal / IBF Company form address. */
   ibf?: boolean;
+  /** A company form can be taken before the class is there (companyFormOpensBeforeClass). */
+  opensBeforeClass?: boolean;
 } | null): OrderFormDestination {
   if (!order) return { kind: 'wait', reason: 'not_received' };
   if (order.cancelled || order.state === 'cancelled') return { kind: 'closed', reason: 'cancelled' };
   if (order.state === 'skipped') return { kind: 'closed', reason: 'not_funded' };
-  // Both forms need the class: opened before it, the company form refused the order's own link as
-  // "not valid" (order 100043091, 2026-12-29).
-  if (!order.courseRunUuid) return { kind: 'wait', reason: 'class_pending' };
+  // The Personal Form needs the class. The Company Form is kept until the class is there (user request,
+  // 2027-01-02; order 100043091 was refused its own link as "not valid" on 2026-12-29).
+  if (!order.courseRunUuid && !order.opensBeforeClass) return { kind: 'wait', reason: 'class_pending' };
   const company = order.formKind ? order.formKind === 'company' : order.sponsorship === 'company';
   if (company) return { kind: 'form', url: `${formRoute('company', !!order.ibf)}/${order.token}` };
   return { kind: 'form', url: `${formRoute('personal', !!order.ibf)}/${order.courseRunUuid}?order=${encodeURIComponent(order.token)}` };

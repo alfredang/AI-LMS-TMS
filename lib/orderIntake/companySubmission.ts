@@ -54,6 +54,8 @@ export interface UploadedDoc {
   size: number;
   /** Set when the company attached the file to one learner. */
   learnerNric?: string;
+  /** Already in the company's Drive folder (a held form, heldCompanyForm.ts): read, not uploaded again. */
+  drive?: { fileId: string; link: string | null };
 }
 
 export interface CompanySubmissionResult {
@@ -77,9 +79,20 @@ export interface CompanySubmissionResult {
 
 export class CompanyFormError extends Error {}
 
+/** The class of an order that is not in the TMS yet: the course, and the dates the order gave. */
+export interface PendingClass { title: string; course_run_id: ''; start_date: string | null; end_date: string | null; ibf: boolean }
+
+export interface CompanyFormOptions {
+  /** No class yet: keep the form and its documents, tell staff, enrol nobody (heldCompanyForm.ts). */
+  pending?: PendingClass | null;
+  /** The saved row of a form kept that way: completed here instead of adding a second one. */
+  heldSubmissionId?: string | null;
+  /** False: the website emails this form to staff itself. */
+  staffEmail?: boolean;
+}
 
 /** The Drive folder of an earlier form of the same order, company (UEN) and contact email, if any. */
-async function earlierFolderId(intakeId: string, uen: string, contactEmail: string): Promise<string | null> {
+export async function earlierFolderId(intakeId: string, uen: string, contactEmail: string): Promise<string | null> {
   const row = (await pool.query<{ drive_folder_id: string }>(
     `SELECT drive_folder_id FROM order_intake_company_submission
       WHERE order_intake_id = $1 AND UPPER(TRIM(uen)) = UPPER(TRIM($2)) AND LOWER(TRIM(contact_email)) = LOWER(TRIM($3))
@@ -90,12 +103,15 @@ async function earlierFolderId(intakeId: string, uen: string, contactEmail: stri
 
 export async function submitCompanyForm(
   intake: IntakeRow, data: CompanySubmissionInput, docs: UploadedDoc[], ibfInfo: IbfCompanyInfo | null = null,
+  options: CompanyFormOptions = {},
 ): Promise<CompanySubmissionResult> {
   await ensureOrderIntakeSchema();
   const settings = await loadOrderIntakeSettings();
-  const run = intake.course_run_uuid ? await getEnrolmentRunContext(intake.course_run_uuid) : null;
+  const heldSubmissionId = options.heldSubmissionId ?? null;
+  const classRun = intake.course_run_uuid ? await getEnrolmentRunContext(intake.course_run_uuid) : null;
+  const run = classRun ?? options.pending ?? null;
   if (!run) throw new CompanyFormError('The class for this order is not ready yet. Please try again later.');
-  const seatRuns = await companySeatRuns(pool, intake.order_item_id, run.id);
+  const seatRuns: Awaited<ReturnType<typeof companySeatRuns>> = classRun ? await companySeatRuns(pool, intake.order_item_id, classRun.id) : new Map();
   for (const [number, target] of seatRuns) {
     if (number <= data.learners.length && !target.available)
       throw new CompanyFormError(`The class for learner ${number} is no longer available. Please contact the training provider.`);
@@ -110,7 +126,7 @@ export async function submitCompanyForm(
   if (settings.driveParentFolderId) {
     try {
       folder = await companyDocsFolder(await getDriveClient(), {
-        parentId: settings.driveParentFolderId, companyName: data.companyName, courseRunId: run.course_run_id, courseCode: intake.course_code,
+        parentId: settings.driveParentFolderId, companyName: data.companyName, courseRunId: run.course_run_id || null, courseCode: intake.course_code,
         ibf: run.ibf, reuseId: await earlierFolderId(intake.id, data.uen, data.contactEmail),
       });
     } catch (e: any) {
@@ -122,6 +138,7 @@ export async function submitCompanyForm(
   if (folder && docs.length) {
     const drive = await getDriveClient();
     for (const doc of docs) {
+      if (doc.drive) { stored.push({ ...doc, fileId: doc.drive.fileId, link: doc.drive.link, name: doc.filename }); continue; }
       const name = `${doc.learnerNric ? `${doc.learnerNric}_` : ''}${safeFileName(doc.filename)}`;
       const created = await drive.files.create({
         requestBody: { name, parents: [folder.id] },
@@ -143,16 +160,21 @@ export async function submitCompanyForm(
   });
 
   // 2. The submission, its documents and one company application per learner.
-  const submission = (await pool.query<{ id: string }>(
+  const submission = heldSubmissionId ? (await pool.query<{ id: string }>(
+    `UPDATE order_intake_company_submission SET drive_folder_id = $2, drive_folder_link = $3, document_check = $4::jsonb WHERE id = $1 RETURNING id`,
+    [heldSubmissionId, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck)])).rows[0]
+  : (await pool.query<{ id: string }>(
     `INSERT INTO order_intake_company_submission
        (order_intake_id, company_name, uen, contact_name, contact_designation, contact_phone, contact_email,
-        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info, plans_sfec, document_types, declaration_visible)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15::jsonb, $16) RETURNING id`,
+        consent_marketing, learner_count, drive_folder_id, drive_folder_link, document_check, ibf_info, plans_sfec, document_types, declaration_visible, held_form)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15::jsonb, $16, $17::jsonb) RETURNING id`,
     [intake.id, data.companyName, data.uen, data.contactName, data.contactDesignation, data.contactPhone, data.contactEmail,
       data.consentMarketing, data.learners.length, folder?.id ?? null, folder?.link ?? null, JSON.stringify(docCheck),
-      ibfInfo ? JSON.stringify(ibfInfo) : null, data.plansSfec, JSON.stringify(data.documentTypes), data.declarationVisible],
+      ibfInfo ? JSON.stringify(ibfInfo) : null, data.plansSfec, JSON.stringify(data.documentTypes), data.declarationVisible,
+      classRun ? null : JSON.stringify({ data, ibf: ibfInfo })],
   )).rows[0];
   for (const doc of stored) {
+    if (doc.drive) continue; // on record since the form was sent
     await pool.query(
       `INSERT INTO order_intake_document (submission_id, drive_file_id, file_name, mime_type, bytes, web_view_link, learner_nric)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -164,7 +186,8 @@ export async function submitCompanyForm(
   // Per learner (same order as data.learners): their application and, when already enrolled, the enrolment ID.
   const learnerApps: Array<{ id: string | null; enrolmentId: string | null }> = [];
   let created = 0, updated = 0, alreadyEnrolled = 0;
-  for (const [index, learner] of data.learners.entries()) {
+  // No class yet: no application is made, so nothing can be enrolled or invoiced.
+  for (const [index, learner] of classRun ? data.learners.entries() : []) {
     const placement = seatRuns.get(index + 1) ?? run;
     const startDmy = toDmy(placement.start_date);
     // The document staff check this learner against: their own, else the company's first one.
@@ -240,14 +263,18 @@ export async function submitCompanyForm(
       await update(raced.id);
     }
   }
-  if (seatRuns.size) await claimCompanySeats(pool, intake.order_item_id, run.id, applicationIds);
-  await pool.query(`UPDATE order_intake_company_submission SET application_ids = $2::uuid[] WHERE id = $1`, [submission.id, applicationIds]);
-  await pool.query(
+  if (classRun && seatRuns.size) await claimCompanySeats(pool, intake.order_item_id, classRun.id, applicationIds);
+  await pool.query(`UPDATE order_intake_company_submission SET application_ids = $2::uuid[]${classRun ? ', held_form = NULL' : ''} WHERE id = $1`, [submission.id, applicationIds]);
+  const companyFacts = JSON.stringify({ name: data.companyName, uen: data.uen, contactName: data.contactName, contactEmail: data.contactEmail, contactPhone: data.contactPhone });
+  if (!classRun) {
+    // The order keeps its state: the order flow goes on looking for the class.
+    await pool.query(`UPDATE order_intake SET company = $2::jsonb, historical_calendar_only = false, updated_at = NOW() WHERE id = $1`, [intake.id, companyFacts]);
+  } else await pool.query(
     `UPDATE order_intake
         SET state = 'form_submitted', form_kind = 'company', form_submitted_at = COALESCE(form_submitted_at, NOW()), last_error = NULL,
             company = $2::jsonb, historical_calendar_only = false, updated_at = NOW()
       WHERE id = $1 AND state NOT IN ('cancelled', 'skipped')`,
-    [intake.id, JSON.stringify({ name: data.companyName, uen: data.uen, contactName: data.contactName, contactEmail: data.contactEmail, contactPhone: data.contactPhone })]);
+    [intake.id, companyFacts]);
 
   // The order of the Website Registration - Company flow (user rule, 2026-12-19): the completed form and
   // its supporting documents go to the Finance and Operations teams first, then, when the documents
@@ -258,19 +285,19 @@ export async function submitCompanyForm(
   const ctx = { orderNumber: intake.order_number || '', courseTitle: run.title, courseCode: intake.course_code, startDate: run.start_date, endDate: run.end_date, courseRunId: run.course_run_id };
   const stopped = await isStopped(`order:${intake.id}`);
   const docsToCome = !docs.length && data.documentsByEmail;
-  const notReleasedReason = stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : docsToCome ? 'the company is sending the supporting documents after the form, into its Google Drive folder or by email: check them first'
+  const notReleasedReason = !classRun ? 'the class is not in the LMS yet: the form is kept and runs by itself when the class is there' : stopped ? 'staff stopped this order on the Execution tab (press Resume there first)' : docsToCome ? 'the company is sending the supporting documents after the form, into its Google Drive folder or by email: check them first'
     : !coverAll ? 'the documents do not cover every learner, or a declaration is missing'
     : !settings.autoEnrol ? 'auto-enrol is off in Order Enrolment Emails' : '';
-  const willEnrol = coverAll && settings.autoEnrol && !stopped;
+  const willEnrol = !!classRun && coverAll && settings.autoEnrol && !stopped;
 
   // 3. The form data and documents to staff (summary in the body, every learner in the attached Excel file).
-  let email: OrderEmailResult;
-  try {
+  let email: OrderEmailResult | null = null;
+  if (options.staffEmail !== false) try {
     const apps = await applicationStates(learnerApps.map((a) => a.id).filter((v): v is string => !!v));
     const summary: FormSubmissionSummary = {
       form: enrolmentFormName('company', !!run.ibf || !!ibfInfo), sponsorship: 'Company-sponsored',
       courseTitle: run.title, courseCode: intake.course_code, courseDates: courseDatesLabel(run.start_date, run.end_date),
-      courseRunId: run.course_run_id, orderNumber: intake.order_number || '',
+      courseRunId: run.course_run_id || 'Not in the LMS yet', orderNumber: intake.order_number || '',
       company: [
         ['Company', data.companyName], ['UEN', data.uen], ['Contact person', data.contactName], ['Designation', data.contactDesignation],
         ['Contact number', data.contactPhone], ['Contact email', data.contactEmail],
@@ -295,14 +322,14 @@ export async function submitCompanyForm(
           state, enrolmentId: app?.enrolmentId ?? null,
           note: state === 'enrolled' ? 'Already enrolled before this form'
             : state === 'enrolling' ? 'Being enrolled on TPGateway now: the enrolment result follows in its own email'
-            : `Waiting for staff to enrol${notReleasedReason ? `: ${notReleasedReason}` : ''} (review page: Enrol all learners)`,
+            : !classRun ? 'Waiting for the class: enrolled when it is in the LMS' : `Waiting for staff to enrol${notReleasedReason ? `: ${notReleasedReason}` : ''} (review page: Enrol all learners)`,
           extra: [...docCheckCoverage(docCheck, l.nric),
             ...(seatRuns.size ? [['Assigned course run', seatRuns.get(i + 1)?.course_run_id ?? run.course_run_id] as [string, string]] : [])],
         };
       }),
     };
     const counts = formLearnerCounts(summary.learners);
-    const dataFileName = formDataFileName(run.course_run_id, data.companyName);
+    const dataFileName = formDataFileName(run.course_run_id || intake.course_code, data.companyName);
     email = await sendStaffFormEmail(ctx, {
       sponsorship: 'Company-sponsored', formDataHtml: formSummaryHtml(summary, dataFileName) + docCheckHtml(docCheck),
       driveFolderLink: folder?.link,
@@ -310,18 +337,19 @@ export async function submitCompanyForm(
       attachments: stored.map((d) => ({ filename: d.name, contentType: d.mimeType, content: fs.readFileSync(d.path) })),
       dataFile: { filename: dataFileName, contentType: XLSX_MIME, content: formDataWorkbook(summary) },
       downloadAllLink: stored.length && siteUrl() ? `${siteUrl()}${supportingDocsDownloadPath(submission.id)}` : null,
-      enrolmentResult: companyEnrolmentPlanText(counts, notReleasedReason),
+      enrolmentResult: classRun ? companyEnrolmentPlanText(counts, notReleasedReason)
+        : `Nobody is enrolled yet: ${notReleasedReason}.${intake.last_error ? ` ${intake.last_error}` : ''} Nothing needs to be asked of the company again.`,
     }, { dryRun: false });
   } catch (e: any) {
     email = { status: 'failed', to: [], cc: [], subject: '', detail: e?.message || String(e) };
   }
   await pool.query(
     `UPDATE order_intake_company_submission SET staff_email_status = $2, staff_email_sent_at = CASE WHEN $2 = 'sent' THEN NOW() ELSE NULL END WHERE id = $1`,
-    [submission.id, email.status]).catch(() => undefined);
+    [submission.id, email?.status ?? 'skipped']).catch(() => undefined);
 
   // 4. Documents still missing: the contact gets the link of the company's own folder. Never fatal.
   let folderEmailed = false;
-  if (folder?.shared && !coverAll) {
+  if (folder?.shared && !coverAll && !heldSubmissionId) { // a held form's contact was told when it was sent
     const mail = await sendCompanyDocsFolderEmail(ctx, {
       contactName: data.contactName, contactEmail: data.contactEmail, employerName: data.companyName,
       learnerNames: data.learners.map((l) => l.fullName), folderLink: folder.link, folderName: folder.name,

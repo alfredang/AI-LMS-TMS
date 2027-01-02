@@ -142,7 +142,7 @@ export const SANITISE_TARGETS: SanitiseTarget[] = [
     columns: [{ name: 'buyer_phone', kind: 'phone' }, { name: 'source_payload', kind: 'json' }],
     aged: agedSql('t.end_date', 'COALESCE(t.start_date, t.created_at)', 't.created_at') },
   { table: 'order_intake_company_submission', label: 'Company Form document checks', key: 'id', keyType: 'uuid',
-    columns: [{ name: 'document_check', kind: 'json' }], requires: ['order_intake'],
+    columns: [{ name: 'document_check', kind: 'json' }, { name: 'held_form', kind: 'json' }], requires: ['order_intake'],
     join: 'LEFT JOIN order_intake oi ON oi.id = t.order_intake_id', aged: agedSql('oi.end_date', 't.submitted_at', 't.submitted_at') },
   { table: 'order_intake_document', label: 'Company Form documents', key: 'id', keyType: 'uuid',
     columns: [{ name: 'learner_nric', kind: 'nric' }], requires: ['order_intake_company_submission', 'order_intake'],

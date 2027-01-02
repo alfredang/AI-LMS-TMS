@@ -80,6 +80,9 @@ ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS sfec_guide_
 -- Which supporting documents the company ticked (SUPPORTING_DOC_TYPES) and its "clearly visible" tick (user rule, 2026-12-21).
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS document_types JSONB;
 ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS declaration_visible BOOLEAN;
+-- A company form sent before the class is in the TMS (lib/orderIntake/heldCompanyForm.ts, user request 2027-01-02):
+-- the form as typed, kept until the class is there; NULL once its learners are saved.
+ALTER TABLE order_intake_company_submission ADD COLUMN IF NOT EXISTS held_form JSONB;
 -- Will the company use the Enhanced SFEC: the Enhanced SFEC payment option at checkout (ai-mms facts.paymentMethod 'sfec',
 -- or a mixed cart's facts.enhancedSfec tick; user rules 2026-12-19 and 2026-12-20); NULL when not given.
 ALTER TABLE order_intake ADD COLUMN IF NOT EXISTS enhanced_sfec BOOLEAN;

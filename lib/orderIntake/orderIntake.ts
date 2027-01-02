@@ -249,6 +249,8 @@ export interface IntakeStepReport {
   state: OrderIntakeState;
   steps: string[];
   error?: string;
+  /** The class is there and a company form sent before it waits: run it once this order's lock is free. */
+  heldCompanyForm?: boolean;
 }
 
 async function emailContext(row: IntakeRow): Promise<OrderEmailContext & { runUuid: string | null; ibf: boolean }> {
@@ -336,6 +338,12 @@ export async function processOrderIntake(id: string, options: { dryRun: boolean;
   if (options.dryRun) return processOrderIntakeLocked(id, options);
   const result = await withDaLock(pool, `storefront-order:${id}`, () => processOrderIntakeLocked(id, options));
   if (result) {
+    if (result.heldCompanyForm) {
+      const { processHeldCompanyForms } = await import('./heldCompanyForm');
+      result.steps.push(...await processHeldCompanyForms(id));
+      result.state = (await loadIntake({ id }))?.state ?? result.state;
+      return result;
+    }
     // Enrolled and on the Admin Calendar class: the storefront sets the order status to Enrolled (storefrontEnrolled.ts).
     if (result.state === 'enrolled' && !options.calendarOnly) {
       const told = await reportEnrolledOrdersToStorefront({ intakeIds: [id] }).catch(() => null);
@@ -476,6 +484,14 @@ async function processOrderIntakeLocked(id: string, options: { dryRun: boolean; 
   }
   const ctx = await emailContext(row);
   if (!ctx.runUuid) return stop('review', 'The class of this order is no longer in the TMS.');
+
+  // The company sent its form before the class was there (heldCompanyForm.ts): no second form is asked for.
+  const { hasHeldCompanyForm } = await import('./heldCompanyForm');
+  if (await hasHeldCompanyForm(row.id)) {
+    report.steps.push(dryRun ? 'Would run the company form sent before the class was ready' : 'The class is ready: running the company form already sent');
+    report.heldCompanyForm = true;
+    return report;
+  }
 
   // 2. The learner joins the class only after the TPGateway enrolment and its result email to Finance
   //    and Operations (step 4), so a refused enrolment leaves nothing on the Admin Calendar or the Google event.

@@ -921,7 +921,7 @@ const WORKFLOWS: Workflow[] = [
     updated: '21 Dec 2026',
     steps: [
       { title: 'SWDA Company Form and documents on the website, sent to the TMS at once', detail: '', type: 'action' },
-      { title: 'The form becomes a website order; class in the TMS? Else the website emails staff', detail: '', type: 'logic' },
+      { title: 'The form becomes a website order; class in the TMS? Else the form is kept until it is, and the website emails staff', detail: '', type: 'logic' },
       { title: 'Supporting documents saved to Google Drive and checked for every learner', detail: '', type: 'logic' },
       { title: 'Learners enrolled on TPGateway, added to the class, trainer assigned', detail: '', type: 'action' },
       { title: 'Enhanced SFEC? The Enhanced SFEC Subflow', detail: '', type: 'logic' },

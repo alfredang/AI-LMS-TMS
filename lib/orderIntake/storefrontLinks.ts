@@ -2,6 +2,8 @@ import pool from '../db';
 import { ensureOrderIntakeSchema } from './orderIntakeSchema';
 import { orderFormDestination, storefrontLinkValid, type OrderFormDestination, type StorefrontLinkKind } from './storefrontLinkRule';
 import { isIbfCourseType } from '../forms/ibfFormRule';
+import { pendingClassFor } from './heldCompanyForm';
+import type { Sponsorship } from './orderIntakeRule';
 
 /**
  * The keys a storefront link may be signed with: the API key the storefront already uses to send
@@ -49,9 +51,11 @@ async function orderByItem(orderItemId: string): Promise<OrderRow | null> {
 /** Where the order's form link in the registration email leads now. */
 export async function orderFormDestinationFor(orderItemId: string): Promise<OrderFormDestination> {
   const row = await orderByItem(orderItemId);
+  const pending = row && !row.course_run_uuid ? await pendingClassFor({ ...row, sponsorship: row.sponsorship as Sponsorship }) : null;
   return orderFormDestination(row && {
     state: row.state, sponsorship: row.sponsorship, formKind: row.form_kind, token: row.token,
-    courseRunUuid: row.course_run_uuid, cancelled: !!row.cancelled_at, ibf: isIbfCourseType(row.course_type),
+    courseRunUuid: row.course_run_uuid, cancelled: !!row.cancelled_at,
+    ibf: pending?.ibf ?? isIbfCourseType(row.course_type), opensBeforeClass: !!pending,
   });
 }
 

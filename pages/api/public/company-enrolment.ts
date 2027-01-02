@@ -6,7 +6,8 @@ import pool from '../../../lib/db';
 import { limited } from '../../../lib/android/auth';
 import { getEnrolmentRunContext } from '../../../lib/learner/enrolmentDetailRequest';
 import { validateIbfCompany } from '../../../lib/forms/ibfFormRule';
-import { loadIntake } from '../../../lib/orderIntake/orderIntake';
+import { loadIntake, processOrderIntake } from '../../../lib/orderIntake/orderIntake';
+import { pendingClassFor } from '../../../lib/orderIntake/heldCompanyForm';
 import { CompanyFormError, submitCompanyForm, type UploadedDoc } from '../../../lib/orderIntake/companySubmission';
 import {
   CLASS_PENDING_TEXT, COMPANY_FORM_MAX_LEARNERS, CONTACT_DESIGNATIONS, QUALIFICATIONS, SUPPORTING_DOC_MAX_BYTES, SUPPORTING_DOC_MAX_FILES,
@@ -27,6 +28,7 @@ export const config = { api: { bodyParser: false } };
  *                                      → documents to Google Drive, learners saved as company
  *                                        applications waiting for verification, form data emailed
  *                                        to staff. Nothing goes to TPGateway from here.
+ * While the class is not in the TMS yet the form still opens and is kept until it is (classPending).
  *
  * Never returns stored personal details: a GET answers only what the order's own email said.
  * Rate limited per IP.
@@ -44,10 +46,13 @@ async function orderFor(token: string) {
   if (!TOKEN_RE.test(token)) return null;
   const intake = await loadIntake({ token });
   if (!intake || intake.state === 'cancelled' || intake.state === 'skipped') return null;
-  // The order is real but its class is not in the TMS yet: say so, the link itself is fine.
-  if (!intake.course_run_uuid) return 'class_pending' as const;
+  // The order is real but its class is not in the TMS yet: the form is taken and kept (heldCompanyForm.ts).
+  if (!intake.course_run_uuid) {
+    const pending = await pendingClassFor(intake);
+    return pending ? { intake, run: pending, pending } : 'class_pending' as const;
+  }
   const run = await getEnrolmentRunContext(intake.course_run_uuid);
-  return run ? { intake, run } : null;
+  return run ? { intake, run, pending: null } : null;
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -65,6 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         order: { orderNumber: intake.order_number, seats: intake.quantity, submittedBefore: previous > 0 },
         // An IBF class: the page is the IBF Company Form, with the IBF-STS section.
         ibf: run.ibf,
+        classPending: !!found.pending,
         course: { title: run.title, code: intake.course_code, courseRunId: run.course_run_id, startDate: run.start_date, endDate: run.end_date },
         prefill: {
           companyName: intake.company?.name || '', uen: intake.company?.uen || '',
@@ -143,8 +149,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const nrics = new Set(v.data.learners.map((l) => l.nric));
     for (const doc of docs) if (doc.learnerNric && !nrics.has(doc.learnerNric)) doc.learnerNric = undefined;
 
-    const result = await submitCompanyForm(found.intake, v.data, docs, ibf && ibf.ok ? ibf.data : null);
-    return res.status(200).json({ success: true, learners: result.learners, documents: result.documents, uploadFolder: result.uploadFolder, alreadyEnrolled: result.alreadyEnrolled });
+    const result = await submitCompanyForm(found.intake, v.data, docs, ibf && ibf.ok ? ibf.data : null, { pending: found.pending });
+    // The class may have arrived while the form was being filled in.
+    if (found.pending) setImmediate(() => { void processOrderIntake(found.intake.id, { dryRun: false }).catch((e) => console.error('[company form] order not moved on:', e?.message)); });
+    return res.status(200).json({ success: true, learners: result.learners, documents: result.documents, uploadFolder: result.uploadFolder, alreadyEnrolled: result.alreadyEnrolled, classPending: !!found.pending });
   } catch (err: any) {
     if (err instanceof CompanyFormError) return res.status(409).json({ success: false, error: err.message });
     console.error('[public company-enrolment] failed:', err?.message);

@@ -573,9 +573,11 @@ export const SWDA_COMPANY_FORM_PHASES: FlowPhase[] = [
     { id: 'sc-row', kind: 'store', who: 'TMS', title: 'The form becomes a website order', lines: SWDA_FORM_ROW },
     { id: 'sc-class', kind: 'decision', who: 'TMS', title: 'Class in the TMS for the course and start date?', lines: [
       'A class that is only on TPGateway is brought into the TMS first',
-    ], no: { escalate: true, title: 'Not taken: the website emails the form to staff', lines: [
-      'The whole form and its documents go to the Finance team, Cc the Operations team, with the reason',
-      'The form\'s own order row stops at Needs attention; the documents are not kept without a class',
+    ], no: { escalate: true, title: 'Form kept until the class is there', lines: [
+      'The form is saved and its documents go to the company\'s own Google Drive folder; nobody is enrolled yet',
+      'The website emails the whole form to the Finance team, Cc the Operations team, with the reason',
+      'When the class is there the form runs by itself from the next box; the company sends nothing again',
+      'A course not in the TMS, or a class date already past, is not kept: staff work from the email',
       'An IBF class is not taken either: the TMS emails the company its IBF Company Form',
     ] } },
   ] },
